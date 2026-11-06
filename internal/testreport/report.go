@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/cliutil"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/edn"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 )
 
 // Help is the `coderefinery tests --help` text.
@@ -37,6 +39,19 @@ Options:
                     kill a mutant in a changed source file (git status).
                     The math still runs over every test.
 
+When ` + "`" + `coderefinery test --footprints` + "`" + ` recorded per-test footprints, the
+report adds the test footprint sections (docs/design-footprints.md):
+re-tested dependencies, only guards of a dependency, same path with the same
+checks, and the same assertion in tests sharing a target. They are advice and
+do not change the exit status.
+  --own-coverage <x>  A dependency counts as guarded by its own tests when
+                      they cover at least this share of its arms.
+                      Default: 0.8.
+  --own-score <x>     ... and kill at least this share of its mutants.
+                      Default: 0.8.
+  --same-path <x>     Two tests take the same path from this footprint
+                      similarity (Jaccard over arms). Default: 0.9.
+
 Exit status: 0 no offenders; 1 usage error, or no attribution data; 2 the
 latest test results have failures (fix the tests first); 3 a test kills
 nothing or is shadowed.
@@ -50,6 +65,7 @@ type Options struct {
 	ProjectRoot string
 	Group       bool
 	Changed     bool
+	Thresholds  footprint.Thresholds
 }
 
 // ParseArgs parses `coderefinery tests` arguments.
@@ -59,8 +75,10 @@ func ParseArgs(args []string) Options {
 			return Options{Help: true, Message: Help}
 		}
 	}
-	opts := Options{ProjectRoot: "."}
+	opts := Options{ProjectRoot: ".", Thresholds: footprint.Defaults}
 	usage := func(msg string) Options { return Options{Help: true, Message: msg + "\n\n" + Help, ExitCode: 1} }
+	thresholds := map[string]*float64{"--own-coverage": &opts.Thresholds.OwnCoverage, "--own-score": &opts.Thresholds.OwnScore,
+		"--same-path": &opts.Thresholds.SamePath}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "--root":
@@ -68,6 +86,16 @@ func ParseArgs(args []string) Options {
 				return usage("--root requires a value")
 			}
 			opts.ProjectRoot = args[i+1]
+			i++
+		case "--own-coverage", "--own-score", "--same-path":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return usage(a + " requires a value")
+			}
+			v, err := strconv.ParseFloat(args[i+1], 64)
+			if err != nil || v < 0 || v > 1 {
+				return usage(a + " requires a number from 0 to 1")
+			}
+			*thresholds[a] = v
 			i++
 		case "--group":
 			opts.Group = true
@@ -135,7 +163,12 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 	}
 	sortRows(shown)
 	levels := sameFunction(view, rows)
-	fmt.Fprint(stdout, FormatReport(view, shown, levels))
+	fp := footprints(root, m, opts, shown, stderr)
+	section, ednFP := "", ""
+	if fp != nil {
+		section, ednFP = fp.Section(), " :footprints "+fp.EDN()
+	}
+	fmt.Fprint(stdout, FormatReport(view, shown, levels, section))
 	out := filepath.Join(root, ".metrics", "tests.edn")
 	if err := os.MkdirAll(filepath.Dir(out), 0o777); err != nil {
 		return 1, err
@@ -144,7 +177,7 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 	if opts.Group {
 		rowsKind = "test"
 	}
-	if err := os.WriteFile(out, []byte(RenderEDN(view, shown, levels, rowsKind)), 0o666); err != nil {
+	if err := os.WriteFile(out, []byte(RenderEDN(view, shown, levels, rowsKind, ednFP)), 0o666); err != nil {
 		return 1, err
 	}
 	fmt.Fprintf(stderr, "Wrote %s\n", out)
@@ -312,8 +345,9 @@ func shortName(id string) string {
 	return id
 }
 
-// FormatReport is the text report (§4).
-func FormatReport(m *Matrix, rows []Row, levels []LevelGroup) string {
+// FormatReport is the text report (§4); extra (the footprint sections)
+// goes before the footer.
+func FormatReport(m *Matrix, rows []Row, levels []LevelGroup, extra string) string {
 	killed, attributed := 0, 0
 	for _, mu := range m.Mutants {
 		if mu.Killed {
@@ -380,6 +414,7 @@ func FormatReport(m *Matrix, rows []Row, levels []LevelGroup) string {
 			fmt.Fprintf(&b, "%s %s: %s · %s\n", g.Namespace, g.Form, strings.Join(parts, " · "), rec)
 		}
 	}
+	b.WriteString(extra)
 	if t, bd := m.Unattributed["<timeout>"], m.Unattributed["<build>"]; t+bd > 0 {
 		fmt.Fprintf(&b, "\nUnattributed kills: %d <timeout>, %d <build>\n", t, bd)
 	}
@@ -398,8 +433,9 @@ func ednStrings(list []string) string {
 	return "[" + strings.Join(parts, " ") + "]"
 }
 
-// RenderEDN is .metrics/tests.edn (§5).
-func RenderEDN(m *Matrix, rows []Row, levels []LevelGroup, rowsKind string) string {
+// RenderEDN is .metrics/tests.edn (§5); extra (" :footprints {...}") is
+// the last key, written only when footprints exist.
+func RenderEDN(m *Matrix, rows []Row, levels []LevelGroup, rowsKind, extra string) string {
 	var b strings.Builder
 	b.WriteString("{:version 1 :generated-at " + edn.String(GeneratedAt()) + " :rows " + edn.String(rowsKind) + " :tests [")
 	for _, r := range rows {
@@ -422,6 +458,6 @@ func RenderEDN(m *Matrix, rows []Row, levels []LevelGroup, rowsKind string) stri
 		fmt.Fprintf(&b, "\n  {:namespace %s :form %s :by-level {%s} :recommendation %s}", edn.String(g.Namespace), edn.String(g.Form),
 			strings.Join(parts, " "), edn.String(g.Recommendation()))
 	}
-	fmt.Fprintf(&b, "\n] :unattributed {:timeout %d :build %d}}\n", m.Unattributed["<timeout>"], m.Unattributed["<build>"])
+	fmt.Fprintf(&b, "\n] :unattributed {:timeout %d :build %d}%s}\n", m.Unattributed["<timeout>"], m.Unattributed["<build>"], extra)
 	return b.String()
 }
