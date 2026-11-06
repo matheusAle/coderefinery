@@ -2,7 +2,8 @@
 # (Re)create the dependencies of the test-ingestion fixtures (docs/design-tests.md):
 # a second Python venv with pytest-cov (contexts) for fixtures/python-tests and
 # fixtures/python-footprints (docs/design-footprints.md), and
-# node_modules for the TS/JS ones and fixtures/react (`coderefinery react`).
+# node_modules for the TS/JS ones (ts-footprints and js-footprints too) and
+# fixtures/react (`coderefinery react`).
 # The harness fixtures (setup.sh) are untouched.
 # Installs stay under .local/ and the fixture dirs; deletes use literal paths only.
 set -euo pipefail
@@ -15,7 +16,7 @@ fi
 "$TESTS_VENV/bin/pip" install -q pytest==9.2.0 coverage==7.17.1 pytest-cov==7.0.0
 ln -sfn "$TESTS_VENV" "$F/python-tests/.venv"
 ln -sfn "$TESTS_VENV" "$F/python-footprints/.venv"
-for d in ts-tests js-jest-tests react; do
+for d in ts-tests js-jest-tests react ts-footprints js-footprints; do
   if [ -f "$F/$d/package-lock.json" ]; then (cd "$F/$d" && npm ci --no-audit --no-fund); fi
 done
 cd "$F" || exit 1
@@ -30,4 +31,6 @@ rm -rf go-footprints/.metrics go-footprints/target
 rm -rf ts-tests/.metrics ts-tests/target ts-tests/coverage ts-tests/node_modules/.vite
 rm -rf js-jest-tests/.metrics js-jest-tests/target js-jest-tests/coverage
 rm -rf react/.metrics react/target react/coverage react/node_modules/.vite
+rm -rf ts-footprints/.metrics ts-footprints/target ts-footprints/coverage ts-footprints/node_modules/.vite
+rm -rf js-footprints/.metrics js-footprints/target js-footprints/coverage
 echo "test fixtures ready"
