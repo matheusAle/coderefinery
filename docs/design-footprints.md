@@ -1,7 +1,7 @@
 # design-footprints: per-test footprints crossed with the kill matrix
 
-Status: core (`internal/footprint`), the Python collector (§6) and the Go collector (§6b) are
-built; JS/TS, Java and Rust collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
+Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b) and the
+JS/TS collector for Jest and Vitest (§6c) are built; Java, Rust and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
 `docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
 bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
@@ -13,7 +13,7 @@ Per test T (a case of the results, `internal/testresult` id):
 - **covered(T)**: the lines and units T executes. A unit is a branch arm, block, region or probe,
   labelled with the granularity the tool really has (§3).
 - **targets(T)**: the functions T's body calls directly (Python: measured at run time; Go: read
-  statically from the test body, §6b; other languages: §8).
+  statically from the test body, §6b; JS/TS: read from the test's callback, §6c; other languages: §8).
 - **deps(T)** = functions covered by T that are not targets. A function is covered by T when T
   executes one of its units, or a line of its body (its first line is left out: a Python `def` line
   runs at import).
@@ -49,8 +49,10 @@ onto a function by its line (innermost span), and onto the decision and arm crap
   inside the classes of its suite). Go: in the test function (`TestX` of `TestX/sub`, closures
   included), every `if` whose then block reports a failure (`t.Error*`, `t.Fatal*`, `t.Fail*`) and
   whose initializer or condition holds a call, and every testify `assert.`/`require.` call
-  statement whose arguments after `t` hold a call. Other languages register a finder in
-  `assertionFinders`.
+  statement whose arguments after `t` hold a call. JS/TS: in the test's `it`/`test` callback (found as for the
+  targets, §6c), expression statements `expect(<args holding a call>)…` (the whole chain,
+  `await` allowed), `assert(…)`/`assert.x(…)` and `t.x(…)` whose arguments hold a call. Other
+  languages register a finder in `assertionFinders`.
 - Flaky tests and ids missing from the latest results are left out. Everything is per case over the
   whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
   shown), `--group` does not regroup the footprint sections.
@@ -82,7 +84,7 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 | `granularity` | `branch` (an arm of a decision) · `block` · `region` · `probe` · `branch-count`; `files[f].granularity` overrides it per file (Rust: `region` and `branch` in one crate) |
 | `targets` | `function` (a target names a function by a line inside it; Python gives the code object's first line, the decorator line of a decorated function, and `name`) or `file` (a target without `line` = every function of the file) |
 | `files[f].lines` | executable lines (coverage.py: executed ∪ missing) |
-| `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `else`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based) |
+| `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `else`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based), `type` (the tool's decision type: Istanbul `if`, `cond-expr`, `binary-expr`, `switch`, `default-arg`) |
 | `tests[t].covered[f]` | the lines and unit ids t executed in f (sparse: files it did not touch are absent) |
 
 Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
@@ -95,7 +97,10 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
 - `.metrics/tests/<lang>[/<slug>]/footprints.json` (§3); `runs.edn` gains `:footprints "<path>"`
   on that run only. Python also leaves `footprints/` (the plugin and helper), `coverage/contexts.json`
   and `coverage/targets/targets-<pid>.json`; Go leaves `footprints/go-exec.sh` (the wrapper) and
-  `coverage/tests/<package>.prof` (each test's executed blocks).
+  `coverage/tests/<package>.prof` (each test's executed blocks); JS/TS leaves `footprints/` (the
+  setup file, the generated Vitest config, the V8 converter), `coverage/pertest/` (the hooks'
+  `pertest-*.json`), `coverage/pertest-istanbul/` (V8, converted) and `coverage/pertest-fallback/<n>/`
+  (reruns).
 - `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
   universe, untaken ones with `:tests []`:
   ```
@@ -134,7 +139,14 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
   A language without a collector: `<lang> <module>: no per-test footprints for <lang> yet` (no file,
   exit unchanged). Usage errors (exit 1): `--no-coverage cannot be combined with --footprints`,
   `--test-command cannot be combined with --footprints`. Python without pytest-cov: `per-test
-  footprints need pytest-cov for <py>: run <py> -m pip install pytest-cov` (exit 1).
+  footprints need pytest-cov for <py>: run <py> -m pip install pytest-cov` (exit 1). JS/TS (exit
+  1): `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D
+  @vitest/coverage-istanbul@<v>` (Vitest < 3.2 with coverage-v8 only), `... Jest projects (<n>
+  configs) are not supported`, `... jest --showConfig failed in <dir>: ...`. Mocha runs as usual and
+  prints `typescript <module>: no footprints: mocha has no per-test collector yet (Jest and Vitest
+  have one)`. A failed safety net (§6c) prints `typescript <module>: no footprints: per-test
+  counters do not add up to the coverage report (<n> arms differ; first: <file> <type>:<line>:<arm>
+  report <a>, tests <b>)` and writes no file.
 - `coderefinery tests [--own-coverage x] [--own-score x] [--same-path x]` (0 ≤ x ≤ 1): adds the
   sections when any `runs.edn` record has `:footprints`.
 
@@ -220,6 +232,52 @@ go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.ou
   footprint. Method calls are resolved by name, so a common name (`String`) may name several
   targets. The wrapper is a POSIX shell script (no Windows build exists).
 
+## 6c. JS/TS collector (built)
+
+Everything generated lives under `.metrics/tests/typescript[/<slug>]/footprints/`; the project is
+never edited (the `design-react.md` §11 pattern, sharing its config/`--showConfig` helpers).
+
+| runner | mechanism | runs |
+|---|---|---|
+| Jest (babel-plugin-istanbul, the default provider) | `setup.jest.cjs` in `setupFilesAfterEnv` (the user's entries from `jest --showConfig` first, ours last: the CLI list replaces the config's) snapshots `globalThis.__coverage__` in `beforeEach`/`afterEach` and keeps the sparse difference; the test id is the jest-circus suite chain (read from the state symbol `JEST_STATE_SYMBOL`) | the normal `npm test -- … --coverageProvider=babel --setupFilesAfterEnv …` |
+| Vitest + `@vitest/coverage-istanbul` | `setup.vitest.mjs` (first in `test.setupFiles` of a generated `vitest.config.mjs` that imports the user's) diffs `globalThis.__VITEST_COVERAGE__`; raw maps are in esbuild coordinates and are moved back with the file's `inputSourceMap` by a stdlib VLQ decoder (greatest lower bound on the generated line) | one: `vitest run --config <generated> --root <pkg>` with the JUnit reporter and `--coverage.provider=istanbul` |
+| Vitest + `@vitest/coverage-v8` only (≥ 3.2) | the setup file takes V8 precise coverage (`node:inspector`, `takePreciseCoverage` resets the counters, so each take is a delta) of the scripts under the package; `v8_convert.mjs` converts every (test, script) take with the `ast-v8-to-istanbul` inside the project's `@vitest/coverage-v8` and Vitest's `parseAstAsync`, parsing again for every conversion (a reused AST silently loses the `&&`/`||`/`??` arms), with Vitest's own SSR-plumbing filter; wrapper length from the `=>{{` marker (fails loudly if absent), map from the inline `sourceMappingURL` | two: the normal run (Vitest's own report would be starved by our takes), then `vitest run --config <generated> --coverage.enabled=false --reporter=dot` and the converter (both optional steps: the exit code is the normal run's) |
+| Mocha + c8, node:test | not built (`no footprints: mocha has no per-test collector yet`; `test` has no node:test runner) | — |
+
+- **Units**: every Istanbul branch arm, `b<branchId>.<k>`, kind `branch`, `arm`/`of`, `type`;
+  `line`/`col` are the branch's start in the original source (a `switch` arm: its `case`). Lines are
+  statement start lines. `sourceFile.locate` names the decision and arm with `branch.IstanbulArm`
+  (the `crap --branches` rule: same type, same line, nearest column). Files outside the package,
+  under `node_modules` or test files are left out.
+- **Ids**: Vitest `ctx.task.file.filepath` and the suite chain up to the file; Jest `testPath` and
+  the circus parents of the running test (`expect.getState().currentTestName` only when the symbol
+  is missing). Both equal the JUnit ids (`file::suite…::title`).
+- **Targets** (`function`): the test's callback is found in the parsed test file by its describe
+  chain and title (`it.each` printf/`$` templates match); every call in it (nested functions
+  included, helpers declared in the test file followed) resolves through relative ESM imports and
+  `require`: `f()` an imported function, `new C()` C's `constructor`, `ns.f()` a function of a
+  namespace import or required module, `x.m()` method `m` of a class the test file imports. Calls
+  into packages and aliases are not targets.
+- **Concurrent tests**: Vitest flags them (`ctx.task.concurrent`); Jest runs `test.concurrent`
+  outside `beforeEach`/`afterEach`, so they are the results' tests the hook never saw. Each is rerun
+  alone (`-t "(^| )<suite… title>$"` on its file): Vitest through the hook; Jest as the
+  `coverage-final.json` of the test alone minus that of its file with no test selected (module load
+  time). On the fixtures, copies with `it.concurrent`/`test.concurrent` give footprints identical to
+  the sequential run.
+- **Safety net**: per file, the per-test deltas plus what ran outside any test (module load, between
+  tests) must add up to the run's `coverage-final.json`, arm by arm keyed `(type, line, arm)` in
+  original coordinates; otherwise no file and one line (§5). For V8 the report is the first run's
+  (`experimentalAstAwareRemapping`), so the check also proves the two runs and the conversion agree.
+  It held on every fixture and on the concurrent copies.
+- **What differs from the research**: targets are functions (parsed), not the file heuristic of §8.
+  V8 counts a `default-arg` arm as taken whenever the function runs (Istanbul only when the default
+  is used); everything else gave identical arm sets: on `fixtures/ts-footprints` the Istanbul and V8
+  routes write identical `files` and `tests`. Module top-level code belongs to no test.
+- **Cost** (fixtures, 8 tests, best of 3, `test` vs `test --footprints`): Jest 1.17 s vs 1.09 s
+  (noise); Vitest + coverage-istanbul 1.33 s vs 1.47 s; Vitest + coverage-v8 1.34 s vs 2.88 s (the
+  second run and the conversion). `footprints.json` 3.4 KB. Research on 2000 tests: Istanbul hook
+  +17 %, V8 collection +70 % plus a conversion that grows with tests × touched scripts.
+
 ## 7. Seams for collectors
 
 A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
@@ -234,7 +292,7 @@ finder to `assertionFinders` (`assertions.go`). The analysis and report need no 
 | lang | mechanism (research) | units / granularity | targets | cost (research) |
 |---|---|---|---|---|
 | Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (`test --go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
-| JS/TS | a generated setup file under `.metrics/`: Jest `setupFilesAfterEnv` diffing `__coverage__` per test; Vitest the same on `__VITEST_COVERAGE__` (coverage-istanbul) or V8 precise coverage per test + `ast-v8-to-istanbul` from the user's `node_modules`; node:test/mocha a V8 `--import` preload; per-file run fallback for concurrent tests | `branch` (Istanbul `if`/`cond-expr`/`binary-expr`/`switch`/`default-arg` arms, `b<id>.<k>` with `arm`/`of`, original coordinates via the source map) | `file`: the subject by name/dir/import heuristic | Istanbul +17%; V8 +70% plus conversion |
+| JS/TS | built for Jest and Vitest (§6c); Mocha + c8 and node:test: a V8 `--require`/`--import` preload, plain JS offsets map straight to the source | `branch` (Istanbul arms; V8 block ranges for Mocha) | `function` (§6c) | §6c |
 | Java | one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test; parse the exec in Go | `probe` (`<classId>:<probe>`, mapped to lines/branch credit by a single-probe analysis); fallback `branch-count` per line | `file`: classes named in the test (imports, instantiations) or the test-name match | ≈0 over a normal run |
 | Rust | `cargo llvm-cov show-env` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated `.metrics/runner.sh` giving each test process its own profraw; `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `file`: the test's own module files | ~15 ms CPU per test export |
 

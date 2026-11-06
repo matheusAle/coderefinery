@@ -62,6 +62,29 @@ reports in these projects. A coderefinery addition, hidden from `mutate --help`.
 - `mutate --attribute` runs the full suite for every mutant (no narrowing).
 - Status: Vitest and Jest live-tested; Mocha parser-only.
 
+## Test footprints (`test --footprints`)
+
+- Jest: a generated `setupFilesAfterEnv` hook (after yours, read from
+  `jest --showConfig`) diffs the Istanbul counters per test; the run uses
+  `--coverageProvider=babel`. Jest projects (several configs) are refused.
+- Vitest with `@vitest/coverage-istanbul`: one run on a generated config that
+  extends yours, the hook first in `setupFiles`.
+- Vitest with only `@vitest/coverage-v8` (Vitest >= 3.2): the normal run, then
+  a second run taking V8 coverage per test, converted by the
+  `ast-v8-to-istanbul` your coverage-v8 ships. Older Vitest:
+  `npm i -D @vitest/coverage-istanbul@<vitest version>`.
+- Mocha: the tests run; no footprints (`mocha has no per-test collector yet`).
+- Arms are Istanbul's (`if`, `?:`, `&&`/`||`/`??` operands, `switch` cases,
+  default arguments), named in `arms.edn` by crap's decision and arm. V8
+  counts a default argument as taken whenever the function runs.
+- Targets: the calls in the `it`/`test` callback (helpers in the test file
+  followed) that resolve through relative imports or `require` to a function,
+  a class's constructor or a method of an imported class. Calls into packages
+  or path aliases are not targets.
+- Concurrent tests (`it.concurrent`, `test.concurrent`) are rerun one by one.
+- Code at module top level belongs to no test. Generated files live in
+  `.metrics/tests/typescript[/<pkg>]/footprints/`; your config is not edited.
+
 ## Branches
 
 - Granularity `branch` from Istanbul JSON (`coverage-final.json`, written by
