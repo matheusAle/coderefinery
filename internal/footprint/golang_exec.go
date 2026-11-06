@@ -1,0 +1,345 @@
+package footprint
+
+// The Go collector's runner (docs/research/coverage-go.md §2.1, §9): `go test
+// -exec` hands each compiled test binary to a generated wrapper that calls
+// back `coderefinery test --go-exec`. GoExec lists the binary's tests and
+// runs each one in its own process with its own coverprofile, so the
+// footprint of a test is exactly what it executes (no shared process state,
+// no TestMain injection, nothing written into the project). The top-level
+// runs' output is the normal `go test -json` stream; a test with subtests is
+// run again per leaf subtest, silently, for the leaves' footprints. The
+// profile go test asked for is the sum of the top-level runs.
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/matheusAle/coderefinery/internal/coverage"
+	"github.com/matheusAle/coderefinery/internal/discover"
+)
+
+// GoExecFlag is the hidden `coderefinery test` mode the wrapper runs:
+// `coderefinery test --go-exec <tests dir> <module dir> <binary> <flags>`.
+const GoExecFlag = "--go-exec"
+
+// GoFiles are the Go collector's files under a module's output dir.
+type GoFiles struct {
+	Dir   string // footprints/: the wrapper
+	Exec  string // the `go test -exec` wrapper script
+	Tests string // one <package>.prof per test binary: each test's sparse profile
+}
+
+// NewGoFiles lays the files out under out (.metrics/tests/go[/<slug>]).
+func NewGoFiles(out string) GoFiles {
+	dir := filepath.Join(out, "footprints")
+	return GoFiles{Dir: dir, Exec: filepath.Join(dir, "go-exec.sh"), Tests: filepath.Join(out, "coverage", "tests")}
+}
+
+// shellQuote is s in single quotes for /bin/sh.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Install writes the wrapper: it runs exe in --go-exec mode for moduleDir.
+func (f GoFiles) Install(exe, moduleDir string) error {
+	if err := os.MkdirAll(f.Dir, 0o777); err != nil {
+		return err
+	}
+	script := "#!/bin/sh\n# go test -exec wrapper of coderefinery test --footprints: one process per test.\nexec " +
+		shellQuote(exe) + " test " + GoExecFlag + " " + shellQuote(f.Tests) + " " + shellQuote(moduleDir) + " \"$@\"\n"
+	return os.WriteFile(f.Exec, []byte(script), 0o777)
+}
+
+// Stale is the collector's previous outputs (globs), removed before a run.
+func (f GoFiles) Stale() []string { return []string{filepath.Join(f.Tests, "*.prof")} }
+
+// profSlug names a package's .prof file: its dir below the module, / -> __.
+func profSlug(moduleDir, pkgDir string) string {
+	rel, ok := discover.RelativeTo(discover.Resolve(pkgDir), discover.Resolve(moduleDir))
+	if !ok || rel == "" || rel == "." {
+		return "_"
+	}
+	return strings.ReplaceAll(rel, "/", "__")
+}
+
+// testName is a listed top-level test, example or fuzz target (benchmarks
+// do not run under -test.run).
+var testName = regexp.MustCompile(`^(Test|Example|Fuzz)[\p{L}\p{N}_]*$`)
+
+// GoExec is the wrapper's body; args are the tests dir, the module dir, the
+// test binary and the flags go test passes it. It runs in the package dir.
+func GoExec(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 3 {
+		fmt.Fprintln(stderr, "usage: coderefinery test "+GoExecFlag+" <tests dir> <module dir> <test binary> [flags]")
+		return 2
+	}
+	r := &goRunner{tests: args[0], bin: args[2], stderr: stderr}
+	for _, a := range args[3:] {
+		switch {
+		case strings.HasPrefix(a, "-test.coverprofile="):
+			r.merged = strings.TrimPrefix(a, "-test.coverprofile=")
+		case strings.HasPrefix(a, "-test.gocoverdir="), strings.HasPrefix(a, "-test.run="):
+		default:
+			r.flags = append(r.flags, a)
+		}
+	}
+	names, err := r.list()
+	if err != nil || len(names) == 0 {
+		return r.plain(args[3:], stdout) // nothing to split: the binary as go test runs it
+	}
+	pkgDir, _ := os.Getwd()
+	if err := os.MkdirAll(r.tests, 0o777); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	out, err := os.Create(filepath.Join(r.tests, profSlug(args[1], pkgDir)+".prof"))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	defer out.Close()
+	fmt.Fprintf(out, "dir %s\n", discover.Resolve(pkgDir))
+	r.prof = out
+	exit := 0
+	for _, name := range names {
+		code := r.test(name, stdout)
+		if exit == 0 {
+			exit = code
+		}
+	}
+	if err := r.writeMerged(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return max(exit, 1)
+	}
+	return exit
+}
+
+type goRunner struct {
+	tests, bin, merged string
+	flags              []string
+	stderr             io.Writer
+	prof               io.Writer
+	mode               string
+	order              []string       // merged profile keys, first seen first
+	sums               map[string]int // key -> summed hits
+}
+
+// list is the binary's top-level tests, in its order.
+func (r *goRunner) list() ([]string, error) {
+	raw, err := exec.Command(r.bin, "-test.list", ".*").Output()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if testName.MatchString(line) {
+			names = append(names, line)
+		}
+	}
+	return names, nil
+}
+
+// plain runs the binary with go test's own flags.
+func (r *goRunner) plain(flags []string, stdout io.Writer) int {
+	cmd := exec.Command(r.bin, flags...)
+	cmd.Stdout, cmd.Stderr = stdout, r.stderr
+	return exitCode(cmd.Run())
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() > 0 {
+		return ee.ExitCode()
+	}
+	return 1
+}
+
+// runPattern returns the -test.run pattern selecting exactly one test or
+// subtest: each level anchored and quoted.
+func runPattern(name string) string {
+	parts := strings.Split(name, "/")
+	for i, p := range parts {
+		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
+	}
+	return strings.Join(parts, "/")
+}
+
+// test runs one top-level test (output to stdout, the results stream), then
+// each of its leaf subtests silently, recording every leaf's profile.
+func (r *goRunner) test(name string, stdout io.Writer) int {
+	var subtests []string
+	scan := lineScanner(stdout, func(line string) {
+		if _, rest, ok := strings.Cut(line, "=== RUN   "); ok {
+			if sub := strings.TrimSpace(rest); strings.HasPrefix(sub, name+"/") {
+				subtests = append(subtests, sub)
+			}
+		}
+	})
+	code, blocks, err := r.run(name, scan)
+	scan.Close()
+	if err != nil {
+		fmt.Fprintf(r.stderr, "footprint of %s: %v\n", name, err)
+		return code
+	}
+	r.merge(blocks)
+	leaves := leafNames(subtests)
+	if len(leaves) == 0 {
+		r.record(name, blocks)
+		return code
+	}
+	for _, leaf := range leaves {
+		if _, sub, err := r.run(leaf, io.Discard); err == nil {
+			r.record(leaf, sub)
+		}
+	}
+	return code
+}
+
+// leafNames is the subtests that have no subtest of their own, deduplicated.
+func leafNames(names []string) []string {
+	sort.Strings(names)
+	var out []string
+	for i, n := range names {
+		if i+1 < len(names) && (names[i+1] == n || strings.HasPrefix(names[i+1], n+"/")) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// run runs the binary for one test with a fresh coverprofile and covdata
+// dir under the tests dir, and returns its exit code and profile.
+func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, error) {
+	scratch, err := os.MkdirTemp(r.tests, "run-")
+	if err != nil {
+		return 1, nil, err
+	}
+	defer removeFlat(scratch)
+	covdir := filepath.Join(scratch, "covdata")
+	if err := os.Mkdir(covdir, 0o777); err != nil {
+		return 1, nil, err
+	}
+	defer removeFlat(covdir)
+	profile := filepath.Join(scratch, "profile.out")
+	args := append(append([]string{}, r.flags...), "-test.run="+runPattern(name), "-test.gocoverdir="+covdir, "-test.coverprofile="+profile)
+	cmd := exec.Command(r.bin, args...)
+	cmd.Stdout = stdout
+	if stdout != io.Discard {
+		cmd.Stderr = r.stderr
+	}
+	code := exitCode(cmd.Run())
+	raw, err := os.ReadFile(profile)
+	if err != nil {
+		return code, nil, err
+	}
+	var blocks []coverage.GoBlock
+	for i, line := range coverage.SplitLines(string(raw)) {
+		if r.mode == "" && strings.HasPrefix(line, "mode:") {
+			r.mode = line
+		}
+		b, ok, err := coverage.ParseGoBlockLine(line, i+1)
+		if err != nil {
+			return code, nil, err
+		}
+		if ok {
+			blocks = append(blocks, b)
+		}
+	}
+	return code, blocks, nil
+}
+
+// removeFlat removes the files directly inside dir, then dir (never
+// recursive: a run leaves only flat files there).
+func removeFlat(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !e.IsDir() {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	_ = os.Remove(dir)
+}
+
+func blockKey(b coverage.GoBlock) string {
+	return fmt.Sprintf("%s:%d.%d,%d.%d %d", b.File, b.Pos[0], b.Pos[1], b.Pos[2], b.Pos[3], b.Stmts)
+}
+
+// merge adds a top-level run's counts to the profile go test asked for.
+func (r *goRunner) merge(blocks []coverage.GoBlock) {
+	if r.sums == nil {
+		r.sums = map[string]int{}
+	}
+	for _, b := range blocks {
+		k := blockKey(b)
+		if _, ok := r.sums[k]; !ok {
+			r.order = append(r.order, k)
+		}
+		r.sums[k] += b.Hits
+	}
+}
+
+// record writes one test's sparse profile (executed blocks only).
+func (r *goRunner) record(name string, blocks []coverage.GoBlock) {
+	fmt.Fprintf(r.prof, "test %s\n", name)
+	for _, b := range blocks {
+		if b.Hits > 0 {
+			fmt.Fprintf(r.prof, "%s %d\n", blockKey(b), b.Hits)
+		}
+	}
+}
+
+// writeMerged writes the summed profile where go test reads it.
+func (r *goRunner) writeMerged() error {
+	if r.merged == "" {
+		return nil
+	}
+	var b strings.Builder
+	mode := r.mode
+	if mode == "" {
+		mode = "mode: count"
+	}
+	b.WriteString(mode + "\n")
+	for _, k := range r.order {
+		fmt.Fprintf(&b, "%s %d\n", k, r.sums[k])
+	}
+	return os.WriteFile(r.merged, []byte(b.String()), 0o666)
+}
+
+// lineWriter passes every byte through to w and hands each complete line
+// to see.
+type lineWriter struct {
+	w    io.Writer
+	see  func(string)
+	part []byte
+}
+
+func lineScanner(w io.Writer, see func(string)) *lineWriter { return &lineWriter{w: w, see: see} }
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	n, err := l.w.Write(p)
+	l.part = append(l.part, p...)
+	for {
+		i := strings.IndexByte(string(l.part), '\n')
+		if i < 0 {
+			break
+		}
+		l.see(string(l.part[:i]))
+		l.part = l.part[i+1:]
+	}
+	return n, err
+}
+
+// Close hands the last unterminated line over.
+func (l *lineWriter) Close() {
+	if len(l.part) > 0 {
+		l.see(string(l.part))
+		l.part = nil
+	}
+}

@@ -113,13 +113,16 @@ func (sf *sourceFile) targets(t Target) []*Func {
 }
 
 // locate maps a unit onto the decision and arm crap counts (the
-// `crap --branches` rules, internal/branch): an arc by ArcArm. Other kinds
-// are located by the collector waves that produce them.
+// `crap --branches` rules, internal/branch): an arc by ArcArm, Go units by
+// locateGo. Other kinds are located by the collector waves that produce them.
 func (sf *sourceFile) locate(u Unit) (decision, arm string) {
-	if u.Kind == "arc" {
+	switch u.Kind {
+	case "arc":
 		if d, a, ok := branch.ArcArm(sf.decs, u.Line, u.To); ok {
 			return d.Header, a.Label
 		}
+	case KindBlock, KindElse:
+		return sf.locateGo(u)
 	}
 	return "", ""
 }

@@ -111,6 +111,7 @@ type analysis struct {
 	tests     []*testPrint
 	byID      map[string]*testPrint
 	funcUnits map[*Func][]string // file\x00unit keys of the function
+	funcArms  map[*Func]int      // its units that are behaviour (weighty)
 	funcLines map[*Func][]string
 	mutantsOf map[*Func][]int
 	mutantFn  []*Func
@@ -119,7 +120,7 @@ type analysis struct {
 
 // Analyze computes the findings.
 func Analyze(in Input) *Report {
-	a := &analysis{in: in, ix: newIndex(in.Root), byID: map[string]*testPrint{}, funcUnits: map[*Func][]string{},
+	a := &analysis{in: in, ix: newIndex(in.Root), byID: map[string]*testPrint{}, funcUnits: map[*Func][]string{}, funcArms: map[*Func]int{},
 		funcLines: map[*Func][]string{}, mutantsOf: map[*Func][]int{}, own: map[*Func][]*testPrint{}}
 	rep := &Report{Granularity: map[string]string{}, Thresholds: in.Thresholds}
 	a.load(rep)
@@ -156,6 +157,9 @@ func (a *analysis) load(rep *Report) {
 			for _, u := range f.Units {
 				if fn := sf.at(u.Line, false); fn != nil {
 					a.funcUnits[fn] = append(a.funcUnits[fn], key(path, u.ID))
+					if u.Kind != KindBlock || sf.onDecision(u) {
+						a.funcArms[fn]++
+					}
 				}
 			}
 			for _, l := range f.Lines {
@@ -371,9 +375,11 @@ func (a *analysis) mutantLabel(k int) string {
 }
 
 // weighty: a target with no unit and no mutant (a plain constructor or
-// accessor) has no behaviour two tests could share.
+// accessor) has no behaviour two tests could share. A Go block outside every
+// decision arm is straight-line code, which every function has: it does not
+// count.
 func (a *analysis) weighty(fn *Func) bool {
-	return len(a.funcUnits[fn]) > 0 || len(a.mutantsOf[fn]) > 0
+	return a.funcArms[fn] > 0 || len(a.mutantsOf[fn]) > 0
 }
 
 // shared is the weighty targets of every test in ts, heaviest first.
