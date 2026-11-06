@@ -226,20 +226,8 @@ func (m *mapper) positional(hits []coverage.ArmHit) {
 		if p := innermost(hits, h.Line, h.Column, i); p >= 0 && hits[p].Hits == 0 && smaller(span(h), span(hits[p])) {
 			continue
 		}
-		var owner Decision
-		var arm *Arm
-		for _, d := range m.decs {
-			for k := range d.Arms {
-				a := &d.Arms[k]
-				if !a.contains(h.Line, h.Column) {
-					continue
-				}
-				if arm == nil || less(arm.StartLine, arm.StartColumn, a.StartLine, a.StartColumn) {
-					owner, arm = d, a
-				}
-			}
-		}
-		if arm == nil || !executed(owner) {
+		owner, arm, ok := BlockArm(m.decs, h.Line, h.Column)
+		if !ok || !executed(owner) {
 			continue
 		}
 		if h.Kind == coverage.KindRegion {
@@ -252,6 +240,29 @@ func (m *mapper) positional(hits []coverage.ArmHit) {
 		}
 		m.add(owner, arm.Label, blockText(start, h.EndLine), start, h.EndLine)
 	}
+}
+
+// BlockArm locates a block or region starting at (line, col): the
+// innermost arm (the latest start) whose span holds that point, with its
+// decision. ok is false outside every arm.
+func BlockArm(decs []Decision, line, col int) (Decision, Arm, bool) {
+	var owner Decision
+	var arm *Arm
+	for _, d := range decs {
+		for k := range d.Arms {
+			a := &d.Arms[k]
+			if !a.contains(line, col) {
+				continue
+			}
+			if arm == nil || less(arm.StartLine, arm.StartColumn, a.StartLine, a.StartColumn) {
+				owner, arm = d, a
+			}
+		}
+	}
+	if arm == nil {
+		return Decision{}, Arm{}, false
+	}
+	return owner, *arm, true
 }
 
 // opensOnly: the rest of line from col (1-based byte) is only "{" or nothing.
