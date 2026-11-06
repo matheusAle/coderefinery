@@ -12,6 +12,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
@@ -110,9 +111,10 @@ type plan struct {
 	granularity string
 	contexts    bool
 	steps       []step
-	collect     func() error // copies reports the tool wrote elsewhere into out
-	hint        string       // a missing tool/plugin: print and exit 1
-	cleanup     []string     // files under out removed before the run (globs)
+	collect     func() error                   // copies reports the tool wrote elsewhere into out
+	hint        string                         // a missing tool/plugin: print and exit 1
+	cleanup     []string                       // files under out removed before the run (globs)
+	footprints  func() (*footprint.Doc, error) // --footprints: the standard file, nil when the language has no collector
 }
 
 func (p *plan) covDir() string { return filepath.Join(p.out, "coverage") }
@@ -183,7 +185,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	noCov := opts.NoCoverage
 	switch m.language {
 	case "python":
-		pythonPlan(p, noCov)
+		pythonPlan(p, root, noCov, opts.Footprints)
 	case "go":
 		goPlan(p, noCov)
 	case "typescript":
@@ -203,7 +205,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	return p
 }
 
-func pythonPlan(p *plan, noCov bool) {
+func pythonPlan(p *plan, root string, noCov, footprints bool) {
 	py := testplan.ProjectInterpreter(p.dir)
 	p.tool = "pytest"
 	if !testplan.UsesPytest(p.dir) && !pyImports(py, p.dir, "pytest") {
@@ -230,7 +232,12 @@ func pythonPlan(p *plan, noCov bool) {
 	src := coverage.PythonSources(p.dir, p.files)
 	p.coverageRep, p.granularity = jsonRep, "branch"
 	p.cleanup = []string{data, jsonRep, lcov}
-	if pyImports(py, p.dir, "pytest_cov") {
+	hasCov := pyImports(py, p.dir, "pytest_cov")
+	if footprints && !hasCov {
+		p.hint = fmt.Sprintf("per-test footprints need pytest-cov for %s: run %s -m pip install pytest-cov", py, py)
+		return
+	}
+	if hasCov {
 		p.contexts = true
 		cov := "--cov"
 		if src != "" {
@@ -249,6 +256,26 @@ func pythonPlan(p *plan, noCov bool) {
 	p.steps = append(p.steps,
 		step{argv: []string{py, "-m", "coverage", "json", "--show-contexts", "--data-file=" + data, "-o", jsonRep}, optional: true},
 		step{argv: []string{py, "-m", "coverage", "lcov", "--data-file=" + data, "-o", lcov}, optional: true})
+	if footprints {
+		pythonFootprints(p, root, py, data, jsonRep)
+	}
+}
+
+// pythonFootprints adds the collector (docs/design-footprints.md §6): the
+// direct-target plugin and the C tracer on the pytest run, then the helper
+// that reads the per-test contexts out of the data file.
+func pythonFootprints(p *plan, root, py, data, jsonRep string) {
+	files := footprint.NewPythonFiles(p.out)
+	if err := files.Install(); err != nil {
+		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
+		return
+	}
+	run := &p.steps[0]
+	run.argv = append(run.argv, "-p", footprint.PythonPlugin)
+	run.env = append(run.env, files.Env()...)
+	p.cleanup = append(p.cleanup, files.Stale()...)
+	p.steps = append(p.steps, step{argv: []string{py, "-I", files.Helper, data, p.dir, files.Contexts}, optional: true})
+	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildPython(root, p.dir, jsonRep, files) }
 }
 
 func goPlan(p *plan, noCov bool) {

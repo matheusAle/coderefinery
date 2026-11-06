@@ -42,6 +42,7 @@ func ReadRuns(root string) ([]RunRecord, error) {
 		rec.Command, _ = m["command"].(string)
 		rec.Results, _ = m["results"].(string)
 		rec.Coverage, _ = m["coverage"].(string)
+		rec.Footprints, _ = m["footprints"].(string)
 		rec.Granularity, _ = m["granularity"].(string)
 		rec.Contexts, _ = m["contexts"].(bool)
 		rec.BuildFailed, _ = m["build-failed"].(bool)

@@ -32,6 +32,13 @@ Options:
                             to $CODEREFINERY_RESULTS; coverage reports may go
                             to $CODEREFINERY_COVERAGE_DIR.
   --no-coverage             Run the tests without coverage.
+  --footprints              Also record each test's footprint: the lines and
+                            branch arms it executes and the functions its body
+                            calls directly (Python with pytest-cov for now;
+                            docs/design-footprints.md). Writes footprints.json
+                            per project and .metrics/tests/arms.edn (arm ->
+                            tests). coderefinery tests then adds its footprint
+                            sections.
   --repeat <n>              Run the tests n times. A test whose status
                             differs between runs is recorded as flaky.
                             Default: 1.
@@ -53,6 +60,7 @@ type Options struct {
 	Positionals []string
 	TestCommand string
 	NoCoverage  bool
+	Footprints  bool
 	Repeat      int
 	Changed     bool
 	Verbose     bool
@@ -90,6 +98,8 @@ func ParseArgs(args []string) Options {
 			}
 		case "--no-coverage":
 			opts.NoCoverage = true
+		case "--footprints":
+			opts.Footprints = true
 		case "--changed":
 			opts.Changed = true
 		case "--verbose":
@@ -100,6 +110,12 @@ func ParseArgs(args []string) Options {
 			}
 			opts.Positionals = append(opts.Positionals, arg)
 		}
+	}
+	switch {
+	case opts.Footprints && opts.NoCoverage:
+		return usage("--no-coverage cannot be combined with --footprints")
+	case opts.Footprints && opts.TestCommand != "":
+		return usage("--test-command cannot be combined with --footprints")
 	}
 	return opts
 }

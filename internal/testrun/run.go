@@ -15,6 +15,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/edn"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
@@ -59,6 +60,7 @@ type RunRecord struct {
 	Language, Module, Tool, Command string
 	Exit                            int
 	Results, Coverage               string // root-relative
+	Footprints                      string // root-relative footprints.json, "" without --footprints
 	Granularity                     string
 	Contexts                        bool
 	Pass, Fail, Skip, Error         int
@@ -97,14 +99,28 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 	}
 	code := 0
 	var records []RunRecord
+	var docs []*footprint.Doc
+	_ = os.Remove(filepath.Join(root, ".metrics", "tests", footprint.ArmsFile)) // derived from the footprints this run rewrites
 	for _, p := range plans {
 		rec, c, err := execute(root, p, opts, stdout, stderr)
 		if err != nil {
 			return 1, err
 		}
 		code = max(code, c)
+		if opts.Footprints {
+			if doc := footprints(root, p, &rec, stderr); doc != nil {
+				docs = append(docs, doc)
+			}
+		}
 		records = append(records, rec)
 		fmt.Fprintln(stderr, summaryLine(rec))
+	}
+	if len(docs) > 0 {
+		arms, err := footprint.WriteArms(root, docs)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(stderr, "Wrote %s\n", arms)
 	}
 	index := filepath.Join(root, ".metrics", "tests", "runs.edn")
 	if err := os.MkdirAll(filepath.Dir(index), 0o777); err != nil {
@@ -115,6 +131,31 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 	}
 	fmt.Fprintf(stderr, "Wrote %s\n", index)
 	return code, nil
+}
+
+// footprints builds and writes a module's standard footprints file
+// (--footprints); a language without a collector, or a run that left no
+// data, gets one line on stderr and no file.
+func footprints(root string, p *plan, rec *RunRecord, stderr io.Writer) *footprint.Doc {
+	if p.footprints == nil {
+		fmt.Fprintf(stderr, "%s %s: no per-test footprints for %s yet\n", p.language, rec.Module, p.language)
+		return nil
+	}
+	if rec.Results == "" {
+		return nil
+	}
+	doc, err := p.footprints()
+	if err != nil {
+		fmt.Fprintf(stderr, "%s %s: no footprints: %v\n", p.language, rec.Module, err)
+		return nil
+	}
+	path := filepath.Join(p.out, footprint.FileName)
+	if err := footprint.Write(path, doc); err != nil {
+		fmt.Fprintf(stderr, "%s %s: no footprints: %v\n", p.language, rec.Module, err)
+		return nil
+	}
+	rec.Footprints = discover.RelativeOrSelf(path, root)
+	return doc
 }
 
 func summaryLine(r RunRecord) string {
@@ -128,6 +169,9 @@ func summaryLine(r RunRecord) string {
 	}
 	if r.Contexts {
 		cov += ", contexts"
+	}
+	if r.Footprints != "" {
+		cov += ", footprints"
 	}
 	line := fmt.Sprintf("%s %s: %s %d passed, %d failed, %d skipped", r.Language, r.Module, tool, r.Pass, r.Fail+r.Error, r.Skip)
 	if len(r.Flaky) > 0 {
@@ -157,7 +201,7 @@ func removeGlobs(patterns []string) {
 // (results.xml/.json, results/TEST-*.xml, a command's results), file by file.
 func clearResults(p *plan) {
 	removeGlobs([]string{filepath.Join(p.out, "results.xml"), filepath.Join(p.out, "results.json"),
-		filepath.Join(p.out, "results"), filepath.Join(p.out, "results", "*.xml")})
+		filepath.Join(p.out, "results"), filepath.Join(p.out, "results", "*.xml"), filepath.Join(p.out, footprint.FileName)})
 	removeGlobs(p.cleanup)
 }
 
@@ -363,13 +407,22 @@ func RenderRuns(records []RunRecord) string {
 	for _, r := range records {
 		b.WriteString("\n  {:language " + edn.String(r.Language) + " :module " + edn.String(r.Module) +
 			" :tool " + edn.String(r.Tool) + " :command " + edn.String(r.Command) + fmt.Sprintf(" :exit %d", r.Exit) +
-			" :results " + optString(r.Results) + " :coverage " + optString(r.Coverage) +
+			" :results " + optString(r.Results) + " :coverage " + optString(r.Coverage) + footprintsKey(r.Footprints) +
 			" :granularity " + edn.String(r.Granularity) + fmt.Sprintf(" :contexts %v", r.Contexts) +
 			fmt.Sprintf(" :pass %d :fail %d :skip %d :error %d :build-failed %v", r.Pass, r.Fail, r.Skip, r.Error, r.BuildFailed) +
 			" :flaky [" + joinStrings(r.Flaky) + "]}")
 	}
 	b.WriteString("\n]}\n")
 	return b.String()
+}
+
+// footprintsKey is runs.edn's :footprints entry, written only with
+// --footprints so the default bytes do not change.
+func footprintsKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	return " :footprints " + edn.String(path)
 }
 
 func optString(s string) string {
