@@ -1,6 +1,6 @@
 package footprint
 
-// The Go collector (docs/design-footprints.md §7): `go test -json -count=1
+// The Go collector (docs/design-footprints.md §6b): `go test -json -count=1
 // -covermode=count -coverpkg=./... -exec <wrapper>` runs every test in its
 // own process (golang_exec.go). BuildGo turns the merged coverprofile (the
 // universe) and the per-test sparse profiles into the standard file.

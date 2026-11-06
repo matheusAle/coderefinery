@@ -298,7 +298,7 @@ func goPlan(p *plan, root string, noCov, footprints bool) {
 	p.steps = []step{{argv: append(args, "./..."), goJSON: p.results}}
 }
 
-// goFootprints adds the collector (docs/design-footprints.md §7): every
+// goFootprints adds the collector (docs/design-footprints.md §6b): every
 // module package instrumented in every test binary, and each binary run
 // through the generated wrapper, which runs one process per test.
 func goFootprints(p *plan, root, profile string, args []string) []string {

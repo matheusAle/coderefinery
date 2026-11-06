@@ -138,7 +138,7 @@ coderefinery test --repeat 3          # tests whose status changes between runs 
 coderefinery test --changed           # only the projects of changed files (test files included)
 coderefinery test --test-command 'pytest --junitxml="$CODEREFINERY_RESULTS"'   # your own runner
 coderefinery test --no-coverage       # results only
-coderefinery test --footprints        # also per-test footprints (lines, arms, direct targets) and arms.edn (Python for now)
+coderefinery test --footprints        # also per-test footprints (lines, arms, direct targets) and arms.edn (Python, Go)
 coderefinery mutate --changed --use-existing-coverage --attribute   # record which tests kill each mutant (:killed-by)
 coderefinery tests                    # Kills / Unique / Shadowed by per test case; exit 3 on offenders
 coderefinery tests --group            # one row per parametrized test instead of per case
@@ -165,7 +165,7 @@ that take it.
 | language | runner `test` drives | status | branch granularity |
 |---|---|---|---|
 | Python | pytest + coverage.py (pytest-cov adds per-test contexts, which narrow `mutate --attribute`) | live-tested | branch (coverage.py arcs) |
-| Go | `go test -json` | live-tested | block (coverprofile blocks; never called a branch) |
+| Go | `go test -json` (`--footprints`: `-coverpkg=./...`, one process per test through `-exec`) | live-tested, footprints too | block (coverprofile blocks; never called a branch) |
 | TypeScript/JavaScript | Vitest, Jest (jest-junit) | live-tested | branch via Istanbul JSON; branch-count from V8 block ranges and LCOV `BRDA` |
 | TypeScript/JavaScript | Mocha (mocha-junit-reporter, c8) | parser-only | as Vitest/Jest |
 | Java | Maven Surefire + JaCoCo; Gradle `test` | sample-only | branch-count (JaCoCo `mb`/`cb`) |

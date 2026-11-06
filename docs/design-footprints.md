@@ -1,7 +1,7 @@
 # design-footprints: per-test footprints crossed with the kill matrix
 
-Status: core (`internal/footprint`) and the Python collector are built; Go, JS/TS, Java and Rust
-collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
+Status: core (`internal/footprint`), the Python collector (§6) and the Go collector (§6b) are
+built; JS/TS, Java and Rust collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
 `docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
 bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
@@ -12,8 +12,8 @@ Per test T (a case of the results, `internal/testresult` id):
 
 - **covered(T)**: the lines and units T executes. A unit is a branch arm, block, region or probe,
   labelled with the granularity the tool really has (§3).
-- **targets(T)**: the functions T's body calls directly (Python: measured at run time; other
-  languages: §8).
+- **targets(T)**: the functions T's body calls directly (Python: measured at run time; Go: read
+  statically from the test body, §6b; other languages: §8).
 - **deps(T)** = functions covered by T that are not targets. A function is covered by T when T
   executes one of its units, or a line of its body (its first line is left out: a Python `def` line
   runs at import).
@@ -38,14 +38,19 @@ onto a function by its line (innermost span), and onto the decision and arm crap
   unit uses its body lines. **Own mutation score**: mutants of f killed by own(f) / all recorded
   mutants of f (killed or survived).
 - **Weighty target**: a function with at least one unit or one mutant. Sharing a plain constructor
-  or accessor (`__init__`) is not sharing behaviour.
+  or accessor (`__init__`) is not sharing behaviour. A Go block counts only inside a decision arm:
+  every Go function has an entry block, so straight-line code (a `New` constructor) is not weighty.
 - **Assertion fingerprint**: the assertion node normalized by `dry.Normalize` (names → `:symbol`,
   literals → `:literal`, called names kept) and printed by `dry.Pr`; no forked normalizer. An
   assertion that calls nothing (`assert total == 5`) says nothing about the code it checks and is
   skipped. Python: `assert` statements holding a call, and `assert*` method call statements
   (`self.assertEqual`, `mock.assert_called_with`) whose arguments hold a call, in the test
   function's body (nested `def`/`class` excluded; the function is found by name without `[params]`
-  inside the classes of its suite). Other languages register a finder in `assertionFinders`.
+  inside the classes of its suite). Go: in the test function (`TestX` of `TestX/sub`, closures
+  included), every `if` whose then block reports a failure (`t.Error*`, `t.Fatal*`, `t.Fail*`) and
+  whose initializer or condition holds a call, and every testify `assert.`/`require.` call
+  statement whose arguments after `t` hold a call. Other languages register a finder in
+  `assertionFinders`.
 - Flaky tests and ids missing from the latest results are left out. Everything is per case over the
   whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
   shown), `--group` does not regroup the footprint sections.
@@ -77,19 +82,20 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 | `granularity` | `branch` (an arm of a decision) · `block` · `region` · `probe` · `branch-count`; `files[f].granularity` overrides it per file (Rust: `region` and `branch` in one crate) |
 | `targets` | `function` (a target names a function by a line inside it; Python gives the code object's first line, the decorator line of a decorated function, and `name`) or `file` (a target without `line` = every function of the file) |
 | `files[f].lines` | executable lines (coverage.py: executed ∪ missing) |
-| `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based) |
+| `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `else`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based) |
 | `tests[t].covered[f]` | the lines and unit ids t executed in f (sparse: files it did not touch are absent) |
 
 Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
 `footprint.Read` refuses another `format`. Unit id conventions: Python arc `from>to` (`9>11`,
-`13>-8`); Go block `l.c-l.c`; Istanbul `b<branchId>.<k>` / `s<id>`; JaCoCo `<classId>:<probe>`;
+`13>-8`); Go block `l.c-l.c` and derived implicit else `l.c!else` (the `if`'s position); Istanbul `b<branchId>.<k>` / `s<id>`; JaCoCo `<classId>:<probe>`;
 llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
 
 ## 4. Outputs
 
 - `.metrics/tests/<lang>[/<slug>]/footprints.json` (§3); `runs.edn` gains `:footprints "<path>"`
   on that run only. Python also leaves `footprints/` (the plugin and helper), `coverage/contexts.json`
-  and `coverage/targets/targets-<pid>.json`.
+  and `coverage/targets/targets-<pid>.json`; Go leaves `footprints/go-exec.sh` (the wrapper) and
+  `coverage/tests/<package>.prof` (each test's executed blocks).
 - `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
   universe, untaken ones with `:tests []`:
   ```
@@ -163,6 +169,57 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/tar
   Research on 590 tests: contexts +15% over branch coverage, data file ×2, helper 0.13 s (fast
   path) vs 11.6 s (API path).
 
+## 6b. Go collector (built)
+
+```
+go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.out -coverpkg=./... \
+  -exec <out>/footprints/go-exec.sh ./...
+# go-exec.sh: exec '<coderefinery>' test --go-exec <out>/coverage/tests <module dir> "$@"
+```
+
+- **One process per test** (research §2.1, §9): go test compiles each coverage test binary once
+  and hands it to the wrapper, generated under `.metrics` (never in the project), which calls this
+  binary back in the hidden `test --go-exec` mode (`footprint.GoExec`). It lists the binary's tests
+  (`-test.list`; `Test`, `Example`, `Fuzz` names, not benchmarks) and runs each alone with
+  `-test.run '^T$'`, its own `-test.coverprofile` and its own covdata dir (deleted after the run).
+  The top-level runs' output is the normal `go test -json` stream (results.json keeps its ids);
+  a test with subtests is run again per leaf subtest (`^T$/^sub$`, each level quoted), silently,
+  so each leaf case has its own footprint, parent setup included. Parents get none: they are not
+  cases. The profile go test asked for is the sum of the top-level runs, so `coverage.out` stays;
+  with `--footprints` it is the `-coverpkg` profile (cross-package blocks, one section per test
+  binary). Each test binary writes `<package dir below the module, / -> __>.prof`: `dir <package
+  dir>`, then per test `test <name>` and its executed blocks.
+- **Universe** (`footprint.BuildGo`): the merged profile's blocks keyed by repo path, summed per
+  block; `nstmt == 0` blocks (an empty `default:` or `else {}`) are unknown, never untaken; files
+  outside the module and test files are left out. Lines are the lines the blocks span.
+- **Units**: blocks (`block`, `l.c-l.c`), located on crap's decision arms by the
+  `crap --branches` rule (the innermost arm holding the block start, `branch.BlockArm`), and the
+  derived implicit else of an `if` without one (`else`, `l.c!else`, arm `false`): the test ran
+  the block holding the condition more often than the then block (count mode; both blocks must be
+  measured). `&&`/`||` operands are not blocks and are never units.
+- **Test ids**: go test -json's, `<import path>::TestX` or `::TestX/sub` (`Package` from the
+  package dir below the module path in `go.mod`).
+- **Targets** (`golang_targets.go`, static, `targets: "function"`): the calls in the test
+  function's body (closures passed to `t.Run` included; a call to a helper declared in the
+  package's test files is followed into the helper), resolved to crap's functions: `pkg.F` through
+  the file's imports (aliases included), `F` in the test's own package (internal tests), `x.M` to
+  every method `M` of the test's package and of the module packages the file imports. A subtest's
+  targets are its test function's.
+- **Mutation data**: `mutate --attribute` on Go needs `--fix-go-coverage` when the module path
+  does not mirror the directories (DEVIATIONS M1), and runs only the mutated package's tests
+  (upstream's plan), so a test in another package never kills a mutant: the cross-package
+  findings (re-tested dependency, only guard) need a test command that runs the module's packages
+  by path, e.g. `--test-command 'go test -json -count=1 ./pricing ./quote > "$CODEREFINERY_RESULTS"'`
+  (`./...` skips the worker's linked package dirs). Same-package findings need nothing.
+- **Cost** (warm build cache, macOS arm64): `fixtures/go-footprints` (8 tests, 2 packages) `test`
+  0.52 s vs `test --footprints` 0.60 s (0.84 s on the first run with `-coverpkg`), footprints.json
+  5.4 KB; this repo's `internal/edn` (2 tests) 0.37 s vs 0.43 s, `internal/coverage` (28 tests)
+  0.46 s vs 1.09 s with a 140 KB `.prof`. Tests run serially, one process each.
+- **Limits**: a test that fails or panics alone is recorded as it ran alone (an order-dependent
+  test fails in the results too); a run that writes no profile (a panic before exit) has no
+  footprint. Method calls are resolved by name, so a common name (`String`) may name several
+  targets. The wrapper is a POSIX shell script (no Windows build exists).
+
 ## 7. Seams for collectors
 
 A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
@@ -176,7 +233,7 @@ finder to `assertionFinders` (`assertions.go`). The analysis and report need no 
 
 | lang | mechanism (research) | units / granularity | targets | cost (research) |
 |---|---|---|---|---|
-| Go | compile once, one process per test through a stdlib `go test -exec` wrapper subcommand: `-covermode=count -coverpkg=<module packages> -count=1 -json`, each test binary run `-test.run '^T$'` with its own `-test.coverprofile`; sparsify to count>0 at parse time | `block` (`l.c-l.c`); `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||`; implicit else only derivable in count mode | `file`: the test's own package files (package-level wording; no call depth) | ~2× the plain run (crap: 10.4 s vs 5.1 s), 0.2–1.3 s on fixtures |
+| Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (`test --go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
 | JS/TS | a generated setup file under `.metrics/`: Jest `setupFilesAfterEnv` diffing `__coverage__` per test; Vitest the same on `__VITEST_COVERAGE__` (coverage-istanbul) or V8 precise coverage per test + `ast-v8-to-istanbul` from the user's `node_modules`; node:test/mocha a V8 `--import` preload; per-file run fallback for concurrent tests | `branch` (Istanbul `if`/`cond-expr`/`binary-expr`/`switch`/`default-arg` arms, `b<id>.<k>` with `arm`/`of`, original coordinates via the source map) | `file`: the subject by name/dir/import heuristic | Istanbul +17%; V8 +70% plus conversion |
 | Java | one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test; parse the exec in Go | `probe` (`<classId>:<probe>`, mapped to lines/branch credit by a single-probe analysis); fallback `branch-count` per line | `file`: classes named in the test (imports, instantiations) or the test-name match | ≈0 over a normal run |
 | Rust | `cargo llvm-cov show-env` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated `.metrics/runner.sh` giving each test process its own profraw; `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `file`: the test's own module files | ~15 ms CPU per test export |

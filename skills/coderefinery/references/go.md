@@ -43,6 +43,26 @@ addition, hidden from `mutate --help`.
 - `mutate --attribute` uses `go test -json`, package-scoped (already narrow).
 - Status: live-tested.
 
+## Test footprints (`test --footprints`)
+
+- Adds `-coverpkg=./... -exec .metrics/tests/go/footprints/go-exec.sh`: each
+  test runs alone in its own process (leaf subtests again, silently), so a
+  footprint is exactly what that test executed, other packages included.
+  Results and `coverage.out` stay (with `-coverpkg`, cross-package). The
+  project is not touched.
+- Units are blocks (`l.c-l.c`) and the implicit else of an `if` without one
+  (`l.c!else`, arm `false`, derived from counts). Empty blocks are unknown;
+  `&&`/`||` operands are invisible. The header says `(go block)`.
+- Targets are read from the test body (helpers in test files followed);
+  methods are matched by name, so a common name can name several functions.
+- Cross-package findings (re-tested dependency, only guard) need kills from
+  other packages' tests: mutate's Go plan runs only the mutated package, so add
+  `--test-command 'go test -json -count=1 ./pkg1 ./pkg2 > "$CODEREFINERY_RESULTS"'`
+  (packages by path: `./...` skips the worker's linked dirs) and
+  `--fix-go-coverage` when the module path does not mirror the directories.
+- Cost: ~1.1-2.4x the plain run. A test that only passes after another one
+  fails here: fix the order dependence.
+
 ## Branches
 
 - Granularity `block`, from coverprofile blocks: `block 13-15 never executed`.
