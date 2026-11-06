@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/cliutil"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/pyfmt"
 )
 
@@ -33,9 +34,9 @@ Options:
                             to $CODEREFINERY_COVERAGE_DIR.
   --no-coverage             Run the tests without coverage.
   --footprints              Also record each test's footprint: the lines and
-                            branch arms it executes and the functions its body
-                            calls directly (Python with pytest-cov for now;
-                            docs/design-footprints.md). Writes footprints.json
+                            branch arms (Go: blocks) it executes and the
+                            functions its body calls directly (Python with
+                            pytest-cov, Go; docs/design-footprints.md). Writes footprints.json
                             per project and .metrics/tests/arms.edn (arm ->
                             tests). coderefinery tests then adds its footprint
                             sections.
@@ -120,8 +121,12 @@ func ParseArgs(args []string) Options {
 	return opts
 }
 
-// Main runs `coderefinery test` and returns the exit code.
+// Main runs `coderefinery test` and returns the exit code. The hidden
+// --go-exec mode is the Go footprint collector's `go test -exec` wrapper.
 func Main(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == footprint.GoExecFlag {
+		return footprint.GoExec(args[1:], stdout, stderr)
+	}
 	opts := ParseArgs(args)
 	return cliutil.Main(opts.Help, opts.Message, opts.ExitCode, "coderefinery test", stdout, stderr, func() (int, error) {
 		return Run(opts, stdout, stderr)

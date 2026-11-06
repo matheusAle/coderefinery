@@ -187,7 +187,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	case "python":
 		pythonPlan(p, root, noCov, opts.Footprints)
 	case "go":
-		goPlan(p, noCov)
+		goPlan(p, root, noCov, opts.Footprints)
 	case "typescript":
 		nodePlan(p, root, noCov)
 	case "java":
@@ -278,7 +278,7 @@ func pythonFootprints(p *plan, root, py, data, jsonRep string) {
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildPython(root, p.dir, jsonRep, files) }
 }
 
-func goPlan(p *plan, noCov bool) {
+func goPlan(p *plan, root string, noCov, footprints bool) {
 	p.tool = "go"
 	if !onPath("go") {
 		p.hint = "go is not installed: install Go or pass --test-command"
@@ -291,8 +291,29 @@ func goPlan(p *plan, noCov bool) {
 		args = append(args, "-covermode=count", "-coverprofile="+profile)
 		p.coverageRep, p.granularity = profile, "block"
 		p.cleanup = []string{profile}
+		if footprints {
+			args = goFootprints(p, root, profile, args)
+		}
 	}
 	p.steps = []step{{argv: append(args, "./..."), goJSON: p.results}}
+}
+
+// goFootprints adds the collector (docs/design-footprints.md §7): every
+// module package instrumented in every test binary, and each binary run
+// through the generated wrapper, which runs one process per test.
+func goFootprints(p *plan, root, profile string, args []string) []string {
+	exe, err := os.Executable()
+	files := footprint.NewGoFiles(p.out)
+	if err == nil {
+		err = files.Install(exe, p.dir)
+	}
+	if err != nil {
+		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
+		return args
+	}
+	p.cleanup = append(p.cleanup, files.Stale()...)
+	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildGo(root, p.dir, profile, files) }
+	return append(args, "-coverpkg=./...", "-exec", files.Exec)
 }
 
 func nodePlan(p *plan, root string, noCov bool) {
