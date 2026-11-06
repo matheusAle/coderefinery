@@ -1,0 +1,304 @@
+package footprint
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/discover"
+)
+
+const jsRoot = "testdata/jsshop"
+
+func TestSourceMapTakesTheGreatestLowerBoundOnTheGeneratedLine(t *testing.T) {
+	m, err := decodeMappings("AAAA,EAAE;;AACA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ line, col, wantLine, wantCol int }{
+		{1, 0, 1, 0}, {1, 1, 1, 0}, {1, 2, 1, 2}, {1, 9, 1, 2}, {3, 0, 2, 2},
+	} {
+		if l, col, ok := m.original(c.line, c.col); !ok || l != c.wantLine || col != c.wantCol {
+			t.Errorf("original(%d, %d) = %d:%d %v, want %d:%d", c.line, c.col, l, col, ok, c.wantLine, c.wantCol)
+		}
+	}
+	if _, _, ok := m.original(2, 0); ok {
+		t.Error("a line without segments has no original position")
+	}
+	if _, err := decodeMappings("A$"); err == nil || err.Error() != `source map: bad VLQ digit '$'` {
+		t.Errorf("bad digit: %v", err)
+	}
+	if _, err := decodeMappings("g"); err == nil || err.Error() != `source map: truncated VLQ segment "g"` {
+		t.Errorf("truncated: %v", err)
+	}
+	// smoke: a 2-digit value (16 = "gB") decodes
+	if f, err := vlqFields("gB"); err != nil || !reflect.DeepEqual(f, []int{16}) {
+		t.Errorf("gB = %v %v", f, err)
+	}
+}
+
+func intp(n int) *int { return &n }
+
+func loc(line, col int) jsLoc {
+	return jsLoc{Start: jsPos{Line: intp(line), Column: intp(col)}, End: jsPos{Line: intp(line), Column: intp(col + 1)}}
+}
+
+// pricingStatics is src/pricing.ts as an Istanbul hook sees it (original
+// coordinates): two statements and the `if (total < 0)` branch.
+func pricingStatics(root string) *jsStatics {
+	return &jsStatics{Path: filepath.Join(root, "src/pricing.ts"),
+		StatementMap: map[string]jsLoc{"0": loc(6, 4), "1": loc(7, 6), "2": loc(12, 4)},
+		BranchMap:    map[string]jsBranch{"0": {Type: "if", Loc: loc(6, 4), Locations: []jsLoc{loc(6, 19), {}}}}}
+}
+
+func jsInput(t *testing.T) (string, JSInput) {
+	root := discover.Resolve(jsRoot)
+	abs := filepath.Join(root, "src/pricing.ts")
+	test := filepath.Join(root, "test/quote.test.ts")
+	main := &JSRaw{Hook: "istanbul",
+		Statics: map[string]*jsStatics{abs: pricingStatics(root),
+			test: {Path: test, StatementMap: map[string]jsLoc{"0": loc(1, 0)}},
+			filepath.Join(root, "node_modules/x/i.js"): {StatementMap: map[string]jsLoc{"0": loc(1, 0)}}},
+		Tests: []JSTest{
+			{File: test, Names: []string{"quotes", "vip", "pays less"},
+				Cov: map[string]*jsCounters{abs: {S: map[string]int{"0": 1, "2": 1}, B: map[string][]int{"0": {0, 1}}}, test: {S: map[string]int{"0": 1}}}},
+			{File: test, Names: []string{"top level"}, Concurrent: true,
+				Cov: map[string]*jsCounters{abs: {S: map[string]int{"0": 2, "1": 1}, B: map[string][]int{"0": {1, 1}}}}},
+		},
+		Outside: map[string]*jsCounters{abs: {S: map[string]int{"0": 1}}}}
+	fallback := &JSRaw{Hook: "istanbul", Statics: map[string]*jsStatics{abs: pricingStatics(root)},
+		Tests: []JSTest{{File: test, Names: []string{"top level"}, Cov: map[string]*jsCounters{abs: {S: map[string]int{"0": 1, "1": 1}, B: map[string][]int{"0": {1, 0}}}}}}}
+	return root, JSInput{Root: jsRoot, Module: ".", Tool: "jest 30.2.0", Main: []*JSRaw{main}, Fallback: []*JSRaw{fallback}}
+}
+
+func TestBuildJSTurnsHookCountersIntoTheStandardFile(t *testing.T) {
+	_, in := jsInput(t)
+	doc, err := BuildJS(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := []Unit{{ID: "b0.0", Kind: "branch", Line: 6, Column: 5, Arm: 1, Of: 2, Type: "if"}, {ID: "b0.1", Kind: "branch", Line: 6, Column: 5, Arm: 2, Of: 2, Type: "if"}}
+	if len(doc.Files) != 1 || !reflect.DeepEqual(doc.Files["src/pricing.ts"].Units, units) {
+		t.Fatalf("files: %+v", doc.Files)
+	}
+	vip, top := doc.Tests["test/quote.test.ts::quotes::vip::pays less"], doc.Tests["test/quote.test.ts::top level"]
+	if len(doc.Tests) != 2 || vip == nil || top == nil {
+		t.Fatalf("tests: %v", doc.Tests)
+	}
+	sortCovered(vip, top)
+	if !reflect.DeepEqual(vip.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 12}, Units: []string{"b0.1"}}}) {
+		t.Errorf("vip covered %+v", vip.Covered["src/pricing.ts"])
+	}
+	// the concurrent test's interleaved counters are replaced by its rerun
+	if !reflect.DeepEqual(top.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 7}, Units: []string{"b0.0"}}}) {
+		t.Errorf("top covered %+v", top.Covered["src/pricing.ts"])
+	}
+	wantTargets := []Target{{File: "src/quote.ts", Line: 12, Name: "quote"}, {File: "src/quote.ts", Line: 10, Name: "constructor"}, {File: "src/pricing.ts", Line: 3, Name: "constructor"}}
+	if !reflect.DeepEqual(vip.Targets, wantTargets) || !reflect.DeepEqual(top.Targets, []Target{{File: "src/kitchen.ts", Line: 11, Name: "twice"}}) {
+		t.Errorf("targets vip %+v top %+v", vip.Targets, top.Targets)
+	}
+	if doc.Language != "typescript" || doc.Granularity != GranBranch || doc.Targets != TargetFunction || doc.Tool != "jest 30.2.0" {
+		t.Errorf("header %+v", doc)
+	}
+}
+
+func sortCovered(ts ...*Test) {
+	for _, t := range ts {
+		for _, c := range t.Covered {
+			sort.Ints(c.Lines)
+		}
+	}
+}
+
+func TestBuildJSRemapsTransformedCoordinatesThroughTheInputSourceMap(t *testing.T) {
+	root := discover.Resolve(jsRoot)
+	abs := filepath.Join(root, "src/pricing.ts")
+	st := &jsStatics{Path: abs, StatementMap: map[string]jsLoc{"0": loc(1, 0), "1": loc(2, 0), "2": loc(3, 0), "3": loc(9, 0)},
+		BranchMap: map[string]jsBranch{"0": {Type: "switch", Loc: loc(1, 0), Locations: []jsLoc{loc(2, 0), loc(3, 0)}}}}
+	st.InputSourceMap = &struct {
+		Mappings string `json:"mappings"`
+	}{Mappings: "AAKI;AACA;AAEA"} // generated lines 1, 2, 3 -> original 6:4, 7:4, 9:4
+	doc, err := BuildJS(JSInput{Root: jsRoot, Module: ".", Main: []*JSRaw{{Statics: map[string]*jsStatics{abs: st}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := doc.Files["src/pricing.ts"]
+	sort.Ints(f.Lines)
+	want := []Unit{{ID: "b0.0", Kind: "branch", Line: 7, Column: 5, Arm: 1, Of: 2, Type: "switch"}, {ID: "b0.1", Kind: "branch", Line: 9, Column: 5, Arm: 2, Of: 2, Type: "switch"}}
+	if !reflect.DeepEqual(f.Lines, []int{6, 7, 9}) || !reflect.DeepEqual(sortedUnits(f.Units), want) {
+		t.Errorf("remapped: lines %v units %+v (an unmapped statement is dropped; a switch arm sits at its case)", f.Lines, f.Units)
+	}
+}
+
+func sortedUnits(us []Unit) []Unit {
+	out := append([]Unit(nil), us...)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func writeFinal(t *testing.T, root string, b0 []int) string {
+	t.Helper()
+	final := map[string]any{filepath.Join(root, "src/pricing.ts"): map[string]any{
+		"path": filepath.Join(root, "src/pricing.ts"), "branchMap": pricingStatics(root).BranchMap, "b": map[string][]int{"0": b0}}}
+	raw, _ := json.Marshal(final)
+	path := filepath.Join(t.TempDir(), "coverage-final.json")
+	if err := os.WriteFile(path, raw, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBuildJSSafetyNetAddsTestsAndOutsideUpToTheReport(t *testing.T) {
+	root, in := jsInput(t)
+	// main run: pays less [0 1] + top level (concurrent, still counted) [1 1] + outside []
+	in.CoverageFinal = writeFinal(t, root, []int{1, 2})
+	if _, err := BuildJS(in); err != nil {
+		t.Fatalf("matching report: %v", err)
+	}
+	in.CoverageFinal = writeFinal(t, root, []int{1, 3})
+	_, err := BuildJS(in)
+	if err == nil || err.Error() != "per-test counters do not add up to the coverage report (1 arms differ; first: src/pricing.ts if:6:1 report 3, tests 2)" {
+		t.Errorf("mismatch: %v", err)
+	}
+}
+
+func TestBuildJSRefusesDifferentInstrumentationAndEmptyRuns(t *testing.T) {
+	root, in := jsInput(t)
+	other := pricingStatics(root)
+	other.StatementMap["9"] = loc(20, 0)
+	in.Fallback[0].Statics[filepath.Join(root, "src/pricing.ts")] = other
+	if _, err := BuildJS(in); err == nil || err.Error() != "src/pricing.ts: two test files saw different instrumentation" {
+		t.Errorf("different maps: %v", err)
+	}
+	if _, err := BuildJS(JSInput{Root: jsRoot}); err == nil || err.Error() != "the per-test hook wrote nothing" {
+		t.Errorf("nothing: %v", err)
+	}
+}
+
+func TestJSTargetsResolveImportsRequiresHelpersAndTemplates(t *testing.T) {
+	root := discover.Resolve(jsRoot)
+	tg := newJSTargets(root)
+	for _, c := range []struct {
+		file  string
+		names []string
+		want  []Target
+	}{
+		{"test/quote.test.ts", []string{"quotes", "vip", "pays less"}, []Target{{"src/quote.ts", 12, "quote"}, {"src/quote.ts", 10, "constructor"}, {"src/pricing.ts", 3, "constructor"}}},
+		{"test/quote.test.ts", []string{"quotes", "doubles 2"}, []Target{{"src/kitchen.ts", 11, "twice"}, {"src/kitchen.ts", 1, "size"}}},
+		{"test/quote.test.ts", []string{"top level"}, []Target{{"src/kitchen.ts", 11, "twice"}}},
+		{"test/legacy.test.js", []string{"counts"}, []Target{{"lib/legacy.js", 1, "total"}}},
+		{"test/quote.test.ts", []string{"quotes", "pays less"}, []Target{}}, // not directly in "quotes"
+		{"test/quote.test.ts", []string{"nope"}, []Target{}},
+	} {
+		got := tg.of(JSTest{File: filepath.Join(root, c.file), Names: c.names})
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %v: %+v, want %+v", c.file, c.names, got, c.want)
+		}
+	}
+	// smoke: without the suite chain (a runner that hides it) there is no target
+	if got := tg.of(JSTest{File: filepath.Join(root, "test/legacy.test.js"), Full: "counts"}); len(got) != 0 {
+		t.Errorf("no names: %+v", got)
+	}
+}
+
+func TestJSAssertionsAreTheTestBodysAssertionsHoldingACall(t *testing.T) {
+	texts := func(c Case) []string {
+		var out []string
+		for _, a := range assertions(jsRoot, c) {
+			out = append(out, a.text)
+		}
+		return out
+	}
+	vip := texts(Case{File: "test/quote.test.ts", Suite: []string{"quotes", "vip"}, Name: "pays less"})
+	if !reflect.DeepEqual(vip, []string{"expect(service().quote([100], true)!.total).toBe(90)", "expect(service().quote([100], true)!.total).toBe(90)"}) {
+		t.Errorf("vip: %q", vip)
+	}
+	doubles := texts(Case{File: "test/quote.test.ts", Suite: []string{"quotes"}, Name: "doubles 1"})
+	if !reflect.DeepEqual(doubles, []string{"expect(Promise.resolve(twice(n))).resolves.toBe(n * 2)", `assert.equal(kitchen.size(n, "x", true, true), "small")`, "t.assert.ok(twice(n) > 0)"}) {
+		t.Errorf("doubles: %q", doubles)
+	}
+	as := assertions(jsRoot, Case{File: "test/quote.test.ts", Suite: []string{"quotes", "vip"}, Name: "pays less"})
+	if len(as) != 2 || as[0].fingerprint != as[1].fingerprint || as[0].line != 14 || as[1].line != 15 || !strings.Contains(as[0].fingerprint, "toBe") {
+		t.Errorf("fingerprints %+v", as)
+	}
+}
+
+func TestIstanbulUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
+	sf := newIndex(jsRoot).file("src/kitchen.ts")
+	for _, c := range []struct {
+		u              Unit
+		decision, wArm string
+	}{
+		{Unit{Line: 2, Column: 15, Arm: 2, Of: 2, Type: "cond-expr"}, `n > 10 ? "big" : "small"`, "false"},
+		{Unit{Line: 4, Column: 5, Arm: 1, Of: 2, Type: "switch"}, `case "x"`, "case 1"},
+		{Unit{Line: 6, Column: 5, Arm: 2, Of: 2, Type: "switch"}, "default", "default"},
+		{Unit{Line: 7, Column: 14, Arm: 2, Of: 2, Type: "binary-expr"}, "a && b", "operand 2"},
+		{Unit{Line: 7, Column: 14, Arm: 1, Of: 2, Type: "cond-expr"}, `a && b ? "both" : "one"`, "true"},
+		{Unit{Line: 1, Column: 1, Arm: 1, Of: 1, Type: "default-arg"}, "", ""},
+	} {
+		c.u.Kind = "branch"
+		if d, a := sf.locate(c.u); d != c.decision || a != c.wArm {
+			t.Errorf("%+v: %q %q, want %q %q", c.u, d, a, c.decision, c.wArm)
+		}
+	}
+}
+
+func TestJSRawFromReportsSubtractsTheModuleLoad(t *testing.T) {
+	root := discover.Resolve(jsRoot)
+	abs := filepath.Join(root, "src/pricing.ts")
+	write := func(s map[string]int, b []int) string {
+		st := pricingStatics(root)
+		raw, _ := json.Marshal(map[string]any{abs: map[string]any{"path": abs, "statementMap": st.StatementMap, "branchMap": st.BranchMap, "s": s, "b": map[string][]int{"0": b}}})
+		path := filepath.Join(t.TempDir(), "coverage-final.json")
+		_ = os.WriteFile(path, raw, 0o666)
+		return path
+	}
+	test := JSTest{File: filepath.Join(root, "test/quote.test.ts"), Names: []string{"top level"}, Concurrent: true}
+	raw, err := JSRawFromReports(test, write(map[string]int{"0": 3, "1": 1, "2": 0}, []int{1, 1}), write(map[string]int{"0": 2, "1": 0, "2": 0}, []int{0, 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := raw.Tests[0]
+	if len(raw.Tests) != 1 || got.Concurrent || !reflect.DeepEqual(got.Cov[abs].S, map[string]int{"0": 1, "1": 1}) || !reflect.DeepEqual(got.Cov[abs].B, map[string][]int{"0": {1, 0}}) {
+		t.Errorf("delta %+v", got.Cov[abs])
+	}
+	if raw.Statics[abs] == nil || len(raw.Statics[abs].BranchMap) != 1 {
+		t.Error("the report's maps are the statics")
+	}
+	if _, err := JSRawFromReports(test, filepath.Join(t.TempDir(), "missing.json"), ""); err == nil {
+		t.Error("a missing report is an error")
+	}
+}
+
+func TestJSSetupFilesWireTheHooksAndTheOutputDir(t *testing.T) {
+	f := NewJSFiles("/r/.metrics/tests/typescript")
+	jest := f.JestSetup()
+	for _, want := range []string{"// Generated by coderefinery test --footprints", `var OUT = process.env.CODEREFINERY_FOOTPRINTS_OUT || "/r/.metrics/tests/typescript/coverage/pertest";`,
+		`var KEY = "__coverage__";`, "JEST_STATE_SYMBOL", "afterEach(function () { __crEnd(__crCurrent()); });"} {
+		if !strings.Contains(jest, want) {
+			t.Errorf("jest setup lacks %q", want)
+		}
+	}
+	v8, ist := f.VitestSetup("/r", true), f.VitestSetup("/r", false)
+	if !strings.Contains(v8, `var ROOT = "/r";`) || !strings.Contains(v8, "Profiler.takePreciseCoverage") || strings.Contains(v8, "__VITEST_COVERAGE__") {
+		t.Error("vitest v8 setup")
+	}
+	if !strings.Contains(ist, `var KEY = "__VITEST_COVERAGE__";`) || strings.Contains(ist, "inspector") || !strings.HasPrefix(ist, "// Generated") {
+		t.Error("vitest istanbul setup")
+	}
+	if !strings.Contains(v8, "import { afterAll, afterEach, beforeEach } from \"vitest\";") || strings.Index(v8, "import __crInspector") > strings.Index(v8, "var OUT") {
+		t.Error("imports come first")
+	}
+	dir := t.TempDir()
+	g := NewJSFiles(dir)
+	if err := g.Install(map[string]string{filepath.Join(g.Dir, "setup.jest.cjs"): jest}); err != nil {
+		t.Fatal(err)
+	}
+	if !discover.IsFile(g.Converter()) || !discover.IsFile(filepath.Join(g.Dir, "setup.jest.cjs")) {
+		t.Error("installed under .metrics")
+	}
+}

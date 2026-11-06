@@ -67,6 +67,7 @@ type Unit struct {
 	To        int    `json:"to,omitempty"`  // arc: the target line; negative = leaves the code object starting at -to
 	Arm       int    `json:"arm,omitempty"` // typed branches: arm k (1-based) of Of
 	Of        int    `json:"of,omitempty"`
+	Type      string `json:"type,omitempty"` // typed branches: the tool's decision type (Istanbul: if, cond-expr, binary-expr, switch, default-arg)
 }
 
 // Test is one test's footprint.

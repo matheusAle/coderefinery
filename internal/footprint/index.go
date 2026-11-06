@@ -124,6 +124,11 @@ func (sf *sourceFile) locate(u Unit) (decision, arm string) {
 	case KindBlock, KindElse:
 		return sf.locateGo(u)
 	}
+	if u.Kind == "branch" && u.Of > 0 { // an Istanbul arm (JS/TS)
+		if d, a, ok := branch.IstanbulArm(sf.decs, u.Type, u.Line, u.Column, u.Arm-1, u.Of); ok {
+			return d.Header, a.Label
+		}
+	}
 	return "", ""
 }
 
