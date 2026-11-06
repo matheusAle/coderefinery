@@ -1,0 +1,185 @@
+# design-footprints: per-test footprints crossed with the kill matrix
+
+Status: core (`internal/footprint`) and the Python collector are built; Go, JS/TS, Java and Rust
+collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
+`docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
+bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
+`docs/research/coverage-{python,go,js,java,rust}.md`.
+
+## 1. What is computed
+
+Per test T (a case of the results, `internal/testresult` id):
+
+- **covered(T)**: the lines and units T executes. A unit is a branch arm, block, region or probe,
+  labelled with the granularity the tool really has (§3).
+- **targets(T)**: the functions T's body calls directly (Python: measured at run time; other
+  languages: §8).
+- **deps(T)** = functions covered by T that are not targets. A function is covered by T when T
+  executes one of its units, or a line of its body (its first line is left out: a Python `def` line
+  runs at import).
+- **own(f)** = the tests that have f as a target. **kills(T, f)** = the mutants of f (mutate's
+  namespace + form) that T kills; **kills(own(f), f)** is their union over own(f).
+
+Functions are crap's (`crap.FunctionsInFile`), named `namespace/name`
+(`shop.pricing.PricingService/price`), the same functions mutate names its forms after. A unit maps
+onto a function by its line (innermost span), and onto the decision and arm crap counts by the
+`crap --branches` rules (`internal/branch`; arcs via `branch.ArcArm`).
+
+## 2. Findings (`coderefinery tests`)
+
+| finding | rule | action |
+|---|---|---|
+| **Re-tested dependency** | f ∈ deps(T); kills(T, f) ≠ ∅ and ⊆ kills(own(f), f); own(f) ≠ ∅, own coverage of f ≥ `--own-coverage` (0.8) and own mutation score of f ≥ `--own-score` (0.8) | T re-checks what f's own tests already check: assert T's own behaviour, or stub f |
+| **Only guard of a dependency** | f ∈ deps(T); kills(T, f) − kills(own(f), f) ≠ ∅ (no threshold; own(f) may be empty) | move the check down into f's unit tests (keep-lower), then T may stop asserting it |
+| **Same path, same checks** | A, B with different bases (parametrized cases are already one test), equal non-empty kill sets, a shared weighty target, Jaccard over covered units ≥ `--same-path` (0.9); over lines when neither covers a unit | merge or parametrize. Same path with different kills is fine |
+| **Same assertion** | an assertion fingerprint present in ≥ 2 test bases that share a weighty target | parametrize, or keep one |
+
+- **Own coverage of f**: the share of f's units covered by the union of own(f); a function with no
+  unit uses its body lines. **Own mutation score**: mutants of f killed by own(f) / all recorded
+  mutants of f (killed or survived).
+- **Weighty target**: a function with at least one unit or one mutant. Sharing a plain constructor
+  or accessor (`__init__`) is not sharing behaviour.
+- **Assertion fingerprint**: the assertion node normalized by `dry.Normalize` (names → `:symbol`,
+  literals → `:literal`, called names kept) and printed by `dry.Pr`; no forked normalizer. An
+  assertion that calls nothing (`assert total == 5`) says nothing about the code it checks and is
+  skipped. Python: `assert` statements holding a call, and `assert*` method call statements
+  (`self.assertEqual`, `mock.assert_called_with`) whose arguments hold a call, in the test
+  function's body (nested `def`/`class` excluded; the function is found by name without `[params]`
+  inside the classes of its suite). Other languages register a finder in `assertionFinders`.
+- Flaky tests and ids missing from the latest results are left out. Everything is per case over the
+  whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
+  shown), `--group` does not regroup the footprint sections.
+
+**Exit codes: unchanged.** The findings are advice with legitimate exceptions (a seam test that must
+assert through a dependency, a deliberately duplicated smoke check), so they never count towards
+exit 3, which stays "a test kills nothing or is shadowed". A footprints file that cannot be read gets
+`footprints left out: <error>` on stderr.
+
+## 3. The standard file (format 1)
+
+Every collector writes `.metrics/tests/<lang>[/<slug>]/footprints.json` (slug as in design-tests
+§5). Paths are repo-relative POSIX; test ids are the canonical `testresult` ids (the JUnit model
+id, with the module prefix `Rebase` adds); test files never appear in `files`.
+
+```json
+{"format": 1, "language": "python", "module": ".", "tool": "coverage.py 7.17.1 (pytest-cov contexts)",
+ "granularity": "branch", "targets": "function",
+ "files": {"src/shop/pricing.py": {
+    "lines": [4, 5, 6, 8, 9, 10],
+    "units": [{"id": "9>10", "kind": "arc", "line": 9, "to": 10}, {"id": "9>11", "kind": "arc", "line": 9, "to": 11}]}},
+ "tests": {"tests/test_quote.py::test_vip_quote_total": {
+    "covered": {"src/shop/pricing.py": {"lines": [6, 9, 11, 12], "units": ["9>11", "11>12"]}},
+    "targets": [{"file": "src/shop/quote.py", "line": 8, "name": "quote"}]}}}
+```
+
+| field | meaning |
+|---|---|
+| `granularity` | `branch` (an arm of a decision) · `block` · `region` · `probe` · `branch-count`; `files[f].granularity` overrides it per file (Rust: `region` and `branch` in one crate) |
+| `targets` | `function` (a target names a function by a line inside it; Python gives the code object's first line, the decorator line of a decorated function, and `name`) or `file` (a target without `line` = every function of the file) |
+| `files[f].lines` | executable lines (coverage.py: executed ∪ missing) |
+| `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based) |
+| `tests[t].covered[f]` | the lines and unit ids t executed in f (sparse: files it did not touch are absent) |
+
+Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
+`footprint.Read` refuses another `format`. Unit id conventions: Python arc `from>to` (`9>11`,
+`13>-8`); Go block `l.c-l.c`; Istanbul `b<branchId>.<k>` / `s<id>`; JaCoCo `<classId>:<probe>`;
+llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
+
+## 4. Outputs
+
+- `.metrics/tests/<lang>[/<slug>]/footprints.json` (§3); `runs.edn` gains `:footprints "<path>"`
+  on that run only. Python also leaves `footprints/` (the plugin and helper), `coverage/contexts.json`
+  and `coverage/targets/targets-<pid>.json`.
+- `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
+  universe, untaken ones with `:tests []`:
+  ```
+  {:version 1 :generated-at "…" :arms [
+    {:file "src/shop/pricing.py" :unit "16>18" :line 16 :granularity "branch" :function "shop.pricing.PricingService/shipping" :decision "if total >= 100" :arm "false" :tests ["tests/test_quote.py::test_two_items_are_counted"]}
+  ]}
+  ```
+  `:function`, `:decision`, `:arm` are `nil` when the unit is not inside a scored function or not
+  located on a decision. Every `test` run deletes it first (it is derived from the footprints that
+  run rewrites); every run also deletes each module's stale `footprints.json`.
+- `tests` stdout: the sections after "Same function, different levels", before the footer:
+  ```
+  Test footprints (python branch): 8 tests, 4 findings
+
+  Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+  <T> re-tests <f> · 1 kill there, all also made by its own tests (<own…>; 100% covered, 3/3 mutants killed)
+
+  Only guard of a dependency: move the check down into the dependency's unit tests
+  <T> is the only guard of <f> for 1 mutant: src/shop/pricing.py:16 >= -> > · its own tests: <own…>
+
+  Same path, same checks: merge or parametrize
+  <A> ~ <B> · footprint 1.00 · same 1 kill · target <f>
+
+  Same assertion in tests sharing a target: parametrize, or keep one
+  <assertion text, 60 runes> · <file>:<line> <name>, <file>:<line> <name> · target <f>
+  ```
+  Empty sections are omitted; the header line is always printed when footprints exist. Lists show 2
+  items then `+N` (mutants: 3); own tests by leaf name; "no test targets it" when own(f) = ∅.
+- `tests.edn`: a last top-level key, only with footprints:
+  `:footprints {:granularity {"python" "branch"} :tests 8 :thresholds {:own-coverage 0.8 :own-score 0.8 :same-path 0.9} :retested [{:test :function :file :kills :own :own-coverage :own-killed :mutants}] :only-guard [{:test :function :file :mutants [<mutation ids>] :own}] :same-path [{:tests [a b] :targets :jaccard :kills}] :same-assertion [{:text :fingerprint :targets :sites [{:test :file :line}]}]}`.
+
+## 5. CLI
+
+- `coderefinery test --footprints`: collects (one run, the normal results and coverage too). Stderr
+  summary ends `(branch coverage, contexts, footprints)` and `Wrote <root>/.metrics/tests/arms.edn`.
+  A language without a collector: `<lang> <module>: no per-test footprints for <lang> yet` (no file,
+  exit unchanged). Usage errors (exit 1): `--no-coverage cannot be combined with --footprints`,
+  `--test-command cannot be combined with --footprints`. Python without pytest-cov: `per-test
+  footprints need pytest-cov for <py>: run <py> -m pip install pytest-cov` (exit 1).
+- `coderefinery tests [--own-coverage x] [--own-score x] [--same-path x]` (0 ≤ x ≤ 1): adds the
+  sections when any `runs.edn` record has `:footprints`.
+
+## 6. Python collector (built)
+
+```
+COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/targets PYTHONPATH=<out>/footprints[:$PYTHONPATH] \
+  <py> -m pytest --cov=S --cov-branch --cov-context=test --cov-report= <junit args> -p coderefinery_targets
+<py> -m coverage json --show-contexts --data-file=D -o coverage.json       # unchanged; the branch universe
+<py> -m coverage lcov ...                                                    # unchanged
+<py> -I <out>/footprints/coderefinery_footprints.py D <module dir> <out>/coverage/contexts.json
+```
+
+- **ctrace**: `sys.monitoring` (3.12: no branches; 3.14: drops contexts, 367 of 590 survived in the
+  research) must not be used with contexts.
+- **Helper** (`internal/footprint/python/coderefinery_footprints.py`, stdlib, embedded, run by the
+  project's interpreter with `-I`): reads `arc`/`file`/`context`/`meta` (or `line_bits` numbits
+  without arcs) from the SQLite when `coverage_schema.version` is 7, else the public `CoverageData`
+  API (`set_query_context`, exact; identical output, verified); merges `|setup|run|teardown` per
+  node id (fixture-reached code belongs to the test); drops context `""` (import time).
+- **Plugin** (`coderefinery_targets.py`): during the call phase only, a `sys.setprofile` hook records
+  each Python function called from the test function's frame; frames of helpers defined in the
+  test's own file are transparent. Fixtures are not the body. Each pytest process (xdist workers
+  too) writes `targets-<pid>.json`.
+- **Go side** (`footprint.BuildPython`): the universe is `coverage json` (executed ∪ missing lines
+  and branches, test files dropped); raw per-test arcs are only intersected with it (entry/exit
+  pseudo-arcs and 3.12 comprehension self-arcs `(n,n)` are never branches); targets outside the
+  module, in test files, unmeasured, or `<lambda>`/`<genexpr>` are dropped.
+- **What coverage.py cannot see** (research §4, corrected in design-tests §2.1): no arcs for
+  `try/except`, `with`, `a and b`, ternaries or comprehension `if`s. Mutation covers those.
+- **Cost** (fixture, 8 tests): `test` 0.80 s vs `test --footprints` 0.86 s; footprints.json 3.5 KB.
+  Research on 590 tests: contexts +15% over branch coverage, data file ×2, helper 0.13 s (fast
+  path) vs 11.6 s (API path).
+
+## 7. Seams for collectors
+
+A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
+sets `plan.footprints` to a function returning a `*footprint.Doc`; `testrun` writes it, records it in
+`runs.edn` and builds `arms.edn`. Generated files go under `.metrics/tests/<lang>[/<slug>]/`, never
+into the project. If a unit kind is new, extend `sourceFile.locate` (`internal/footprint/index.go`)
+with the matching `internal/branch` rule so arms.edn names the decision and arm; add an assertion
+finder to `assertionFinders` (`assertions.go`). The analysis and report need no change.
+
+## 8. Collector plan for later waves
+
+| lang | mechanism (research) | units / granularity | targets | cost (research) |
+|---|---|---|---|---|
+| Go | compile once, one process per test through a stdlib `go test -exec` wrapper subcommand: `-covermode=count -coverpkg=<module packages> -count=1 -json`, each test binary run `-test.run '^T$'` with its own `-test.coverprofile`; sparsify to count>0 at parse time | `block` (`l.c-l.c`); `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||`; implicit else only derivable in count mode | `file`: the test's own package files (package-level wording; no call depth) | ~2× the plain run (crap: 10.4 s vs 5.1 s), 0.2–1.3 s on fixtures |
+| JS/TS | a generated setup file under `.metrics/`: Jest `setupFilesAfterEnv` diffing `__coverage__` per test; Vitest the same on `__VITEST_COVERAGE__` (coverage-istanbul) or V8 precise coverage per test + `ast-v8-to-istanbul` from the user's `node_modules`; node:test/mocha a V8 `--import` preload; per-file run fallback for concurrent tests | `branch` (Istanbul `if`/`cond-expr`/`binary-expr`/`switch`/`default-arg` arms, `b<id>.<k>` with `arm`/`of`, original coordinates via the source map) | `file`: the subject by name/dir/import heuristic | Istanbul +17%; V8 +70% plus conversion |
+| Java | one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test; parse the exec in Go | `probe` (`<classId>:<probe>`, mapped to lines/branch credit by a single-probe analysis); fallback `branch-count` per line | `file`: classes named in the test (imports, instantiations) or the test-name match | ≈0 over a normal run |
+| Rust | `cargo llvm-cov show-env` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated `.metrics/runner.sh` giving each test process its own profraw; `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `file`: the test's own module files | ~15 ms CPU per test export |
+
+Test ids per language follow design-tests §1.1 (Go `pkg::TestX/sub`, nextest `binary::path`, Surefire
+FQCN resolved to the file); each collector keys `tests` by exactly those ids.

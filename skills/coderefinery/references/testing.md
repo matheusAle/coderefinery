@@ -9,6 +9,7 @@ Open this before you run these commands, and before you delete or merge a test.
 - mutate --attribute (`<timeout>`, `<build>`, `--fix-overlay`, `--min-timeout`)
 - coderefinery tests: columns and math
 - Per-row actions
+- Test footprints (`test --footprints`)
 - Proving a deletion
 - dry --tests
 - crap --branches and mutate --branches
@@ -149,6 +150,30 @@ Offenders: 1 test kills nothing, 1 test is shadowed
 | `Flaky` section | Fix those tests; do not delete them. |
 | `Unattributed kills: N <timeout>, M <build>` | Credited to no test; not offenders. Many `<build>` kills mean mutants that do not compile, not good tests. |
 | Exit 2 | Fix the failing tests first; the report is not computed on failing results. |
+
+## Test footprints (`test --footprints`)
+
+`coderefinery test --footprints` also records, per test, the lines and branch
+arms it executes and the functions its body calls directly (its targets);
+`.metrics/tests/arms.edn` then lists every arm with the tests that take it.
+Python with pytest-cov only for now (other languages print
+`no per-test footprints for <lang> yet`). Then run `mutate --attribute` and
+`tests` as usual: the report adds these sections. They are advice; the exit
+status does not change. Design: `docs/design-footprints.md`.
+
+| section | what it means | do |
+|---|---|---|
+| `Test footprints (python branch): N tests, M findings` | footprints were found; the granularity says what an arm is | nothing |
+| `<T> re-tests <f> · K kills there, all also made by its own tests (...)` | T runs f (a dependency it does not call directly) and every mutant of f that T kills, f's own tests kill too; those tests cover ≥ 80% of f's arms and kill ≥ 80% of its mutants | Make T assert its own behaviour (what its target does with f's result), or stub f. Keep T's check only if T is the test of a seam. |
+| `<T> is the only guard of <f> for N mutants: <file:line change> · its own tests: ...` (or `no test targets it`) | T kills mutants of a dependency f that no test of f kills | Write the missing unit test of f (the listed mutants say which boundary), then let T stop re-checking it. |
+| `<A> ~ <B> · footprint 0.95 · same K kills · target <f>` | A and B call the same function, take (almost) the same arms and kill exactly the same mutants | Merge them, or parametrize one test over both inputs. Same path with different kills is fine. |
+| `<assertion> · <file:line> <test>, ... · target <f>` | the same assertion shape (literals ignored, called names kept) in several tests of the same function | Parametrize the tests over the data, or keep one. |
+
+Thresholds: `tests --own-coverage 0.8 --own-score 0.8 --same-path 0.9`
+(the defaults). `tests.edn` gets a last `:footprints` key with the same
+findings. coverage.py has no arcs for `try/except`, `with`, `and`/`or`,
+ternaries and comprehension `if`s, so those never appear as arms; mutation
+still covers them.
 
 ## Proving a deletion
 

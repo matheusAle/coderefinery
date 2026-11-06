@@ -138,10 +138,12 @@ coderefinery test --repeat 3          # tests whose status changes between runs 
 coderefinery test --changed           # only the projects of changed files (test files included)
 coderefinery test --test-command 'pytest --junitxml="$CODEREFINERY_RESULTS"'   # your own runner
 coderefinery test --no-coverage       # results only
+coderefinery test --footprints        # also per-test footprints (lines, arms, direct targets) and arms.edn (Python for now)
 coderefinery mutate --changed --use-existing-coverage --attribute   # record which tests kill each mutant (:killed-by)
 coderefinery tests                    # Kills / Unique / Shadowed by per test case; exit 3 on offenders
 coderefinery tests --group            # one row per parametrized test instead of per case
 coderefinery tests --changed          # rows for changed tests and tests that kill mutants in changed files
+coderefinery tests --own-coverage 0.9 # footprint thresholds (also --own-score, --same-path); see below
 coderefinery crap --branches          # adds "Untested branches" after the report, writes .metrics/branches.edn
 coderefinery mutate --branches        # UNCOVERED lines say which arm was never taken
 coderefinery dry --tests --threshold 0.8   # compare test files too (copied tests)
@@ -150,6 +152,15 @@ coderefinery dry --tests --threshold 0.8   # compare test files too (copied test
 Order: `crap` (optionally `--branches`), `dry` (then `dry --tests`), `test`,
 `mutate --attribute`, `tests`. A test with no kills, or one shadowed by tests
 that kill the same mutants, is an offender (exit 3).
+
+With footprints ([docs/design-footprints.md](docs/design-footprints.md)),
+`tests` adds four advisory sections that cross what each test executes with
+what it kills: a test that **re-tests a dependency** its own tests already
+guard, a test that is the **only guard of a dependency** (move the check
+down), tests that take the **same path with the same kills** (merge), and the
+**same assertion** in tests sharing a target (parametrize). They never change
+the exit status. `.metrics/tests/arms.edn` maps every branch arm to the tests
+that take it.
 
 | language | runner `test` drives | status | branch granularity |
 |---|---|---|---|
