@@ -26,6 +26,7 @@ find python-footprints -name '*.pyc' -delete
 find python-footprints -name __pycache__ -type d -empty -delete
 rm -rf python-footprints/.pytest_cache python-footprints/.metrics python-footprints/target
 rm -rf go-tests/.metrics go-tests/target
+rm -rf go-footprints/.metrics go-footprints/target
 rm -rf ts-tests/.metrics ts-tests/target ts-tests/coverage ts-tests/node_modules/.vite
 rm -rf js-jest-tests/.metrics js-jest-tests/target js-jest-tests/coverage
 rm -rf react/.metrics react/target react/coverage react/node_modules/.vite
