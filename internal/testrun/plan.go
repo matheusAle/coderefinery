@@ -189,7 +189,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	case "go":
 		goPlan(p, root, noCov, opts.Footprints)
 	case "typescript":
-		nodePlan(p, root, noCov)
+		nodePlan(p, root, noCov, opts.Footprints)
 	case "java":
 		javaPlan(p, noCov)
 	case "rust":
@@ -316,7 +316,7 @@ func goFootprints(p *plan, root, profile string, args []string) []string {
 	return append(args, "-coverpkg=./...", "-exec", files.Exec)
 }
 
-func nodePlan(p *plan, root string, noCov bool) {
+func nodePlan(p *plan, root string, noCov, footprints bool) {
 	runner, hint := NodeRunner(p.dir)
 	if hint == "" {
 		hint = NodePluginHint(runner, p.dir, root)
@@ -360,6 +360,9 @@ func nodePlan(p *plan, root string, noCov bool) {
 		}
 	}
 	p.steps = []step{{argv: args, env: env}}
+	if footprints && p.hint == "" {
+		nodeFootprints(p, root, runner)
+	}
 }
 
 func copyFile(src, dst string) error {
