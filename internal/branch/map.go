@@ -83,8 +83,12 @@ func (m *mapper) addArm(d Decision, a Arm) {
 
 // onLine returns the decisions on line whose kind passes keep, by column.
 func (m *mapper) onLine(line int, keep func(Decision) bool) []Decision {
+	return decisionsOn(m.decs, line, keep)
+}
+
+func decisionsOn(decs []Decision, line int, keep func(Decision) bool) []Decision {
 	var out []Decision
-	for _, d := range m.decs {
+	for _, d := range decs {
 		if d.Line == line && (keep == nil || keep(d)) {
 			out = append(out, d)
 		}
@@ -97,36 +101,46 @@ func (m *mapper) onLine(line int, keep func(Decision) bool) []Decision {
 var arcStatements = map[string]bool{"if_statement": true, "elif_clause": true, "for_statement": true,
 	"while_statement": true, "case_clause": true, "except_clause": true}
 
-// arcs: an arc (from, to) belongs to the decision on line from, and to the
-// arm whose span holds to; otherwise to its spanless arm (false/exit/no match).
+// arcs: the untested arcs of reached decisions, located by ArcArm.
 func (m *mapper) arcs(hits []coverage.ArmHit) {
 	for _, h := range hits {
 		if h.Hits > 0 || h.Reached <= 0 {
 			continue
 		}
-		on := m.onLine(h.FromLine, func(d Decision) bool { return arcStatements[d.Kind] })
-		if len(on) == 0 {
-			continue
-		}
-		d := on[0]
-		var arm *Arm
-		for i := range d.Arms {
-			if a := &d.Arms[i]; h.ToLine > 0 && a.containsLine(h.ToLine) && (arm == nil || a.StartLine > arm.StartLine) {
-				arm = a
-			}
-		}
-		if arm == nil {
-			for i := range d.Arms {
-				if !d.Arms[i].spanned() {
-					arm = &d.Arms[i]
-					break
-				}
-			}
-		}
-		if arm != nil {
-			m.addArm(d, *arm)
+		if d, arm, ok := ArcArm(m.decs, h.FromLine, h.ToLine); ok {
+			m.addArm(d, arm)
 		}
 	}
+}
+
+// ArcArm locates a coverage.py arc (from, to): it belongs to the decision on
+// line from (among the statements coverage.py measures arcs from), and to
+// the arm whose span holds to; otherwise to the decision's spanless arm
+// (false/exit/no match). ok is false when no decision or arm matches.
+func ArcArm(decs []Decision, from, to int) (Decision, Arm, bool) {
+	on := decisionsOn(decs, from, func(d Decision) bool { return arcStatements[d.Kind] })
+	if len(on) == 0 {
+		return Decision{}, Arm{}, false
+	}
+	d := on[0]
+	var arm *Arm
+	for i := range d.Arms {
+		if a := &d.Arms[i]; to > 0 && a.containsLine(to) && (arm == nil || a.StartLine > arm.StartLine) {
+			arm = a
+		}
+	}
+	if arm == nil {
+		for i := range d.Arms {
+			if !d.Arms[i].spanned() {
+				arm = &d.Arms[i]
+				break
+			}
+		}
+	}
+	if arm == nil {
+		return d, Arm{}, false
+	}
+	return d, *arm, true
 }
 
 // istanbulKinds are the decision node types an Istanbul branch type maps to.
