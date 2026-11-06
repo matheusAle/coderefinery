@@ -1,0 +1,154 @@
+"""Per-test lines and arcs from a coverage.py data file, for
+`coderefinery test --footprints`.
+
+usage: python -I coderefinery_footprints.py DATA_FILE BASE_DIR OUT_JSON
+
+Reads the contexts pytest-cov's --cov-context=test recorded
+("<nodeid>|setup", "|run", "|teardown"), merges the phases per node id, drops
+the import-time context "", and writes {"helper": 1, "reader": ..., "schema":
+..., "tests": {nodeid: {file: {"lines": [...], "arcs": [[from, to], ...]}}}}
+with file paths relative to BASE_DIR (files outside it are dropped). Raw arcs
+are written as recorded; coderefinery keeps only those in the `coverage json`
+branch universe. Fast path: the documented SQLite schema, version 7, read with
+sqlite3; any other version goes through the public CoverageData API.
+Standard library only (plus coverage itself on the slow path).
+"""
+
+import json
+import os
+import sqlite3
+import sys
+
+SCHEMA = 7
+PHASES = ("|setup", "|run", "|teardown")
+
+
+def node_id(label):
+    for phase in PHASES:
+        if label.endswith(phase):
+            return label[: -len(phase)]
+    return label
+
+
+def relative(path, base):
+    if not os.path.isabs(path):
+        path = os.path.join(base, path)
+    rel = os.path.relpath(os.path.realpath(path), base)
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return None
+    return rel.replace(os.sep, "/")
+
+
+def numbits_lines(blob):
+    lines = []
+    for i, byte in enumerate(blob):
+        for bit in range(8):
+            if byte & (1 << bit):
+                lines.append(i * 8 + bit)
+    return lines
+
+
+class Collector:
+    def __init__(self, base):
+        self.base = base
+        self.tests = {}
+        self.paths = {}
+
+    def entry(self, label, path):
+        test = node_id(label)
+        if not test:
+            return None
+        if path not in self.paths:
+            self.paths[path] = relative(path, self.base)
+        rel = self.paths[path]
+        if rel is None:
+            return None
+        return self.tests.setdefault(test, {}).setdefault(rel, {"lines": set(), "arcs": set()})
+
+    def add_arc(self, label, path, start, end):
+        e = self.entry(label, path)
+        if e is None:
+            return
+        e["arcs"].add((start, end))
+        for line in (start, end):
+            if line > 0:
+                e["lines"].add(line)
+
+    def add_lines(self, label, path, lines):
+        if not lines:
+            return
+        e = self.entry(label, path)
+        if e is not None:
+            e["lines"].update(lines)
+
+    def result(self):
+        out = {}
+        for test, files in self.tests.items():
+            out[test] = {
+                f: {"lines": sorted(e["lines"]), "arcs": sorted([list(a) for a in e["arcs"]])}
+                for f, e in files.items()
+            }
+        return out
+
+
+def read_sqlite(data_file, collector):
+    con = sqlite3.connect("file:%s?mode=ro" % data_file, uri=True)
+    try:
+        version = con.execute("select version from coverage_schema").fetchone()[0]
+        if version != SCHEMA:
+            return version, False
+        files = dict(con.execute("select id, path from file"))
+        contexts = dict(con.execute("select id, context from context"))
+        row = con.execute("select value from meta where key = 'has_arcs'").fetchone()
+        if row is not None and int(row[0]):
+            for file_id, context_id, start, end in con.execute("select file_id, context_id, fromno, tono from arc"):
+                collector.add_arc(contexts[context_id], files[file_id], start, end)
+        else:
+            for file_id, context_id, blob in con.execute("select file_id, context_id, numbits from line_bits"):
+                collector.add_lines(contexts[context_id], files[file_id], numbits_lines(blob))
+        return version, True
+    finally:
+        con.close()
+
+
+def read_api(data_file, collector):
+    import coverage
+
+    data = coverage.CoverageData(basename=data_file)
+    data.read()
+    for label in sorted(data.measured_contexts()):
+        if not node_id(label):
+            continue
+        data.set_query_context(label)
+        for path in data.measured_files():
+            arcs = data.arcs(path) if data.has_arcs() else None
+            if arcs:
+                for start, end in arcs:
+                    collector.add_arc(label, path, start, end)
+            else:
+                collector.add_lines(label, path, data.lines(path) or [])
+
+
+def main(argv):
+    if len(argv) != 4:
+        sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+        return 2
+    data_file, base, out = argv[1], os.path.realpath(argv[2]), argv[3]
+    collector = Collector(base)
+    reader = "sqlite"
+    try:
+        version, ok = read_sqlite(data_file, collector)
+    except sqlite3.Error:
+        version, ok = None, False
+    if not ok:
+        collector = Collector(base)
+        reader = "api"
+        read_api(data_file, collector)
+    doc = {"helper": 1, "reader": reader, "schema": version, "tests": collector.result()}
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(doc, f, sort_keys=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
