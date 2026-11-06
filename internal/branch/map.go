@@ -156,29 +156,39 @@ var istanbulKinds = map[string]map[string]bool{
 // switch entry is located at each case, whose single arm it is.
 func (m *mapper) istanbul(hits []coverage.ArmHit) {
 	for _, h := range hits {
-		kinds := istanbulKinds[h.Kind]
-		if h.Hits > 0 || h.Reached <= 0 || kinds == nil {
+		if h.Hits > 0 || h.Reached <= 0 {
 			continue
 		}
-		on := m.onLine(h.Line, func(d Decision) bool { return kinds[d.Kind] })
-		if len(on) == 0 {
-			continue
-		}
-		best := on[0]
-		for _, d := range on[1:] {
-			db, dd := absInt(best.Column-h.Column), absInt(d.Column-h.Column)
-			if dd < db || dd == db && len(d.Arms) == h.Of && len(best.Arms) != h.Of {
-				best = d
-			}
-		}
-		index := h.Index
-		if h.Kind == "switch" {
-			index = 0
-		}
-		if index < len(best.Arms) {
-			m.addArm(best, best.Arms[index])
+		if d, arm, ok := IstanbulArm(m.decs, h.Kind, h.Line, h.Column, h.Index, h.Of); ok {
+			m.addArm(d, arm)
 		}
 	}
+}
+
+// IstanbulArm locates arm index (0-based) of an Istanbul branch of type kind
+// with of arms, at (line, col) (a switch arm: at its case): the decision of a
+// matching kind on the line, nearest column, ties broken by the arm count; a
+// case's single arm. ok is false when nothing matches.
+func IstanbulArm(decs []Decision, kind string, line, col, index, of int) (Decision, Arm, bool) {
+	kinds := istanbulKinds[kind]
+	on := decisionsOn(decs, line, func(d Decision) bool { return kinds[d.Kind] })
+	if len(on) == 0 {
+		return Decision{}, Arm{}, false
+	}
+	best := on[0]
+	for _, d := range on[1:] {
+		db, dd := absInt(best.Column-col), absInt(d.Column-col)
+		if dd < db || dd == db && len(d.Arms) == of && len(best.Arms) != of {
+			best = d
+		}
+	}
+	if best.Kind == "switch_case" || best.Kind == "switch_default" {
+		index = 0
+	}
+	if index < 0 || index >= len(best.Arms) {
+		return best, Arm{}, false
+	}
+	return best, best.Arms[index], true
 }
 
 func absInt(x int) int {
