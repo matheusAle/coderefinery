@@ -128,14 +128,22 @@ func (r *resolver) javaFile(outer string) string {
 	return ""
 }
 
-// rustTestFile is tests/<x>.rs for a nextest integration-test binary id
-// (crate::x); "" for lib/bin binaries.
+// rustTestFile is RustTestFile under the tool's cwd.
 func (r *resolver) rustTestFile(binary string) string {
-	_, kind, ok := strings.Cut(binary, "::")
-	if !ok || strings.Contains(kind, "/") || r.root == "" {
+	if r.root == "" {
 		return ""
 	}
-	if cand := "tests/" + kind + ".rs"; isFile(filepath.Join(r.root, cand)) {
+	return RustTestFile(r.root, binary)
+}
+
+// RustTestFile is tests/<x>.rs (relative to the crate dir) for a nextest
+// integration-test binary id (crate::x); "" for lib/bin binaries.
+func RustTestFile(dir, binary string) string {
+	_, kind, ok := strings.Cut(binary, "::")
+	if !ok || strings.Contains(kind, "/") {
+		return ""
+	}
+	if cand := "tests/" + kind + ".rs"; isFile(filepath.Join(dir, cand)) {
 		return cand
 	}
 	return ""

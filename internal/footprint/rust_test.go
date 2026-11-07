@@ -1,0 +1,417 @@
+package footprint
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/lang"
+)
+
+const (
+	rustshop   = "testdata/rustshop"
+	pricingRs  = "src/pricing.rs"
+	quoteRs    = "src/quote.rs"
+	quoteTests = "tests/quote.rs::"
+	shopUnit   = "shop::pricing::tests::"
+)
+
+// llvmExport is an `llvm-cov export` document: per file, its code regions
+// [l1 c1 l2 c2 count] and branch records [l1 c1 l2 c2 true false].
+func llvmExport(t *testing.T, dir string, regions, branches map[string][][]int) string {
+	t.Helper()
+	type function struct {
+		Filenames []string `json:"filenames"`
+		Regions   [][]int  `json:"regions"`
+	}
+	type file struct {
+		Filename string  `json:"filename"`
+		Branches [][]int `json:"branches"`
+	}
+	var doc struct {
+		Data [1]struct {
+			Files     []file     `json:"files"`
+			Functions []function `json:"functions"`
+		} `json:"data"`
+	}
+	for rel, rows := range regions {
+		fn := function{Filenames: []string{filepath.Join(dir, rel)}}
+		for _, r := range rows {
+			fn.Regions = append(fn.Regions, []int{r[0], r[1], r[2], r[3], r[4], 0, 0, 0})
+		}
+		doc.Data[0].Functions = append(doc.Data[0].Functions, fn)
+	}
+	for rel, rows := range branches {
+		f := file{Filename: filepath.Join(dir, rel)}
+		for _, b := range rows {
+			f.Branches = append(f.Branches, []int{b[0], b[1], b[2], b[3], b[4], b[5], 0, 0, 4})
+		}
+		doc.Data[0].Files = append(doc.Data[0].Files, f)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func writeFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeLLVM is llvm-profdata and llvm-cov stand-ins: a test's "profraw"
+// holds its export, merge copies the first listed profile, export prints
+// the profile (the universe for all.profdata) and logs its arguments.
+func fakeLLVM(t *testing.T, universe string) (RustTools, string) {
+	t.Helper()
+	bin := filepath.Join(discover.Resolve(t.TempDir()), "llvm")
+	log := filepath.Join(bin, "calls.log")
+	writeFile(t, filepath.Join(bin, "universe.json"), universe, 0o666)
+	writeFile(t, filepath.Join(bin, "llvm-profdata"), `#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -f) list=$2; shift ;; -o) out=$2; shift ;; esac; shift; done
+cat "$(head -n 1 "$list")" > "$out"
+`, 0o755)
+	writeFile(t, filepath.Join(bin, "llvm-cov"), `#!/bin/sh
+echo "$*" >> '`+log+`'
+for a in "$@"; do case "$a" in -instr-profile=*) profile=${a#-instr-profile=} ;; -format=lcov) echo 'TN:'; exit 0 ;; esac; done
+case "$profile" in */all.profdata) cat '`+filepath.Join(bin, "universe.json")+`' ;; *) cat "$profile" ;; esac
+`, 0o755)
+	return RustTools{Profdata: filepath.Join(bin, "llvm-profdata"), Cov: filepath.Join(bin, "llvm-cov")}, log
+}
+
+// rustshopRun writes what the runner leaves for two tests (one unit test,
+// one integration test) and a test without its .bin.
+func rustshopRun(t *testing.T) (string, *RustRun, string) {
+	t.Helper()
+	root, _ := filepath.Abs(rustshop)
+	universe := llvmExport(t, root, map[string][][]int{
+		pricingRs: {{8, 5, 8, 25, 5}, {12, 5, 12, 70, 7}, {13, 12, 13, 23, 7}, {14, 20, 14, 65, 1}, {15, 9, 15, 10, 6},
+			{22, 5, 22, 46, 5}, {23, 12, 23, 26, 5}, {24, 20, 24, 23, 3}, {25, 9, 25, 10, 2}, {36, 5, 36, 30, 1}},
+		quoteRs:             {{19, 5, 19, 67, 4}, {20, 12, 20, 17, 4}, {21, 20, 21, 24, 0}, {24, 59, 24, 60, 0}},
+		"tests/quote.rs":    {{5, 1, 7, 2, 1}},
+		"../elsewhere/x.rs": {{1, 1, 2, 2, 1}},
+	}, map[string][][]int{pricingRs: {{13, 12, 13, 23, 1, 6}, {23, 12, 23, 26, 3, 2}}})
+	tools, log := fakeLLVM(t, universe)
+	out := filepath.Join(discover.Resolve(t.TempDir()), ".metrics", "tests", "rust")
+	files := NewRustFiles(out)
+	if err := files.Install(nil); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(files.Prof, "shop")
+	writeFile(t, filepath.Join(unit, "pricing::tests::big_orders_ship_free-41.profraw"), llvmExport(t, root, map[string][][]int{
+		pricingRs: {{8, 5, 8, 25, 1}, {22, 5, 22, 46, 1}, {23, 12, 23, 26, 1}, {24, 20, 24, 23, 1}, {25, 9, 25, 10, 0}, {36, 5, 36, 30, 1}},
+	}, map[string][][]int{pricingRs: {{23, 12, 23, 26, 1, 0}}}), 0o666)
+	writeFile(t, filepath.Join(unit, "pricing::tests::big_orders_ship_free.bin"), "/bin/shop-lib\n", 0o666)
+	writeFile(t, filepath.Join(unit, "pricing::tests::lost-42.profraw"), "{}", 0o666)  // no .bin: no footprint
+	writeFile(t, filepath.Join(unit, "pricing::tests::killed-44.profraw"), "{", 0o666) // a torn profile: no footprint
+	writeFile(t, filepath.Join(unit, "pricing::tests::killed.bin"), "/bin/shop-lib\n", 0o666)
+	it := filepath.Join(files.Prof, "shop::quote")
+	writeFile(t, filepath.Join(it, "vip_quote_total-43.profraw"), llvmExport(t, root, map[string][][]int{
+		pricingRs: {{8, 5, 8, 25, 1}, {12, 5, 12, 70, 1}, {13, 12, 13, 23, 1}, {14, 20, 14, 65, 0}},
+		quoteRs:   {{19, 5, 19, 67, 1}, {20, 12, 20, 17, 1}, {24, 59, 24, 60, 0}},
+	}, map[string][][]int{pricingRs: {{13, 12, 13, 23, 0, 1}}}), 0o666)
+	writeFile(t, filepath.Join(it, "vip_quote_total.bin"), "/bin/quote-it\n", 0o666)
+	return root, &RustRun{Files: files, Tools: tools, Dir: root}, log
+}
+
+func TestBuildRustTurnsEachTestsExportIntoTheStandardFile(t *testing.T) {
+	root, run, log := rustshopRun(t)
+	report := filepath.Join(filepath.Dir(run.Files.Prof), "llvm-cov.json")
+	lcov := filepath.Join(filepath.Dir(run.Files.Prof), "lcov.info")
+	if err := RustAggregate(run, report, lcov); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "-ignore-filename-regex="+rustIgnore+" /bin/quote-it -object /bin/shop-lib\n") {
+		t.Errorf("the report covers every binary:\n%s", calls)
+	}
+	doc, err := BuildRust(root, run, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Language != "rust" || doc.Module != "." || doc.Granularity != GranRegion || doc.Targets != TargetFunction ||
+		doc.Tool != "cargo nextest + llvm-cov (a profile per test)" {
+		t.Errorf("header %+v", doc)
+	}
+	if len(doc.Files) != 2 || doc.Files[pricingRs].Granularity != GranBranch || doc.Files[quoteRs].Granularity != "" {
+		t.Fatalf("files: test files, files outside the module and mod tests are not sources: %v", doc.Files)
+	}
+	if got := unitIDs(doc.Files[pricingRs].Units); strings.Join(got, " ") !=
+		"8:5-8:25 12:5-12:70 13:12-13:23 13:12-13:23#f 13:12-13:23#t 14:20-14:65 15:9-15:10 22:5-22:46 23:12-23:26 23:12-23:26#f 23:12-23:26#t 24:20-24:23 25:9-25:10" {
+		t.Errorf("pricing units %v", got)
+	}
+	if u := doc.Files[pricingRs].Units[4]; u != (Unit{ID: "13:12-13:23#t", Kind: "branch", Type: TypeCondition, Arm: 1, Of: 2, Line: 13, Column: 12, EndLine: 13, EndColumn: 23}) {
+		t.Errorf("branch unit %+v", u)
+	}
+	if !reflect.DeepEqual(doc.Files[quoteRs].Lines, []int{19, 20, 21, 24}) {
+		t.Errorf("quote lines %v", doc.Files[quoteRs].Lines)
+	}
+	if len(doc.Tests) != 2 {
+		t.Fatalf("tests %v", doc.Tests)
+	}
+	big, vip := doc.Tests[shopUnit+"big_orders_ship_free"], doc.Tests[quoteTests+"vip_quote_total"]
+	if !reflect.DeepEqual(big.Covered, map[string]*Covered{pricingRs: covered([]int{8, 22, 23, 24}, "22:5-22:46", "23:12-23:26", "23:12-23:26#t", "24:20-24:23", "8:5-8:25")}) {
+		t.Errorf("big_orders_ship_free covered %+v", big.Covered[pricingRs])
+	}
+	if !reflect.DeepEqual(vip.Covered[pricingRs], covered([]int{8, 12, 13}, "12:5-12:70", "13:12-13:23", "13:12-13:23#f", "8:5-8:25")) ||
+		!reflect.DeepEqual(vip.Covered[quoteRs], covered([]int{19, 20}, "19:5-19:67", "20:12-20:17")) {
+		t.Errorf("vip_quote_total covered %+v %+v", vip.Covered[pricingRs], vip.Covered[quoteRs])
+	}
+	if !reflect.DeepEqual(big.Targets, []Target{{File: pricingRs, Line: 8, Name: "new"}, {File: pricingRs, Line: 22, Name: "shipping"}}) ||
+		!reflect.DeepEqual(vip.Targets, []Target{{File: quoteRs, Line: 15, Name: "new"}, {File: pricingRs, Line: 8, Name: "new"}, {File: quoteRs, Line: 19, Name: "quote"}}) {
+		t.Errorf("targets %v %v", big.Targets, vip.Targets)
+	}
+	if discover.Exists(run.Files.Prof) {
+		t.Error("the profiles are deleted once read")
+	}
+	// smoke: the standard file round-trips
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := Write(path, doc); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := Read(path); err != nil || len(back.Tests) != 2 || back.Files[pricingRs].Granularity != GranBranch {
+		t.Errorf("round trip %v %v", back, err)
+	}
+}
+
+func TestRustFilesInstallARunnerThatGivesEachTestItsProfile(t *testing.T) {
+	out := filepath.Join(discover.Resolve(t.TempDir()), ".metrics", "tests", "rust")
+	f := NewRustFiles(out)
+	writeFile(t, filepath.Join(f.Prof, "shop", "stale-1.profraw"), "x", 0o666)
+	if err := f.Install([]string{"env", "QEMU LD=/x y"}); err != nil {
+		t.Fatal(err)
+	}
+	if discover.Exists(filepath.Join(f.Prof, "shop")) || !discover.IsDir(f.Prof) {
+		t.Error("Install clears the previous profiles")
+	}
+	script, _ := os.ReadFile(f.Runner)
+	if !strings.HasSuffix(string(script), "\nexec 'env' 'QEMU LD=/x y' \"$@\"\n") {
+		t.Errorf("the project's runner is chained:\n%s", script)
+	}
+	run := func(env ...string) string {
+		cmd := exec.Command(f.Runner, "/bin/sh", "-c", `printf %s "$LLVM_PROFILE_FILE $QEMU"`)
+		cmd.Env = append(os.Environ(), env...)
+		got, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	if got := run("NEXTEST_BINARY_ID=shop::quote", "NEXTEST_TEST_NAME=mod_a::vip"); got != filepath.Join(f.Prof, "shop::quote", "mod_a::vip-%p.profraw")+" " {
+		t.Errorf("test phase profile %q", got)
+	}
+	if bin, _ := os.ReadFile(filepath.Join(f.Prof, "shop::quote", "mod_a::vip.bin")); string(bin) != "/bin/sh\n" {
+		t.Errorf(".bin names the binary: %q", bin)
+	}
+	if got := run("NEXTEST_BINARY_ID=shop"); got != "/dev/null " {
+		t.Errorf("the list phase writes no profile: %q", got)
+	}
+}
+
+func TestRustRunnerReadsTheVariableThenTheCargoConfigs(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	dir := filepath.Join(root, "ws", "app")
+	home := filepath.Join(root, "cargo-home")
+	host := "aarch64-apple-darwin"
+	env := map[string]string{"CARGO_HOME": home}
+	get := func(k string) string { return env[k] }
+	runner := func() ([]string, string) { return RustRunner(dir, host, get) }
+	if chain, cfg := runner(); chain != nil || cfg != "" {
+		t.Fatalf("no runner: %v %q", chain, cfg)
+	}
+	writeFile(t, filepath.Join(home, "config.toml"), "[target.'cfg(unix)']\nrunner = \"sudo -E\"\n", 0o666)
+	if chain, cfg := runner(); chain != nil || cfg != "[target.'cfg(unix)']" {
+		t.Errorf("a cfg runner is reported, not chained: %v %q", chain, cfg)
+	}
+	writeFile(t, filepath.Join(root, "ws", ".cargo", "config.toml"), "[build]\njobs = 2\n[target.aarch64-apple-darwin] # host\nrunner = \"qemu -L /sys\"\n", 0o666)
+	if chain, cfg := runner(); !reflect.DeepEqual(chain, []string{"qemu", "-L", "/sys"}) || cfg != "" {
+		t.Errorf("parent config: %v %q", chain, cfg)
+	}
+	writeFile(t, filepath.Join(dir, ".cargo", "config"), "[target.\"aarch64-apple-darwin\"]\nrunner = ['wine', \"a b\"]\n", 0o666)
+	if chain, _ := runner(); !reflect.DeepEqual(chain, []string{"wine", "a b"}) {
+		t.Errorf("the deepest config wins: %v", chain)
+	}
+	env[RustRunnerEnv(host)] = "valgrind --quiet"
+	if chain, _ := runner(); !reflect.DeepEqual(chain, []string{"valgrind", "--quiet"}) || RustRunnerEnv(host) != "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER" {
+		t.Errorf("the variable wins: %v", chain)
+	}
+}
+
+// rustCrate is a crate exercising the path forms targets resolve.
+func rustCrate(t *testing.T) string {
+	t.Helper()
+	root := discover.Resolve(t.TempDir())
+	files := map[string]string{
+		"Cargo.toml": "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs": "pub mod pricing;\npub mod util {\n    pub fn double(x: i32) -> i32 {\n        x * 2\n    }\n}\npub fn top() -> i32 {\n    1\n}\n",
+		"src/pricing.rs": `pub struct Price(pub i32);
+
+impl Price {
+    pub fn new(v: i32) -> Self {
+        Price(v)
+    }
+    pub fn value(&self) -> i32 {
+        self.0
+    }
+}
+
+pub fn discount(p: i32) -> i32 {
+    if p > 1 && p < 9 { p - 1 } else { p }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::double as twice;
+
+    fn helper() -> i32 {
+        discount(3)
+    }
+
+    #[test]
+    fn uses_glob_alias_and_helper() {
+        assert_eq!(twice(Price::new(2).value()), helper(), "{}", Ok::<i32, ()>(1).unwrap());
+        assert!(matches!(Some(discount(1)), Some(_)));
+        assert_eq!(Some(1), Some(1));
+        fn nested() {
+            assert_eq!(discount(2), 1);
+        }
+    }
+
+    mod nested;
+}
+`,
+		"src/pricing/tests/nested.rs": "use crate::top;\n\n#[test]\nfn deep() {\n    debug_assert_ne!(super::super::discount(top()), 5);\n}\n",
+		"tests/it.rs":                 "use my_shop::pricing::{self, Price};\n\n#[test]\nfn it() {\n    let p = Price::new(1);\n    assert_eq!(pricing::discount(p.value()), 1);\n    my_shop::top();\n    vec![1].len();\n}\n",
+	}
+	for rel, text := range files {
+		writeFile(t, filepath.Join(root, rel), text, 0o666)
+	}
+	return root
+}
+
+func TestRustTargetsResolveUsePathsMethodsAndHelpers(t *testing.T) {
+	root := rustCrate(t)
+	targets := newRustTargets(newIndex(root), root, ".")
+	price := func(line int, name string) Target { return Target{File: "src/pricing.rs", Line: line, Name: name} }
+	lib := func(line int, name string) Target { return Target{File: "src/lib.rs", Line: line, Name: name} }
+	for _, c := range []struct {
+		binary, name string
+		want         []Target
+	}{
+		{"my-shop", "pricing::tests::uses_glob_alias_and_helper", []Target{lib(3, "double"), price(4, "new"), price(7, "value"), price(12, "discount")}},
+		{"my-shop", "pricing::tests::nested::deep", []Target{price(12, "discount"), lib(7, "top")}},
+		{"my-shop::it", "it", []Target{price(4, "new"), price(12, "discount"), price(7, "value"), lib(7, "top")}},
+		{"my-shop", "pricing::tests::missing", nil},
+		{"my-shop::example/demo", "it", nil},
+	} {
+		if got := targets.of(c.binary, c.name); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %s:\n got %v\nwant %v", c.binary, c.name, got, c.want)
+		}
+	}
+	// smoke: a unit test's case file is its module's file
+	for name, want := range map[string]string{"pricing::tests::uses_glob_alias_and_helper": "src/pricing.rs", "pricing::tests::nested::deep": "src/pricing/tests/nested.rs"} {
+		if got := rustCaseFile(root, ".", Case{ID: "my-shop::" + name, Name: name}); got != want {
+			t.Errorf("case file of %s: %q", name, got)
+		}
+	}
+}
+
+func TestRustAssertionsNeedACallAndStayInTheTestBody(t *testing.T) {
+	root := rustCrate(t)
+	texts := func(file, name string) []string {
+		text, _ := os.ReadFile(filepath.Join(root, file))
+		tree, err := lang.ParseText("rust", string(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, n := range rustAssertions(tree.Root, tree.Source, Case{File: file, Name: name}) {
+			out = append(out, n.Text(tree.Source))
+		}
+		return out
+	}
+	if got := texts("src/pricing.rs", "pricing::tests::uses_glob_alias_and_helper"); !reflect.DeepEqual(got, []string{
+		`assert_eq!(twice(Price::new(2).value()), helper(), "{}", Ok::<i32, ()>(1).unwrap())`,
+		`assert!(matches!(Some(discount(1)), Some(_)))`,
+	}) {
+		t.Errorf("constructors are not calls, nested fns are not the body: %q", got)
+	}
+	if got := texts("src/pricing/tests/nested.rs", "pricing::tests::nested::deep"); len(got) != 1 || !strings.HasPrefix(got[0], "debug_assert_ne!(") {
+		t.Errorf("deep: %q", got)
+	}
+	if got := texts("src/pricing.rs", "pricing::other::uses_glob_alias_and_helper"); got != nil {
+		t.Errorf("the enclosing mods must end the module path: %q", got)
+	}
+	// smoke: the analysis finds the file of a unit test (its results name none) and fingerprints its assertions
+	if got := assertions(root, Case{File: rustCaseFile(root, ".", Case{ID: "my-shop::pricing::tests::nested::deep", Name: "pricing::tests::nested::deep"}),
+		Name: "pricing::tests::nested::deep"}); len(got) != 1 || got[0].line != 5 {
+		t.Errorf("assertions %+v", got)
+	}
+}
+
+func TestRustUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
+	root := rustCrate(t)
+	sf := newIndex(root).file("src/pricing.rs")
+	branchUnit := func(line, col, endCol, arm int) Unit {
+		return Unit{Kind: "branch", Type: TypeCondition, Arm: arm, Of: 2, Line: line, Column: col, EndLine: line, EndColumn: endCol}
+	}
+	region := func(line, col, endCol int) Unit {
+		return Unit{Kind: KindRegion, Line: line, Column: col, EndLine: line, EndColumn: endCol}
+	}
+	for _, c := range []struct {
+		u             Unit
+		decision, arm string
+	}{
+		{branchUnit(13, 8, 13, 1), "p > 1 && p < 9", "operand 1 true"},
+		{branchUnit(13, 17, 22, 2), "p > 1 && p < 9", "operand 2 false"},
+		{region(13, 24, 29), "if p > 1 && p < 9", "true"},
+		{region(13, 39, 40), "if p > 1 && p < 9", "false"},
+		{region(12, 1, 30), "", ""},
+	} {
+		if d, a := sf.locate(c.u); d != c.decision || a != c.arm {
+			t.Errorf("%+v: %q %q", c.u, d, a)
+		}
+	}
+	shop, _ := filepath.Abs(rustshop)
+	pricing := newIndex(shop).file(pricingRs)
+	if d, a := pricing.locate(region(15, 9, 10)); d != "if total < 0.0" || a != "false" {
+		t.Errorf("the closing brace of an if without else is its false arm: %q %q", d, a)
+	}
+	if d, a := pricing.locate(region(14, 20, 65)); d != "if total < 0.0" || a != "true" {
+		t.Errorf("then region: %q %q", d, a)
+	}
+	if d, a := pricing.locate(branchUnit(13, 12, 23, 2)); d != "if total < 0.0" || a != "false" {
+		t.Errorf("condition: %q %q", d, a)
+	}
+}
+
+func TestEachProfileFailsOnlyWhenEveryProfileFails(t *testing.T) {
+	profiles := []*rustProfile{{name: "a"}, {name: "b"}}
+	fail := func(p *rustProfile) error {
+		if p.name == "a" {
+			return os.ErrNotExist
+		}
+		return nil
+	}
+	if err := eachProfile(profiles, fail); err != nil {
+		t.Errorf("one good profile is enough: %v", err)
+	}
+	if err := eachProfile(profiles[:1], fail); err != os.ErrNotExist {
+		t.Errorf("all failed: %v", err)
+	}
+	if err := eachProfile(nil, fail); err != nil {
+		t.Errorf("no profiles: %v", err)
+	}
+}

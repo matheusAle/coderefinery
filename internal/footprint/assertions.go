@@ -26,6 +26,11 @@ type assertionFinder func(root *syntax.Node, src []byte, c Case) []*syntax.Node
 
 var assertionFinders = map[string]assertionFinder{"python": pythonAssertions}
 
+// caseFiles find the source file of a test whose results name none (Rust
+// unit tests: nextest names their binary), by its footprints' language;
+// module is the footprints' module dir.
+var caseFiles = map[string]func(root, module string, c Case) string{}
+
 // assertions fingerprints the assertions of one test, dryer-style: the
 // node normalized by internal/dry (names to :symbol, literals to :literal,
 // called names kept) and printed. An assertion that calls nothing (assert

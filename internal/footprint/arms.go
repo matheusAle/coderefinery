@@ -50,6 +50,9 @@ func Arms(root string, docs []*Doc) []Arm {
 			sf := ix.file(p)
 			for _, u := range d.Files[p].Units {
 				a := Arm{File: p, Unit: u.ID, Granularity: d.GranularityOf(p), Line: u.Line, Tests: hits[key(p, u.ID)]}
+				if u.Kind == KindRegion { // a Rust file with branch records keeps its match and ? regions
+					a.Granularity = GranRegion
+				}
 				sort.Strings(a.Tests)
 				if sf != nil {
 					if fn := sf.at(u.Line, false); fn != nil {
