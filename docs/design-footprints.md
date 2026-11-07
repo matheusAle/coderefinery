@@ -1,7 +1,7 @@
 # design-footprints: per-test footprints crossed with the kill matrix
 
 Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b), the
-JS/TS collector for Jest and Vitest (§6c) and the Java collector for Maven (§6d) are built; Rust, Gradle and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
+JS/TS collector for Jest and Vitest (§6c), the Java collector for Maven (§6d) and the Rust collector (§6e) are built; Gradle and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
 `docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
 bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
@@ -14,7 +14,7 @@ Per test T (a case of the results, `internal/testresult` id):
   labelled with the granularity the tool really has (§3).
 - **targets(T)**: the functions T's body calls directly (Python: measured at run time; Go: read
   statically from the test body, §6b; JS/TS: read from the test's callback, §6c; Java: read from the
-  `@Test` method, §6d; other languages: §8).
+  `@Test` method, §6d; Rust: read from the `#[test]` fn body, §6e; other languages: §8).
 - **deps(T)** = functions covered by T that are not targets. A function is covered by T when T
   executes one of its units, or a line of its body (its first line is left out: a Python `def` line
   runs at import).
@@ -56,8 +56,11 @@ onto a function by its line (innermost span), and onto the decision and arm crap
   the `@Test` method (found by its class chain and name; lambdas included), expression statements
   whose call chain starts with `assert*` (unqualified or on a class): JUnit `assertEquals`/
   `assertTrue`/`assertThrows`… with an argument holding a call, AssertJ `assertThat(<call>).isX(…)`
-  (the whole chain), Hamcrest `assertThat([reason,] <actual holding a call>, matcher)`. Other
-  languages register a finder in `assertionFinders`.
+  (the whole chain), Hamcrest `assertThat([reason,] <actual holding a call>, matcher)`. Rust: in
+  the `#[test]` fn (nested fn items excluded), `assert!`/`assert_eq!`/`assert_ne!`/`debug_assert*!`
+  whose token tree holds a call (`assert!(matches!(parse(x), Ok(_)))` too; a capitalized callee,
+  `Ok(..)`, is a constructor); a unit test's file, which the results do not name, is found from its
+  id (§6e). Other languages register a finder in `assertionFinders`.
 - Flaky tests and ids missing from the latest results are left out. Everything is per case over the
   whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
   shown), `--group` does not regroup the footprint sections.
@@ -95,7 +98,8 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
 `footprint.Read` refuses another `format`. Unit id conventions: Python arc `from>to` (`9>11`,
 `13>-8`); Go block `l.c-l.c` and derived implicit else `l.c!else` (the `if`'s position); Istanbul `b<branchId>.<k>` / `s<id>`; JaCoCo `<classId>:<probe>`;
-llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
+llvm-cov region `l1:c1-l2:c2` (kind `region`), branch outcome `l1:c1-l2:c2#t|f` (kind `branch`,
+type `condition`, arm 1 true / 2 false of 2).
 
 ## 4. Outputs
 
@@ -107,7 +111,9 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
   `pertest-*.json`), `coverage/pertest-istanbul/` (V8, converted) and `coverage/pertest-fallback/<n>/`
   (reruns); Java leaves `footprints/` (the listener and helper sources, the stubs, their classes),
   `coverage/jacoco.exec` (the agent's file with a session per test), `coverage/runtime.txt` and
-  `coverage/probes.txt` (the probe map).
+  `coverage/probes.txt` (the probe map); Rust leaves `footprints/runner.sh` (the target runner) and
+  its instrumented build in `<target>/coderefinery-footprints` (§6e); its per-test profiles are
+  deleted once read.
 - `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
   universe, untaken ones with `:tests []`:
   ```
@@ -158,7 +164,10 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
   a run without sessions prints `java <module>: no footprints: no per-test sessions: the JaCoCo agent
   or the listener did not run (a pom <argLine> without @{argLine}, or a provider other than the
   JUnit Platform)`; Gradle prints `java <module>: no footprints: Gradle footprints not supported yet
-  (Maven only)`.
+  (Maven only)`. Rust (exit 1): `cannot set up per-test footprints: cargo llvm-cov show-env:
+  <error>` and `... no llvm-cov in <sysroot bin>: rustup component add llvm-tools-preview`;
+  binaries built from another copy of the crate print `rust <module>: no footprints: the coverage
+  report maps no source file under <dir> (...)`.
 - `coderefinery tests [--own-coverage x] [--own-score x] [--same-path x]` (0 ≤ x ≤ 1): adds the
   sections when any `runs.edn` record has `:footprints`.
 
@@ -373,6 +382,77 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
   (javac of the listener and the helper). `jacoco.exec` 3.0 KB, `probes.txt` 0.6 KB,
   `footprints.json` 5.6 KB. Research: the listener costs ~0 on 3000 tests (6.3 s vs 6.7 s).
 
+## 6e. Rust collector (built)
+
+```
+cargo llvm-cov show-env --branch                       # parsed in Go: RUSTC_WRAPPER and its instrument flags
+CARGO_TARGET_DIR=<target>/coderefinery-footprints RUSTC_BOOTSTRAP=1 \
+CARGO_TARGET_<HOST>_RUNNER=<out>/footprints/runner.sh \
+  cargo nextest run --no-fail-fast --config-file <out>/coverage/nextest.toml --profile coderefinery
+# runner.sh: LLVM_PROFILE_FILE=<out>/coverage/prof/$NEXTEST_BINARY_ID/$NEXTEST_TEST_NAME-%p.profraw,
+#            the binary ($1) in <test>.bin; exec [the project's runner] "$@"
+llvm-profdata merge -sparse (every profile) + llvm-cov export -format=text|lcov (every binary)
+                                                       # coverage/llvm-cov.json and lcov.info
+llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU workers, decoded from the pipe
+```
+
+- **One process per test** (research §3): nextest runs every test alone; a cargo target runner
+  (stable, no nextest experiment, no Cargo.toml edit) gives each process its own profile. The
+  list phase (no `NEXTEST_TEST_NAME`) writes to `/dev/null`. The run replaces `cargo llvm-cov
+  nextest`; the coverage report is the merge of every test's profile, exported over every test
+  binary (`-ignore-filename-regex` for `rustc/`, registry/git, `.rustup`, `tests|examples|benches`).
+- **Build dir**: `--branch` instrumentation reaches rustc through `RUSTC_WRAPPER`'s environment,
+  which cargo's fingerprints do not see, so the collector builds in its own
+  `<crate>/target/coderefinery-footprints` (under `CARGO_TARGET_DIR`:
+  `coderefinery-footprints/<crc32 of the crate dir>`, because cargo names a crate's artifacts the
+  same in every copy of it). `RUSTC_BOOTSTRAP=1` lets a stable rustc take
+  `-Zcoverage-options=branch` (rustc 1.99.1); MC/DC is not used (rustc dropped `mcdc`).
+- **Runner**: the project's own runner for the host (`CARGO_TARGET_<HOST>_RUNNER`, else
+  `[target.<host>] runner` in `.cargo/config[.toml]` from the crate dir up, then `$CARGO_HOME`) is
+  chained: `exec <runner> "$@"`. A `[target.'cfg(..)'] runner` (cfg expressions are not evaluated)
+  falls back **per binary**: no runner, `LLVM_PROFILE_FILE=<prof>/binaries/%m.profraw` (one
+  profile per binary, merged online by the LLVM runtime); `cargo nextest list` names the binaries
+  and their tests, each binary run alone with `--list` names its `%m` signature, and each test
+  gets its binary's footprint. `tool` then says `(a profile per test binary: the cargo config sets
+  a runner in [...])`: "same path" findings between tests of one binary mean nothing there.
+- **Universe** (`footprint.BuildRust`): the merged report through `coverage.ReadLlvmUnits`, which
+  keeps a file's regions beside its branch records (`ParseLlvmCov`, crap's reader, keeps only the
+  branches of such a file). Code regions are `region` units; each branch record gives two `branch`
+  units (`#t`, `#f`, type `condition`): `if`/`while` conditions and each `&&`/`||` operand. `match`
+  arms and `?` have regions only. Files outside the crate, test files and `mod tests` items are
+  left out; instantiations of a generic add up. The doc's granularity is `region`; a file with
+  branch records is `branch`, and arms.edn labels its region units `region`. Lines are the lines
+  the regions span. A test's footprint is its export's regions with a count and outcomes taken.
+- **Location** (`sourceFile.locateRust`): a region by `branch.BlockArm` (the arm holding its
+  start), except the one-column region on the closing brace of an `if` without else, which llvm
+  counts when the condition is false (arm `false`); a branch outcome by `branch.LlvmArm`, the
+  `crap --branches` rule (an operand's arm gets the outcome: `operand 2 false`). A region outside
+  every arm is straight-line code and does not make a function weighty (as Go blocks).
+- **Test ids**: nextest's `<binary id>::<test name>`, an integration test by its file
+  (`tests/quote.rs::vip_quote_total`), exactly as `internal/testresult` names them.
+- **Targets** (`rust_targets.go`, static, `targets: "function"`): the test fn is found from the
+  binary id (`<pkg>` → `src/lib.rs`/`src/main.rs`, `<pkg>::bin/<x>`, `<pkg>::<x>` → `tests/<x>.rs`;
+  conventional layouts only) and the name's module path, through inline `mod m { }` and `mod m;`
+  files. Every call of its body, in macro token trees too (a path before `(`, `.m(` a method), is
+  resolved to crap's namespaces: `crate::`/`self::`/`super::`, the crate's own name, and the `use`
+  declarations of the test's module and body (aliases, lists, globs). `x.m()` names every method `m`
+  of the types imported there or defined in the test's module and its glob imports (receiver types
+  are not inferred). Helpers declared in the test's module are followed.
+- **Mutation data**: mutate's Rust plan runs the whole crate with nextest, so cross-binary findings
+  need nothing more. With a shared `CARGO_TARGET_DIR`, `mutate --attribute` gives each worker its
+  own target dir (workers are copies of one crate; a shared dir ran another worker's mutant).
+- **Cost** (`fixtures/rust-footprints`, 8 tests, 2 binaries, warm, best of 3, macOS arm64, rust
+  1.99.1, nextest 0.9.151, cargo-llvm-cov 0.9.1): `test` 0.86 s (nextest + two `cargo llvm-cov
+  report`) vs `test --footprints` 0.74 s (one nextest run, the merge and 8 exports in Go); the
+  first footprint run builds once more (1.9 s, 2.5 MB build dir); `footprints.json` 9.9 KB. Per
+  test, profiles are ~1 KB and nothing else stays on disk. Research on 600 tests: ~15 ms CPU per
+  export, 9 s on 8 workers; it grows with the binary's size, not the test's.
+- **Limits**: doctests (nextest does not run them) have no footprint; a test killed before exit
+  (abort, timeout) writes no profile and has none; a torn profile is skipped. Custom target paths
+  (`[lib] path`, `#[path]`) and examples/benches are not followed for targets. Methods are
+  resolved by name. Foreign `macro_rules!` expansions map to the call site and carry no branch
+  records. Only macOS arm64 was run; Windows has no build.
+
 ## 7. Seams for collectors
 
 A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
@@ -389,7 +469,7 @@ finder to `assertionFinders` (`assertions.go`). The analysis and report need no 
 | Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (`test --go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
 | JS/TS | built for Jest and Vitest (§6c); Mocha + c8 and node:test: a V8 `--require`/`--import` preload, plain JS offsets map straight to the source | `branch` (Istanbul arms; V8 block ranges for Mocha) | `function` (§6c) | §6c |
 | Java | **built for Maven (§6d)**: one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test, exec parsed in Go, probes mapped by a one-shot probe-map helper; Gradle (an init script) and the per-class `-Dtest=` fallback are not built | `probe` (`<classId>:<probe>`, edge + single-probe line credit) | `function`, static: the calls of the `@Test` method | ≈0 over a normal run (§6d) |
-| Rust | `cargo llvm-cov show-env` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated `.metrics/runner.sh` giving each test process its own profraw; `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `file`: the test's own module files | ~15 ms CPU per test export |
+| Rust | **built (§6e)**: `cargo llvm-cov show-env --branch` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated runner giving each test process its own profraw (chained to the project's runner; per binary under a `cfg(..)` runner); `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `function`, static: the calls of the `#[test]` body (§6e) | ~15 ms CPU per test export; the fixture is faster than the plain run (§6e) |
 
 Test ids per language follow design-tests §1.1 (Go `pkg::TestX/sub`, nextest `binary::path`, Surefire
 FQCN resolved to the file); each collector keys `tests` by exactly those ids.

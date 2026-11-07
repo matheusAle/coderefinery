@@ -36,7 +36,8 @@ Options:
   --footprints              Also record each test's footprint: the lines and
                             branch arms (Go: blocks) it executes and the
                             functions its body calls directly (Python with
-                            pytest-cov, Go, Jest, Vitest and Maven;
+                            pytest-cov, Go, Jest, Vitest, Maven, and Rust
+                            with cargo-nextest and cargo-llvm-cov;
                             docs/design-footprints.md). Writes footprints.json
                             per project and .metrics/tests/arms.edn (arm ->
                             tests). coderefinery tests then adds its footprint

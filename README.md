@@ -138,7 +138,7 @@ coderefinery test --repeat 3          # tests whose status changes between runs 
 coderefinery test --changed           # only the projects of changed files (test files included)
 coderefinery test --test-command 'pytest --junitxml="$CODEREFINERY_RESULTS"'   # your own runner
 coderefinery test --no-coverage       # results only
-coderefinery test --footprints        # also per-test footprints (lines, arms, direct targets) and arms.edn (Python, Go, Jest, Vitest, Maven)
+coderefinery test --footprints        # also per-test footprints (lines, arms, direct targets) and arms.edn (Python, Go, Jest, Vitest, Maven, Rust)
 coderefinery mutate --changed --use-existing-coverage --attribute   # record which tests kill each mutant (:killed-by)
 coderefinery tests                    # Kills / Unique / Shadowed by per test case; exit 3 on offenders
 coderefinery tests --group            # one row per parametrized test instead of per case
@@ -161,8 +161,8 @@ down), tests that take the **same path with the same kills** (merge), and the
 **same assertion** in tests sharing a target (parametrize). They never change
 the exit status. `.metrics/tests/arms.edn` maps every branch arm to the tests
 that take it. Collectors: Python (pytest-cov), Go, TypeScript/JavaScript (Jest,
-Vitest) and Java (Maven + JUnit Platform); other languages, Gradle and Mocha run
-their tests without footprints.
+Vitest), Java (Maven + JUnit Platform) and Rust (cargo-nextest + cargo-llvm-cov);
+other languages, Gradle and Mocha run their tests without footprints.
 
 | language | runner `test` drives | status | branch granularity |
 |---|---|---|---|
@@ -171,7 +171,7 @@ their tests without footprints.
 | TypeScript/JavaScript | Vitest, Jest (jest-junit) | live-tested; `--footprints` live-tested (Jest; Vitest with coverage-istanbul, or coverage-v8 ≥ 3.2 at the cost of a second run) | branch via Istanbul JSON; branch-count from V8 block ranges and LCOV `BRDA` |
 | TypeScript/JavaScript | Mocha (mocha-junit-reporter, c8) | parser-only | as Vitest/Jest |
 | Java | Maven Surefire + JaCoCo; Gradle `test` | sample-only; `--footprints` live-tested on Maven + JUnit 5 (JaCoCo session per test from a listener compiled into `.metrics`) | branch-count (JaCoCo `mb`/`cb`); footprints: probe |
-| Rust | cargo nextest + cargo llvm-cov | sample-only | region (branch only with llvm-cov `--branch`, nightly) |
+| Rust | cargo nextest + cargo llvm-cov (`--footprints`: `cargo nextest run` under `cargo llvm-cov show-env --branch`, a profile per test through a generated target runner) | sample-only; `--footprints` live-tested | region (branch only with llvm-cov `--branch`, nightly; `--footprints` adds branch outcomes for `if`/`&&`/`||` with `RUSTC_BOOTSTRAP=1`) |
 | Clojure | Kaocha (kaocha-junit-xml, kaocha-cloverage); lein test2junit | sample-only | form (Cloverage) |
 
 Live-tested: run end to end on the fixture projects under `fixtures/*-tests/`.
