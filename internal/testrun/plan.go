@@ -2,6 +2,7 @@ package testrun
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -191,7 +192,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	case "typescript":
 		nodePlan(p, root, noCov, opts.Footprints)
 	case "java":
-		javaPlan(p, noCov)
+		javaPlan(p, root, noCov, opts.Footprints)
 	case "rust":
 		rustPlan(p, noCov)
 	case "clojure":
@@ -388,7 +389,7 @@ func copyGlob(dir, pattern, dest string) int {
 	return n
 }
 
-func javaPlan(p *plan, noCov bool) {
+func javaPlan(p *plan, root string, noCov, footprints bool) {
 	p.results = filepath.Join(p.out, "results")
 	p.cleanup = []string{filepath.Join(p.results, "*.xml")}
 	if discover.IsFile(filepath.Join(p.dir, "pom.xml")) {
@@ -410,6 +411,9 @@ func javaPlan(p *plan, noCov bool) {
 			p.cleanup = append(p.cleanup, p.coverageRep)
 		}
 		args = append(args, "-Dmaven.test.failure.ignore=true", "-Dsurefire.skipAfterFailureCount=0")
+		if footprints && !noCov {
+			args = javaFootprints(p, root, args)
+		}
 		p.steps = []step{{argv: args}}
 		p.collect = func() error {
 			copyGlob(reports, "TEST-*.xml", p.results)
@@ -441,6 +445,11 @@ func javaPlan(p *plan, noCov bool) {
 		p.cleanup = append(p.cleanup, p.coverageRep)
 	}
 	p.steps = []step{{argv: args}}
+	if footprints {
+		p.footprints = func() (*footprint.Doc, error) {
+			return nil, errors.New("Gradle footprints not supported yet (Maven only)")
+		}
+	}
 	p.collect = func() error {
 		copyGlob(filepath.Join(p.dir, "build", "test-results", "test"), "TEST-*.xml", p.results)
 		if p.coverageRep != "" {
@@ -448,6 +457,26 @@ func javaPlan(p *plan, noCov bool) {
 		}
 		return nil
 	}
+}
+
+// javaFootprints adds the collector (docs/design-footprints.md §6d): the
+// listener, compiled under .metrics, on the test classpath; the JaCoCo
+// agent, extended through a composed argLine, writes into our exec file,
+// which the report goal reads.
+func javaFootprints(p *plan, root string, args []string) []string {
+	javac := footprint.JavaCompiler()
+	if !onPath(javac) {
+		p.hint = "per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH"
+		return args
+	}
+	files := footprint.NewJavaFiles(p.out)
+	if err := files.Install(javac); err != nil {
+		p.hint = fmt.Sprintf("cannot set up per-test footprints: %v", err)
+		return args
+	}
+	p.cleanup = append(p.cleanup, files.Stale()...)
+	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildJava(root, p.dir, files) }
+	return append(args, files.MavenArgs(footprint.JavaIncludes(p.dir))...)
 }
 
 // NextestConfig is the generated nextest profile (§2.1).
