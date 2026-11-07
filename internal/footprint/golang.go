@@ -308,9 +308,10 @@ func readGoRuns(dir string) ([]goPackageRun, error) {
 	return runs, nil
 }
 
-// onDecision: a Go block lies in an arm of a decision crap counts.
+// onDecision: a unit (a Go block, a JaCoCo probe) lies in an arm of a
+// decision crap counts.
 func (sf *sourceFile) onDecision(u Unit) bool {
-	d, _ := sf.locateGo(u)
+	d, _ := sf.locate(u)
 	return d != ""
 }
 

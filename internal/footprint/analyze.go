@@ -157,7 +157,7 @@ func (a *analysis) load(rep *Report) {
 			for _, u := range f.Units {
 				if fn := sf.at(u.Line, false); fn != nil {
 					a.funcUnits[fn] = append(a.funcUnits[fn], key(path, u.ID))
-					if u.Kind != KindBlock || sf.onDecision(u) {
+					if u.Kind != KindBlock && u.Kind != KindProbe || sf.onDecision(u) {
 						a.funcArms[fn]++
 					}
 				}
@@ -375,9 +375,9 @@ func (a *analysis) mutantLabel(k int) string {
 }
 
 // weighty: a target with no unit and no mutant (a plain constructor or
-// accessor) has no behaviour two tests could share. A Go block outside every
-// decision arm is straight-line code, which every function has: it does not
-// count.
+// accessor) has no behaviour two tests could share. A Go block or a JaCoCo
+// probe outside every decision arm is straight-line code, which every
+// function has: it does not count.
 func (a *analysis) weighty(fn *Func) bool {
 	return a.funcArms[fn] > 0 || len(a.mutantsOf[fn]) > 0
 }
