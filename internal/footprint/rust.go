@@ -1,6 +1,6 @@
 package footprint
 
-// The Rust collector (docs/design-footprints.md §6d): `cargo nextest run`
+// The Rust collector (docs/design-footprints.md §6e): `cargo nextest run`
 // under `cargo llvm-cov show-env --branch` (RUSTC_BOOTSTRAP=1 on a stable
 // toolchain) with a generated cargo target runner that gives every test
 // process its own profile (rust_exec.go). BuildRust turns the merged report

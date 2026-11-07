@@ -1,7 +1,7 @@
 package main
 
 // End to end: `test --footprints`, `mutate --attribute`, `tests` on
-// fixtures/rust-footprints (docs/design-footprints.md §6d), on a scratch copy.
+// fixtures/rust-footprints (docs/design-footprints.md §6e), on a scratch copy.
 
 import (
 	"os"

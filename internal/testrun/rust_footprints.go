@@ -1,6 +1,6 @@
 package testrun
 
-// The Rust footprint collector's plan (docs/design-footprints.md §6d): the
+// The Rust footprint collector's plan (docs/design-footprints.md §6e): the
 // instrumented build goes to its own target dir, the runner and the
 // profiles live under .metrics/tests/rust[/<slug>]/, the project is never
 // edited.
