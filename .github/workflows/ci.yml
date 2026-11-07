@@ -36,6 +36,54 @@ jobs:
       - name: Installer tests (site/public/install.sh)
         run: tests/install_test.sh
 
+  python-footprints:
+    # `test --footprints` on fixtures/python-footprints under pinned
+    # coverage.py / pytest-cov pairs, one venv each (docs/design-footprints.md
+    # §6, version matrix): no contexts (4.5), the oldest with contexts (5.2.1),
+    # 6.5 (first with branch arcs in the JSON report), 7.0 and the latest. The
+    # fixture's own pins (fixtures/setup-tests.sh) run the reader and tier tests.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .tool-versions
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.3'
+      - name: Point env.sh at this Go
+        run: echo "REPO_GOROOT_BIN=$(go env GOROOT)/bin" >> "$GITHUB_ENV"
+      - name: One venv per coverage.py / pytest-cov pair
+        run: |
+          set -euo pipefail
+          source harness/env.sh
+          venvs=""
+          pids=()
+          while read -r name pins; do
+            # shellcheck disable=SC2086 # pins is a list of requirements
+            (python3 -m venv ".local/research/py-compat/$name" &&
+              ".local/research/py-compat/$name/bin/pip" install -q $pins) &
+            pids+=("$!")
+            if [ "$name" = fixture ]; then
+              ln -sfn "$PWD/.local/research/py-compat/fixture" fixtures/python-footprints/.venv
+            else
+              venvs="$venvs${venvs:+:}$PWD/.local/research/py-compat/$name"
+            fi
+          done <<'PINS'
+          fixture pytest==9.2.0 coverage==7.17.1 pytest-cov==7.0.0
+          cov45 pytest==9.2.0 coverage==4.5.4 pytest-cov==2.10.1
+          cov521 pytest==9.2.0 coverage==5.2.1 pytest-cov==2.12.0
+          cov65 pytest==9.2.0 coverage==6.5.0 pytest-cov==4.0.0
+          cov70 pytest==9.2.0 coverage==7.0.0 pytest-cov==4.0.0
+          cov717 pytest==9.2.0 coverage==7.17.2 pytest-cov==7.1.0
+          PINS
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          echo "PY_FOOTPRINTS_VENVS=$venvs" >> "$GITHUB_ENV"
+      - name: Readers, tiers and the version matrix
+        run: |
+          source harness/env.sh
+          go test ./cmd/coderefinery -count=1 -v -run '^TestPython(Footprint|LineFootprints)'
+
   signing-key:
     # The CODEREFINERY_SIGNING_KEY secret must sign with the key whose public
     # half is built into coderefinery (internal/selfupdate), or every release

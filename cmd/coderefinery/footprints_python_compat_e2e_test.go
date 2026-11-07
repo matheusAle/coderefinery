@@ -1,8 +1,8 @@
 package main
 
-// End to end: the Python collector's readers and its line tier
-// (docs/design-footprints.md §6), on scratch copies of
-// fixtures/python-footprints.
+// End to end: the Python collector's readers, its line tier, its no-context
+// path and the coverage.py version matrix (docs/design-footprints.md §6),
+// on scratch copies of fixtures/python-footprints.
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -173,4 +174,180 @@ func TestPythonLineFootprintsWhenArcsAreUnreadable(t *testing.T) {
 		!strings.Contains(string(edn), ` :footprints {:granularity {"python" "line"} :tests 8 `) {
 		t.Errorf("tests exit %d:\n%s\n%s", code, stdout, edn)
 	}
+}
+
+func TestPythonFootprintsWithoutContextsRunTheTestsAndNameTheInstall(t *testing.T) {
+	py := fixturePython(t)
+	// the fixture's interpreter behind a wrapper whose pytest-cov probe fails:
+	// the run goes through `coverage run`, which records no per-test context
+	venv := filepath.Join(t.TempDir(), "venv")
+	wrapper := "#!/bin/sh\ncase \"$2\" in *pytest_cov*) exit 1;; esac\nexec " + py + " \"$@\"\n"
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := runPythonFootprints(t, venv, "")
+	interp := filepath.Join(r.root, ".venv", "bin", "python")
+	want := "python .: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run " + interp + " -m pip install -U coverage pytest-cov\n" +
+		"python .: pytest 8 passed, 0 failed, 0 skipped (branch coverage)\n"
+	if r.code != 0 || !strings.Contains(r.stderr, want) || strings.Contains(r.stderr, "arms.edn") {
+		t.Fatalf("exit %d, want the tests run and one install line:\n%s", r.code, r.stderr)
+	}
+	if r.raw != nil || r.contexts != nil || strings.Count(r.stderr, "no footprints") != 1 {
+		t.Errorf("no footprints.json and no helper output: %s %v", r.raw, r.contexts)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, ".metrics", "tests", "python", "coverage", "coverage.json")); err != nil {
+		t.Errorf("branch coverage is still reported: %v", err)
+	}
+}
+
+// matrixVenvs is PY_FOOTPRINTS_VENVS: venvs (a path list) holding a
+// coverage.py and pytest-cov pair each (CI's python-footprints-matrix job).
+func matrixVenvs(t *testing.T) []string {
+	t.Helper()
+	venvs := filepath.SplitList(os.Getenv("PY_FOOTPRINTS_VENVS"))
+	if len(venvs) == 0 {
+		t.Skip("PY_FOOTPRINTS_VENVS is not set (a path list of venvs to run the fixture with)")
+	}
+	return venvs
+}
+
+func venvVersion(t *testing.T, venv, probe string) string {
+	t.Helper()
+	out, err := exec.Command(filepath.Join(venv, "bin", "python"), "-c", probe).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// atLeastPy compares a "major.minor[.patch]" version with major.minor.
+func atLeastPy(version string, major, minor int) bool {
+	var ma, mi int
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	for i, n := range []*int{&ma, &mi} {
+		for _, c := range parts[i] {
+			*n = *n*10 + int(c-'0')
+		}
+	}
+	return ma > major || ma == major && mi >= minor
+}
+
+func TestPythonFootprintsVersionMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs pytest")
+	}
+	golden := readGolden(t)
+	for _, venv := range matrixVenvs(t) {
+		venv, _ := filepath.Abs(venv)
+		cov := venvVersion(t, venv, "import coverage; print(coverage.__version__)")
+		pcov := venvVersion(t, venv, "import importlib.metadata as m; print(m.version('pytest-cov'))")
+		t.Run("coverage-"+cov, func(t *testing.T) {
+			if cov == "" {
+				t.Fatalf("%s: no coverage.py", venv)
+			}
+			auto := runPythonFootprints(t, venv, "")
+			if !atLeastPy(cov, 5, 0) || !atLeastPy(pcov, 2, 8) {
+				interp := filepath.Join(auto.root, ".venv", "bin", "python")
+				if auto.code != 0 || auto.raw != nil || !strings.Contains(auto.stderr, "python .: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+
+					interp+" -m pip install -U coverage pytest-cov\npython .: pytest 8 passed, 0 failed, 0 skipped (") {
+					t.Fatalf("coverage %s, pytest-cov %s: exit %d:\n%s", cov, pcov, auto.code, auto.stderr)
+				}
+				t.Logf("coverage %s, pytest-cov %s: no contexts, no footprints, tests ran (%.2fs)", cov, pcov, auto.elapsed.Seconds())
+				return
+			}
+			if auto.code != 0 || auto.raw == nil || !strings.Contains(auto.stderr, "python .: pytest 8 passed, 0 failed, 0 skipped (branch coverage, contexts, footprints)\n") {
+				t.Fatalf("exit %d:\n%s", auto.code, auto.stderr)
+			}
+			api := runPythonFootprints(t, venv, "api")
+			if auto.reader() != "sqlite" || api.reader() != "api" || !bytes.Equal(api.raw, auto.raw) {
+				t.Errorf("readers %q/%q; the API reader's footprints.json differs:\n%s\n%s", auto.reader(), api.reader(), api.raw, auto.raw)
+			}
+			branch := atLeastPy(cov, 6, 5)
+			sameLines(t, auto.root, branch, coveredLines(auto.doc), coveredLines(golden))
+			universe := "identical universe lines"
+			for path, f := range auto.doc.Files {
+				if !reflect.DeepEqual(f.Lines, golden.Files[path].Lines) {
+					universe = "universe lines differ: " + path + " " + intsText(f.Lines)
+				}
+			}
+			if branch {
+				if auto.doc.Granularity != footprint.GranBranch || strings.Contains(auto.stderr, "line footprints") {
+					t.Errorf("granularity %q:\n%s", auto.doc.Granularity, auto.stderr)
+				}
+				for path, f := range auto.doc.Files {
+					if !reflect.DeepEqual(f.Units, golden.Files[path].Units) {
+						t.Errorf("%s units differ: %+v", path, f.Units)
+					}
+				}
+				for id, test := range auto.doc.Tests {
+					if !reflect.DeepEqual(test, golden.Tests[id]) {
+						t.Errorf("%s differs: %+v", id, test)
+					}
+				}
+			} else if auto.doc.Granularity != footprint.GranLine || !strings.Contains(auto.stderr, "python .: line footprints only, no branch arms: coverage.py "+
+				cov+"'s JSON report lists no branch arcs (6.5+ does): run ") {
+				t.Errorf("before 6.5 the footprints are lines: %q\n%s", auto.doc.Granularity, auto.stderr)
+			}
+			line := runPythonFootprints(t, venv, "json")
+			if line.doc == nil || line.doc.Granularity != footprint.GranLine {
+				t.Fatalf("the line tier: %+v\n%s", line.doc, line.stderr)
+			}
+			sameLines(t, line.root, branch, coveredLines(line.doc), coveredLines(golden))
+			lines := "covered lines identical"
+			if !branch {
+				lines = "covered lines identical plus def lines"
+			}
+			t.Logf("coverage %s, pytest-cov %s: reader %s, %s, %s, %s; api reader identical; line tier too; %.2fs (api %.2fs, line %.2fs)",
+				cov, pcov, auto.reader(), auto.doc.Granularity, lines, universe, auto.elapsed.Seconds(), api.elapsed.Seconds(), line.elapsed.Seconds())
+		})
+	}
+}
+
+// sameLines compares each test's covered lines with the golden's. Before
+// coverage.py 6.5 (strict false; 5.x runs its Python tracer on 3.12) a test
+// also covers the `def` line of each function it calls; the analysis never
+// counts a function's first line, so only those may be extra.
+func sameLines(t *testing.T, root string, strict bool, got, want map[string]map[string][]int) {
+	t.Helper()
+	if strict {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("covered lines differ from %s:\n got %v\nwant %v", pythonGolden, got, want)
+		}
+		return
+	}
+	if len(got) != len(want) {
+		t.Fatalf("tests: got %d, want %d", len(got), len(want))
+	}
+	for id, files := range want {
+		for path, lines := range files {
+			src, _ := os.ReadFile(filepath.Join(root, path))
+			text := strings.Split(string(src), "\n")
+			wanted := map[int]bool{}
+			for _, l := range lines {
+				wanted[l] = true
+			}
+			for _, l := range got[id][path] {
+				if !wanted[l] && (l < 1 || l > len(text) || !strings.HasPrefix(strings.TrimSpace(text[l-1]), "def ")) {
+					t.Errorf("%s %s: extra line %d is not a def line", id, path, l)
+				}
+				delete(wanted, l)
+			}
+			if len(wanted) > 0 {
+				t.Errorf("%s %s: lines %v missing", id, path, wanted)
+			}
+		}
+	}
+}
+
+func intsText(xs []int) string {
+	s := append([]int(nil), xs...)
+	sort.Ints(s)
+	b, _ := json.Marshal(s)
+	return string(b)
 }

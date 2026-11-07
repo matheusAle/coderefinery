@@ -127,6 +127,26 @@ func pyImports(py, dir, module string) bool {
 	return cmd.Run() == nil
 }
 
+// Version probes: the import, then the version's major.minor on stdout.
+const (
+	coverageProbe  = "import coverage; print('%d.%d' % coverage.version_info[:2])"
+	pytestCovProbe = "import pytest_cov\ntry:\n    import importlib.metadata as m; print(m.version('pytest-cov'))\nexcept Exception:\n    pass"
+)
+
+// pyVersion runs probe with py: ok is whether its import worked, version
+// what it printed ("" when nothing).
+func pyVersion(py, dir, probe string) (version string, ok bool) {
+	cmd := exec.Command(py, "-c", probe)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err == nil
+}
+
+// pyAtLeast is atLeast with an unknown version ("") taken as recent.
+func pyAtLeast(version string, major, minor int) bool {
+	return version == "" || atLeast(version, major, minor)
+}
+
 func onPath(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
 // nodeModule finds node_modules/<name> from dir up to root.
@@ -223,7 +243,8 @@ func pythonPlan(p *plan, root string, noCov, footprints bool) {
 		p.steps = []step{{argv: append([]string{py, "-m", "pytest"}, reporter...)}}
 		return
 	}
-	if !pyImports(py, p.dir, "coverage") {
+	covVersion, hasCoverage := pyVersion(py, p.dir, coverageProbe)
+	if !hasCoverage {
 		p.hint = fmt.Sprintf("coverage is not installed for %s: run %s -m pip install coverage", py, py)
 		return
 	}
@@ -233,39 +254,57 @@ func pythonPlan(p *plan, root string, noCov, footprints bool) {
 	src := coverage.PythonSources(p.dir, p.files)
 	p.coverageRep, p.granularity = jsonRep, "branch"
 	p.cleanup = []string{data, jsonRep, lcov}
-	hasCov := pyImports(py, p.dir, "pytest_cov")
-	if footprints && !hasCov {
-		p.hint = fmt.Sprintf("per-test footprints need pytest-cov for %s: run %s -m pip install pytest-cov", py, py)
-		return
-	}
+	covPlugin, hasCov := pyVersion(py, p.dir, pytestCovProbe)
+	// --cov-context needs coverage.py 5.0 and pytest-cov 2.8; older ones reject it
+	contexts := hasCov && pyAtLeast(covVersion, 5, 0) && pyAtLeast(covPlugin, 2, 8)
 	if hasCov {
-		p.contexts = true
+		p.contexts = contexts
 		cov := "--cov"
 		if src != "" {
 			cov = "--cov=" + src
 		}
-		args := append([]string{py, "-m", "pytest", cov, "--cov-branch", "--cov-context=test", "--cov-report="}, reporter...)
+		args := []string{py, "-m", "pytest", cov, "--cov-branch"}
+		if contexts {
+			args = append(args, "--cov-context=test")
+		}
+		args = append(append(args, "--cov-report="), reporter...)
 		p.steps = []step{{argv: args, env: []string{"COVERAGE_FILE=" + data}}}
 	} else {
-		args := []string{py, "-m", "coverage", "run", "--branch", "--data-file=" + data}
+		run := dataFile(covVersion, data, []string{py, "-m", "coverage", "run", "--branch"})
 		if src != "" {
-			args = append(args, "--source="+src)
+			run.argv = append(run.argv, "--source="+src)
 		}
-		args = append(append(args, "-m", "pytest"), reporter...)
-		p.steps = []step{{argv: args}}
+		run.argv = append(append(run.argv, "-m", "pytest"), reporter...)
+		p.steps = []step{run}
 	}
-	p.steps = append(p.steps,
-		step{argv: []string{py, "-m", "coverage", "json", "--show-contexts", "--data-file=" + data, "-o", jsonRep}, optional: true},
-		step{argv: []string{py, "-m", "coverage", "lcov", "--data-file=" + data, "-o", lcov}, optional: true})
+	jsonStep := dataFile(covVersion, data, []string{py, "-m", "coverage", "json", "--show-contexts"})
+	lcovStep := dataFile(covVersion, data, []string{py, "-m", "coverage", "lcov"})
+	jsonStep.argv, jsonStep.optional = append(jsonStep.argv, "-o", jsonRep), true
+	lcovStep.argv, lcovStep.optional = append(lcovStep.argv, "-o", lcov), true
+	p.steps = append(p.steps, jsonStep, lcovStep)
 	if footprints {
-		pythonFootprints(p, root, py, data, jsonRep)
+		pythonFootprints(p, root, py, data, jsonRep, contexts)
 	}
+}
+
+// dataFile is a `coverage` step on data: the commands take --data-file from
+// coverage.py 6.3, older ones read COVERAGE_FILE.
+func dataFile(version, data string, argv []string) step {
+	if !pyAtLeast(version, 6, 3) {
+		return step{argv: argv, env: []string{"COVERAGE_FILE=" + data}}
+	}
+	return step{argv: append(argv, "--data-file="+data)}
 }
 
 // pythonFootprints adds the collector (docs/design-footprints.md §6): the
 // direct-target plugin and the C tracer on the pytest run, then the helper
-// that reads the per-test contexts out of the data file.
-func pythonFootprints(p *plan, root, py, data, jsonRep string) {
+// that reads the per-test contexts out of the data file. Without contexts
+// the run goes on and the module gets no footprints, only the install line.
+func pythonFootprints(p *plan, root, py, data, jsonRep string, contexts bool) {
+	if !contexts {
+		p.footprints = func() (*footprint.Doc, error) { return nil, footprint.PythonNoContexts(py) }
+		return
+	}
 	files := footprint.NewPythonFiles(p.out)
 	if err := files.Install(); err != nil {
 		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)

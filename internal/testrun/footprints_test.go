@@ -26,13 +26,20 @@ func TestFootprintsFlagAndItsConflicts(t *testing.T) {
 }
 
 // pythonModule is a project whose .venv python imports everything except
-// the modules named in missing.
+// the modules named in missing, and prints no version.
 func pythonModule(t *testing.T, missing ...string) (string, module) {
+	return pythonModuleAt(t, "", "", missing...)
+}
+
+// pythonModuleAt is pythonModule whose coverage and pytest-cov probes print
+// these versions.
+func pythonModuleAt(t *testing.T, coverage, pytestCov string, missing ...string) (string, module) {
 	root := discover.Resolve(t.TempDir())
 	body := "#!/bin/sh\n"
 	for _, m := range missing {
 		body += "case \"$2\" in *" + m + "*) exit 1;; esac\n"
 	}
+	body += "case \"$2\" in *version_info*) echo " + coverage + ";; *pytest-cov*) echo " + pytestCov + ";; esac\n"
 	write(t, filepath.Join(root, ".venv", "bin", "python"), body+"exit 0\n", 0o755)
 	write(t, filepath.Join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n", 0o666)
 	src := write(t, filepath.Join(root, "app", "a.py"), "x = 1\n", 0o666)
@@ -68,12 +75,77 @@ func TestPythonFootprintsAddThePluginTheTracerAndTheHelper(t *testing.T) {
 	}
 }
 
-func TestPythonFootprintsNeedPytestCov(t *testing.T) {
-	root, _ := pythonModule(t, "pytest_cov")
-	code, _, stderr := runTest(t, "--root", root, "--footprints")
+func TestPythonFootprintsWithoutPytestCovRunTheTestsAndNameTheInstall(t *testing.T) {
+	root, m := pythonModule(t, "pytest_cov")
+	p := buildPlan(root, m, Options{Footprints: true})
 	py := filepath.Join(root, ".venv", "bin", "python")
-	if code != 1 || stderr != "per-test footprints need pytest-cov for "+py+": run "+py+" -m pip install pytest-cov\n" {
-		t.Fatalf("exit %d %q", code, stderr)
+	if p.hint != "" || p.contexts || len(p.steps) != 3 || strings.Join(p.steps[0].argv[:4], " ") != py+" -m coverage run" {
+		t.Fatalf("the run goes on without contexts: hint %q, steps %+v", p.hint, p.steps)
+	}
+	doc, err := p.footprints()
+	if doc != nil || err == nil || err.Error() != "no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+py+" -m pip install -U coverage pytest-cov" {
+		t.Errorf("doc %v err %v", doc, err)
+	}
+	if discover.Exists(footprint.NewPythonFiles(p.out).Dir) {
+		t.Error("no collector is written when it cannot collect")
+	}
+}
+
+func TestOldCoverageGetsNoContextFlagAndCOVERAGE_FILE(t *testing.T) {
+	// coverage.py 4.5 with pytest-cov 2.10: pytest-cov rejects --cov-context, coverage has no --data-file
+	root, m := pythonModuleAt(t, "4.5", "2.10.1")
+	p := buildPlan(root, m, Options{Footprints: true})
+	data := filepath.Join(p.covDir(), ".coverage")
+	run := strings.Join(p.steps[0].argv, " ")
+	if p.hint != "" || p.contexts || strings.Contains(run, "--cov-context") || !strings.Contains(run, "--cov-branch --cov-report=") {
+		t.Fatalf("pytest argv %s", run)
+	}
+	report := p.steps[1]
+	if strings.Contains(strings.Join(report.argv, " "), "--data-file") || !reflect.DeepEqual(report.env, []string{"COVERAGE_FILE=" + data}) || !report.optional {
+		t.Errorf("report step %+v", report)
+	}
+	if _, err := p.footprints(); err == nil || !strings.HasPrefix(err.Error(), "no per-test contexts") {
+		t.Errorf("footprints: %v", err)
+	}
+	// coverage.py 5.5 with pytest-cov 2.12: contexts and the collector, still COVERAGE_FILE for the reports
+	root, m = pythonModuleAt(t, "5.5", "2.12.1")
+	p = buildPlan(root, m, Options{Footprints: true})
+	if !p.contexts || len(p.steps) != 4 || !strings.Contains(strings.Join(p.steps[0].argv, " "), "--cov-context=test") ||
+		p.steps[1].env == nil || strings.Contains(strings.Join(p.steps[2].argv, " "), "--data-file") {
+		t.Errorf("5.5 plan: %+v", p.steps)
+	}
+	// pytest-cov 2.7 predates --cov-context even with coverage.py 7
+	root, m = pythonModuleAt(t, "7.17", "2.7.1")
+	if p = buildPlan(root, m, Options{}); p.contexts || strings.Contains(strings.Join(p.steps[0].argv, " "), "--cov-context") {
+		t.Errorf("pytest-cov 2.7 plan: %+v", p.steps[0])
+	}
+	// coverage.py 6.2 without pytest-cov: `coverage run` reads COVERAGE_FILE too
+	root, m = pythonModuleAt(t, "6.2", "", "pytest_cov")
+	p = buildPlan(root, m, Options{})
+	if strings.Contains(strings.Join(p.steps[0].argv, " "), "--data-file") || len(p.steps[0].env) != 1 {
+		t.Errorf("6.2 coverage run: %+v", p.steps[0])
+	}
+	// smoke: 6.3 and later keep --data-file and no extra env
+	root, m = pythonModuleAt(t, "6.3", "4.0.0")
+	p = buildPlan(root, m, Options{})
+	if got := p.steps[1].argv; got[len(got)-3] != "--data-file="+filepath.Join(p.covDir(), ".coverage") || p.steps[1].env != nil {
+		t.Errorf("6.3 report: %+v", p.steps[1])
+	}
+}
+
+func TestADegradedCollectorSaysSoInOneLineAndWritesItsFile(t *testing.T) {
+	var stderr strings.Builder
+	p := &plan{module: module{language: "python"}, out: t.TempDir()}
+	p.footprints = func() (*footprint.Doc, error) {
+		return &footprint.Doc{Language: "python", Granularity: footprint.GranLine, Note: "line footprints only, no branch arms: why"}, nil
+	}
+	rec := RunRecord{Module: ".", Results: "r.xml"}
+	doc := footprints(t.TempDir(), p, &rec, &stderr)
+	if doc == nil || rec.Footprints == "" || stderr.String() != "python .: line footprints only, no branch arms: why\n" {
+		t.Errorf("doc %v rec %+v stderr %q", doc, rec, stderr.String())
+	}
+	if raw, _ := os.ReadFile(filepath.Join(p.out, footprint.FileName)); !strings.Contains(string(raw), `"granularity":"line"`) || strings.Contains(string(raw), "why") {
+		t.Errorf("the file is written, the note is not: %s", raw)
 	}
 }
 
