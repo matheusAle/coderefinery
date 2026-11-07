@@ -100,8 +100,13 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 			_ = os.WriteFile(config, []byte(testrun.NextestConfig), 0o666)
 		}
 		a.tool, a.reportFile, a.noReport = "nextest", filepath.Join("target", "nextest", "coderefinery", "junit.xml"), "cargo nextest wrote no JUnit report"
-		a.build = func(string, []string) Command {
-			return Command{Argv: append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...)}
+		a.build = func(results string, _ []string) Command {
+			cmd := Command{Argv: append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...)}
+			if os.Getenv("CARGO_TARGET_DIR") != "" {
+				// one shared build dir would let parallel workers run each other's mutant
+				cmd.Env = []string{"CARGO_TARGET_DIR=" + filepath.Dir(filepath.Dir(filepath.Dir(results)))}
+			}
+			return cmd
 		}
 	case "clojure":
 		if len(argv) < 2 || argv[0] != "clj" || argv[1] != "-M:test" {

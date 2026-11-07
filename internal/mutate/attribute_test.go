@@ -347,3 +347,29 @@ func TestAttributionPlansPerLanguage(t *testing.T) {
 		t.Errorf("jest hint %q", hint)
 	}
 }
+
+func TestRustAttributionKeepsEachWorkersBuildDir(t *testing.T) {
+	root := tempRoot(t)
+	bin := filepath.Join(root, "bin")
+	writeFile(t, filepath.Join(bin, "cargo-nextest"), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(bin, "cargo-nextest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CARGO_TARGET_DIR", "")
+	a, hint := newAttribution(root, filepath.Join(root, "src", "lib.rs"), "rust", Command{Argv: []string{"cargo", "test"}}, root, "")
+	if hint != "" {
+		t.Fatal(hint)
+	}
+	results := a.resultsPath("/w", "/w/crate")
+	config := filepath.Join(root, ".metrics", "tests", "rust", "coverage", "nextest.toml")
+	plain := a.build(results, nil)
+	if results != "/w/crate/target/nextest/coderefinery/junit.xml" || plain.Env != nil ||
+		strings.Join(plain.Argv, " ") != "cargo nextest run --no-fail-fast --config-file "+config+" --profile coderefinery" {
+		t.Fatalf("nextest %s %v %v", results, plain.Argv, plain.Env)
+	}
+	t.Setenv("CARGO_TARGET_DIR", "/shared/target")
+	if c := a.build(results, nil); !reflect.DeepEqual(c.Env, []string{"CARGO_TARGET_DIR=/w/crate/target"}) || !reflect.DeepEqual(c.Argv, plain.Argv) {
+		t.Errorf("a shared CARGO_TARGET_DIR is replaced by the worker's own: %v", c.Env)
+	}
+}
