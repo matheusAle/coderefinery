@@ -3,7 +3,8 @@
 # a second Python venv with pytest-cov (contexts) for fixtures/python-tests and
 # fixtures/python-footprints (docs/design-footprints.md), and
 # node_modules for the TS/JS ones (ts-footprints and js-footprints too) and
-# fixtures/react (`coderefinery react`).
+# fixtures/react (`coderefinery react`). fixtures/rust-footprints needs
+# cargo, cargo-nextest and cargo-llvm-cov on PATH (nothing is installed here).
 # The harness fixtures (setup.sh) are untouched.
 # Installs stay under .local/ and the fixture dirs; deletes use literal paths only.
 set -euo pipefail
@@ -33,4 +34,5 @@ rm -rf js-jest-tests/.metrics js-jest-tests/target js-jest-tests/coverage
 rm -rf react/.metrics react/target react/coverage react/node_modules/.vite
 rm -rf ts-footprints/.metrics ts-footprints/target ts-footprints/coverage ts-footprints/node_modules/.vite
 rm -rf js-footprints/.metrics js-footprints/target js-footprints/coverage
+rm -rf rust-footprints/.metrics rust-footprints/target rust-footprints/Cargo.lock
 echo "test fixtures ready"
