@@ -208,6 +208,11 @@ esac`,
 	if !strings.Contains(stderr, "rust .: nextest 4 passed, 2 failed, 0 skipped (region coverage)\n") {
 		t.Errorf("summary:\n%s", stderr)
 	}
+	// nextest's store (the JUnit file) stays below the workspace when the build goes elsewhere
+	t.Setenv("CARGO_TARGET_DIR", filepath.Join(root, "elsewhere"))
+	if code, _, stderr := runTest(t, "--root", root); code != 2 || !strings.Contains(stderr, "rust .: nextest 4 passed, 2 failed, 0 skipped (region coverage)\n") {
+		t.Errorf("with CARGO_TARGET_DIR: exit %d\n%s", code, stderr)
+	}
 }
 
 // No Clojure CLI on the build machine: a fake clj writes the Kaocha sample.

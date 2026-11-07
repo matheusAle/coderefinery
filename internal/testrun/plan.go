@@ -510,11 +510,8 @@ func rustPlan(p *plan, noCov bool) {
 	if err := os.MkdirAll(filepath.Dir(config), 0o777); err == nil {
 		_ = os.WriteFile(config, []byte(NextestConfig), 0o666)
 	}
-	target := os.Getenv("CARGO_TARGET_DIR")
-	if target == "" {
-		target = filepath.Join(p.dir, "target")
-	}
-	junit := filepath.Join(target, "nextest", "coderefinery", "junit.xml")
+	// nextest's store dir is target/nextest below the workspace, whatever CARGO_TARGET_DIR says
+	junit := filepath.Join(p.dir, "target", "nextest", "coderefinery", "junit.xml")
 	p.cleanup = append(p.cleanup, junit)
 	p.collect = func() error { return copyFile(junit, p.results) }
 }
