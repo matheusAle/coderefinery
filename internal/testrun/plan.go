@@ -194,7 +194,7 @@ func buildPlan(root string, m module, opts Options) *plan {
 	case "java":
 		javaPlan(p, root, noCov, opts.Footprints)
 	case "rust":
-		rustPlan(p, noCov)
+		rustPlan(p, root, noCov, opts.Footprints)
 	case "clojure":
 		clojurePlan(p, noCov)
 	default:
@@ -482,7 +482,7 @@ func javaFootprints(p *plan, root string, args []string) []string {
 // NextestConfig is the generated nextest profile (§2.1).
 const NextestConfig = "[profile.coderefinery]\nfail-fast = false\n\n[profile.coderefinery.junit]\npath = \"junit.xml\"\n"
 
-func rustPlan(p *plan, noCov bool) {
+func rustPlan(p *plan, root string, noCov, footprints bool) {
 	p.tool = "nextest"
 	if !onPath("cargo-nextest") {
 		p.hint = "install cargo-nextest: cargo install cargo-nextest --locked"
@@ -514,6 +514,9 @@ func rustPlan(p *plan, noCov bool) {
 	junit := filepath.Join(p.dir, "target", "nextest", "coderefinery", "junit.xml")
 	p.cleanup = append(p.cleanup, junit)
 	p.collect = func() error { return copyFile(junit, p.results) }
+	if footprints && !noCov {
+		rustFootprints(p, root, config)
+	}
 }
 
 func clojurePlan(p *plan, noCov bool) {
