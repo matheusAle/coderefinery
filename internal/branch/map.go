@@ -292,41 +292,59 @@ func (m *mapper) opensOnly(line, col int) bool {
 // measures as a true/false pair.
 var llvmDecisions = map[string]bool{"if_expression": true, "while_expression": true}
 
-// llvm: llvm-cov --branch measures each condition. A condition that is an
-// operand of a && / || chain is reported as that operand; otherwise it
-// belongs to the nearest if/while on its line that starts before it, true
-// being the decision's first arm and false its second.
+// llvm: llvm-cov --branch measures each condition, located by LlvmArm. An
+// operand of a && / || chain is reported as that operand with the outcome it
+// never had; any other condition as its decision's arm.
 func (m *mapper) llvm(hits []coverage.ArmHit) {
 	for _, h := range hits {
 		if h.Hits > 0 || h.Reached <= 0 {
 			continue
 		}
-		if d, a, ok := m.operandAt(h.Line, h.Column); ok {
-			outcome := []string{"true", "false"}[min(h.Index, 1)]
-			text := a.Label + " never " + outcome
+		d, a, ok := LlvmArm(m.decs, h.Line, h.Column, h.Index)
+		switch {
+		case !ok:
+		case isOperand(a):
+			text := a.Label + " never " + LlvmOutcome(h.Index)
 			if a.Text != "" {
-				text = a.Label + " (" + a.Text + ") never " + outcome
+				text = a.Label + " (" + a.Text + ") never " + LlvmOutcome(h.Index)
 			}
 			m.add(d, a.Label, text, a.StartLine, a.EndLine)
-			continue
-		}
-		var owner *Decision
-		for _, d := range m.onLine(h.Line, func(d Decision) bool { return llvmDecisions[d.Kind] }) {
-			if d.Column <= h.Column {
-				owner = &d
-			}
-		}
-		if owner != nil && h.Index < len(owner.Arms) {
-			m.addArm(*owner, owner.Arms[h.Index])
+		default:
+			m.addArm(d, a)
 		}
 	}
 }
 
+// LlvmOutcome names an llvm-cov branch outcome: index 0 is true, 1 false.
+func LlvmOutcome(index int) string { return []string{"true", "false"}[min(max(index, 0), 1)] }
+
+// LlvmArm locates the llvm-cov --branch condition starting at (line, col),
+// outcome index (0 true, 1 false): the operand arm of a && / || chain that
+// starts there; otherwise the arm index of the nearest if/while on its line
+// that starts before it (true its first arm, false its second).
+func LlvmArm(decs []Decision, line, col, index int) (Decision, Arm, bool) {
+	if d, a, ok := operandAt(decs, line, col); ok {
+		return d, a, true
+	}
+	var owner *Decision
+	for _, d := range decisionsOn(decs, line, func(d Decision) bool { return llvmDecisions[d.Kind] }) {
+		if d.Column <= col {
+			owner = &d
+		}
+	}
+	if owner != nil && index >= 0 && index < len(owner.Arms) {
+		return *owner, owner.Arms[index], true
+	}
+	return Decision{}, Arm{}, false
+}
+
+func isOperand(a Arm) bool { return strings.HasPrefix(a.Label, "operand ") }
+
 // operandAt finds the operand arm of a logical chain starting at (line, col).
-func (m *mapper) operandAt(line, col int) (Decision, Arm, bool) {
-	for _, d := range m.decs {
+func operandAt(decs []Decision, line, col int) (Decision, Arm, bool) {
+	for _, d := range decs {
 		for _, a := range d.Arms {
-			if strings.HasPrefix(a.Label, "operand ") && a.StartLine == line && a.StartColumn == col {
+			if isOperand(a) && a.StartLine == line && a.StartColumn == col {
 				return d, a, true
 			}
 		}

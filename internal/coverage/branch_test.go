@@ -1,9 +1,11 @@
 package coverage
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -218,6 +220,34 @@ func TestLlvmRegionsAndBranches(t *testing.T) {
 	}
 	if b.Granularity != GranBranch || !reflect.DeepEqual(missed(b), want) {
 		t.Fatalf("branches %s %+v", b.Granularity, missed(b))
+	}
+}
+
+func TestReadLlvmUnitsKeepsRegionsBesideBranches(t *testing.T) {
+	files, err := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-branches.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := files["/build/ub-demo/src/lib.rs"]
+	wantBranches := map[LlvmSpan][2]int{{4, 8, 4, 13}: {1, 0}, {4, 17, 4, 23}: {0, 1}, {19, 12, 19, 19}: {2, 0}}
+	wantRegions := map[LlvmSpan]int{{3, 30, 11, 2}: 1, {4, 24, 6, 6}: 0}
+	if len(files) != 1 || !reflect.DeepEqual(u.Branches, wantBranches) || !reflect.DeepEqual(u.Regions, wantRegions) {
+		t.Fatalf("units %+v", u)
+	}
+	// instantiations sharing a span add up; gap regions (kind 3) are dropped
+	regions, _ := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-regions.json")))
+	if r := regions["/build/ub-demo/src/lib.rs"].Regions; len(r) != 10 || r[LlvmSpan{19, 20, 19, 25}] != 3 {
+		t.Fatalf("regions %+v", r)
+	}
+	// smoke: ParseLlvmCov still reports that file by its branches only
+	set, _ := ParseLlvmCov(sample(t, "llvm-cov-branches.json"))
+	for _, a := range set.Files["/build/ub-demo/src/lib.rs"].Arms {
+		if a.Kind != KindLLVM {
+			t.Fatalf("crap --branches arms changed: %+v", a)
+		}
+	}
+	if _, err := ReadLlvmUnits(strings.NewReader("{")); err == nil || !strings.HasPrefix(err.Error(), "llvm-cov JSON: ") {
+		t.Errorf("bad JSON: %v", err)
 	}
 }
 
