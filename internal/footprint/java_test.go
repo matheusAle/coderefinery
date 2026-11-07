@@ -589,6 +589,10 @@ func TestJavaFilesInstallCompilesTheListenerOnce(t *testing.T) {
 	if err != nil {
 		t.Skip("no javac")
 	}
+	// A version-manager shim (asdf) can be on PATH with no JDK selected.
+	if out, err := exec.Command(javac, "-version").CombinedOutput(); err != nil {
+		t.Skipf("javac is not usable: %s", strings.TrimSpace(string(out)))
+	}
 	f := NewJavaFiles(t.TempDir())
 	if err := f.Install(javac); err != nil {
 		t.Fatal(err)
