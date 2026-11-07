@@ -1,7 +1,7 @@
 # design-footprints: per-test footprints crossed with the kill matrix
 
-Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b) and the
-JS/TS collector for Jest and Vitest (§6c) are built; Java, Rust and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
+Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b), the
+JS/TS collector for Jest and Vitest (§6c) and the Java collector for Maven (§6d) are built; Rust, Gradle and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
 `docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
 bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
@@ -13,7 +13,8 @@ Per test T (a case of the results, `internal/testresult` id):
 - **covered(T)**: the lines and units T executes. A unit is a branch arm, block, region or probe,
   labelled with the granularity the tool really has (§3).
 - **targets(T)**: the functions T's body calls directly (Python: measured at run time; Go: read
-  statically from the test body, §6b; JS/TS: read from the test's callback, §6c; other languages: §8).
+  statically from the test body, §6b; JS/TS: read from the test's callback, §6c; Java: read from the
+  `@Test` method, §6d; other languages: §8).
 - **deps(T)** = functions covered by T that are not targets. A function is covered by T when T
   executes one of its units, or a line of its body (its first line is left out: a Python `def` line
   runs at import).
@@ -51,7 +52,11 @@ onto a function by its line (innermost span), and onto the decision and arm crap
   whose initializer or condition holds a call, and every testify `assert.`/`require.` call
   statement whose arguments after `t` hold a call. JS/TS: in the test's `it`/`test` callback (found as for the
   targets, §6c), expression statements `expect(<args holding a call>)…` (the whole chain,
-  `await` allowed), `assert(…)`/`assert.x(…)` and `t.x(…)` whose arguments hold a call. Other
+  `await` allowed), `assert(…)`/`assert.x(…)` and `t.x(…)` whose arguments hold a call. Java: in
+  the `@Test` method (found by its class chain and name; lambdas included), expression statements
+  whose call chain starts with `assert*` (unqualified or on a class): JUnit `assertEquals`/
+  `assertTrue`/`assertThrows`… with an argument holding a call, AssertJ `assertThat(<call>).isX(…)`
+  (the whole chain), Hamcrest `assertThat([reason,] <actual holding a call>, matcher)`. Other
   languages register a finder in `assertionFinders`.
 - Flaky tests and ids missing from the latest results are left out. Everything is per case over the
   whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
@@ -100,7 +105,9 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
   `coverage/tests/<package>.prof` (each test's executed blocks); JS/TS leaves `footprints/` (the
   setup file, the generated Vitest config, the V8 converter), `coverage/pertest/` (the hooks'
   `pertest-*.json`), `coverage/pertest-istanbul/` (V8, converted) and `coverage/pertest-fallback/<n>/`
-  (reruns).
+  (reruns); Java leaves `footprints/` (the listener and helper sources, the stubs, their classes),
+  `coverage/jacoco.exec` (the agent's file with a session per test), `coverage/runtime.txt` and
+  `coverage/probes.txt` (the probe map).
 - `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
   universe, untaken ones with `:tests []`:
   ```
@@ -146,7 +153,12 @@ llvm-cov region `l1:c1-l2:c2`, branch `l1:c1-l2:c2#t|f`.
   prints `typescript <module>: no footprints: mocha has no per-test collector yet (Jest and Vitest
   have one)`. A failed safety net (§6c) prints `typescript <module>: no footprints: per-test
   counters do not add up to the coverage report (<n> arms differ; first: <file> <type>:<line>:<arm>
-  report <a>, tests <b>)` and writes no file.
+  report <a>, tests <b>)` and writes no file. Java (exit 1): `per-test footprints need javac (a
+  JDK): set JAVA_HOME or put javac on PATH`, `cannot set up per-test footprints: <javac error>`;
+  a run without sessions prints `java <module>: no footprints: no per-test sessions: the JaCoCo agent
+  or the listener did not run (a pom <argLine> without @{argLine}, or a provider other than the
+  JUnit Platform)`; Gradle prints `java <module>: no footprints: Gradle footprints not supported yet
+  (Maven only)`.
 - `coderefinery tests [--own-coverage x] [--own-score x] [--same-path x]` (0 ≤ x ≤ 1): adds the
   sections when any `runs.edn` record has `:footprints`.
 
@@ -278,6 +290,89 @@ never edited (the `design-react.md` §11 pattern, sharing its config/`--showConf
   second run and the conversion). `footprints.json` 3.4 KB. Research on 2000 tests: Istanbul hook
   +17 %, V8 collection +70 % plus a conversion that grows with tests × touched scripts.
 
+## 6d. Java collector (built: Maven + JUnit Platform)
+
+```
+mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report \
+  -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0 \
+  -Djacoco.propertyName=coderefineryAgent \
+  '-DargLine=@{coderefineryAgent},includes=<pkg>.*:… "-Dcoderefinery.footprints.dir=<out>/coverage" -Djunit.jupiter.execution.parallel.enabled=false' \
+  -Dmaven.test.additionalClasspath=<out>/footprints/classes \
+  -Djacoco.destFile=<out>/coverage/jacoco.exec -Djacoco.dataFile=<out>/coverage/jacoco.exec
+<java.home>/bin/java -cp <out>/footprints/classes:<org.jacoco.core 0.8.12 + ASM 9.7 of the local repository> \
+  coderefinery.footprints.ProbeMap <out>/coverage/probes.txt <module>/**/target/classes
+```
+
+- **Delivery (decision)**: the Java side is **source** embedded in the binary
+  (`internal/footprint/java/`), compiled on demand with the project's `javac` (`JAVA_HOME`, else
+  `PATH`) into `.metrics/tests/java[/<slug>]/footprints/classes`, once (again only when the
+  embedded source changes). No jar in the repository, no build step, the Go side stays stdlib. The
+  listener compiles with `--release 8` (else the JDK's default) against three stubs of the JUnit
+  Platform types with `-implicit:none`, so only its class is emitted and no JUnit or JaCoCo jar is
+  needed at compile time (JaCoCo's `RT`/`IAgent` and `TestIdentifier.getSource` are reached by
+  reflection). `META-INF/services` registers it (JUnit Platform auto-registration) and
+  `-Dmaven.test.additionalClasspath` puts the directory on the test classpath: the pom is not edited.
+- **Listener** (`PerTestListener`): before each test it dumps and resets the agent as session
+  `coderefinery-outside`; after it, as `<class>\t<legacy reporting name>\t<unique id>`, then names
+  the agent's session `coderefinery-outside` again. Dumps are appended under a file lock to the
+  agent's own destfile, which also gets the agent's end-of-JVM dump. The exec therefore holds the
+  whole run: the `report` goal reads it and `jacoco.xml` equals a plain run's (verified on the
+  fixture: every `<line>` and counter identical, only `<sessioninfo>` rows differ), so crapper's
+  coverage needs no second run (research §8.1 solved by merging the sessions). It also records the
+  test JVM's `localRepository` (Surefire sets it) and `java.home` in `coverage/runtime.txt`.
+- **Probe map** (`ProbeMap`, run once after the tests by the test JVM's `java`, on
+  `org.jacoco.core` and ASM from the local repository the report goal just resolved): per class with
+  code (CRC64 id, VM name, package, `SourceFile`) its executable lines, and per probe, numbered as
+  the instrumenter numbers them (JaCoCo's `ClassProbesAdapter`), the control-flow edge it sits on
+  (the line it leaves, the line it enters, 0 for a method exit) and the lines JaCoCo's public
+  `Analyzer` credits when that probe alone is set (its chain back to the nearest merge point). One
+  analysis per probe: cost grows with the number of probes of the module.
+- **Go side** (`footprint.BuildJava`): the exec is parsed with `encoding/binary` (blocks `0x01`
+  header, `0x10` session, `0x11` class data; modified UTF-8; varint length and LSB-first bits);
+  only test sessions count. A class maps onto its source by package + `SourceFile` among the
+  module's main sources (test classes, generated or ambiguous sources are left out). A test's units
+  are its hit probes; its lines are the union of what they credit alone, which is exactly JaCoCo's
+  line coverage.
+- **Units**: kind `probe`, id `<16 hex digits of the class id>:<probe index>`, located by
+  `locateProbe` on an edge `line → to` that the collector anchors: a probe leaving a decision's line
+  for another line keeps its edge (a jump: the arm holding `to`, else the decision's spanless arm,
+  `false`/`exit`); a probe staying on a decision's line but crediting lines below (a `for` update
+  and back jump) is the edge into the deepest of them (`body`); any other probe whose chain passes a
+  decision above it in its function is the edge from the nearest such decision into the probe's
+  line (`return total` after `if (vip) {…}` is `if (vip)`'s `false`); else its own edge, in the
+  innermost arm holding its line (a loop's entry, staying on the loop's line, is in none).
+  **Exact** for if/else, switch cases and loops (each outcome has its own edge). **Approximate**:
+  compound conditions (`a && b` compiles to several jumps, all from the `if` line: they land on the
+  `if`'s arms, never on the operand arms), synthetic branches (string `switch`, try-with-resources,
+  which JaCoCo partly filters), two arms on one line (lines only), and one arm per unit: an arm
+  entered through a single-predecessor edge has no probe of its own, its tests show on the next
+  probe downstream, located on the nearest decision (on the fixture `if (total < 0)`'s false arm has
+  no unit; its tests are on `if (vip)`'s arms). A probe outside every arm (straight-line code,
+  constructors) is not weighty, like a Go block.
+- **Test ids**: Surefire's. The class is the test's `MethodSource`/`ClassSource` (else the unique
+  id's `[class:]`, `[nested-class:]` with `$`, or Vintage `[runner:]`), the name its legacy
+  reporting name; the pair goes through `testresult`'s Surefire parser and `Rebase`, so `vip()` is
+  `…::QuoteServiceTest::vip` and `tiers(String)[1]` keeps its index, as in `results/`.
+- **Targets** (`java_targets.go`, static, `function`): the calls of the `@Test` method (lambdas and
+  anonymous classes included; helper methods of the test class followed): `foo()` through the
+  file's static imports, `Type.foo()` to the module class `Type` the file sees (its package,
+  single-type and on-demand imports), `x.foo()` on anything else to every method `foo` of those
+  classes (receivers are not typed). Constructors are not crap functions, so `new T()` names none.
+- **Mutation data**: `mutate --attribute` runs the existing plan (`mvn -q test
+  -DexcludeTags=no-mutate`, Surefire reports per mutant): kills are credited per test case, across
+  packages of the module, so every finding works without a `--test-command`.
+- **Limits**: Maven with the JUnit Platform provider (JUnit 5; JUnit 4 through Vintage). JUnit 4
+  on the classic provider, TestNG, a pom `<argLine>` without `@{argLine}` or a pom
+  `additionalClasspathElements` leave no session: `no footprints: no per-test sessions …` (the
+  research's per-class `-Dtest=` fallback is not built). Jupiter parallelism is forced off; Surefire
+  forks are fine (each appends under the lock). What runs outside tests (`@BeforeAll`, static
+  initializers on first load) belongs to no test. Gradle: one line, no file (an init script could
+  inject the same listener; not built).
+- **Cost** (`fixtures/java-footprints`, 8 tests, Maven 3.9.9, Temurin 21, warm, best of 3): `test`
+  3.5 s vs `test --footprints` 3.1 s (Maven dominates; noise); the first run in a project adds ~2 s
+  (javac of the listener and the helper). `jacoco.exec` 3.0 KB, `probes.txt` 0.6 KB,
+  `footprints.json` 5.6 KB. Research: the listener costs ~0 on 3000 tests (6.3 s vs 6.7 s).
+
 ## 7. Seams for collectors
 
 A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
@@ -293,7 +388,7 @@ finder to `assertionFinders` (`assertions.go`). The analysis and report need no 
 |---|---|---|---|---|
 | Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (`test --go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
 | JS/TS | built for Jest and Vitest (§6c); Mocha + c8 and node:test: a V8 `--require`/`--import` preload, plain JS offsets map straight to the source | `branch` (Istanbul arms; V8 block ranges for Mocha) | `function` (§6c) | §6c |
-| Java | one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test; parse the exec in Go | `probe` (`<classId>:<probe>`, mapped to lines/branch credit by a single-probe analysis); fallback `branch-count` per line | `file`: classes named in the test (imports, instantiations) or the test-name match | ≈0 over a normal run |
+| Java | **built for Maven (§6d)**: one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test, exec parsed in Go, probes mapped by a one-shot probe-map helper; Gradle (an init script) and the per-class `-Dtest=` fallback are not built | `probe` (`<classId>:<probe>`, edge + single-probe line credit) | `function`, static: the calls of the `@Test` method | ≈0 over a normal run (§6d) |
 | Rust | `cargo llvm-cov show-env` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated `.metrics/runner.sh` giving each test process its own profraw; `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `file`: the test's own module files | ~15 ms CPU per test export |
 
 Test ids per language follow design-tests §1.1 (Go `pkg::TestX/sub`, nextest `binary::path`, Surefire

@@ -156,8 +156,8 @@ Offenders: 1 test kills nothing, 1 test is shadowed
 `coderefinery test --footprints` also records, per test, the lines and branch
 arms it executes and the functions its body calls directly (its targets);
 `.metrics/tests/arms.edn` then lists every arm with the tests that take it.
-Python with pytest-cov, Go, and Jest and Vitest (`references/typescript-javascript.md`)
-for now (other languages print
+Python with pytest-cov, Go, Jest and Vitest (`references/typescript-javascript.md`)
+and Java on Maven (`references/java.md`) for now (other languages print
 `no per-test footprints for <lang> yet`; Go: `references/go.md`). Then run `mutate --attribute` and
 `tests` as usual: the report adds these sections. They are advice; the exit
 status does not change. Design: `docs/design-footprints.md`.
