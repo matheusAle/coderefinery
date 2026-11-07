@@ -111,3 +111,63 @@ match rate (multiset intersection / longer side) and the first differing
 lines. mutator's `:tested-at` timestamp is masked (as the harness does;
 `-keep-tested-at` turns that off). The fixture parity gate with structural EDN
 comparison remains `harness/run.sh`.
+
+## Test elimination (test gates on real repos)
+
+A separate, manual benchmark of `coderefinery test --footprints`,
+`mutate --attribute`, `tests` and `dry --tests`. Write-up: docs/benchmarks.md,
+History "2026-11-07: Test elimination"; numbers for the website:
+`bench/results/tests-elimination.json`. Repos are the `#tests` lines of
+`repos.txt` (commented, so `fetch.sh`/`run.sh` ignore them). Everything lives
+in `.local/bench-tests/` (gitignored): `repos/` (clones), `runs/<repo>/`
+(stdout/stderr of every step, `test-timing.txt`, `mutate.timing`,
+`summary.json`), `bin/` (the binary measured), `scripts/`.
+
+```bash
+cd /Users/matheusale/workspaces/ub-mode && make build
+# env: harness/env.sh plus Java 21, Maven repo, Rust 1.99.1 with CARGO_HOME in .local
+cat > .local/bench-tests/env.sh <<'ENV'
+source /Users/matheusale/workspaces/ub-mode/harness/env.sh
+BT="$REPO_LOCAL/bench-tests"; export BT; CR="$BT/bin/coderefinery"; export CR
+export ASDF_JAVA_VERSION=temurin-21.0.13+9.0.LTS JAVA_HOME="$HOME/.asdf/installs/java/temurin-21.0.13+9.0.LTS"
+export MAVEN_OPTS="-Dmaven.repo.local=$REPO_LOCAL/m2"
+export ASDF_RUST_VERSION=1.99.1 RUSTUP_HOME="$HOME/.asdf/installs/rust/1.99.1" CARGO_HOME="$REPO_LOCAL/cargo-home"
+PATH="$JAVA_HOME/bin:$REPO_LOCAL/tools/maven/bin:$HOME/.asdf/installs/rust/1.99.1/bin:$PATH"; export PATH
+ENV
+source .local/bench-tests/env.sh && mkdir -p "$BT/bin" && cp bin/coderefinery "$BT/bin/"
+# clone: same shallow pinned fetch as fetch.sh
+grep '^#tests ' bench/repos.txt | while read -r _ name url sha _; do
+  mkdir -p "$BT/repos/$name" && git -C "$BT/repos/$name" init -q
+  git -C "$BT/repos/$name" remote add origin "$url" 2>/dev/null
+  git -C "$BT/repos/$name" fetch -q --depth 1 origin "$sha" && git -C "$BT/repos/$name" checkout -q -f FETCH_HEAD
+done
+# dependencies (inside each clone)
+(cd "$BT/repos/flask" && python3.12 -m venv .venv && .venv/bin/pip install -e . asgiref pytest python-dotenv pytest-cov coverage)
+(cd "$BT/repos/ts-pattern" && npm ci --ignore-scripts && npm install --no-save --ignore-scripts jest-junit)
+(cd "$BT/repos/fzf" && go mod download)
+(cd "$BT/repos/bytes" && cargo fetch)
+```
+
+Per repo, from its clone (`cd "$BT/repos/<name>"`); `<filter>` is `src` for
+flask and ts-pattern, `src/main` for commons-cli (two `.js` files under
+`src/site` otherwise make `test` exit 1), nothing for fzf and bytes;
+commons-cli also needs `export MAVEN_ARGS='-P!jacoco'` (commons-parent's own
+JaCoCo agent clashes with coderefinery's):
+
+```bash
+$CR test --root . <filter>; $CR test --footprints --root . <filter>   # time both, back to back, note the load
+$CR dry --tests --threshold 0.8 --root .
+$CR mutate --attribute --mutate-all --min-timeout 300 --max-workers 3 --root . <sample files>   # Go: add --fix-go-coverage
+$CR tests --root . ; $CR tests --group --root .
+```
+
+The sample files are the last column of the `#tests` lines. Time-box mutate
+(30–45 min a repo on a quiet machine); if you stop it, only the files it
+finished count (each file's `.metrics/mutate/**.edn` is written when the file
+is done). Do not pass `--use-existing-coverage` after `test`: mutate reads
+crap's coverage paths, not `.metrics/tests/`. On a loaded machine lower
+`--min-timeout` (fzf: 30 s, 6 workers) or looping mutants hold workers for
+minutes. Then `python3 .local/bench-tests/scripts/summarize.py <name>...` and
+`python3 .local/bench-tests/scripts/assemble.py <UTC timestamp>` rebuild the
+JSON (the scripts are not tracked; `summarize.py` documents the scope rules
+and the flask adjustment, and checks its covering set against the tool's).

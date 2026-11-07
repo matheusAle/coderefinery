@@ -602,3 +602,227 @@ Newest entries go at the bottom. Each entry uses this template:
 * **Notes / next:** the pair loop is no longer the hotspot. What is left is
   sequential parsing plus GC (TypeScript peak RSS is the largest file's
   tree). Parsing files in parallel is the next lever for both crap and dry.
+
+### 2026-11-07: Test elimination (coderefinery `57c55a1`)
+
+* **Change under test:** none. First measurement of the test gates on real
+  repos: `coderefinery test --footprints`, `mutate --attribute`,
+  `coderefinery tests`, `dry --tests`. Machine-readable results:
+  [`bench/results/tests-elimination.json`](../bench/results/tests-elimination.json)
+  (field definitions inside it); raw data in `.local/bench-tests/runs/<repo>/`.
+* **Run:** 14:55–17:10 UTC on the shared M4 (10 cores, 32 GiB, macOS 26.6.1).
+  Other jobs pushed the 1-minute load from 7 to 205 during the run; every
+  timing below records its load, and mutation wall times are inflated by it.
+
+#### Method
+
+* **Binary:** `bin/coderefinery` built from `main` `57c55a1` (`make build`;
+  `+dirty` only from untracked design exports), copied to
+  `.local/bench-tests/bin/` so later builds could not change it mid-run.
+* **Toolchains:** Python 3.12.3 + pytest 9.2.0, coverage 7.17.2, pytest-cov
+  7.1.0 (venv in the clone); Go 1.26.1; Temurin 21.0.13 + Maven 3.9.9
+  (`-Dmaven.repo.local=.local/m2`); Node 24.13.0 + Jest 30.1.3, ts-jest
+  29.4.1, jest-junit 17.0.0 (`--no-save`); Rust 1.99.1 + cargo-nextest
+  0.9.151 + cargo-llvm-cov 0.9.1 (`CARGO_HOME=.local/cargo-home`). Every
+  install and clone is under `.local/bench-tests/`.
+* **Repos** (pinned in `bench/repos.txt`, `#tests` section): flask
+  (Python), Apache Commons CLI (Java, Maven + JUnit 5), fzf (Go), tokio-rs
+  `bytes` (Rust), ts-pattern (TypeScript, Jest). Rejected, with reasons: gson
+  (JUnit 4 on the classic Surefire provider: no per-test footprints);
+  ripgrep crates (nextest writes the JUnit file to the workspace's
+  `target/`, coderefinery looks in the member crate's, so `test` records 0
+  results for any workspace member); radash (Jest 28 fake timers fail 47
+  tests on Node 24); luxon (40 tests fail in this environment, and
+  `src/package.json` would split the project); es-toolkit (178 s suite, 45
+  failing files: too slow for one full run per mutant); superjson (Vitest
+  0.34 rejects the `--coverage` + `--coverage.*` arguments `test` passes);
+  Fuse.js (tests import the built `dist/`, so source mutants never reach
+  them).
+* **Per repo, in the clone** (`source .local/bench-tests/env.sh`; `$CR` is
+  the snapshot binary):
+  1. `$CR test --root . <filter>` and `$CR test --footprints --root . <filter>`
+     back to back, twice where the load allowed (one pair for ts-pattern),
+     wall time with the load average. Overhead = median over the pairs of
+     footprints / plain − 1; a first footprints run that builds the
+     instrumented Rust binaries is reported apart (cold).
+  2. `$CR dry --tests --threshold 0.8 --root .` over the whole repo; a pair
+     counts as a test pair when both sides are test files.
+  3. `$CR mutate --attribute --mutate-all --min-timeout 300 --max-workers <3|4> --root . <files>`
+     (fzf: plus `--fix-go-coverage`, final run `--min-timeout 30 --max-workers 6`),
+     time-boxed: a run past the box was stopped after the file it was on,
+     and only finished files count. `--use-existing-coverage` was not used:
+     mutate reads crap's coverage locations (`target/coverage/...`), not
+     `.metrics/tests/`, so after `test` alone every site is UNCOVERED.
+  4. `$CR tests --root .` (and `--group`). Numbers are read from
+     `.metrics/tests.edn` and `.metrics/mutate/**` by
+     `.local/bench-tests/scripts/summarize.py`, which recomputes the covering
+     set with the tool's greedy rule; on unadjusted data it reproduces the
+     tool's covering set, `Shadowed` and `--group` counts exactly.
+* **Scope.** Mutation was sampled, so zero-kill and shadowed are counted over
+  the **tests in scope**: every test when the whole source tree was mutated
+  (flask), otherwise the tests in the test files of the sampled modules
+  (`FooTest.java`, `test_foo.py`, `foo_test.go`, `tests/test_foo.rs`; fzf
+  also `runeprefilter_test.go` and `fastpath_equiv_test.go`, which test
+  `algo.go`). Shadowing itself is computed over the whole suite. Skipped
+  cases are left out. Footprint findings (re-tested, only guard, same path)
+  need kills, so they only concern sampled functions; same assertion and dry
+  cover the whole suite.
+* **Definitions.** Zero-kill: `(no kills)`. Shadowed: kills mutants, all of
+  them killed by the covering set. Offenders = zero-kill + shadowed (what
+  `tests` exits 3 for), as % of tests in scope. `suite_seconds` = sum of the
+  JUnit durations of every case; `offender_seconds` = the same over the
+  zero-kill and shadowed cases in scope. Rows are cases (parametrized cases
+  and Go fuzz seeds count one each), as `tests` prints by default; the
+  `--group` view is given beside it.
+
+#### Results
+
+| repo (sha) | lang / runner | tests | sampled modules | mutants run (killed / survived) | mutate wall | in scope | zero-kill | shadowed | offenders | `--group` offenders | dry test pairs | footprints overhead |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| flask `49943b5` | Python, pytest + pytest-cov | 494 | all of `src/flask` (303 of 350 sites covered) | 303 (230 / 73)¹ | 43.9 min | 493 | 1 (0.2%) | 418 (84.8%) | 85.0% | 80.4% (299/372) | 44 | +26.5% (+20.2 … +32.8) |
+| commons-cli `e3db284` | Java, Surefire + JUnit 5 | 941 (+61 skipped) | `CommandLine.java`, `DefaultParser.java` | 193 (174 / 19) | 67.3 min² | 227 | 2 (0.9%) | 204 (89.9%) | 90.7% | 77.1% (74/96) | 1934 (104 real)³ | +45.7% (+35.4 … +56.1) |
+| fzf `99bfd5a` | Go, go test | 284 (+2 skipped) | `src/algo/algo.go`, `pattern.go`, `tokenizer.go`, `merger.go`, `history.go`, `cache.go` | 1092 (824 / 268) | 10.6 min⁴ | 153 | 27 (17.6%) | 90 (58.8%) | 76.5% | 25.0% (12/48) | 1 | +45.3% (+29.1 … +61.6) |
+| bytes `6220790` | Rust, nextest + llvm-cov | 1057 | `src/buf/buf_impl.rs`, `src/bytes.rs` | 107 (89 / 18) | 85.4 min² | 1007 | 733 (72.8%)⁵ | 250 (24.8%) | 97.6% | 97.6% | 45 | +84.2% (warm; cold first run 125.9 s vs 35.7 s) |
+| ts-pattern `f11be73` | TypeScript, Jest 30 + ts-jest | 456 | none (see below) | – | – | – | – | – | – | – | 0 | – |
+
+Killed counts include mutants credited to `<timeout>` / `<build>` (flask 3/4,
+commons-cli 0/4, fzf 5/10, bytes 2/0). Unique-kill distribution of the tests in
+scope (0 / 1 / 2–5 / 6+): flask 446/34/12/1, commons-cli 218/6/3/0, fzf
+118/8/10/17, bytes 996/7/4/0. "Same function, different levels": flask 6
+functions (3 keep-lower, 3 push-a-unit-test-down); none elsewhere (all levels
+are inferred `unit~`, or `integration` for Rust `tests/*.rs`).
+
+| repo | footprint granularity | re-tested rows (tests / functions) | only-guard rows (tests / functions; "no test targets it") | same-path pairs (tests) | same-assertion groups (distinct shapes / tests) | offender seconds / suite seconds |
+|---|---|---:|---:|---:|---:|---:|
+| flask | branch | 803 (436 / 6) | 4307 (454 / 71; 4199) | 44 (49) | 21 (11 / 37) | 2.43 / 2.89 |
+| commons-cli | probe | 328 (280 / 4) | 2510 (426 / 25; 2436) | 117 (118) | 185 (102 / 176) | 0.22 / 1.25 |
+| fzf | block | 1 (1 / 1) | 226 (114 / 35; 179) | 0 | 3 (3 / 6) | 0.08 / 7.18 |
+| bytes | region | n/a⁶ (0) | n/a⁶ (514 / 278 / 41; all 514) | n/a⁶ (0) | n/a⁶ (0) | 84.20 / 87.21 |
+
+1. flask: `tests/test_cli.py::test_run_cert_path` fails in **every** mutate
+   worker with no mutation (click resolves `--cert`/`--key` through the
+   worker's symlinked `tests/` directory, so the path differs from
+   `__file__`; reproduced in a replica overlay: 1 failed, 493 passed). The
+   tool therefore reported all 303 mutants killed (exit 0). The table drops
+   that test's kills: the 73 mutants it alone "killed" count as survived, and
+   the covering set is recomputed. Raw tool output: 1 zero-kill, 425 shadowed
+   of 494.
+2. Wall time includes a file the time box interrupted (commons-cli:
+   `Option.java`; bytes: `buf_mut.rs`), and for bytes two coverage runs
+   (the whole-`src` run was stopped after `buf_impl.rs`, then `bytes.rs` ran
+   alone).
+3. 1830 of the 1934 commons-cli test pairs are empty `@Override @Test
+   @Disabled("…") void testX() {}` overrides in Basic/Gnu/PosixParserTest
+   paired with each other; 104 pairs are real bodies.
+4. A first fzf run (`--min-timeout 300`, 3 workers) was stopped after 67.5
+   min at load 60–200 without finishing `algo.go` (one mutant run was seen
+   holding a worker for 4.5 min); the reported run took 10.6 min at load 4–26.
+5. `tests/test_buf.rs` holds 876 macro-generated cases (the same checks for
+   ~20 `Buf` types) against 29 run mutants in `buf_impl.rs`: 671 of the 733
+   zero-kill cases are there. That is the sparse sample, not useless tests.
+6. Footprint targets resolved for 2 of 1057 bytes tests: `use bytes::Bytes`
+   goes through `pub use crate::bytes::Bytes` (a private module re-exported
+   in `lib.rs`), which the Rust target reader does not follow. Re-tested,
+   same path and same assertion cannot fire, and every only-guard row says
+   "no test targets it"; the JSON has `null` for the four fields.
+
+**Cross-repo (4 repos with kill data):** 1880 tests in scope, 763 zero-kill
+(40.6%), 962 shadowed (51.2%), offenders 91.8% pooled; per repo the shadowed
+share is 84.8 / 89.9 / 58.8 / 24.8% (median 71.8%) and offenders 85.0 / 90.7
+/ 76.5 / 97.6% (median 87.9%). The pooled figure is dominated by bytes'
+sparse sample (note 5); with `--group` the offenders are 80.4 / 77.1 / 25.0 /
+97.6%. 1695 mutants ran in 207 min of mutation wall time. Footprint overhead
+on `test`: +26% (pytest-cov), +45–46% (Go `-exec` per test, JaCoCo session per
+test), +84% (Rust, a profile and an export per test). Dry: 2024 test pairs,
+194 without the empty-override stubs. Summed JUnit time: 1.7 min of suite,
+1.45 min of it in offenders (bytes 84 s of 87 s).
+
+#### Real examples (read in the test code)
+
+* **flask:** `test_teardown_request_handler_debug_mode` is a byte-for-byte
+  copy of `test_teardown_request_handler` (dry 1.00): the "debug mode" test
+  never turns debug mode on; both are shadowed. `TestRoutes::test_all_methods
+  is the only guard of flask.cli/get_version … · its own tests:
+  test_get_version`: `test_get_version` only calls `get_version(ctx, None,
+  "test")`, so the early return `if not value or …` (`or -> and`) is caught
+  only by the CLI route tests. `test_jsonify_arrays` / `test_jsonify_dicts`
+  are structural twins, both shadowed by `test_json_key_sorting` +
+  `test_jsonify_no_prettyprint[False]`.
+* **commons-cli:** `CommandLineTest::testBuilderGet` is `testBuilderBuild`
+  with `.get()` instead of `.build()`: shadowed by it, and `same path,
+  footprint 0.98, same 2 kills`. `DefaultParserTest::testBuilder` sets three
+  builder options and asserts only the parser's class: 0 kills.
+  `AbstractParserTestCase::testAmbiguousPartialLongOption1/2` differ only in
+  `"--ver"` vs `"-ver"` (dry 1.00): one parametrized test.
+* **fzf:** `TestTransform is the only guard of src/ParseRange for 5 mutants
+  … · its own tests: TestParseRange`: `TestParseRange` writes `r, _ :=
+  ParseRange(&i)` and never checks the `ok` result, so `true -> false` on it
+  survives the function's own test. `TestFuzzyMatchBackward` is shadowed by
+  `TestFuzzyMatch`, which already loops V1/V2 × forward/backward.
+  `TestCacheKey` and `TestCacheable` share the assertion
+  `if pat.CacheKey() != expected`.
+* **bytes:** `slice_oob_1`, `slice_oob_2`, `slice_start_greater_than_end`
+  are one `#[should_panic]` body with three ranges (dry 1.00): a table test.
+  `test_buf.rs::<type>::get_u8` cases shadow each other across the
+  macro-generated `Buf` types.
+
+#### False positives found by reading the tests
+
+* **Setup-path kills (flask):** 797 of 803 re-tested rows are
+  `get_debug_flag` and `Flask.__init__`, which every app fixture runs; the
+  4199 "no test targets it" only-guard rows are mostly constructors and
+  `add_url_rule`. Flask tests reach code through fixtures and the test
+  client, so these rows are expected, not actionable.
+* **Same path through a constructor (flask):**
+  `test_app_freed_on_zero_refcount ~ test_open_resource[r]` share only
+  `Flask.__init__`; the 7 equal kills are constructor mutants.
+* **Private helpers (commons-cli):** only-guard rows on `handleLongOption`,
+  `handleToken` … are reachable only through `parse()`; a direct unit test
+  is not possible.
+* **Empty `@Disabled` overrides (commons-cli dry):** 1830 pairs.
+* **Fuzz seeds (fzf):** 85 of the 90 shadowed and 22 of the 27 zero-kill
+  cases are `FuzzX/seed#N` corpus entries; `--group` gives 7 shadowed and 5
+  zero-kill of 48.
+* **Out-of-sample zero-kill:** fzf `TestNormalizedKeysAreFlagged` checks
+  `normalize.go` against `util`, neither sampled; bytes `slice_oob_1` checks
+  an `assert!` in `crate::range` (`lib.rs`, not sampled; `assert!` arguments
+  are never mutated); flask `test_url_generation_without_context_fails` has
+  no mutation site on its path.
+* **Deliberate duplicates (bytes):** `test_bytes_into_vec_promotable_even`
+  is shadowed by (and dry-paired with) the same body in
+  `test_bytes_vec_alloc.rs`, which installs another `#[global_allocator]`.
+* Of the 22 examples checked (JSON `examples`), 8 are false positives, 9
+  real, 5 plausible (the kill matrix is right; whether to delete is a
+  judgement call). Shadowed means "no sampled mutant needs it", not "the
+  test checks nothing": a test can assert behaviour no mutation operator
+  models.
+
+#### TypeScript: ts-pattern could not be measured beyond `test` and `dry`
+
+* `test`: 456 cases (Jest ran 467; 11 names are duplicated), 16.9 s.
+  `test --footprints` ran (26.4 s) but wrote nothing: `no footprints:
+  src/patterns.ts: two test files saw different instrumentation`. One case
+  the per-test hook could not attribute is re-run alone, and that rerun's
+  `coverage-final.json` (positions mapped back to the `.ts`) is compared
+  with the hook's ts-jest statics (positions in the transpiled JS).
+* `mutate --attribute` exits 2 (baseline failed): Jest also collects the
+  test copies under `target/mutation-workers/*/tests` (the config sets no
+  `roots`), 552 of 1499 collected tests fail with `pattern[symbols.matcher]
+  is not a function`, and no mutant runs.
+* `dry --tests`: 6 pairs, none between tests.
+
+#### Notes / next
+
+* Bugs found (not fixed here; this run changed no code): flask's unfiltered
+  `test` passes `--cov=docs,src` (comma-joined; pytest-cov needs one flag
+  per source), so coverage is empty unless a path filter is given; a stray
+  `.js` file without `package.json` (commons-cli `src/site`) fails `test`
+  for the whole repo; a project's own JaCoCo `prepare-agent` doubles the
+  agent; Rust workspace members miss nextest's JUnit file; mutate's worker
+  overlay breaks path-resolving tests (flask) and is collected by Jest
+  (ts-pattern); the JS footprint fallback compares mapped with unmapped
+  statics; the Rust target reader does not follow `pub use` re-exports;
+  `testing.md`'s `mutate --use-existing-coverage` after `test` finds no
+  coverage.
+* Rerun on an idle machine: mutation times here are 2–6× what fzf took at
+  low load.
