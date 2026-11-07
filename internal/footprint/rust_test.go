@@ -175,6 +175,11 @@ func TestBuildRustTurnsEachTestsExportIntoTheStandardFile(t *testing.T) {
 	if discover.Exists(run.Files.Prof) {
 		t.Error("the profiles are deleted once read")
 	}
+	other, _ := filepath.Abs("testdata/goshop")
+	if _, err := BuildRust(other, &RustRun{Files: run.Files, Tools: run.Tools, Dir: other}, report); err == nil ||
+		!strings.HasPrefix(err.Error(), "the coverage report maps no source file under "+other) {
+		t.Errorf("binaries built from another copy of the crate: %v", err)
+	}
 	// smoke: the standard file round-trips
 	path := filepath.Join(t.TempDir(), FileName)
 	if err := Write(path, doc); err != nil {

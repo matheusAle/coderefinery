@@ -53,6 +53,10 @@ func TestFootprintsOnTheRustFixture(t *testing.T) {
 		t.Skip("the Rust footprint collector needs " + missing)
 	}
 	root := copyFixture(t, "rust-footprints")
+	if shared, ok := os.LookupEnv("CARGO_TARGET_DIR"); ok { // the builds go with the scratch copy
+		_ = os.Unsetenv("CARGO_TARGET_DIR")
+		t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
+	}
 	code, _, stderr := runCapture([]string{"test", "--root", root, "--footprints"}, "v")
 	if code != 0 || !strings.Contains(stderr, "rust .: nextest 8 passed, 0 failed, 0 skipped (region coverage, footprints)\n") ||
 		!strings.Contains(stderr, "Wrote "+filepath.Join(root, ".metrics", "tests", "arms.edn")+"\n") {

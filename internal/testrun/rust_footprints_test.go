@@ -71,6 +71,13 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 		!reflect.DeepEqual(p.cleanup, []string{filepath.Join(cov, "llvm-cov.json"), filepath.Join(cov, "lcov.info"), filepath.Join(m.dir, "target", "nextest", "coderefinery", "junit.xml")}) {
 		t.Errorf("report %s %s cleanup %v", p.coverageRep, p.granularity, p.cleanup)
 	}
+	t.Setenv("CARGO_TARGET_DIR", "/shared/target")
+	shared := buildPlan(root, m, Options{Footprints: true})
+	if env := strings.Join(shared.steps[0].env, "\n"); !strings.Contains(env, "\nCARGO_TARGET_DIR=/shared/target/"+RustFootprintTarget+"/") ||
+		strings.Contains(env, "CARGO_TARGET_DIR="+build) {
+		t.Errorf("a shared target dir gets one build per crate dir: %q", shared.steps[0].env)
+	}
+	t.Setenv("CARGO_TARGET_DIR", "")
 	// smoke: without the flag the plan is today's
 	plain := buildPlan(root, m, Options{})
 	if len(plain.steps) != 3 || plain.footprints != nil || strings.Join(plain.steps[0].argv[:3], " ") != "cargo llvm-cov nextest" || plain.steps[0].env != nil {

@@ -109,6 +109,9 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 			doc.Files[rel] = u.file
 		}
 	}
+	if len(universe) == 0 && len(all) > 0 {
+		return nil, fmt.Errorf("the coverage report maps no source file under %s (were the test binaries built from another copy of the crate?)", m.dir)
+	}
 	profiles, err := r.profiles()
 	if err != nil {
 		return nil, err

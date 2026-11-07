@@ -7,6 +7,7 @@ package testrun
 
 import (
 	"fmt"
+	"hash/crc32"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,8 @@ import (
 
 // RustFootprintTarget is the collector's build dir below the target dir:
 // --branch instrumentation is invisible to cargo's fingerprints, so it must
-// not share artifacts with `cargo llvm-cov` (llvm-cov-target) or plain builds.
+// not share artifacts with `cargo llvm-cov` (llvm-cov-target) or plain
+// builds. Under a CARGO_TARGET_DIR it gets one subdir per crate dir.
 const RustFootprintTarget = "coderefinery-footprints"
 
 // rustFootprints replaces the `cargo llvm-cov nextest` run with `cargo
@@ -31,11 +33,11 @@ func rustFootprints(p *plan, root, config string) {
 		p.hint = "cannot set up per-test footprints: " + err.Error()
 		return
 	}
-	base := os.Getenv("CARGO_TARGET_DIR")
-	if base == "" {
-		base = filepath.Join(p.dir, "target")
+	build := filepath.Join(p.dir, "target", RustFootprintTarget)
+	if shared := os.Getenv("CARGO_TARGET_DIR"); shared != "" {
+		// cargo names a crate's artifacts the same in every copy of it: one dir per crate dir
+		build = filepath.Join(shared, RustFootprintTarget, fmt.Sprintf("%08x", crc32.ChecksumIEEE([]byte(p.dir))))
 	}
-	build := filepath.Join(base, RustFootprintTarget)
 	env, err := cargoShowEnv(p.dir, build)
 	if err != nil {
 		p.hint = "cannot set up per-test footprints: " + err.Error()
