@@ -212,3 +212,9 @@ sysmon/3.14 -> force ctrace; non-pytest unittest -> `dynamic_context=test_functi
 
 **Version constraints**: coverage >= 5.0 for contexts, >= 7.6 for `functions` in JSON, prefer >= 7.6.2 for LCOV
 BRDA; pytest-cov >= 2.12 [S: `--cov-context` added 2.12/2021] for `--cov-context=test`; both verified on 7.17.x.
+Corrected on 2026-11-07 [V, Python 3.12.3]: `--cov-context` exists from pytest-cov 2.8.0 (2.7.1 lacks it; with
+coverage 4.x pytest-cov rejects it: "Contexts are only supported with coverage.py >= 5.x"); `coverage_schema.version`
+is 7 from coverage 5.0 through 7.17; per-file `executed_branches`/`missing_branches` in the JSON report appear in
+6.5.0 (absent in 6.4.4 and 5.x); `--data-file` on `run`/`json`/`lcov` appears in 6.3 (`COVERAGE_FILE` works in all);
+`coverage lcov` appears in 6.3; coverage 5.x has no C tracer build for 3.12 and its Python tracer also records each
+called function's `def` line. The matrix and the collector's tiers: docs/design-footprints.md §6.

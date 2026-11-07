@@ -42,7 +42,28 @@ leading `src/` removed; methods are `module.Class`.
 - pytest-cov's per-test contexts narrow `mutate --attribute`: each mutant runs
   only the tests that cover its line (at most 200), and a survivor is re-run
   with the full suite. Without pytest-cov every mutant runs the full suite.
+- `--cov-context=test` is passed only with coverage.py 5.0+ and pytest-cov
+  2.8+ (older ones reject it). Before coverage.py 6.3 the coverage commands
+  get `COVERAGE_FILE` instead of `--data-file`.
 - Status: live-tested.
+
+## test --footprints
+
+- Needs pytest-cov's per-test contexts. Branch footprints: coverage.py 6.5+
+  with pytest-cov (verified 6.5.0, 7.0.0, 7.17.1, 7.17.2 on Python 3.12).
+- coverage.py 5.x (5.2.1+ with pytest-cov 2.12): line footprints only. The
+  JSON report has no branch arcs. stderr says `line footprints only, no branch
+  arms: ...` and names `<py> -m pip install -U coverage pytest-cov`.
+- Per-test arcs that cannot be read (an unknown data schema and a failing
+  CoverageData API): line footprints from `coverage json --show-contexts`, with
+  one `line footprints only` line on stderr.
+- No contexts (no pytest-cov, coverage.py < 5, pytest-cov < 2.8): the tests run,
+  there are no footprints, and stderr prints `no footprints: no per-test
+  contexts ...: run <py> -m pip install -U coverage pytest-cov`.
+- Line footprints claim no branch arm. `arms.edn` lists none of their lines,
+  and `tests` shows `Test footprints (python line)` and compares over lines.
+- `CODEREFINERY_FOOTPRINT_READER=sqlite|api|json` forces how the per-test data
+  is read. It is for debugging only.
 
 ## Branches
 

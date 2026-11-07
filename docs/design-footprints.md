@@ -89,7 +89,7 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 
 | field | meaning |
 |---|---|
-| `granularity` | `branch` (an arm of a decision) · `block` · `region` · `probe` · `branch-count`; `files[f].granularity` overrides it per file (Rust: `region` and `branch` in one crate) |
+| `granularity` | `branch` (an arm of a decision) · `block` · `region` · `probe` · `branch-count` · `line` (lines only, no unit: a degraded Python collector, §6); `files[f].granularity` overrides it per file (Rust: `region` and `branch` in one crate) |
 | `targets` | `function` (a target names a function by a line inside it; Python gives the code object's first line, the decorator line of a decorated function, and `name`) or `file` (a target without `line` = every function of the file) |
 | `files[f].lines` | executable lines (coverage.py: executed ∪ missing) |
 | `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `else`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based), `type` (the tool's decision type: Istanbul `if`, `cond-expr`, `binary-expr`, `switch`, `default-arg`) |
@@ -151,8 +151,11 @@ type `condition`, arm 1 true / 2 false of 2).
   summary ends `(branch coverage, contexts, footprints)` and `Wrote <root>/.metrics/tests/arms.edn`.
   A language without a collector: `<lang> <module>: no per-test footprints for <lang> yet` (no file,
   exit unchanged). Usage errors (exit 1): `--no-coverage cannot be combined with --footprints`,
-  `--test-command cannot be combined with --footprints`. Python without pytest-cov: `per-test
-  footprints need pytest-cov for <py>: run <py> -m pip install pytest-cov` (exit 1). JS/TS (exit
+  `--test-command cannot be combined with --footprints`. Python without per-test contexts
+  (no pytest-cov, coverage.py < 5 or pytest-cov < 2.8) runs its tests as usual and prints
+  `python <module>: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov
+  2.8+): run <py> -m pip install -U coverage pytest-cov`; degraded Python footprints print one
+  `python <module>: line footprints only, no branch arms: …` line (§6, tiers). JS/TS (exit
   1): `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D
   @vitest/coverage-istanbul@<v>` (Vitest < 3.2 with coverage-v8 only), `... Jest projects (<n>
   configs) are not supported`, `... jest --showConfig failed in <dir>: ...`. Mocha runs as usual and
@@ -184,10 +187,14 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/tar
 - **ctrace**: `sys.monitoring` (3.12: no branches; 3.14: drops contexts, 367 of 590 survived in the
   research) must not be used with contexts.
 - **Helper** (`internal/footprint/python/coderefinery_footprints.py`, stdlib, embedded, run by the
-  project's interpreter with `-I`): reads `arc`/`file`/`context`/`meta` (or `line_bits` numbits
-  without arcs) from the SQLite when `coverage_schema.version` is 7, else the public `CoverageData`
-  API (`set_query_context`, exact; identical output, verified); merges `|setup|run|teardown` per
-  node id (fixture-reached code belongs to the test); drops context `""` (import time).
+  project's interpreter with `-I`): merges `|setup|run|teardown` per node id (fixture-reached code
+  belongs to the test); drops context `""` (import time). Readers, first that works: `sqlite`
+  reads `arc`/`file`/`context`/`meta` (or `line_bits` numbits without arcs) when
+  `coverage_schema.version` is 7 (every coverage.py from 5.0 to 7.17 writes 7); `api` uses the
+  public `CoverageData` API (`set_query_context`, exact). Neither: `contexts.json` is
+  `{"helper":1,"reader":"none","error":"<each reader's failure>"}`, never a traceback.
+  `CODEREFINERY_FOOTPRINT_READER=sqlite|api|json` forces one reader (`json`: none, so the line
+  tier) and exists for tests and debugging; `contexts.json` records the reader used.
 - **Plugin** (`coderefinery_targets.py`): during the call phase only, a `sys.setprofile` hook records
   each Python function called from the test function's frame; frames of helpers defined in the
   test's own file are transparent. Fixtures are not the body. Each pytest process (xdist workers
@@ -201,6 +208,49 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/tar
 - **Cost** (fixture, 8 tests): `test` 0.80 s vs `test --footprints` 0.86 s; footprints.json 3.5 KB.
   Research on 590 tests: contexts +15% over branch coverage, data file ×2, helper 0.13 s (fast
   path) vs 11.6 s (API path).
+
+**Tiers.** What the module gets, from best to none; a degraded tier prints one stderr line and
+the run's exit status never changes.
+
+| tier | when | footprints.json | stderr |
+|---|---|---|---|
+| branch | a reader read the per-test arcs and the report lists branch arcs | `granularity "branch"`, arc units | — |
+| line (report) | the arcs were read but `coverage json` lists no `executed_branches`/`missing_branches` (coverage.py < 6.5) | `granularity "line"`: the helper's lines, no unit | `python <m>: line footprints only, no branch arms: coverage.py <v>'s JSON report lists no branch arcs (6.5+ does): run <py> -m pip install -U coverage pytest-cov` |
+| line (contexts) | no reader worked (`reader: none`, or no `contexts.json`): an unknown schema and a missing or failing API | `granularity "line"`: the lines of `coverage json --show-contexts`' per-line contexts, no unit | `python <m>: line footprints only, no branch arms: the per-test arcs are unreadable (<why>), the lines come from coverage json --show-contexts` |
+| none | no per-test context: no pytest-cov, coverage.py < 5, pytest-cov < 2.8 (then `--cov-context` is not passed, so the tests still run), or a report without test contexts | no file, no `:footprints` | `python <m>: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run <py> -m pip install -U coverage pytest-cov` |
+
+A line footprint covers exactly the lines the arcs gave (verified on the fixture) and keeps its
+targets. It claims no arm: `files[f].units` is empty, so `arms.edn` lists none of its lines;
+the analysis (§2) then uses lines, as it already does for a function without units (own
+coverage over body lines, same-path Jaccard over lines; a function is weighty only through its
+mutants), and the `tests` header and `tests.edn` say `python line` (`branch+line` when modules of
+one language differ). On the fixture the four findings are the same as with branches.
+
+**Version compatibility** (`test` itself, footprints or not): `--cov-context=test` is passed
+only when coverage.py ≥ 5.0 and pytest-cov ≥ 2.8 (older ones reject it and the whole run
+failed); `coverage run/json/lcov` get `--data-file` from coverage.py 6.3, `COVERAGE_FILE` before
+(5.x had no such option and lost its coverage report). Versions are probed once per module with
+the project's interpreter (`import coverage` / `import pytest_cov` plus the version; an unknown
+version counts as recent). `coverage lcov` exists from 6.3; before it the optional step fails.
+
+**Version matrix** (`TestPythonFootprintsVersionMatrix`: the fixture under each venv in
+`PY_FOOTPRINTS_VENVS`; CI job `python-footprints`, ubuntu, Python 3.12.3, pytest 9.2.0; local
+run 2026-11-07, macOS, Python 3.12.3; time = one `test --footprints` with its 8 tests, on a quiet
+machine; under load the same runs took 10-20 s):
+
+| coverage.py / pytest-cov | reader | granularity | identical to 7.17.1? | time |
+|---|---|---|---|---|
+| 4.5.4 / 2.10.1 | — (no contexts) | none: tests run, install line | — | 1.49 s |
+| 5.2.1 / 2.12.0 (oldest pair with contexts) | sqlite; api identical | line (report has no branch arcs) | lines plus each called function's `def` line (5.x's Python tracer on 3.12; the analysis never counts a function's first line); same findings | 1.66 s |
+| 5.5 / 2.12.1 | sqlite; api identical | line | as 5.2.1 | 1.28 s |
+| 6.5.0 / 4.0.0 | sqlite; api identical | branch | tests and units identical; the universe adds line 1 (module docstring) | 1.47 s |
+| 7.0.0 / 4.0.0 | sqlite; api identical | branch | as 6.5.0 | 1.39 s |
+| 7.17.1 / 7.0.0 (fixture pins, golden) | sqlite; api identical | branch | byte-identical (`cmd/coderefinery/testdata/python-footprints.json`) | 1.42 s |
+| 7.17.2 / 7.1.0 (latest) | sqlite; api identical | branch | identical | 1.55 s |
+
+Each row also forces the contexts line tier (`CODEREFINERY_FOOTPRINT_READER=json`), which gives
+the same covered lines. `crap` and `mutate` keep upstream's `coverage run --data-file`, so their
+Python coverage needs coverage.py 6.3+ (out of this collector's scope).
 
 ## 6b. Go collector (built)
 
