@@ -276,7 +276,7 @@ func pythonFootprints(p *plan, root, py, data, jsonRep string) {
 	run.env = append(run.env, files.Env()...)
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.steps = append(p.steps, step{argv: []string{py, "-I", files.Helper, data, p.dir, files.Contexts}, optional: true})
-	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildPython(root, p.dir, jsonRep, files) }
+	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildPython(root, p.dir, jsonRep, py, files) }
 }
 
 func goPlan(p *plan, root string, noCov, footprints bool) {

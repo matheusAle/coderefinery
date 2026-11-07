@@ -332,7 +332,7 @@ func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(f.Targets, "targets-1.json"), `{"tests/test_a.py::test_x":[["`+filepath.Join(module, "app", "a.py")+
 		`",1,"f"],["/usr/lib/python3/json/__init__.py",3,"dumps"],["`+filepath.Join(module, "app", "a.py")+`",9,"<lambda>"]]}`)
 	testutil.WriteFile(t, filepath.Join(f.Targets, "targets-2.json"), `{}`)
-	doc, err := BuildPython(root, module, cov, f)
+	doc, err := BuildPython(root, module, cov, "py", f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +348,121 @@ func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(test.Targets, []Target{{File: "svc/app/a.py", Line: 1, Name: "f"}}) {
 		t.Errorf("targets: %+v", test.Targets)
+	}
+}
+
+// pythonModuleFiles lays out a module "svc" with coverage.json holding
+// report and the helper's contexts.json holding helper ("" = none written).
+func pythonModuleFiles(t *testing.T, report, helper string) (root, module, cov string, f PythonFiles) {
+	root = t.TempDir()
+	module = filepath.Join(root, "svc")
+	f = NewPythonFiles(filepath.Join(root, ".metrics", "tests", "python", "svc"))
+	cov = testutil.WriteFile(t, filepath.Join(root, "coverage.json"), report)
+	if helper != "" {
+		testutil.WriteFile(t, f.Contexts, helper)
+	}
+	return root, module, cov, f
+}
+
+const lineContextsReport = `{"meta":{"version":"7.17.1","branch_coverage":true,"show_contexts":true},"files":{
+"app/a.py":{"executed_lines":[1,2,3],"missing_lines":[5],"executed_branches":[[2,3]],"missing_branches":[[2,5]],
+ "contexts":{"0":[""],"1":[""],"2":["tests/test_a.py::test_x|setup","tests/test_a.py::test_x|run","tests/test_a.py::test_y[1]|run"],"3":["tests/test_a.py::test_x|run"]}}}}`
+
+func TestBuildPythonFallsBackToTheReportsPerLineContexts(t *testing.T) {
+	for helper, why := range map[string]string{
+		`{"helper":1,"reader":"none","error":"sqlite reader: SchemaError: schema version 8, not 7; api reader: AttributeError: x","tests":{}}`: "sqlite reader: SchemaError: schema version 8, not 7; api reader: AttributeError: x",
+		"": "the helper wrote no contexts.json",
+	} {
+		root, module, cov, f := pythonModuleFiles(t, lineContextsReport, helper)
+		doc, err := BuildPython(root, module, cov, "/v/bin/python", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Granularity != GranLine || doc.Note != "line footprints only, no branch arms: the per-test arcs are unreadable ("+why+"), the lines come from coverage json --show-contexts" {
+			t.Errorf("granularity %q note %q", doc.Granularity, doc.Note)
+		}
+		if got := doc.Files["svc/app/a.py"]; !reflect.DeepEqual(got, &File{Lines: []int{1, 2, 3, 5}}) {
+			t.Errorf("a line universe claims no arc: %+v", got)
+		}
+		x, y := doc.Tests["svc/tests/test_a.py::test_x"], doc.Tests["svc/tests/test_a.py::test_y[1]"]
+		if len(doc.Tests) != 2 || x == nil || y == nil {
+			t.Fatalf("phases merge per node id, the import context is dropped: %+v", doc.Tests)
+		}
+		if !reflect.DeepEqual(x.Covered["svc/app/a.py"], &Covered{Lines: []int{2, 3}, Units: []string{}}) ||
+			!reflect.DeepEqual(y.Covered["svc/app/a.py"], &Covered{Lines: []int{2}, Units: []string{}}) {
+			t.Errorf("lines: x %+v y %+v", x.Covered["svc/app/a.py"], y.Covered["svc/app/a.py"])
+		}
+	}
+}
+
+func TestBuildPythonWithoutBranchArcsInTheReportIsLineLevel(t *testing.T) {
+	// coverage.py 5.x: per-test arcs exist, but the JSON report has no branch lists to keep them against
+	report := `{"meta":{"version":"5.5","branch_coverage":true},"files":{"app/a.py":{"executed_lines":[2,3],"missing_lines":[5]}}}`
+	root, module, cov, f := pythonModuleFiles(t, report, `{"helper":1,"reader":"sqlite","schema":7,"tests":{"tests/test_a.py::test_x":{
+"app/a.py":{"lines":[2,3],"arcs":[[-1,2],[2,3],[3,-1]]}}}}`)
+	doc, err := BuildPython(root, module, cov, "/v/bin/python", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Granularity != GranLine || doc.Note != "line footprints only, no branch arms: coverage.py 5.5's JSON report lists no branch arcs (6.5+ does): run /v/bin/python -m pip install -U coverage pytest-cov" {
+		t.Errorf("granularity %q note %q", doc.Granularity, doc.Note)
+	}
+	got := doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"]
+	if !reflect.DeepEqual(got, &Covered{Lines: []int{2, 3}, Units: []string{}}) || len(doc.Files["svc/app/a.py"].Units) != 0 {
+		t.Errorf("covered %+v, universe %+v", got, doc.Files["svc/app/a.py"])
+	}
+	// smoke: the same helper output against a 6.5+ report keeps its arcs
+	branchReport := `{"meta":{"version":"7.17.1","branch_coverage":true},"files":{"app/a.py":{"executed_lines":[2,3],"missing_lines":[5],"executed_branches":[[2,3]],"missing_branches":[[2,5]]}}}`
+	testutil.WriteFile(t, cov, branchReport)
+	if doc, _ := BuildPython(root, module, cov, "/v/bin/python", f); doc.Granularity != GranBranch || doc.Note != "" ||
+		!reflect.DeepEqual(doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"].Units, []string{"2>3"}) {
+		t.Errorf("branch doc: %+v", doc)
+	}
+}
+
+func TestBuildPythonWithoutAnyTestContextNamesTheInstall(t *testing.T) {
+	report := `{"meta":{"version":"7.17.1","branch_coverage":true},"files":{"app/a.py":{"executed_lines":[2],"missing_lines":[],"executed_branches":[],"missing_branches":[],"contexts":{"2":[""]}}}}`
+	root, module, cov, f := pythonModuleFiles(t, report, `{"helper":1,"reader":"none","error":"x","tests":{}}`)
+	doc, err := BuildPython(root, module, cov, "/v/bin/python", f)
+	if doc != nil || err == nil || err.Error() != "no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run /v/bin/python -m pip install -U coverage pytest-cov" {
+		t.Errorf("doc %v err %v", doc, err)
+	}
+}
+
+// lineDoc is shopDoc as line footprints: no unit anywhere.
+func lineDoc() *Doc {
+	doc := shopDoc()
+	doc.Granularity = GranLine
+	for _, f := range doc.Files {
+		f.Units = nil
+	}
+	for _, t := range doc.Tests {
+		for _, c := range t.Covered {
+			c.Units = nil
+		}
+	}
+	return doc
+}
+
+func TestLineFootprintsClaimNoArm(t *testing.T) {
+	GeneratedAt = func() string { return "T" }
+	if text := RenderArms(Arms(shopRoot, []*Doc{lineDoc()})); text != "{:version 1 :generated-at \"T\" :arms [\n]}\n" {
+		t.Errorf("arms.edn lists only units that exist:\n%s", text)
+	}
+	in := shopInput(t)
+	in.Docs = []*Doc{lineDoc()}
+	rep := Analyze(in)
+	if !reflect.DeepEqual(rep.Granularity, map[string]string{"python": GranLine}) ||
+		!strings.Contains(rep.Section(), "\nTest footprints (python line): 8 tests, 4 findings\n") {
+		t.Errorf("granularity %v:\n%s", rep.Granularity, rep.Section())
+	}
+	// own coverage and the same-path Jaccard fall back to lines: price's own tests run all its body lines
+	if len(rep.Retested) != 1 || rep.Retested[0].OwnCoverage != 1 || len(rep.SamePath) != 1 || rep.SamePath[0].Jaccard != 1 {
+		t.Errorf("retested %+v same path %+v", rep.Retested, rep.SamePath)
+	}
+	in.Docs = []*Doc{shopDoc(), lineDoc()}
+	if rep := Analyze(in); rep.Granularity["python"] != "branch+line" {
+		t.Errorf("a branch module next to a line module: %q", rep.Granularity["python"])
 	}
 }
 

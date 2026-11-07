@@ -27,6 +27,7 @@ const (
 	GranRegion      = "region"       // llvm-cov code regions
 	GranProbe       = "probe"        // JaCoCo probes (control-flow edges)
 	GranBranchCount = "branch-count" // a line and how many of its arms ran, not which
+	GranLine        = "line"         // lines only, no unit (coverage.py without per-test arcs or a branch report)
 )
 
 // Target kinds: what a test's direct target names.
@@ -45,6 +46,7 @@ type Doc struct {
 	Targets     string           `json:"targets"`     // TargetFunction or TargetFile
 	Files       map[string]*File `json:"files"`       // repo-relative POSIX source path -> its universe
 	Tests       map[string]*Test `json:"tests"`       // canonical test id (internal/testresult) -> footprint
+	Note        string           `json:"-"`           // how the collector degraded (one line for stderr), never written
 }
 
 // File is the measurable universe of one source file. Test files are never

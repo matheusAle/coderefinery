@@ -139,6 +139,23 @@ func Analyze(in Input) *Report {
 
 func key(file, part string) string { return file + "\x00" + part }
 
+// joinGranularity is a language's granularity over its modules: one module
+// measured by line next to one by branch is "branch+line", never "branch".
+func joinGranularity(have, add string) string {
+	if have == "" {
+		return add
+	}
+	parts := strings.Split(have, "+")
+	for _, p := range parts {
+		if p == add {
+			return have
+		}
+	}
+	parts = append(parts, add)
+	sort.Strings(parts)
+	return strings.Join(parts, "+")
+}
+
 // load resolves every doc's universe and every known test's footprint.
 func (a *analysis) load(rep *Report) {
 	cases := map[string]Case{}
@@ -147,7 +164,7 @@ func (a *analysis) load(rep *Report) {
 	}
 	for _, d := range a.in.Docs {
 		if d.Granularity != "" {
-			rep.Granularity[d.Language] = d.Granularity
+			rep.Granularity[d.Language] = joinGranularity(rep.Granularity[d.Language], d.Granularity)
 		}
 		for path, f := range d.Files {
 			sf := a.ix.file(path)

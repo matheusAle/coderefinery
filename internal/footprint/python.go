@@ -3,8 +3,10 @@ package footprint
 // The Python collector (docs/research/coverage-python.md §7): one pytest-cov
 // run with --cov-context=test under COVERAGE_CORE=ctrace plus the embedded
 // plugin for direct targets, then `coverage json` (the branch universe) and
-// the embedded helper (per-test lines and arcs from the .coverage SQLite).
-// BuildPython turns their output into the standard file.
+// the embedded helper (per-test lines and arcs from the .coverage SQLite, or
+// the CoverageData API). BuildPython turns their output into the standard
+// file, falling back to line footprints (docs/design-footprints.md §6, tiers)
+// when the per-test arcs cannot be read or the report has no branch arcs.
 
 import (
 	"embed"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -78,16 +81,115 @@ type coveragePyReport struct {
 		BranchCoverage bool   `json:"branch_coverage"`
 	} `json:"meta"`
 	Files map[string]struct {
-		ExecutedLines    []int    `json:"executed_lines"`
-		MissingLines     []int    `json:"missing_lines"`
-		ExecutedBranches [][2]int `json:"executed_branches"`
-		MissingBranches  [][2]int `json:"missing_branches"`
+		ExecutedLines    []int               `json:"executed_lines"`
+		MissingLines     []int               `json:"missing_lines"`
+		ExecutedBranches *[][2]int           `json:"executed_branches"` // nil before coverage.py 6.5
+		MissingBranches  *[][2]int           `json:"missing_branches"`
+		Contexts         map[string][]string `json:"contexts"` // --show-contexts: line -> context labels
 	} `json:"files"`
+}
+
+// hasArcs is whether the report lists branch arcs: it was measured with
+// --branch by a coverage.py that writes them per file (6.5+).
+func (r *coveragePyReport) hasArcs() bool {
+	if !r.Meta.BranchCoverage {
+		return false
+	}
+	for _, rec := range r.Files {
+		if rec.ExecutedBranches == nil || rec.MissingBranches == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// contextLines is the per-test lines of the report's per-line contexts
+// (`coverage json --show-contexts`), in the helper's shape without arcs:
+// phases merged per node id, the import-time context "" dropped.
+func (r *coveragePyReport) contextLines() map[string]map[string]helperFileContext {
+	seen := map[string]map[string]map[int]bool{}
+	for path, rec := range r.Files {
+		for key, labels := range rec.Contexts {
+			line, err := strconv.Atoi(key)
+			if err != nil {
+				continue
+			}
+			for _, label := range labels {
+				test := pythonNodeID(label)
+				if test == "" {
+					continue
+				}
+				if seen[test] == nil {
+					seen[test] = map[string]map[int]bool{}
+				}
+				if seen[test][path] == nil {
+					seen[test][path] = map[int]bool{}
+				}
+				seen[test][path][line] = true
+			}
+		}
+	}
+	out := map[string]map[string]helperFileContext{}
+	for test, files := range seen {
+		out[test] = map[string]helperFileContext{}
+		for path, lines := range files {
+			ctx := helperFileContext{Arcs: [][2]int{}}
+			for l := range lines {
+				ctx.Lines = append(ctx.Lines, l)
+			}
+			sort.Ints(ctx.Lines)
+			out[test][path] = ctx
+		}
+	}
+	return out
+}
+
+// pythonNodeID is the pytest node id of a pytest-cov context label.
+func pythonNodeID(label string) string {
+	for _, phase := range []string{"|setup", "|run", "|teardown"} {
+		if strings.HasSuffix(label, phase) {
+			return strings.TrimSuffix(label, phase)
+		}
+	}
+	return label
 }
 
 type helperOutput struct {
 	Helper int                                     `json:"helper"`
+	Reader string                                  `json:"reader"` // sqlite, api, or none when neither could read the arcs
+	Error  string                                  `json:"error"`  // reader none: why
 	Tests  map[string]map[string]helperFileContext `json:"tests"`
+}
+
+// PythonNoContexts is why a module gets no footprints at all: its coverage
+// data has no per-test contexts (pytest-cov missing, or too old a coverage.py
+// or pytest-cov for --cov-context).
+func PythonNoContexts(py string) error {
+	return fmt.Errorf("no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run %s -m pip install -U coverage pytest-cov", py)
+}
+
+// pythonTests is each test's lines and arcs: the helper's when it read
+// them, else the report's per-line contexts (why says what failed, "" on
+// the helper's output).
+func pythonTests(report *coveragePyReport, f PythonFiles, py string) (tests map[string]map[string]helperFileContext, why string, err error) {
+	var helper helperOutput
+	switch err := readJSON(f.Contexts, &helper); {
+	case os.IsNotExist(err):
+		why = "the helper wrote no " + filepath.Base(f.Contexts)
+	case err != nil:
+		return nil, "", err
+	case helper.Helper != 1:
+		return nil, "", fmt.Errorf("%s: helper format %d, want 1", f.Contexts, helper.Helper)
+	case helper.Reader == "none":
+		why = helper.Error
+	default:
+		return helper.Tests, "", nil
+	}
+	tests = report.contextLines()
+	if len(tests) == 0 {
+		return nil, "", PythonNoContexts(py)
+	}
+	return tests, why, nil
 }
 
 type helperFileContext struct {
@@ -113,18 +215,25 @@ func arcID(from, to int) string { return itoa(from) + ">" + itoa(to) }
 // out), each test's lines and arcs intersected with it (raw arcs are never
 // interpreted: entry/exit pseudo-arcs and self-arcs are not branches), and
 // the plugin's targets inside the universe. Paths and ids are made
-// repo-relative.
-func BuildPython(root, moduleDir, coverageJSON string, f PythonFiles) (*Doc, error) {
+// repo-relative. Granularity "line" (no units, Doc.Note says why) when the
+// helper read no arcs (the report's per-line contexts give the lines) or the
+// report lists no branch arcs; PythonNoContexts(py) when no test context
+// exists at all.
+func BuildPython(root, moduleDir, coverageJSON, py string, f PythonFiles) (*Doc, error) {
 	var report coveragePyReport
 	if err := readJSON(coverageJSON, &report); err != nil {
 		return nil, err
 	}
-	var helper helperOutput
-	if err := readJSON(f.Contexts, &helper); err != nil {
+	tests, why, err := pythonTests(&report, f, py)
+	if err != nil {
 		return nil, err
 	}
-	if helper.Helper != 1 {
-		return nil, fmt.Errorf("%s: helper format %d, want 1", f.Contexts, helper.Helper)
+	gran, note := GranBranch, ""
+	switch {
+	case why != "":
+		gran, note = GranLine, "line footprints only, no branch arms: the per-test arcs are unreadable ("+why+"), the lines come from coverage json --show-contexts"
+	case !report.hasArcs():
+		gran, note = GranLine, "line footprints only, no branch arms: coverage.py "+report.Meta.Version+"'s JSON report lists no branch arcs (6.5+ does): run "+py+" -m pip install -U coverage pytest-cov"
 	}
 	rootAbs, dirAbs := discover.Resolve(root), discover.Resolve(moduleDir)
 	module, ok := discover.RelativeTo(dirAbs, rootAbs)
@@ -136,7 +245,7 @@ func BuildPython(root, moduleDir, coverageJSON string, f PythonFiles) (*Doc, err
 		prefix = module + "/"
 	}
 	doc := &Doc{Format: Format, Language: "python", Module: module, Tool: "coverage.py " + report.Meta.Version + " (pytest-cov contexts)",
-		Granularity: GranBranch, Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}}
+		Granularity: gran, Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}, Note: note}
 	lines, arcs := map[string]map[int]bool{}, map[string]map[string]bool{}
 	for path, rec := range report.Files {
 		rel := prefix + path
@@ -148,8 +257,11 @@ func BuildPython(root, moduleDir, coverageJSON string, f PythonFiles) (*Doc, err
 		for _, l := range file.Lines {
 			lines[rel][l] = true
 		}
-		for _, list := range [][][2]int{rec.ExecutedBranches, rec.MissingBranches} {
-			for _, a := range list {
+		for _, list := range []*[][2]int{rec.ExecutedBranches, rec.MissingBranches} {
+			if gran != GranBranch || list == nil {
+				continue // line footprints: no arc is claimed
+			}
+			for _, a := range *list {
 				id := arcID(a[0], a[1])
 				if !arcs[rel][id] {
 					arcs[rel][id] = true
@@ -159,7 +271,7 @@ func BuildPython(root, moduleDir, coverageJSON string, f PythonFiles) (*Doc, err
 		}
 		doc.Files[rel] = file
 	}
-	for nodeID, files := range helper.Tests {
+	for nodeID, files := range tests {
 		t := &Test{Covered: map[string]*Covered{}}
 		for path, ctx := range files {
 			rel := prefix + path

@@ -135,7 +135,8 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 
 // footprints builds and writes a module's standard footprints file
 // (--footprints); a language without a collector, or a run that left no
-// data, gets one line on stderr and no file.
+// data, gets one line on stderr and no file; a degraded collector (Doc.Note)
+// gets one line and its file.
 func footprints(root string, p *plan, rec *RunRecord, stderr io.Writer) *footprint.Doc {
 	if p.footprints == nil {
 		fmt.Fprintf(stderr, "%s %s: no per-test footprints for %s yet\n", p.language, rec.Module, p.language)
@@ -155,6 +156,9 @@ func footprints(root string, p *plan, rec *RunRecord, stderr io.Writer) *footpri
 		return nil
 	}
 	rec.Footprints = discover.RelativeOrSelf(path, root)
+	if doc.Note != "" {
+		fmt.Fprintf(stderr, "%s %s: %s\n", p.language, rec.Module, doc.Note)
+	}
 	return doc
 }
 

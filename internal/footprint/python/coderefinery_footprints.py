@@ -9,9 +9,13 @@ the import-time context "", and writes {"helper": 1, "reader": ..., "schema":
 ..., "tests": {nodeid: {file: {"lines": [...], "arcs": [[from, to], ...]}}}}
 with file paths relative to BASE_DIR (files outside it are dropped). Raw arcs
 are written as recorded; coderefinery keeps only those in the `coverage json`
-branch universe. Fast path: the documented SQLite schema, version 7, read with
-sqlite3; any other version goes through the public CoverageData API.
-Standard library only (plus coverage itself on the slow path).
+branch universe. Readers, in order: "sqlite" (the documented SQLite schema,
+version 7, read with sqlite3), then "api" (the public CoverageData API). When
+neither works it writes {"helper": 1, "reader": "none", "error": "<why>",
+"tests": {}} and coderefinery falls back to the per-line contexts of
+`coverage json --show-contexts`. CODEREFINERY_FOOTPRINT_READER=sqlite|api|json
+(a test and debug knob) forces one reader; json skips both.
+Standard library only (plus coverage itself on the api reader).
 """
 
 import json
@@ -91,12 +95,20 @@ class Collector:
         return out
 
 
+class SchemaError(Exception):
+    pass
+
+
+def schema_version(con):
+    return con.execute("select version from coverage_schema").fetchone()[0]
+
+
 def read_sqlite(data_file, collector):
     con = sqlite3.connect("file:%s?mode=ro" % data_file, uri=True)
     try:
-        version = con.execute("select version from coverage_schema").fetchone()[0]
+        version = schema_version(con)
         if version != SCHEMA:
-            return version, False
+            raise SchemaError("schema version %s, not %d" % (version, SCHEMA))
         files = dict(con.execute("select id, path from file"))
         contexts = dict(con.execute("select id, context from context"))
         row = con.execute("select value from meta where key = 'has_arcs'").fetchone()
@@ -106,7 +118,6 @@ def read_sqlite(data_file, collector):
         else:
             for file_id, context_id, blob in con.execute("select file_id, context_id, numbits from line_bits"):
                 collector.add_lines(contexts[context_id], files[file_id], numbits_lines(blob))
-        return version, True
     finally:
         con.close()
 
@@ -114,6 +125,8 @@ def read_sqlite(data_file, collector):
 def read_api(data_file, collector):
     import coverage
 
+    if not os.path.isfile(data_file):
+        raise FileNotFoundError(data_file)
     data = coverage.CoverageData(basename=data_file)
     data.read()
     for label in sorted(data.measured_contexts()):
@@ -129,22 +142,48 @@ def read_api(data_file, collector):
                 collector.add_lines(label, path, data.lines(path) or [])
 
 
+def stored_schema(data_file):
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % data_file, uri=True)
+        try:
+            return schema_version(con)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+
+
+READERS = (("sqlite", read_sqlite), ("api", read_api))
+KNOB = "CODEREFINERY_FOOTPRINT_READER"
+
+
+def read(data_file, base, forced):
+    """The first reader that works; reader "none" with every reader's
+    failure when none does."""
+    if forced not in ("", "sqlite", "api", "json"):
+        return {"helper": 1, "reader": "none", "error": "%s=%s is not sqlite, api or json" % (KNOB, forced), "tests": {}}
+    failures = []
+    for name, reader in READERS:
+        if forced and forced != name:
+            continue
+        collector = Collector(base)
+        try:
+            reader(data_file, collector)
+        except Exception as e:  # an unknown schema, a missing or changed API: the next reader
+            failures.append("%s reader: %s: %s" % (name, type(e).__name__, " ".join(str(e).split())))
+            continue
+        return {"helper": 1, "reader": name, "schema": stored_schema(data_file), "tests": collector.result()}
+    if forced == "json":
+        failures.append("%s=json" % KNOB)
+    return {"helper": 1, "reader": "none", "error": "; ".join(failures), "tests": {}}
+
+
 def main(argv):
     if len(argv) != 4:
         sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
         return 2
     data_file, base, out = argv[1], os.path.realpath(argv[2]), argv[3]
-    collector = Collector(base)
-    reader = "sqlite"
-    try:
-        version, ok = read_sqlite(data_file, collector)
-    except sqlite3.Error:
-        version, ok = None, False
-    if not ok:
-        collector = Collector(base)
-        reader = "api"
-        read_api(data_file, collector)
-    doc = {"helper": 1, "reader": reader, "schema": version, "tests": collector.result()}
+    doc = read(data_file, base, os.environ.get(KNOB, ""))
     with open(out, "w", encoding="utf-8") as f:
         json.dump(doc, f, sort_keys=True)
     return 0
