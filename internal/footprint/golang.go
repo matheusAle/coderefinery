@@ -103,47 +103,15 @@ type goUniverse struct {
 // targets from its body (golang_targets.go). Test ids are go test -json's
 // (import path::TestX[/sub]).
 func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
-	m, err := newGoModule(root, moduleDir)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(profile)
+	m, universe, _, err := goProfileUniverse(root, moduleDir, profile)
 	if err != nil {
 		return nil, err
 	}
 	ix := newIndex(root)
 	doc := &Doc{Format: Format, Language: "go", Module: m.rel, Tool: "go test -covermode=count -coverpkg (a process per test)",
 		Granularity: GranBlock, Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}}
-	universe := map[string]*goUniverse{}
-	for i, line := range coverage.SplitLines(string(raw)) {
-		b, ok, err := coverage.ParseGoBlockLine(line, i+1)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v", profile, err)
-		}
-		rel, in := m.file(b.File)
-		if !ok || !in || b.Stmts == 0 || discover.IsTestFile(rel) {
-			continue
-		}
-		u := universe[rel]
-		if u == nil {
-			u = &goUniverse{file: &File{}, blocks: map[string]bool{}}
-			universe[rel] = u
-			doc.Files[rel] = u.file
-		}
-		if id := blockID(b); !u.blocks[id] {
-			u.blocks[id] = true
-			u.file.Units = append(u.file.Units, Unit{ID: id, Kind: KindBlock, Line: b.Pos[0], Column: b.Pos[1], EndLine: b.Pos[2], EndColumn: b.Pos[3]})
-		}
-	}
 	for rel, u := range universe {
-		sort.Slice(u.file.Units, func(i, j int) bool { return unitLess(u.file.Units[i], u.file.Units[j]) })
-		u.file.Lines = blockLines(u.file.Units)
-		if sf := ix.file(rel); sf != nil {
-			u.elses = derivedElses(sf.decs, u.file.Units)
-			for _, e := range u.elses {
-				u.file.Units = append(u.file.Units, e.unit)
-			}
-		}
+		doc.Files[rel] = u.file
 	}
 	runs, err := readGoRuns(f.Tests)
 	if err != nil {
@@ -159,6 +127,76 @@ func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
 		}
 	}
 	return doc, nil
+}
+
+// goProfileUniverse reads a merged coverprofile: the module, the measured
+// blocks of each file (keyed by repo path through the module's import path:
+// files outside the module and test files left out) with the derived else
+// arms, and every block line of the profile.
+func goProfileUniverse(root, moduleDir, profile string) (goModule, map[string]*goUniverse, []coverage.GoBlock, error) {
+	m, err := newGoModule(root, moduleDir)
+	if err != nil {
+		return m, nil, nil, err
+	}
+	raw, err := os.ReadFile(profile)
+	if err != nil {
+		return m, nil, nil, err
+	}
+	universe := map[string]*goUniverse{}
+	var all []coverage.GoBlock
+	for i, line := range coverage.SplitLines(string(raw)) {
+		b, ok, err := coverage.ParseGoBlockLine(line, i+1)
+		if err != nil {
+			return m, nil, nil, fmt.Errorf("%s: %v", profile, err)
+		}
+		if !ok {
+			continue
+		}
+		all = append(all, b)
+		rel, in := m.file(b.File)
+		if !in || b.Stmts == 0 || discover.IsTestFile(rel) {
+			continue
+		}
+		u := universe[rel]
+		if u == nil {
+			u = &goUniverse{file: &File{}, blocks: map[string]bool{}}
+			universe[rel] = u
+		}
+		if id := blockID(b); !u.blocks[id] {
+			u.blocks[id] = true
+			u.file.Units = append(u.file.Units, Unit{ID: id, Kind: KindBlock, Line: b.Pos[0], Column: b.Pos[1], EndLine: b.Pos[2], EndColumn: b.Pos[3]})
+		}
+	}
+	ix := newIndex(root)
+	for rel, u := range universe {
+		sort.Slice(u.file.Units, func(i, j int) bool { return unitLess(u.file.Units[i], u.file.Units[j]) })
+		u.file.Lines = blockLines(u.file.Units)
+		if sf := ix.file(rel); sf != nil {
+			u.elses = derivedElses(sf.decs, u.file.Units)
+			for _, e := range u.elses {
+				u.file.Units = append(u.file.Units, e.unit)
+			}
+		}
+	}
+	return m, universe, all, nil
+}
+
+// GoCoverage reads a module's merged coverprofile as the coverage layer:
+// per repo-relative source file its blocks and derived else arms (the
+// footprint collector's units and ids) and what ran. Profile keys are
+// import paths; they map to files through the module path in go.mod, so a
+// module whose path does not mirror its directories is still covered (the
+// old opt-in --fix-go-coverage, DEVIATIONS.md M1, is the only behaviour).
+func GoCoverage(root, moduleDir, profile string) (map[string]*File, map[string]*Covered, error) {
+	m, universe, blocks, err := goProfileUniverse(root, moduleDir, profile)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := map[string]*File{}
+	for rel, u := range universe {
+		files[rel] = u.file
+	}
+	return files, goCovered(m, universe, blocks), nil
 }
 
 // blockLines is every line a block spans, ascending.
