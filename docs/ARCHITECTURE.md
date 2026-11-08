@@ -11,6 +11,7 @@ coderefinery mutate [flags] [paths]   # mutator
 coderefinery test   [flags] [paths]   # addition: run the tests, JUnit results + branch coverage
 coderefinery tests  [flags]           # addition: test relevance from mutate --attribute kills
 coderefinery react  [flags] [paths]   # addition: React component/hook metrics (docs/design-react.md)
+coderefinery measure [flags] [paths]  # new surface (docs/design-cli.md): run once, store every layer
 ```
 
 Same flags, stdout, exit codes and `.metrics/` files as the Python originals.
@@ -76,7 +77,10 @@ Additions (opt-in, no upstream counterpart; contract in `docs/design-tests.md`):
 | `internal/branch` | maps tool branch data onto the decisions crap counts and renders the `crap --branches` section and `.metrics/branches.edn` |
 | `internal/coverage/branch*.go` | branch loaders: coverage.py arcs (branch), Istanbul JSON (branch) / V8 / LCOV `BRDA` (branch-count), JaCoCo `mb`/`cb` (branch-count), Go profile (block), llvm-cov (region, or branch with `--branch`), Cloverage (form) |
 | `internal/react` | `coderefinery react` (contract in `docs/design-react.md`): function components and custom hooks from the TSX/JSX tree, hook callbacks and handlers split into their own CRAP entries, render/logic complexity, props, hooks and render-cost metrics, thresholds, report and `.metrics/react.edn` |
-| `internal/store` | the measure → assay → refine store (`docs/design-cli.md` §3; schema v1 and API in `internal/store/README.md`): `.coderefinery/coderefinery.db` (SQLite via `modernc.org/sqlite`, WAL, STRICT), embedded migrations, typed writers/readers per layer (runs, tests, coverage, footprints as bitsets + `bits_*` SQL functions, R*Tree spans, mutants + kills, renders, findings), atomic run commit, text-first history/decisions with re-import, FTS5 search, GC, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`). Not wired to a command yet (Phase 1) |
+| `internal/store` | the measure → assay → refine store (`docs/design-cli.md` §3; schema v1 and API in `internal/store/README.md`): `.coderefinery/coderefinery.db` (SQLite via `modernc.org/sqlite`, WAL, STRICT), embedded migrations, typed writers/readers per layer (runs, tests, coverage, footprints as bitsets + `bits_*` SQL functions, R*Tree spans, mutants + kills, renders, findings), atomic run commit, text-first history/decisions with re-import, FTS5 search, GC, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`). Written by `measure` |
+| `internal/measure` | `coderefinery measure` (`docs/design-cli.md` §2.2, Phase 1): the per-language plan contract (`Language`, `Plan`, `ModuleFinder`, `MutateCommand`, `Coverage`; package comment) with one `plan_<lang>.go` per language (`plan_python.go` is the reference) and the generic `--test-command` plan; file selection and module grouping, the snapshot key and module input hashes (`tree.go`), running steps with no transaction open, writing results / coverage / footprints per module in one store transaction, reuse by input hash (carried runs), `--changed`, `--fresh`, `--plan`, `--repeat`, the `Mutator` seam to `internal/mutate`, the text and JSON reports |
+| `internal/config` | `.coderefinery/config.json` (§2.8): every key with its default, `DisallowUnknownFields` decoding, `--set key=value` overrides, validation; precedence defaults < file < `--set` |
+| `internal/cli` | the new command surface (§2): global flags anywhere on the line, one flag parser, the exit-code table (0–4), the gitignore warning, the `measure` command; `cmd/coderefinery` hands a line to it when `cli.Handles` names a new command, the old commands keep their own parsers until the Phase 2 cut |
 | `internal/findings` | the one finding model (`docs/design-cli.md` §4): `Finding`, line-number-free `Key` and its constructors per kind, `Kind` (layer, gate/advice severity), 8-hex `Short` + `Resolve`, `Status` + `Classify` (new / worsened / unchanged / fixed) for the ratchet; stdlib-only, imports nothing internal |
 | `internal/selfupdate` | `coderefinery update` and the passive update notice (DEVIATIONS X11): release format (`latest.json`, `SHA256SUMS`, ed25519 `SHA256SUMS.sig`, built-in public key), download + verify + atomic replace, the 24 h cached check run by a detached `coderefinery __update-check`; release side in `tools/release`, layout in `docs/release.md` |
 
@@ -97,6 +101,8 @@ crap, coverage`; `mutate -> testplan, testresult, testrun, branch`;
 `footprint -> crap, branch, dry, lang`; `testrun -> footprint`; `crap -> branch -> coverage`;
 `react -> crap, coverage, lang`.
 `testresult` and `findings` import nothing internal; `store -> findings`.
+New surface: `cmd -> cli -> measure, config`; `measure -> store, footprint, testresult, testplan, coverage, crap, discover`
+(measure never imports mutate: `cmd` wires the mutate engine into `measure.Options.Mutator`).
 
 ## Test-relevance data flow (additions)
 

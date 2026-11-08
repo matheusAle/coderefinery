@@ -73,6 +73,10 @@ Attribution (`:killed-by`) is always on; `--fix-overlay`, `--fix-go-coverage`, `
 is always on (React operators apply to files that import `react`).
 Incremental: a module whose **input hash** (§3.3) equals a stored run of the same layer and producer
 version is reused (`python .: reused 4f1c…`), not re-run.
+Until impact mode (Phase 4), `--changed` works per module: a module holding an added, modified or
+untracked file (git status; test and non-source files count, attributed to the deepest module dir)
+is measured; every other module carries its stored run when its input hash matches, and is
+otherwise skipped with a note (Phase 1, `internal/measure`).
 
 ### 2.3 assay (code quality; static + coverage layer)
 

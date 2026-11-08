@@ -98,6 +98,50 @@ Other ways:
 
 `coderefinery --version` prints the version.
 
+## Measure
+
+`coderefinery measure` is the first command of the new surface
+(measure → assay → refine over one store, `docs/design-cli.md`; assay and
+refine land in v0.2.0, when the commands below retire). It runs each
+module's tests once and stores what they do in `.coderefinery/coderefinery.db`
+(SQLite, a rebuildable cache):
+
+```bash
+coderefinery measure                 # results (JUnit / go test -json) + line and branch coverage
+coderefinery measure --per-test      # + per-test footprints: lines, arms and direct targets of each test
+coderefinery measure --plan          # print modules, commands and reuse decisions; run nothing
+coderefinery measure --changed       # only modules with added, modified or untracked files
+coderefinery --json measure          # one JSON document on stdout ({"schema":1,"command","snapshot","sections",...})
+```
+
+A module whose inputs are unchanged (its files, root lockfiles, the
+toolchain versions) reuses its stored runs instead of re-running (`python .:
+reused 4f1c…`); `--fresh` re-runs. Other flags: `--repeat N` (status changes
+mark tests flaky), `--test-command CMD` (writes JUnit or `go test -json` to
+`$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`),
+`--no-coverage`, `--keep-raw` (raw reports under `.coderefinery/work/raw/`).
+`--mutants[=changed|all]` is wired to the mutation engine as it moves onto
+the store. Global flags: `--root`, `--config FILE`, `--set key=value`
+(repeatable), `--json`, `--verbose`, `--quiet`. Exit status: 0 ok, 1 usage /
+config / git / internal error, 2 cannot measure (a test or build failed, no
+results, a tool missing; the other modules are still stored).
+
+Config is `.coderefinery/config.json` (optional, committed; unknown keys are
+an error), for example `{"thresholds": {"crap": 8}, "measure": {"test-command":
+{"svc": "make test-ci"}}}`; every key and default is in `docs/design-cli.md`
+§2.8. Ignore the store in git:
+
+```
+/.coderefinery/*
+!/.coderefinery/config.json
+!/.coderefinery/history/
+!/.coderefinery/decisions/
+```
+
+Plans per language live in `internal/measure/plan_<lang>.go` (Python today;
+the other languages are being ported from `coderefinery test`, which keeps
+working meanwhile, as do every command below).
+
 ## Usage
 
 Run from the project root. Each command takes `--help`.
