@@ -28,7 +28,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +37,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/export"
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -157,12 +157,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, errors.New("diff: assay and refine stored no snapshot for the working tree")
 	}
 	res.Head = report.SnapshotOf(headSnap)
-	headSide, headLayers, err := ReadSide(ctx, local, headSnap)
+	headSide, err := ReadSide(ctx, local, headSnap)
 	if err != nil {
 		return nil, err
 	}
 	res.HeadNotJudged = headSide.NotJudged
-	baseSide, _, err := ReadSide(ctx, base.s, base.snap)
+	baseSide, err := ReadSide(ctx, base.s, base.snap)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.ReportOnly {
 		res.Exit = report.ExitOK
 	}
-	if err := appendHistory(ctx, local, tree, headLayers, res.Outcome); err != nil {
+	if err := appendHistory(ctx, local, headSnap, opts.Tool, res.Outcome); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -302,8 +302,8 @@ func assayedAndRefined(ctx context.Context, s *store.Store, snap store.Snapshot)
 		return false, err
 	}
 	for _, l := range lines {
-		if l.Commit == snap.Commit && l.Tree == snap.Tree {
-			ran[findings.Layer(l.Event)] = true
+		if l.Commit == snap.Commit && l.Tree == snap.Tree && (l.Event == history.Assay || l.Event == history.Refine) {
+			ran[findings.Layer(l.Event)] = true // the event names are the layers'
 		}
 	}
 	fs, err := s.Findings(ctx, snap.ID)
@@ -529,35 +529,30 @@ func (d *run) removeWorktree() error {
 	return err
 }
 
-// ReadSide reads what the ratchet compares from one snapshot, and the
-// layers it holds.
-func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot) (Side, []string, error) {
+// ReadSide reads what the ratchet compares from one snapshot.
+func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot) (Side, error) {
 	var side Side
 	var err error
 	if side.Findings, err = s.Findings(ctx, snap.ID); err != nil {
-		return side, nil, err
+		return side, err
 	}
 	rows, err := s.NotJudged(ctx, snap.ID)
 	if err != nil {
-		return side, nil, err
+		return side, err
 	}
 	for _, r := range rows {
 		side.NotJudged = append(side.NotJudged, report.FromStore(r))
 	}
 	runs, err := s.Runs(ctx, snap.ID)
 	if err != nil {
-		return side, nil, err
+		return side, err
 	}
-	var layers []string
 	for _, r := range runs {
-		if !slices.Contains(layers, string(r.Key.Layer)) {
-			layers = append(layers, string(r.Key.Layer))
-		}
 		switch r.Key.Layer {
 		case store.Results:
 			tests, err := s.Tests(ctx, r.ID)
 			if err != nil {
-				return side, nil, err
+				return side, err
 			}
 			if side.Tests == nil {
 				side.Tests = map[string]bool{}
@@ -567,12 +562,11 @@ func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot) (Side, [
 			}
 		case store.Mutants:
 			if err := addScores(ctx, s, r.ID, &side); err != nil {
-				return side, nil, err
+				return side, err
 			}
 		}
 	}
-	slices.Sort(layers)
-	return side, layers, nil
+	return side, nil
 }
 
 // addScores adds a mutants run's per-function counts.
@@ -605,24 +599,24 @@ func addScores(ctx context.Context, s *store.Store, runID int64, side *Side) err
 }
 
 // appendHistory appends the diff's history line (§4.1): the head's
-// totals and the ratchet's counts.
-func appendHistory(ctx context.Context, s *store.Store, tree *measure.Tree, layers []string, o *Outcome) error {
+// totals (a kind judged on the head only), the regressions and the
+// count of each class.
+func appendHistory(ctx context.Context, s *store.Store, snap store.Snapshot, tool string, o *Outcome) error {
 	totals := map[string]float64{store.TotalRegressions: float64(o.Regressions)}
-	keys := map[string]string{string(findings.Crap): store.TotalCrapOver, string(findings.Dup): store.TotalDupPairs,
-		string(findings.JSX): store.TotalJSXPairs, string(findings.React): store.TotalReactViolations,
-		string(findings.Survivor): store.TotalSurvived, string(findings.ZeroKill): store.TotalZeroKill,
-		string(findings.Shadowed): store.TotalShadowed, string(findings.DupTest): "dup_test_pairs", "score": store.TotalScore}
 	for _, t := range o.Totals {
-		if k, ok := keys[t.Name]; ok && t.After != nil {
-			totals[k] = *t.After
+		key := history.TotalKey(findings.Kind(t.Name))
+		if t.Name == "score" {
+			key = store.TotalScore
+		}
+		if key != "" && t.After != nil {
+			totals[key] = *t.After
 		}
 	}
-	for _, c := range []findings.Status{findings.New, findings.Worsened, findings.Improved, findings.Fixed, findings.Accepted} {
+	for _, c := range []findings.Status{findings.New, findings.Worsened, findings.Improved, findings.Fixed} {
 		totals[string(c)] = float64(o.Count(c))
 	}
-	branch, _ := git(tree.Root, "rev-parse", "--abbrev-ref", "HEAD")
-	return s.AppendHistory(ctx, store.HistoryLine{Commit: tree.Commit, Tree: tree.Hash, Branch: strings.TrimSpace(branch),
-		Event: "diff", Layers: layers, Totals: totals})
+	return history.Append(ctx, s, history.Entry{Event: history.Diff, Commit: snap.Commit, Tree: snap.Tree, Snapshot: snap.ID,
+		Totals: totals, Tool: tool})
 }
 
 func short(commit string) string {

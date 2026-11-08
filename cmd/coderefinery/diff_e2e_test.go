@@ -196,6 +196,9 @@ func TestDiffNewOffenderFails(t *testing.T) {
 	if got := d.total("crap"); got != "0 → 1" {
 		t.Fatalf("crap total %s, want 0 → 1", got)
 	}
+	if d.r.BaseFrom != "store" { // a clean base: its assay and refine history lines say it was judged
+		t.Fatalf("base from %q, want store", d.r.BaseFrom)
+	}
 
 	// The text report, the PR comment: verdict, totals, the new row.
 	code, stdout, _ := runCapture([]string{"diff", "--root", dir, "--base", "main", "--no-measure"}, "v0.0.0-test")
@@ -459,7 +462,8 @@ func TestDiffAppendsAHistoryLine(t *testing.T) {
 		t.Fatalf("no diff line in %v", files)
 	}
 	totals, _ := last["totals"].(map[string]any)
-	if totals["regressions"] != 1.0 || totals["crap_over"] != 2.0 || totals["new"] != 1.0 || last["branch"] != "feature" {
+	if totals["regressions"] != 1.0 || totals["crap_over"] != 2.0 || totals["new"] != 1.0 || last["branch"] != "feature" ||
+		last["tool"] != "v0.0.0-test" {
 		t.Fatalf("history line %v", last)
 	}
 }
