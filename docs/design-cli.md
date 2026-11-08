@@ -140,7 +140,7 @@ A section that is not judged is printed with its reason and never counts as clea
 |---|---|
 | 0 | ok; no unaccepted finding at or over a threshold |
 | 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
-| 2 | cannot measure: a test or build failed, the runner wrote no results, or a required tool/plugin is missing (one line names what to install). Other modules are still stored |
+| 2 | cannot measure: a test or build failed, the runner wrote no results, or a required tool/plugin is missing (one line names what to install). Other modules are still stored. Also `measure` when every selected source file is unmeasured (no module: the files and reasons are listed, `cannot` in `--json`); some measured modules beside unmeasured files are a partial success (0, with notes) |
 | 3 | gate failed: an unaccepted finding at/over threshold (`diff`: a regression) |
 | 4 | not judged: a layer listed in `gate.require` is missing or stale |
 

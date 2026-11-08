@@ -74,7 +74,12 @@ func (r *Report) WriteText(w io.Writer) {
 	if r.Snapshot.Dirty {
 		dirty = " (dirty)"
 	}
-	fmt.Fprintf(w, "Measured snapshot %d, tree %s%s\n\n", r.Snapshot.ID, report.ShortHash(r.Snapshot.Tree), dirty)
+	fmt.Fprintf(w, "Measured snapshot %d, tree %s%s\n", r.Snapshot.ID, report.ShortHash(r.Snapshot.Tree), dirty)
+	if len(r.Modules) == 0 {
+		r.writeNotes(w)
+		return
+	}
+	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
 	for _, m := range r.Modules {
@@ -125,6 +130,9 @@ func (r *Report) writeNotes(w io.Writer) {
 	for _, u := range r.Unmeasured {
 		lines = append(lines, fmt.Sprintf("not measured: %s: %s", u.File, u.Note))
 	}
+	if r.Cannot != "" {
+		lines = append(lines, "cannot measure: "+r.Cannot)
+	}
 	if len(lines) > 0 {
 		fmt.Fprintln(w)
 		for _, l := range lines {
@@ -141,7 +149,8 @@ func dash(s string) string {
 }
 
 // Doc is the machine document of design-cli §2.7: the shared envelope,
-// sections {modules, unmeasured}; measure judges nothing, so findings and
+// sections {modules, unmeasured, and cannot when nothing could be
+// measured}; measure judges nothing, so findings and
 // not_judged are empty.
 func (r *Report) Doc() *report.Doc {
 	command := "measure"
@@ -150,7 +159,14 @@ func (r *Report) Doc() *report.Doc {
 	}
 	snap := r.Snapshot
 	doc := report.NewDoc(command, &snap)
-	doc.Sections["modules"] = r.Modules
+	modules := r.Modules
+	if modules == nil {
+		modules = []ModuleReport{}
+	}
+	doc.Sections["modules"] = modules
 	doc.Sections["unmeasured"] = r.Unmeasured
+	if r.Cannot != "" {
+		doc.Sections["cannot"] = r.Cannot
+	}
 	return doc
 }

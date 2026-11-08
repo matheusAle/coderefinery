@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"coderefinery/harness/internal/fixture"
 )
 
 func canned(t *testing.T, set, tool, variant string) map[string][]byte {
@@ -297,5 +299,28 @@ func TestUpstreamCoverageCommandIsCrappersOwnRunner(t *testing.T) {
 	}
 	if _, err := upstreamCoverageCommand(t.TempDir()); err == nil || !strings.Contains(err.Error(), "needs a package.json") {
 		t.Fatalf("no package.json: %v", err)
+	}
+}
+
+// measure exits 2 when no selected file is in a module (react-jsx has no
+// package.json): that measure step still leaves valid values; any other
+// exit 2, or a "cannot measure" from another command, does not.
+func TestNothingMeasuredIsTheOnlyAcceptedMeasureExitTwo(t *testing.T) {
+	cannot := fixture.Run{Exit: 2, Stdout: "Measured snapshot 1, tree 0fd5adc7f7df\n\nnot measured: src/A.tsx: no package.json above it\ncannot measure: none of the 1 selected source file belongs to a module measure can run\n"}
+	failed := fixture.Run{Exit: 2, Stdout: "Measured snapshot 1, tree 0fd5adc7f7df\n\nModule  Language\n"}
+	cases := []struct {
+		step []string
+		run  fixture.Run
+		want bool
+	}{
+		{[]string{"measure", "--set", "react.split=false"}, cannot, true},
+		{[]string{"measure"}, failed, false},
+		{[]string{"assay", "--only", "crap"}, cannot, false},
+		{[]string{"measure"}, fixture.Run{Exit: 1, Stdout: cannot.Stdout}, false},
+	}
+	for _, c := range cases {
+		if got := nothingMeasured(c.step, c.run); got != c.want {
+			t.Errorf("nothingMeasured(%v, exit %d) = %v, want %v", c.step, c.run.Exit, got, c.want)
+		}
 	}
 }

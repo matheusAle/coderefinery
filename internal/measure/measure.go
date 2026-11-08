@@ -103,7 +103,10 @@ type Report struct {
 	Plan       bool            `json:"plan"`
 	Modules    []ModuleReport  `json:"modules"`
 	Unmeasured []Unmeasured    `json:"unmeasured"`
-	Exit       int             `json:"-"`
+	// Cannot is why nothing could be measured (exit 2): every selected
+	// source file is unmeasured, "" otherwise.
+	Cannot string `json:"cannot,omitempty"`
+	Exit   int    `json:"-"`
 }
 
 // Module actions.
@@ -260,8 +263,19 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			return nil, err
 		}
 	}
+	if len(rep.Modules) == 0 && len(rep.Unmeasured) > 0 {
+		rep.Cannot = fmt.Sprintf("none of the %d selected source %s belongs to a module measure can run", len(rep.Unmeasured),
+			plural(len(rep.Unmeasured), "file", "files"))
+	}
 	rep.Exit = exitOf(rep, opts)
 	return rep, nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // planJobs selects files, groups modules and builds their plans.
@@ -717,10 +731,13 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 }
 
 // exitOf is 2 when a module could not be measured or its tests failed (a
-// Missing layer is not a failure).
+// Missing layer is not a failure), or when no selected file could be.
 func exitOf(rep *Report, opts Options) int {
 	if opts.PlanOnly {
 		return 0
+	}
+	if rep.Cannot != "" {
+		return 2
 	}
 	for _, m := range rep.Modules {
 		if m.Action == ActionCannot {

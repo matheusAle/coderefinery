@@ -326,6 +326,9 @@ func (s *side) runStore(c matrix.Case, root string) outcome {
 		if i == len(steps)-1 {
 			ok = []int{0}
 		}
+		if nothingMeasured(step, last) { // the listed react-jsx deviation: no file is in a module
+			ok = append(ok, 2)
+		}
 		if last.Err != "" || !slices.Contains(ok, last.Exit) {
 			o.err = fmt.Errorf("`%s` %s", stepString(step), exitDetail(last))
 			return o
@@ -333,6 +336,13 @@ func (s *side) runStore(c matrix.Case, root string) outcome {
 	}
 	o.values, o.err = projectExport(c.Tool, []byte(last.Stdout))
 	return o
+}
+
+// nothingMeasured is a measure step that exited 2 because no selected
+// file belongs to a module (design-cli §2.7): assay then reports CRAP
+// N/A, which the deviations list compares; any other exit 2 is an error.
+func nothingMeasured(step []string, r fixture.Run) bool {
+	return len(step) > 0 && step[0] == "measure" && r.Exit == 2 && strings.Contains(r.Stdout, "\ncannot measure: ")
 }
 
 // checkExit accepts the exit codes that still leave valid values: crapper and

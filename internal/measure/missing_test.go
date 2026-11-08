@@ -1,11 +1,14 @@
 package measure
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/config"
@@ -130,5 +133,51 @@ func TestAPerTestPrepareFailureFallsBackToThePlainRun(t *testing.T) {
 	// Prepare is retried each time (a set-up failure is not in the input hash)
 	if second.Action != ActionRan || !reflect.DeepEqual(layerRows(second), want) {
 		t.Errorf("second measure: %s %+v", second.Action, layerRows(second))
+	}
+}
+
+// Every selected file unmeasured is "cannot measure" (exit 2) with the
+// reasons; one measured module beside unmeasured files stays exit 0.
+func TestMeasuringNothingIsCannotMeasure(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "web", "stray.js"), "export const x = 1\n")
+	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), Repeat: 1, Quiet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Exit != 2 || len(rep.Modules) != 0 || rep.Cannot != "none of the 1 selected source file belongs to a module measure can run" ||
+		!reflect.DeepEqual(rep.Unmeasured, []Unmeasured{{File: "web/stray.js", Note: "no package.json above it"}}) {
+		t.Fatalf("exit %d, modules %+v, cannot %q, unmeasured %+v", rep.Exit, rep.Modules, rep.Cannot, rep.Unmeasured)
+	}
+	var out bytes.Buffer
+	rep.WriteText(&out)
+	if !strings.HasSuffix(out.String(), "\n\nnot measured: web/stray.js: no package.json above it\ncannot measure: "+rep.Cannot+"\n") ||
+		strings.Contains(out.String(), "Module") {
+		t.Errorf("text:\n%s", out.String())
+	}
+	out.Reset()
+	if err := rep.Doc().Write(&out); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Sections struct {
+			Modules []ModuleReport `json:"modules"`
+			Cannot  string         `json:"cannot"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.Sections.Modules == nil || doc.Sections.Cannot != rep.Cannot {
+		t.Errorf("json (%v):\n%s", err, out.String())
+	}
+	// smoke: a measured module beside the stray file is a partial success
+	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "")
+	testutil.WriteFile(t, filepath.Join(root, "app.py"), "X = 1\n")
+	cfg := config.Default()
+	cfg.Measure.TestCommand = map[string]string{".": `printf '<testsuite><testcase classname="t" name="ok" file="t.py"/></testsuite>' > "$CODEREFINERY_RESULTS"`}
+	rep, err = Run(context.Background(), Options{Root: root, Config: cfg, NoCoverage: true, Repeat: 1, Quiet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Exit != 0 || rep.Cannot != "" || len(rep.Modules) != 1 || rep.Modules[0].Tests != (Counts{Pass: 1}) || len(rep.Unmeasured) != 1 {
+		t.Errorf("partial: exit %d, cannot %q, modules %+v, unmeasured %+v", rep.Exit, rep.Cannot, rep.Modules, rep.Unmeasured)
 	}
 }
