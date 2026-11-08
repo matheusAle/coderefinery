@@ -24,6 +24,8 @@ Commands (measure first; assay and refine read what it stored):
            (--mutants), React render counts (--renders)
   assay    judge the code: CRAP, duplicates, duplicate JSX, React metrics
   refine   judge the tests: gaps, kills, footprints, duplicated tests, levels
+  diff     the ratchet: compare with the base branch finding by finding; fail only
+           on new findings (worsened ones are reported; ratchet.worsened=fail fails them)
   history  how the totals evolved: one row per snapshot, newest first, and the trend
   decide   accept a finding on the record (who, why, until when), revoke, list, prune
   export   the store as JSON (--json [FILE|-]), a SQLite copy (--sqlite FILE) or a
