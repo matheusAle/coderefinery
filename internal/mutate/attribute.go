@@ -88,7 +88,8 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		moduleRel := a.moduleRel
 		a.build = func(results string, tests []string) Command {
 			args, env := testrun.NodeReporter(runner, results)
-			args = append(args, nodeTestFiles(runner, moduleRel, tests)...)
+			// files first: Jest's array options (--reporters) swallow later positionals
+			args = append(nodeTestFiles(runner, moduleRel, tests), args...)
 			return Command{Argv: append(append(append([]string(nil), argv...), "--"), args...), Env: env}
 		}
 	case "java":

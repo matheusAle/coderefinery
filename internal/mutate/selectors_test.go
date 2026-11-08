@@ -36,7 +36,7 @@ func TestAttributedBuildsAppendTheSelection(t *testing.T) {
 	}
 	writeFile(t, root+"/package.json", `{"scripts":{"test":"vitest run"}}`)
 	v, _ := newAttribution(root, root+"/a.ts", "typescript", Command{Argv: []string{"npm", "test"}}, root, "")
-	if got := strings.Join(v.build("/w/r.xml", []string{"src/a.test.ts::x"}).Argv, " "); !strings.HasSuffix(got, "--outputFile.junit=/w/r.xml src/a.test.ts") || !v.selects {
+	if got := strings.Join(v.build("/w/r.xml", []string{"src/a.test.ts::x"}).Argv, " "); got != "npm test -- src/a.test.ts --reporter=default --reporter=junit --outputFile.junit=/w/r.xml" || !v.selects {
 		t.Fatalf("vitest %q", got)
 	}
 	j, _ := newAttribution(root, root+"/A.java", "java", Command{Argv: []string{"mvn", "-q", "test"}}, root, "")
