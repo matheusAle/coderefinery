@@ -179,9 +179,9 @@ keys (`--set thresholds.crap=8`, `--set react.props=null`). Defaults:
 judged" into exit 4), `diff.base` `origin/main`, `ratchet.worsened` `"warn"`
 (or `"fail"`). Every key: `docs/design-cli.md` §2.8.
 
-Supported languages: Python, TypeScript/TSX/JavaScript, Go, Java, Rust, and
-Clojure for the static sections (assay's complexity, duplicates; measure has
-no Clojure plan yet: pass `--test-command`). How the skill acts on each
+Supported languages: Python, TypeScript/TSX/JavaScript, Go, Java, Rust and
+Clojure (measure runs Kaocha with kaocha-junit-xml and kaocha-cloverage; that
+plan is tested with a stand-in, not yet against a live Clojure toolchain). How the skill acts on each
 result: [skills/coderefinery/SKILL.md](skills/coderefinery/SKILL.md).
 
 ## Measure
