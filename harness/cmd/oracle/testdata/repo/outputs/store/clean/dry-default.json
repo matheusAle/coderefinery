@@ -1,0 +1,6 @@
+{"schema":1,"command":"export",
+ "findings":[
+  {"kind":"dup","key":"dup:mini.py#mini/a|mini.py#mini/b","value":0.8214285714285714,"threshold":0.8,"over":true,
+   "detail":{"a":{"file":"mini.py","start_line":13,"end_line":23},"b":{"file":"mini.py","start_line":1,"end_line":11}}},
+  {"kind":"crap","key":"crap:mini.py#mini/grade","value":1,"detail":{"ns":"mini","name":"grade","cc":1,"coverage":null,"crap":null}}],
+ "layers":{}}

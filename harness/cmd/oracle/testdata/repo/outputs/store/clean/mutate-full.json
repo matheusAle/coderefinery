@@ -1,0 +1,5 @@
+{"schema":1,"findings":[],"layers":{"mutants":[
+  {"file":"mini.py","ns":"mini","form":"defn/grade","start_byte":10,"end_byte":11,"op":"cmp","original":">","replacement":">=","label":"","outcome":"killed","sentinel":"<timeout>"},
+  {"file":"mini.py","ns":"mini","form":"defn/grade","start_byte":20,"end_byte":21,"op":"num","original":"0","replacement":"1","label":"","outcome":"survived","sentinel":""},
+  {"file":"mini.py","ns":"mini","form":"defn/add","start_byte":40,"end_byte":41,"op":"arith","original":"+","replacement":"-","label":"","outcome":"uncovered","sentinel":""},
+  {"file":"mini.py","ns":"mini","form":"defn/grade","start_byte":0,"end_byte":30,"op":"react","original":"useMemo(f)","replacement":"f()","label":"useMemo→call","outcome":"survived","sentinel":""}]}}

@@ -8,8 +8,9 @@
 //	oracle -live [-serial]   run upstream and ours on separate fixture copies and compare
 //	oracle -ours upstream    self-test: "ours" is upstream itself
 //
-// Ours is read like upstream: today's crap/dry/mutate commands write the same
-// .metrics/ files. See harness/README.md "Value oracle".
+// -adapter picks how ours is read: metrics (today's crap/dry/mutate
+// commands and their .metrics/ files) or store (measure/assay and
+// `export --json`). See harness/README.md "Value oracle".
 package main
 
 import (
@@ -46,11 +47,13 @@ type config struct {
 	repoRoot     string
 	fixtures     string
 	values       string
-	ours         string // command template, or upstreamTemplate in self-test
+	ours         string // metrics adapter template, or upstreamTemplate in self-test
+	bin          string // store adapter binary
 	upstream     string
 	adapter      string
 	oursMutArgs  []string
 	upMutArgs    []string
+	minTimeout   string
 	tol          Tolerance
 	timeout      time.Duration
 	maxDiffs     int
@@ -72,14 +75,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		tools    = fs.String("tool", "all", "comma list of tools: crap,dry,mutate")
 		fixtureF = fs.String("fixture", "all", "comma list of fixtures")
 		variants = fs.String("variant", "all", "comma list of variants")
-		ours     = fs.String("ours", "{repo_root}/bin/coderefinery {tool} {args}", "command template for ours; 'upstream' = the upstream tool (self-test)")
+		adapter  = fs.String("adapter", "metrics", "how ours is read: metrics (old commands, .metrics/ EDN) or store (measure/assay + export --json)")
+		ours     = fs.String("ours", "{repo_root}/bin/coderefinery {tool} {args}", "metrics adapter: command template for ours; 'upstream' = the upstream tool (self-test)")
+		bin      = fs.String("bin", "{repo_root}/bin/coderefinery", "store adapter: the coderefinery binary")
 		upstream = fs.String("upstream", upstreamTemplate, "command template for upstream")
 		record   = fs.Bool("record", false, "run upstream and write the golden values")
 		live     = fs.Bool("live", false, "run upstream and ours side by side instead of reading golden values")
 		serial   = fs.Bool("serial", false, "with -live: run upstream, then ours (no CPU contention)")
 		floatTol = fs.Float64("float-tol", 0, "absolute tolerance for numbers; 0 = exact at upstream's rounding (CRAP and coverage 4 places, dry scores 12)")
-		flakes   = fs.Bool("timeout-flakes", false, "excuse killed-by-timeout vs survived disagreements (only an adapter that records timeouts can tell)")
-		oursMut  = fs.String("ours-mutate-args", "--min-timeout 300", "args appended to ours on mutate cases")
+		flakes   = fs.Bool("timeout-flakes", false, "excuse killed-by-timeout vs survived disagreements (store adapter only: it records timeouts)")
+		oursMut  = fs.String("ours-mutate-args", "--min-timeout 300", "metrics adapter: args appended to ours on mutate cases")
+		minTO    = fs.String("min-timeout", "300", "store adapter: measure --min-timeout for mutate cases ('' = the default)")
 		upMut    = fs.String("upstream-mutate-args", "--timeout-factor 1000", "args appended to upstream on mutate cases, record included")
 		maxDiffs = fs.Int("max-diffs", 10, "print at most this many value diffs per failing case")
 		timeout  = fs.Duration("timeout", 10*time.Minute, "per-command timeout")
@@ -100,6 +106,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *record && *live {
 		return usage("-record and -live are exclusive")
 	}
+	if *adapter != "metrics" && *adapter != "store" {
+		return usage("-adapter %q: want metrics or store", *adapter)
+	}
 	root, err := filepath.Abs(*repoRoot)
 	if err != nil {
 		return usage("%v", err)
@@ -107,12 +116,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	cfg := config{
 		repoRoot: root, fixtures: orDefault(*fixtures, filepath.Join(root, "fixtures")),
 		values: orDefault(*values, filepath.Join(root, "harness/values")),
-		ours:   *ours, upstream: *upstream, adapter: "metrics",
+		ours:   *ours, bin: *bin, upstream: *upstream, adapter: *adapter, minTimeout: *minTO,
 		tol:     Tolerance{FloatTol: *floatTol, TimeoutFlakes: *flakes},
 		timeout: *timeout, maxDiffs: *maxDiffs, keep: *keep, verbose: *verbose,
 		record: *record, live: *live, serial: *serial, stderr: stderr,
 	}
 	if cfg.ours == "upstream" {
+		if cfg.adapter == "store" {
+			return usage("-ours upstream needs -adapter metrics")
+		}
 		cfg.ours = upstreamTemplate
 		*oursMut = *upMut // the self-test's "ours" is upstream: give it upstream's args
 	}
@@ -191,16 +203,17 @@ type side struct {
 	name      string // "upstream" or "ours"
 	tmpl      string
 	mutArgs   []string
+	adapter   string
 	mu        sync.Mutex
 	universes map[string][]Mutant // fixture → every site, from its universe case
 }
 
 func newSide(cfg config, name string) *side {
-	s := &side{cfg: cfg, name: name, universes: map[string][]Mutant{}}
+	s := &side{cfg: cfg, name: name, universes: map[string][]Mutant{}, adapter: "metrics"}
 	if name == "upstream" {
 		s.tmpl, s.mutArgs = cfg.upstream, cfg.upMutArgs
 	} else {
-		s.tmpl, s.mutArgs = cfg.ours, cfg.oursMutArgs
+		s.tmpl, s.mutArgs, s.adapter = cfg.ours, cfg.oursMutArgs, cfg.adapter
 	}
 	return s
 }
@@ -219,7 +232,12 @@ func (s *side) run(c matrix.Case) outcome {
 	if err := fixture.Copy(filepath.Join(s.cfg.fixtures, c.Fixture), root); err != nil {
 		return outcome{err: fmt.Errorf("copy fixture: %v", err)}
 	}
-	o := s.runMetrics(c, root)
+	var o outcome
+	if s.adapter == "store" {
+		o = s.runStore(c, root)
+	} else {
+		o = s.runMetrics(c, root)
+	}
 	o.duration = time.Since(start)
 	if o.err == nil {
 		o.values.Tool, o.values.Fixture, o.values.Variant = c.Tool, c.Fixture, c.Variant
@@ -258,6 +276,34 @@ func (s *side) runMetrics(c matrix.Case, root string) outcome {
 	return o
 }
 
+func (s *side) runStore(c matrix.Case, root string) outcome {
+	steps, err := storeSteps(c.Tool, c.Args, s.cfg.minTimeout)
+	if err != nil {
+		return outcome{err: err}
+	}
+	binv, err := matrix.ExpandTemplate(s.cfg.bin, c, s.cfg.repoRoot)
+	if err != nil {
+		return outcome{err: err}
+	}
+	var o outcome
+	var last fixture.Run
+	for i, step := range steps {
+		argv := append(slices.Clone(binv), step...)
+		o.argv = argv
+		last = fixture.Exec(argv, root, s.cfg.timeout, s.cfg.verbose)
+		ok := []int{0, 3} // 3 = a gate failed: not an error when collecting values
+		if i == len(steps)-1 {
+			ok = []int{0}
+		}
+		if last.Err != "" || !slices.Contains(ok, last.Exit) {
+			o.err = fmt.Errorf("`%s` %s", stepString(step), exitDetail(last))
+			return o
+		}
+	}
+	o.values, o.err = projectExport(c.Tool, []byte(last.Stdout))
+	return o
+}
+
 // checkExit accepts the exit codes that still leave valid values: crapper and
 // dryer 0; mutator 0 or 3 (survivors). Anything else (a failed baseline,
 // a crash, a timeout) is an error, never "no rows".
@@ -267,20 +313,31 @@ func checkExit(c matrix.Case, r fixture.Run) error {
 		ok = []int{0, 3}
 	}
 	if r.Err != "" || !slices.Contains(ok, r.Exit) {
-		return fmt.Errorf("%s exited %d %s%s", filepath.Base(r.Argv[0]), r.Exit, r.Err, stderrTail(r.Stderr))
+		return fmt.Errorf("%s %s", filepath.Base(r.Argv[0]), exitDetail(r))
 	}
 	return nil
 }
 
-func stderrTail(s string) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+// exitDetail says how a command ended: its exit status or run error, then
+// the last three non-blank lines of its stderr.
+func exitDetail(r fixture.Run) string {
+	s := fmt.Sprintf("exited %d", r.Exit)
+	if r.Err != "" {
+		s = r.Err
+	}
+	var lines []string
+	for _, l := range strings.Split(r.Stderr, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
 	if len(lines) > 3 {
 		lines = lines[len(lines)-3:]
 	}
-	if t := strings.TrimSpace(strings.Join(lines, " | ")); t != "" {
-		return ": " + t
+	if len(lines) > 0 {
+		s += ": " + strings.Join(lines, " | ")
 	}
-	return ""
+	return s
 }
 
 func doRecord(cfg config, cases []matrix.Case, stdout io.Writer) int {

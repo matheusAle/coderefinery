@@ -11,9 +11,9 @@ import (
 
 // The smoke tests run the whole program (matrix, fixture copies, the
 // command, projection, comparison, report, exit status) on
-// testdata/repo: one fixture, one case per tool, a fake tool that copies
-// canned .metrics files (fake.sh). outputs/seeded changes exactly one value
-// per tool.
+// testdata/repo: one fixture, one case per tool, fake tools that copy canned
+// .metrics files (fake.sh) or print canned export documents
+// (fake-store.sh). outputs/seeded changes exactly one value per tool.
 
 var pkgDir, _ = os.Getwd()
 
@@ -81,6 +81,32 @@ func TestSmokeLiveModeComparesTwoRunningSides(t *testing.T) {
 		t.Fatalf("exit %d, want 1\n%s", code, out)
 	}
 	expectLines(t, out, "mode=live adapter=metrics cases=1", "value    mini grade crap: want 32.244, got 32.2441")
+}
+
+func TestSmokeStoreAdapterReadsTheExportDocument(t *testing.T) {
+	code, out := oracle(t, "-adapter", "store", "-bin", "{repo_root}/fake-store.sh clean {tool} {variant}")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0: unrounded store numbers, swapped dup spans, a timeout kill and a React mutant must all match\n%s", code, out)
+	}
+	expectLines(t, out, "SUMMARY mode=golden adapter=store cases=4 PASS=4 FAIL=0 ERROR=0 | crap 1/1 dry 1/1 mutate 2/2 | rows=9 diffs=0 flakes=0")
+}
+
+func TestSmokeTimeoutFlakesAreFailuresUnlessExcused(t *testing.T) {
+	flaky := []string{"-adapter", "store", "-bin", "{repo_root}/fake-store.sh flake {tool} {variant}", "-tool", "mutate"}
+	code, out := oracle(t, flaky...)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1\n%s", code, out)
+	}
+	expectLines(t, out, `value    mini.py mini defn/grade [20,21) "0"->"1" outcome: want survived, got killed`)
+
+	code, out = oracle(t, append(flaky, "-timeout-flakes")...)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 with -timeout-flakes\n%s", code, out)
+	}
+	expectLines(t, out,
+		"=== PASS mutate/mini/full",
+		`flake    mini.py mini defn/grade [20,21) "0"->"1" outcome: want survived, got killed (timeout, excused by -timeout-flakes)`,
+		"SUMMARY mode=golden adapter=store cases=2 PASS=2 FAIL=0 ERROR=0 | mutate 2/2 | rows=6 diffs=0 flakes=1")
 }
 
 func TestSmokeAFullCaseBringsItsUniverseCase(t *testing.T) {

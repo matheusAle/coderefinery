@@ -119,3 +119,90 @@ func TestMetricsMutateRefusesUncoveredSitesThatDoNotAddUp(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreExportProjectsFindingsAndTheMutantLayer(t *testing.T) {
+	read := func(name string) []byte {
+		b, err := os.ReadFile("testdata/repo/outputs/store/clean/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	crap, err := projectExport("crap", read("crap-coverage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []CrapRow{{NS: "mini", Name: "grade", CC: 6, Coverage: f(10.00001), Crap: f(32.24404)}, {NS: "mini.Cart", Name: "add", CC: 1, Coverage: f(100), Crap: f(1)}}; !reflect.DeepEqual(crap.Crap, want) {
+		t.Fatalf("crap rows %+v, want %+v", crap.Crap, want)
+	}
+	dry, err := projectExport("dry", read("dry-default.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []DryPair{{A: Span{"mini.py", 1, 11}, B: Span{"mini.py", 13, 23}, Score: 0.8214285714285714}}; !reflect.DeepEqual(dry.Dry, want) {
+		t.Fatalf("dry pairs %+v, want %+v (crap findings in the same document are not pairs)", dry.Dry, want)
+	}
+	mut, err := projectExport("mutate", read("mutate-full.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mut.Mutants) != 3 || !mut.Mutants[0].Timeout || mut.Mutants[1].Timeout || mut.Mutants[2].Outcome != Uncovered {
+		t.Fatalf("mutants %+v: want 3 (React row dropped), the first a timeout kill, the third uncovered", mut.Mutants)
+	}
+	if want := []string{"1 React-operator mutant(s) left out (upstream has none)"}; !reflect.DeepEqual(mut.Notes, want) {
+		t.Fatalf("notes %q, want %q", mut.Notes, want)
+	}
+}
+
+func TestStoreExportRefusesADocumentItCannotRead(t *testing.T) {
+	for name, c := range map[string]struct{ tool, doc, want string }{
+		"schema":       {"crap", `{"schema":2}`, "schema 2"},
+		"crap detail":  {"crap", `{"schema":1,"findings":[{"kind":"crap","key":"crap:a#n/f","detail":{"ns":"n"}}]}`, "detail needs ns, name and cc"},
+		"dup detail":   {"dry", `{"schema":1,"findings":[{"kind":"dup","key":"dup:a|b","value":1,"detail":{}}]}`, "detail needs a and b"},
+		"byte span":    {"mutate", `{"schema":1,"layers":{"mutants":[{"outcome":"killed"}]}}`, "no start_byte/end_byte"},
+		"outcome":      {"mutate", `{"schema":1,"layers":{"mutants":[{"start_byte":1,"end_byte":2,"outcome":"timeout"}]}}`, `outcome "timeout"`},
+		"not json":     {"dry", `measure: ok`, "export --json"},
+		"unknown tool": {"test", `{"schema":1}`, "unknown tool"},
+	} {
+		_, err := projectExport(c.tool, []byte(c.doc))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one containing %q", name, err, c.want)
+		}
+	}
+}
+
+func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
+	cases := []struct {
+		tool string
+		args []string
+		want [][]string
+	}{
+		{"crap", []string{"--no-coverage"}, [][]string{
+			{"measure", "--no-coverage", "--set", "react.split=false", "--set", "thresholds.crap=0"},
+			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=0"},
+			{"export", "--json", "-"}}},
+		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, [][]string{
+			{"assay", "--only", "dry", "--report-only", "--set", "react.split=false", "--set", "dry.min-lines=3", "--set", "dry.min-nodes=5", "--set", "thresholds.dry=0.8"},
+			{"export", "--json", "-"}}},
+		{"mutate", []string{"--no-coverage"}, [][]string{
+			{"measure", "--mutants=all", "--include-uncovered", "--min-timeout", "300", "--set", "react.split=false"},
+			{"export", "--json", "-"}}},
+		{"mutate", nil, [][]string{
+			{"measure", "--mutants=all", "--min-timeout", "300", "--set", "react.split=false"},
+			{"export", "--json", "-"}}},
+	}
+	for _, c := range cases {
+		got, err := storeSteps(c.tool, c.args, "300")
+		if err != nil {
+			t.Fatalf("%s %q: %v", c.tool, c.args, err)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %q:\n  got  %q\n  want %q", c.tool, c.args, got, c.want)
+		}
+	}
+	for _, bad := range [][]string{{"crap", "--threshold"}, {"dry", "--min-lines"}, {"mutate", "--scan"}} {
+		if _, err := storeSteps(bad[0], bad[1:], ""); err == nil || !strings.Contains(err.Error(), "has no store translation") {
+			t.Errorf("%q: error %v, want no store translation", bad, err)
+		}
+	}
+}
