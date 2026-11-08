@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.821428571429
+  :language "python"
+  :left {:file "mini.py", :start-line 1, :end-line 11}
+  :right {:file "mini.py", :start-line 13, :end-line 23}
+  :left-nodes 93
+  :right-nodes 99}
+]}

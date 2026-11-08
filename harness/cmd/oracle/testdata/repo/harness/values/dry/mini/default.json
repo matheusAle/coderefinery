@@ -1,0 +1,4 @@
+{"schema":1,"tool":"dry","fixture":"mini","variant":"default","argv":["<REPO_ROOT>/fake.sh","clean","dry","default"],
+"dry": [
+  {"a":{"file":"mini.py","start":1,"end":11},"b":{"file":"mini.py","start":13,"end":23},"score":0.821428571429}
+]}

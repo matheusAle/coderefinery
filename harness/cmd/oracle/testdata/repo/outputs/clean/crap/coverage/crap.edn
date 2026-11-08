@@ -1,0 +1,4 @@
+{:entries [
+  {:name "grade", :namespace "mini", :complexity 6, :coverage 10.0, :crap 32.244}
+  {:name "add", :namespace "mini.Cart", :complexity 1, :coverage 100.0, :crap 1.0}
+]}

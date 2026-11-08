@@ -21,3 +21,5 @@ __pycache__/
 .DS_Store
 # QA screenshot dumps from the site review rounds (hundreds of PNGs)
 /designs/reviews/qa-shots/
+# The value oracle's smoke-test repo makes its scratch copies here
+/harness/cmd/oracle/testdata/repo/.local/

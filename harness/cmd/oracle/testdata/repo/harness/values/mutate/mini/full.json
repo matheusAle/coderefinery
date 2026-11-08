@@ -1,0 +1,6 @@
+{"schema":1,"tool":"mutate","fixture":"mini","variant":"full","argv":["<REPO_ROOT>/fake.sh","clean","mutate","full"],"notes":["uncovered sites = universe (the fixture's --no-coverage case) minus the sites that ran; checked against each form's :uncovered"],
+"mutants": [
+  {"file":"mini.py","ns":"mini","form":"defn/grade","start":10,"end":11,"original":">","replacement":">=","outcome":"killed"},
+  {"file":"mini.py","ns":"mini","form":"defn/grade","start":20,"end":21,"original":"0","replacement":"1","outcome":"survived"},
+  {"file":"mini.py","ns":"mini","form":"defn/add","start":40,"end":41,"original":"+","replacement":"-","outcome":"uncovered"}
+]}

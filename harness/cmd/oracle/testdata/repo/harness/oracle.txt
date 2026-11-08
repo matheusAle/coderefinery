@@ -1,0 +1,5 @@
+fixtures mini
+crap   *  coverage
+dry    *  default   --threshold 0.8
+mutate *  include-uncovered  --no-coverage
+mutate *  full

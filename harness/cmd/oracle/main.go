@@ -1,0 +1,423 @@
+// Command oracle checks coderefinery's VALUES against the upstream crapper,
+// dryer and mutator (docs/design-cli.md §7): per function complexity,
+// coverage and CRAP; per duplicate pair the similarity score; per mutation
+// site the outcome. Formats, stdout, stderr and exit codes are not judged.
+//
+//	oracle -record           run upstream, write harness/values/<tool>/<fixture>/<variant>.json
+//	oracle                   run ours, compare with the recorded values (golden mode)
+//	oracle -live [-serial]   run upstream and ours on separate fixture copies and compare
+//	oracle -ours upstream    self-test: "ours" is upstream itself
+//
+// Ours is read like upstream: today's crap/dry/mutate commands write the same
+// .metrics/ files. See harness/README.md "Value oracle".
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"coderefinery/harness/internal/fixture"
+	"coderefinery/harness/internal/matrix"
+)
+
+const upstreamTemplate = "{upstream}/{upstream_tool}/{upstream_tool} {args}"
+
+// scratchDir holds every fixture copy of a run, relative to the repo root
+// (the program chdirs there). It is a literal on purpose: it is the only
+// path the oracle ever removes recursively.
+var scratchDir = ".local/scratch/oracle"
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// config is everything a run needs, from the flags.
+type config struct {
+	repoRoot     string
+	fixtures     string
+	values       string
+	ours         string // command template, or upstreamTemplate in self-test
+	upstream     string
+	adapter      string
+	oursMutArgs  []string
+	upMutArgs    []string
+	tol          Tolerance
+	timeout      time.Duration
+	maxDiffs     int
+	keep         bool
+	verbose      bool
+	record, live bool
+	serial       bool
+	stderr       io.Writer
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("oracle", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	repoRoot := fs.String("repo-root", envOr("REPO_ROOT", "/Users/matheusale/workspaces/ub-mode"), "repository root (scratch copies go to <root>/"+scratchDir+")")
+	var (
+		matrixF  = fs.String("matrix", "", "oracle matrix (default <root>/harness/oracle.txt)")
+		values   = fs.String("values", "", "golden values directory (default <root>/harness/values)")
+		fixtures = fs.String("fixtures", "", "pristine fixture projects (default <root>/fixtures)")
+		tools    = fs.String("tool", "all", "comma list of tools: crap,dry,mutate")
+		fixtureF = fs.String("fixture", "all", "comma list of fixtures")
+		variants = fs.String("variant", "all", "comma list of variants")
+		ours     = fs.String("ours", "{repo_root}/bin/coderefinery {tool} {args}", "command template for ours; 'upstream' = the upstream tool (self-test)")
+		upstream = fs.String("upstream", upstreamTemplate, "command template for upstream")
+		record   = fs.Bool("record", false, "run upstream and write the golden values")
+		live     = fs.Bool("live", false, "run upstream and ours side by side instead of reading golden values")
+		serial   = fs.Bool("serial", false, "with -live: run upstream, then ours (no CPU contention)")
+		floatTol = fs.Float64("float-tol", 0, "absolute tolerance for numbers; 0 = exact at upstream's rounding (CRAP and coverage 4 places, dry scores 12)")
+		flakes   = fs.Bool("timeout-flakes", false, "excuse killed-by-timeout vs survived disagreements (only an adapter that records timeouts can tell)")
+		oursMut  = fs.String("ours-mutate-args", "--min-timeout 300", "args appended to ours on mutate cases")
+		upMut    = fs.String("upstream-mutate-args", "--timeout-factor 1000", "args appended to upstream on mutate cases, record included")
+		maxDiffs = fs.Int("max-diffs", 10, "print at most this many value diffs per failing case")
+		timeout  = fs.Duration("timeout", 10*time.Minute, "per-command timeout")
+		keep     = fs.Bool("keep", false, "keep the scratch copies under <root>/"+scratchDir)
+		list     = fs.Bool("list", false, "print the selected cases and exit")
+		verbose  = fs.Bool("v", false, "print each command")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	usage := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "oracle: "+format+"\n", a...)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		return usage("unexpected arguments %q", fs.Args())
+	}
+	if *record && *live {
+		return usage("-record and -live are exclusive")
+	}
+	root, err := filepath.Abs(*repoRoot)
+	if err != nil {
+		return usage("%v", err)
+	}
+	cfg := config{
+		repoRoot: root, fixtures: orDefault(*fixtures, filepath.Join(root, "fixtures")),
+		values: orDefault(*values, filepath.Join(root, "harness/values")),
+		ours:   *ours, upstream: *upstream, adapter: "metrics",
+		tol:     Tolerance{FloatTol: *floatTol, TimeoutFlakes: *flakes},
+		timeout: *timeout, maxDiffs: *maxDiffs, keep: *keep, verbose: *verbose,
+		record: *record, live: *live, serial: *serial, stderr: stderr,
+	}
+	if cfg.ours == "upstream" {
+		cfg.ours = upstreamTemplate
+		*oursMut = *upMut // the self-test's "ours" is upstream: give it upstream's args
+	}
+	if cfg.oursMutArgs, err = matrix.SplitWords(*oursMut); err != nil {
+		return usage("-ours-mutate-args: %v", err)
+	}
+	if cfg.upMutArgs, err = matrix.SplitWords(*upMut); err != nil {
+		return usage("-upstream-mutate-args: %v", err)
+	}
+	all, err := matrix.Load(orDefault(*matrixF, filepath.Join(root, "harness/oracle.txt")))
+	if err != nil {
+		return usage("%v", err)
+	}
+	cases, err := withUniverses(all, matrix.Filter(all, *tools, *fixtureF, *variants))
+	if err != nil {
+		return usage("%v", err)
+	}
+	if len(cases) == 0 {
+		return usage("no cases selected")
+	}
+	if *list {
+		for _, c := range cases {
+			fmt.Fprintf(stdout, "%-40s %s\n", c.Name(), strings.Join(c.Args, " "))
+		}
+		return 0
+	}
+	if err := os.Chdir(root); err != nil {
+		return usage("%v", err)
+	}
+	release, err := claimScratch()
+	if err != nil {
+		fmt.Fprintln(stderr, "oracle:", err)
+		return 2
+	}
+	defer release(cfg.keep)
+	if cfg.record {
+		return doRecord(cfg, cases, stdout)
+	}
+	return doCompare(cfg, cases, stdout)
+}
+
+// isUniverse reports whether a mutate case runs every site (--no-coverage):
+// its outcomes name every site of the fixture.
+func isUniverse(c matrix.Case) bool {
+	return c.Tool == "mutate" && slices.Contains(c.Args, "--no-coverage")
+}
+
+// withUniverses returns the selected cases with, before each mutate case
+// measured with coverage, the fixture's universe case (added when the
+// filters left it out): the metrics adapter needs it to name uncovered sites.
+func withUniverses(all, selected []matrix.Case) ([]matrix.Case, error) {
+	var out []matrix.Case
+	have := map[string]bool{}
+	add := func(c matrix.Case) {
+		if !have[c.Name()] {
+			have[c.Name()] = true
+			out = append(out, c)
+		}
+	}
+	for _, c := range selected {
+		if c.Tool == "mutate" && !isUniverse(c) {
+			i := slices.IndexFunc(all, func(u matrix.Case) bool { return u.Fixture == c.Fixture && isUniverse(u) })
+			if i < 0 {
+				return nil, fmt.Errorf("%s: the matrix has no mutate --no-coverage case for fixture %s (it names the uncovered sites)", c.Name(), c.Fixture)
+			}
+			add(all[i])
+		}
+		add(c)
+	}
+	return out, nil
+}
+
+// side runs one tool on one fixture copy and projects the values.
+type side struct {
+	cfg       config
+	name      string // "upstream" or "ours"
+	tmpl      string
+	mutArgs   []string
+	mu        sync.Mutex
+	universes map[string][]Mutant // fixture → every site, from its universe case
+}
+
+func newSide(cfg config, name string) *side {
+	s := &side{cfg: cfg, name: name, universes: map[string][]Mutant{}}
+	if name == "upstream" {
+		s.tmpl, s.mutArgs = cfg.upstream, cfg.upMutArgs
+	} else {
+		s.tmpl, s.mutArgs = cfg.ours, cfg.oursMutArgs
+	}
+	return s
+}
+
+// outcome of one side on one case.
+type outcome struct {
+	values   Values
+	argv     []string
+	err      error
+	duration time.Duration
+}
+
+func (s *side) run(c matrix.Case) outcome {
+	start := time.Now()
+	root := filepath.Join(scratchDir, s.name, c.Tool+"__"+c.Fixture+"__"+c.Variant, c.Fixture)
+	if err := fixture.Copy(filepath.Join(s.cfg.fixtures, c.Fixture), root); err != nil {
+		return outcome{err: fmt.Errorf("copy fixture: %v", err)}
+	}
+	o := s.runMetrics(c, root)
+	o.duration = time.Since(start)
+	if o.err == nil {
+		o.values.Tool, o.values.Fixture, o.values.Variant = c.Tool, c.Fixture, c.Variant
+		if isUniverse(c) {
+			s.mu.Lock()
+			s.universes[c.Fixture] = o.values.Mutants
+			s.mu.Unlock()
+		}
+	}
+	return o
+}
+
+func (s *side) runMetrics(c matrix.Case, root string) outcome {
+	argv, err := matrix.ExpandTemplate(s.tmpl, c.WithMutateArgs(s.mutArgs), s.cfg.repoRoot)
+	if err != nil {
+		return outcome{err: err}
+	}
+	r := fixture.Exec(argv, root, s.cfg.timeout, s.cfg.verbose)
+	o := outcome{argv: argv}
+	if err := checkExit(c, r); err != nil {
+		o.err = err
+		return o
+	}
+	var universe []Mutant
+	if c.Tool == "mutate" && !isUniverse(c) {
+		s.mu.Lock()
+		u, ok := s.universes[c.Fixture]
+		s.mu.Unlock()
+		if !ok {
+			o.err = fmt.Errorf("no universe for fixture %s: its --no-coverage case did not run or failed", c.Fixture)
+			return o
+		}
+		universe = u
+	}
+	o.values, o.err = projectMetrics(c.Tool, fixture.ReadMetrics(root), r.Exit, universe)
+	return o
+}
+
+// checkExit accepts the exit codes that still leave valid values: crapper and
+// dryer 0; mutator 0 or 3 (survivors). Anything else (a failed baseline,
+// a crash, a timeout) is an error, never "no rows".
+func checkExit(c matrix.Case, r fixture.Run) error {
+	ok := []int{0}
+	if c.Tool == "mutate" {
+		ok = []int{0, 3}
+	}
+	if r.Err != "" || !slices.Contains(ok, r.Exit) {
+		return fmt.Errorf("%s exited %d %s%s", filepath.Base(r.Argv[0]), r.Exit, r.Err, stderrTail(r.Stderr))
+	}
+	return nil
+}
+
+func stderrTail(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > 3 {
+		lines = lines[len(lines)-3:]
+	}
+	if t := strings.TrimSpace(strings.Join(lines, " | ")); t != "" {
+		return ": " + t
+	}
+	return ""
+}
+
+func doRecord(cfg config, cases []matrix.Case, stdout io.Writer) int {
+	up := newSide(cfg, "upstream")
+	fmt.Fprintf(stdout, "%-40s %6s %9s %s\n", "RECORD", "ROWS", "TIME", "FILE")
+	failed := 0
+	for _, c := range cases {
+		o := up.run(c)
+		path := valuesPath(cfg.values, c.Tool, c.Fixture, c.Variant)
+		if o.err == nil {
+			o.values.Argv = relArgv(o.argv, cfg.repoRoot)
+			o.err = writeValues(path, o.values)
+		}
+		if o.err != nil {
+			fmt.Fprintf(stdout, "%-40s %6s %9s ERROR %v\n", c.Name(), "-", o.duration.Round(time.Millisecond), o.err)
+			failed++
+			continue
+		}
+		rel, _ := filepath.Rel(cfg.repoRoot, path)
+		fmt.Fprintf(stdout, "%-40s %6d %9s %s\n", c.Name(), o.values.Rows(), o.duration.Round(time.Millisecond), rel)
+	}
+	fmt.Fprintf(stdout, "SUMMARY recorded=%d errors=%d values=%s\n", len(cases)-failed, failed, cfg.values)
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+// relArgv masks the repo root in a recorded argv, so golden files do not
+// change with the checkout's location.
+func relArgv(argv []string, root string) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = strings.ReplaceAll(a, root, "<REPO_ROOT>")
+	}
+	return out
+}
+
+func doCompare(cfg config, cases []matrix.Case, stdout io.Writer) int {
+	mode := "golden"
+	if cfg.live {
+		mode = "live"
+		if cfg.serial {
+			mode = "live-serial"
+		}
+	}
+	fmt.Fprintf(stdout, "mode=%s adapter=%s cases=%d tolerance=%s\n", mode, cfg.adapter, len(cases), describeTol(cfg.tol))
+	printHeader(stdout)
+	up, ours := newSide(cfg, "upstream"), newSide(cfg, "ours")
+	var results []Result
+	for _, c := range cases {
+		var want, got outcome
+		switch {
+		case cfg.live && cfg.serial:
+			want, got = up.run(c), ours.run(c)
+		case cfg.live:
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); want = up.run(c) }()
+			go func() { defer wg.Done(); got = ours.run(c) }()
+			wg.Wait()
+		default:
+			want.values, want.err = readValues(valuesPath(cfg.values, c.Tool, c.Fixture, c.Variant))
+			got = ours.run(c)
+		}
+		res := judge(c, want, got, cfg.tol)
+		results = append(results, res)
+		printRow(stdout, res)
+	}
+	printDiffs(stdout, results, cfg.maxDiffs)
+	return printSummary(stdout, mode, cfg.adapter, results)
+}
+
+func describeTol(t Tolerance) string {
+	s := "exact at upstream rounding"
+	if t.FloatTol > 0 {
+		s = "abs " + strconv.FormatFloat(t.FloatTol, 'g', -1, 64)
+	}
+	if t.TimeoutFlakes {
+		s += ", timeout flakes excused"
+	}
+	return s
+}
+
+// claimScratch makes <root>/.local/scratch/oracle this process's own: it
+// refuses when another live oracle holds it, otherwise clears what an
+// earlier run left. release removes it (unless keep). Both removals use the
+// literal scratchDir and refuse a symlink there.
+func claimScratch() (func(keep bool), error) {
+	pidFile := filepath.Join(scratchDir, "pid")
+	if b, err := os.ReadFile(pidFile); err == nil {
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid != os.Getpid() && syscall.Kill(pid, 0) == nil {
+			return nil, fmt.Errorf("another oracle (pid %d) is using %s; wait for it or remove the directory", pid, scratchDir)
+		}
+	}
+	if err := clearScratch(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		return nil, err
+	}
+	return func(keep bool) {
+		if keep {
+			os.Remove(pidFile)
+			return
+		}
+		clearScratch()
+	}, nil
+}
+
+func clearScratch() error {
+	info, err := os.Lstat(scratchDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is not a plain directory; not removing it", scratchDir)
+	}
+	return os.RemoveAll(scratchDir)
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func orDefault(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}

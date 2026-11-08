@@ -1,0 +1,5 @@
+{"schema":1,"tool":"crap","fixture":"mini","variant":"coverage","argv":["<REPO_ROOT>/fake.sh","clean","crap","coverage"],
+"crap": [
+  {"ns":"mini","name":"grade","cc":6,"coverage":10,"crap":32.244},
+  {"ns":"mini.Cart","name":"add","cc":1,"coverage":100,"crap":1}
+]}
