@@ -241,3 +241,56 @@ func TestRunHonoursAcceptedDecisionsAndGateRequire(t *testing.T) {
 		t.Fatalf("gate.require coverage: exit %d", res.Exit)
 	}
 }
+
+// The text report carries what --json has: an open props count is a
+// lower bound ("9+" and the open units listed), and the units the
+// profiled tests never rendered follow the renders table.
+func TestReactTextMarksOpenPropsAndListsUnitsNotRendered(t *testing.T) {
+	detail := func(d ReactDetail) json.RawMessage { raw, _ := json.Marshal(d); return raw }
+	r := &Result{Sections: []string{SectionReact}, React: ReactSummary{
+		Units: []ReactUnit{
+			{Name: "Toolbar", Kind: "component", Path: "src/Toolbar.tsx", Line: 3, OpenProps: true},
+			{Name: "Badge", Kind: "component", Path: "src/Badge.tsx", Line: 1},
+			{Name: "useCart", Kind: "hook", Path: "src/cart.ts", Line: 5},
+		},
+		Profiled:    true,
+		Renders:     []RenderRow{{Name: "Badge", Namespace: "Badge", Path: "src/Badge.tsx", Renders: 2, Mounts: 2}},
+		NotRendered: []string{"IconButton", "Toolbar"},
+	}}
+	r.Findings = []findings.Finding{
+		{Short: "aaaa1111", File: "src/Toolbar.tsx", Line: 3, Value: 9, Detail: detail(ReactDetail{Unit: "Toolbar", Metric: "props", Value: 9, Limit: 7, StartLine: 3})},
+		{Short: "bbbb2222", File: "src/Toolbar.tsx", Line: 3, Value: 4, Detail: detail(ReactDetail{Unit: "Toolbar", Metric: "jsx-depth", Value: 4, Limit: 3, StartLine: 3})},
+		{Short: "cccc3333", File: "src/Badge.tsx", Line: 1, Value: 8, Detail: detail(ReactDetail{Unit: "Badge", Metric: "props", Value: 8, Limit: 7, StartLine: 1})},
+	}
+	for i := range r.Findings {
+		r.Findings[i].Kind = findings.React
+	}
+	var out strings.Builder
+	r.WriteText(&out, 0, false)
+	text := out.String()
+	want := map[string]string{"aaaa1111": "props 9+", "bbbb2222": "jsx-depth 4", "cccc3333": "props 8"}
+	rows := map[string]string{} // ID -> metric and value cells
+	for _, line := range strings.Split(text, "\n") {
+		if f := strings.Fields(line); len(f) > 3 && want[f[0]] != "" {
+			rows[f[0]] = f[1] + " " + f[2]
+		}
+	}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows %v, want %v:\n%s", rows, want, text)
+	}
+	for _, line := range []string{
+		"  + open props (counts are lower bounds) in 1 unit: Toolbar (src/Toolbar.tsx:3)\n",
+		"  Not rendered by the tests (2): IconButton, Toolbar\n",
+	} {
+		if !strings.Contains(text, line) {
+			t.Errorf("text lacks %q:\n%s", line, text)
+		}
+	}
+	// smoke: no open unit, no profile: neither line
+	r.React.Units[0].OpenProps, r.React.Profiled, r.React.NotRendered = false, false, nil
+	out.Reset()
+	r.WriteText(&out, 0, false)
+	if strings.Contains(out.String(), "open props") || strings.Contains(out.String(), "Not rendered") || strings.Contains(out.String(), "9+") {
+		t.Errorf("text:\n%s", out.String())
+	}
+}

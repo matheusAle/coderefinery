@@ -68,7 +68,9 @@ de4e1ded  setter-effects         1      0  Cart           src/Cart.tsx:16
 - Render complexity is 1 + the branch points in what the unit renders (returned
   JSX, early-return conditions, one per `.map` inside JSX); logic is 1 + the
   other body branch points.
-- Open props (`"open_props": true` in JSON): part of the props type could not
+- Open props (`"open_props": true` in JSON; in text a props count `9+` and a
+  line `+ open props (counts are lower bounds) in N units: ...` under the React
+  table): part of the props type could not
   be read, so the props counts are lower bounds. Props types are followed
   across the project's modules (imports, re-exports, index files, tsconfig
   `paths` and `baseUrl`; never `node_modules`) and through `extends`, `&`, `|`,
@@ -123,9 +125,10 @@ Cart                    4       2        2        1.0     18.5   16.3
 - `re-renders with inline props` (updates ≥ 3× mounts and inline function or
   object props): memoize those props (`useCallback`, `useMemo`, a module
   constant) or move the state that changes down to the component that uses it.
-- Components no test renders are in JSON only (`sections.react.not_rendered`,
-  e.g. `["IconButton", "Toolbar", "ToolbarGroup"]`). Write a test that renders
-  them before trusting their numbers.
+- Components no test renders follow the table
+  (`Not rendered by the tests (3): IconButton, Toolbar, ToolbarGroup`; JSON
+  `sections.react.not_rendered`). Write a test that renders them before
+  trusting their numbers.
 - The renders layer is `error` (`renders need Vitest or Jest (the module runs
   mocha)`) or `failed` (`the profiled test run failed (exit N)`): measure exits
   2. Fix the tests, or drop `--renders`.

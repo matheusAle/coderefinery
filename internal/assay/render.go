@@ -6,6 +6,7 @@ package assay
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/react"
@@ -143,13 +144,36 @@ func (r *Result) reactSection(fs []findings.Finding) report.Section {
 		Summary: fmt.Sprintf("%d over a limit in %d components and %d hooks", len(fs), components, hooks)}
 	tb := report.NewTable("ID", "Metric", "Value", "Limit", "Unit", "Location", "")
 	tb.Columns[2].Right, tb.Columns[3].Right = true, true
+	open := map[string]bool{} // path + unit name + line of the units whose props are open
+	var names []string
+	for _, u := range r.React.Units {
+		if u.OpenProps {
+			open[openKey(u.Path, u.Name, u.Line)] = true
+			names = append(names, u.Name+" ("+report.Loc(u.Path, u.Line)+")")
+		}
+	}
 	for _, f := range fs {
 		var d ReactDetail
 		_ = decode(f.Detail, &d)
-		tb.Add(string(f.Short), d.Metric, report.Fixed(d.Value, 0), report.Fixed(d.Limit, 0), d.Unit, report.Loc(f.File, f.Line), r.note(f))
+		value := report.Fixed(d.Value, 0)
+		if propsMetrics[d.Metric] && open[openKey(f.File, d.Unit, d.StartLine)] {
+			value += "+" // a lower bound: the props type has parts not resolved
+		}
+		tb.Add(string(f.Short), d.Metric, value, report.Fixed(d.Limit, 0), d.Unit, report.Loc(f.File, f.Line), r.note(f))
 	}
 	s.Table = tb
+	if len(names) > 0 {
+		s.Lines = append(s.Lines, fmt.Sprintf("+ open props (counts are lower bounds) in %d %s: %s", len(names),
+			plural(len(names), "unit", "units"), strings.Join(names, ", ")))
+	}
 	return s
+}
+
+// propsMetrics are the counts an open props type makes lower bounds.
+var propsMetrics = map[string]bool{"props": true, "bool-props": true, "optional-props": true, "callback-props": true}
+
+func openKey(path, name string, line int) string {
+	return fmt.Sprintf("%s\x00%s\x00%d", path, name, line)
 }
 
 func (r *Result) rendersSection(top int) report.Section {
@@ -169,5 +193,8 @@ func (r *Result) rendersSection(top int) report.Section {
 	}
 	tb.Top = top
 	s.Table = tb
+	if n := len(r.React.NotRendered); n > 0 {
+		s.Lines = append(s.Lines, fmt.Sprintf("Not rendered by the tests (%d): %s", n, strings.Join(r.React.NotRendered, ", ")))
+	}
 	return s
 }

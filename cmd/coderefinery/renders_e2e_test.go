@@ -94,7 +94,8 @@ func TestMeasureRendersProfilesTheReactFixture(t *testing.T) {
 		t.Fatalf("not rendered = %v", sum.NotRendered)
 	}
 	text := assayRun(t, root, "--only", "react")
-	if !strings.Contains(text.stdout, "Runtime renders") || !strings.Contains(text.stdout, "re-renders with inline props") {
+	if !strings.Contains(text.stdout, "Runtime renders") || !strings.Contains(text.stdout, "re-renders with inline props") ||
+		!strings.Contains(text.stdout, "\n  Not rendered by the tests (3): IconButton, Toolbar, ToolbarGroup\n") {
 		t.Fatalf("assay text lacks the renders section:\n%s", text.stdout)
 	}
 	// Unchanged inputs: the stored renders run is reused, not re-run.

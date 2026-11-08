@@ -19,6 +19,10 @@ type Section struct {
 	Title   string // heading word: "CRAP", "Duplicates"
 	Summary string // after the heading: "3 of 120 functions at CRAP ≥ 10", "none at score ≥ 0.80"
 	Table   *Table // nil or empty: the heading and summary only
+	// Lines are printed after the table, each indented by two spaces
+	// ("Not rendered by the tests: A, B"); --quiet keeps them only when
+	// the section has rows.
+	Lines []string
 }
 
 // Text is a command's whole text output on stdout.
@@ -71,6 +75,9 @@ func (t Text) Write(w io.Writer) {
 		}
 		if rows {
 			s.Table.Write(w)
+		}
+		for _, l := range s.Lines {
+			fmt.Fprintf(w, "  %s\n", l)
 		}
 	}
 	var rest []NotJudged

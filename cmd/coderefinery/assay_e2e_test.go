@@ -320,6 +320,11 @@ func TestAssayReactSplitsComponentsAndJudgesUnitMetrics(t *testing.T) {
 	if a.code != report.ExitGate {
 		t.Fatalf("exit %d", a.code)
 	}
+	// the text names the open props unit (--json: open_props), its counts lower bounds
+	if text := assayRun(t, root, "--only", "react"); !strings.Contains(text.stdout,
+		"\n  + open props (counts are lower bounds) in 1 unit: ToolbarGroup (src/Toolbar.tsx:25)\n") {
+		t.Errorf("react text:\n%s", text.stdout)
+	}
 	// react.split=false: one crapper row per function, Cart whole at CC 14
 	whole := assayRun(t, root, "--json", "--only", "crap", "--set", "react.split=false")
 	if got := whole.keys(findings.Crap); !reflect.DeepEqual(got, []string{"crap:src/Cart.tsx#Cart/Cart"}) || whole.doc.Findings[0].Value != 14 {

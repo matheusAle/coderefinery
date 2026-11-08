@@ -145,8 +145,11 @@ de4e1ded  setter-effects      1      0  Cart           src/Cart.tsx:16
 ```
 
 (`fixtures/react` with no store.) Split CRAP entries carry their kind (`callback`, `handler`;
-`component`/`hook` for unit bodies). When measure stored a render profile, a `Runtime renders` table
-follows the React table (§11).
+`component`/`hook` for unit bodies). A props count of a unit whose props are open (§10) prints as a
+lower bound (`9+`), and a line under the React table names every open unit (`+ open props (counts
+are lower bounds) in 1 unit: ToolbarGroup (src/Toolbar.tsx:25)`). When measure stored a render
+profile, a `Runtime renders` table follows the React table (§11), then `Not rendered by the tests
+(3): IconButton, Toolbar, ToolbarGroup` (before, both were in `--json` only).
 
 Findings (`internal/findings`, all gate): `crap:<file>#<ns>/<entry>` (entries as named in §3:
 `crap:src/Cart.tsx#Cart/Cart#useEffect#1`) and `react:<file>#<unit>#<metric>`
@@ -242,7 +245,7 @@ missing or does not parse, `any` / `unknown` / `object`, an index signature or m
 conditional types, `typeof`, indexed access, function types, a cycle (an alias or interface reached
 again while being expanded) and depth > 32 or > 16 import hops. Destructured names still count. An
 untyped parameter (JavaScript) is not open: there is no type to resolve; `...rest` stays the
-separate rest flag (§4). `--json`: `open_props: true` on the unit.
+separate rest flag (§4). `--json`: `open_props: true` on the unit; text: `9+` and the open-props line (§6).
 
 **Violations with open props.** Open never suppresses or invents a violation: the known counts are
 lower bounds (more members can only add props, booleans, optionals, callbacks), so a known count
