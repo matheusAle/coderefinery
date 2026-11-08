@@ -1,0 +1,279 @@
+package diff
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/matheusAle/coderefinery/internal/decisions"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+func finding(t *testing.T, k findings.Key, value float64, file string, line int, detail string) findings.Finding {
+	t.Helper()
+	f := findings.Finding{Key: k, File: file, Line: line, Value: value, Over: true}
+	if detail != "" {
+		f.Detail = json.RawMessage(detail)
+	}
+	if err := f.Fill(); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func crapAt(t *testing.T, file, name string, value float64, lo, hi int) findings.Finding {
+	detail, _ := json.Marshal(map[string]int{"start_line": lo, "end_line": hi})
+	return finding(t, findings.CrapKey(file, "pkg", name), value, file, lo, string(detail))
+}
+
+// lines is "<class> <key>" per entry, plus " gates" and " accepted".
+func lines(o *Outcome) []string {
+	var out []string
+	for _, e := range o.Entries {
+		s := string(e.Class) + " " + string(e.Key)
+		if e.Gates {
+			s += " gates"
+		}
+		if e.Accepted != nil {
+			s += " accepted"
+		}
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func want(t *testing.T, o *Outcome, exit int, entries ...string) {
+	t.Helper()
+	slices.Sort(entries)
+	if got := lines(o); !slices.Equal(got, entries) {
+		t.Fatalf("entries %q\nwant    %q", got, entries)
+	}
+	if o.Exit != exit {
+		t.Fatalf("exit %d, want %d (not judged %+v)", o.Exit, exit, o.NotJudged)
+	}
+}
+
+func TestClassifyEachClassByKey(t *testing.T) {
+	base := Side{Findings: []findings.Finding{
+		crapAt(t, "a.go", "Same", 12, 1, 5), crapAt(t, "a.go", "Worse", 12, 10, 20),
+		crapAt(t, "a.go", "Better", 30, 30, 40), crapAt(t, "a.go", "Gone", 15, 50, 60),
+	}}
+	head := Side{Findings: []findings.Finding{
+		crapAt(t, "a.go", "Same", 12, 3, 7), crapAt(t, "a.go", "Worse", 31, 12, 22),
+		crapAt(t, "a.go", "Better", 14, 32, 40), crapAt(t, "a.go", "Fresh", 11, 70, 80),
+	}}
+	o := Classify(Input{Base: base, Head: head})
+	want(t, o, report.ExitGate,
+		"unchanged crap:a.go#pkg/Same", "worsened crap:a.go#pkg/Worse", "improved crap:a.go#pkg/Better",
+		"fixed crap:a.go#pkg/Gone", "new crap:a.go#pkg/Fresh gates")
+	if o.Regressions != 1 || o.Count(findings.Worsened) != 1 {
+		t.Fatalf("regressions %d, worsened %d", o.Regressions, o.Count(findings.Worsened))
+	}
+	// Report order: new, worsened, fixed, improved, unchanged.
+	var order []findings.Status
+	for _, e := range o.Entries {
+		order = append(order, e.Class)
+	}
+	if !slices.Equal(order, []findings.Status{findings.New, findings.Worsened, findings.Fixed, findings.Improved, findings.Unchanged}) {
+		t.Fatalf("order %v", order)
+	}
+	if w := o.Entries[1]; *w.Before != 12 || *w.After != 31 {
+		t.Fatalf("worsened values %v → %v", *w.Before, *w.After)
+	}
+	if got := o.Totals[0]; got.Name != "crap" || *got.Before != 4 || *got.After != 4 || got.Label != "CRAP ≥ 10 functions" {
+		t.Fatalf("crap total %+v", got)
+	}
+
+	o = Classify(Input{Base: base, Head: head, Worsened: "fail"})
+	want(t, o, report.ExitGate,
+		"unchanged crap:a.go#pkg/Same", "worsened crap:a.go#pkg/Worse gates", "improved crap:a.go#pkg/Better",
+		"fixed crap:a.go#pkg/Gone", "new crap:a.go#pkg/Fresh gates")
+}
+
+func TestClassifyRenamesAndMoves(t *testing.T) {
+	dupDetail := `{"a":{"file":"old/x.go","start_line":1,"end_line":9},"b":{"file":"y.go","start_line":1,"end_line":9}}`
+	base := Side{Findings: []findings.Finding{
+		crapAt(t, "old/x.go", "Parse", 20, 1, 9),
+		finding(t, findings.PairKey(findings.Dup, "old/x.go#pkg/Parse", "y.go#pkg/Load"), 0.9, "old/x.go", 1, dupDetail),
+		crapAt(t, "old/x.gox", "Keep", 20, 1, 9), // a longer path that only starts like the renamed one
+		crapAt(t, "m.go", "Moved", 20, 1, 9),
+		crapAt(t, "p.go", "Twin", 20, 1, 9), crapAt(t, "q.go", "Twin", 20, 1, 9),
+	}}
+	head := Side{Findings: []findings.Finding{
+		crapAt(t, "new/x.go", "Parse", 20, 1, 9),
+		finding(t, findings.PairKey(findings.Dup, "new/x.go#pkg/Parse", "y.go#pkg/Load"), 0.9, "new/x.go", 1, ""),
+		crapAt(t, "old/x.gox", "Keep", 20, 1, 9),
+		crapAt(t, "n.go", "Moved", 20, 1, 9),
+		crapAt(t, "r.go", "Twin", 20, 1, 9), // two base candidates: not a move
+	}}
+	changes := &Changes{Files: map[string]*File{"new/x.go": {Path: "new/x.go", OldPath: "old/x.go"}},
+		Deleted: map[string]bool{}, Renames: map[string]string{"old/x.go": "new/x.go"}}
+	o := Classify(Input{Base: base, Head: head, Changes: changes})
+	want(t, o, report.ExitGate,
+		"unchanged crap:new/x.go#pkg/Parse", "unchanged dup:new/x.go#pkg/Parse|y.go#pkg/Load",
+		"unchanged crap:old/x.gox#pkg/Keep", "unchanged crap:n.go#pkg/Moved",
+		"new crap:r.go#pkg/Twin gates", "fixed crap:p.go#pkg/Twin", "fixed crap:q.go#pkg/Twin")
+	from := map[findings.Key]findings.Key{}
+	for _, e := range o.Entries {
+		from[e.Key] = e.From
+	}
+	if from["crap:new/x.go#pkg/Parse"] != "crap:old/x.go#pkg/Parse" || from["crap:n.go#pkg/Moved"] != "crap:m.go#pkg/Moved" ||
+		from["crap:old/x.gox#pkg/Keep"] != "" {
+		t.Fatalf("from %v", from)
+	}
+}
+
+func TestRekeyReplacesWholePathsOnly(t *testing.T) {
+	r := map[string]string{"a.go": "b.go", "tests/t.py": "tests/u.py"}
+	for in, out := range map[findings.Key]findings.Key{
+		"crap:a.go#p/F":                 "crap:b.go#p/F",
+		"dup:a.go#p/F|c.go#p/G":         "dup:b.go#p/F|c.go#p/G",
+		"dup:c.go#p/G|xa.go#p/F":        "dup:c.go#p/G|xa.go#p/F",
+		"shadowed:tests/t.py::test_x":   "shadowed:tests/u.py::test_x",
+		"survivor:a.go#p/F#cmp:<→<=#0":  "survivor:b.go#p/F#cmp:<→<=#0",
+		"crap:a.gox#p/F":                "crap:a.gox#p/F",
+		"zero-kill:tests/t.pyc::test_x": "zero-kill:tests/t.pyc::test_x",
+		"react:a.go#Unit#props":         "react:b.go#Unit#props",
+		"same-path:other":               "same-path:other",
+	} {
+		if got := Rekey(in, r); got != out {
+			t.Errorf("Rekey(%s) = %s, want %s", in, got, out)
+		}
+	}
+}
+
+func TestClassifyTestsAndMutationScores(t *testing.T) {
+	ref := findings.Ref("a.go", "pkg", "F")
+	base := Side{
+		Findings: []findings.Finding{finding(t, findings.MutantKey(findings.Survivor, "a.go", "pkg", "F", "cmp", "<", "<=", 0), 0, "a.go", 3, "")},
+		Tests:    map[string]bool{"pkg.TestOld": true},
+		Scores:   map[string]Score{ref: {Killed: 9, Total: 10}, findings.Ref("a.go", "pkg", "G"): {Killed: 1, Total: 4}},
+	}
+	head := Side{
+		Findings: []findings.Finding{
+			finding(t, findings.MutantKey(findings.Survivor, "a.go", "pkg", "F", "cmp", "<", "<=", 0), 0, "a.go", 3, ""),
+			finding(t, findings.TestKey(findings.Shadowed, "pkg.TestOld"), 0, "a_test.go", 5, ""),
+			finding(t, findings.TestKey(findings.Shadowed, "pkg.TestNew"), 0, "a_test.go", 9, ""),
+			finding(t, findings.TestKey(findings.ZeroKill, "pkg.TestNew2"), 0, "a_test.go", 12, ""),
+		},
+		Tests:  map[string]bool{"pkg.TestOld": true, "pkg.TestNew": true, "pkg.TestNew2": true},
+		Scores: map[string]Score{ref: {Killed: 6, Total: 10}, findings.Ref("a.go", "pkg", "G"): {Killed: 3, Total: 4}},
+	}
+	o := Classify(Input{Base: base, Head: head})
+	want(t, o, report.ExitGate,
+		"unchanged survivor:a.go#pkg/F#cmp:<→<=#0",
+		"worsened shadowed:pkg.TestOld", // existed on the base: shadowed by a new test
+		"new shadowed:pkg.TestNew gates", "new zero-kill:pkg.TestNew2 gates",
+		"worsened survivor:a.go#pkg/F", "improved survivor:a.go#pkg/G")
+	for _, e := range o.Entries {
+		if e.Key == "survivor:a.go#pkg/F" && (e.Note != "mutation score 90.0% → 60.0% (9/10 → 6/10 killed)" || *e.After != 60) {
+			t.Fatalf("score entry %+v", e)
+		}
+	}
+	var score *Total
+	for i := range o.Totals {
+		if o.Totals[i].Name == "score" {
+			score = &o.Totals[i]
+		}
+	}
+	if score == nil || *score.Before != 10.0/14*100 || *score.After != 9.0/14*100 {
+		t.Fatalf("score total %+v", score)
+	}
+}
+
+func TestClassifyDecisions(t *testing.T) {
+	expires := "2026-01-31"
+	set := decisions.New([]store.Decision{
+		{Key: "crap:a.go#pkg/New", Verdict: store.Accept, Who: "ann", Why: "table"},
+		{Key: "crap:old.go#pkg/Moved", Verdict: store.Accept, Who: "bob", Why: "parser"},
+		{Key: "crap:a.go#pkg/Expired", Verdict: store.Accept, Who: "cy", Why: "later", Expires: &expires},
+	}, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC))
+	base := Side{Findings: []findings.Finding{crapAt(t, "old.go", "Moved", 12, 1, 9)}}
+	head := Side{Findings: []findings.Finding{
+		crapAt(t, "a.go", "New", 40, 1, 9), crapAt(t, "a.go", "Expired", 40, 10, 19), crapAt(t, "new.go", "Moved", 30, 1, 9),
+	}}
+	changes := &Changes{Files: map[string]*File{}, Deleted: map[string]bool{}, Renames: map[string]string{"old.go": "new.go"}}
+	o := Classify(Input{Base: base, Head: head, Changes: changes, Decisions: set, Worsened: "fail"})
+	want(t, o, report.ExitGate,
+		"new crap:a.go#pkg/New accepted", "new crap:a.go#pkg/Expired gates",
+		"worsened crap:new.go#pkg/Moved accepted") // accepted under its old-path key
+	if o.Count(findings.Accepted) != 2 || o.Count(findings.New) != 1 || o.Regressions != 1 {
+		t.Fatalf("counts: accepted %d new %d regressions %d", o.Count(findings.Accepted), o.Count(findings.New), o.Regressions)
+	}
+}
+
+func gapsOf(t *testing.T, o *Outcome) SectionState {
+	t.Helper()
+	for _, s := range o.NotJudged {
+		if s.Section == "gaps" {
+			return s
+		}
+	}
+	t.Fatalf("gaps is judged: %+v", o.NotJudged)
+	return SectionState{}
+}
+
+func TestClassifySectionsNotJudged(t *testing.T) {
+	missingMutants := report.Missing(findings.Refine, "gaps", store.Mutants)
+	survivor := func(file string, line int) findings.Finding {
+		return finding(t, findings.MutantKey(findings.Survivor, file, "pkg", "F", "cmp", "<", "<=", 0), 0, file, line, "")
+	}
+	changes := &Changes{Files: map[string]*File{"a.go": {Path: "a.go", OldPath: "a.go", Hunks: []Hunk{{OldStart: 2, OldLines: 1, NewStart: 2, NewLines: 3}}}},
+		Deleted: map[string]bool{}, Renames: map[string]string{}}
+
+	// The base lacks mutants: head survivors in changed lines are new, the
+	// rest is not judged (exit 4 when nothing regressed).
+	base := Side{NotJudged: []report.NotJudged{missingMutants}}
+	head := Side{Findings: []findings.Finding{survivor("a.go", 3), survivor("b.go", 3)}}
+	o := Classify(Input{Base: base, Head: head, Changes: changes})
+	want(t, o, report.ExitGate, "new survivor:a.go#pkg/F#cmp:<→<=#0 gates")
+	if nj := gapsOf(t, o); nj.Section != "gaps" || nj.Side != "base" || !nj.Blocks || !strings.HasPrefix(nj.Reason, "missing mutants: run coderefinery measure --mutants") {
+		t.Fatalf("gaps not judged %+v", nj)
+	}
+	o = Classify(Input{Base: base, Head: Side{Findings: []findings.Finding{survivor("b.go", 3)}}, Changes: changes})
+	want(t, o, report.ExitNotJudged)
+
+	// The head lacks them: not judged, nothing classified there, exit 4.
+	o = Classify(Input{Base: Side{Findings: []findings.Finding{survivor("a.go", 3)}}, Head: Side{NotJudged: []report.NotJudged{missingMutants}}})
+	want(t, o, report.ExitNotJudged)
+	if nj := gapsOf(t, o); nj.Side != "head" || !nj.Blocks {
+		t.Fatalf("gaps not judged %+v", nj)
+	}
+
+	// Neither side: reported, blocking only when gate.require names it.
+	both := Side{NotJudged: []report.NotJudged{missingMutants}}
+	if o = Classify(Input{Base: both, Head: both}); o.Exit != report.ExitOK || gapsOf(t, o).Side != "both" || gapsOf(t, o).Blocks {
+		t.Fatalf("both sides: exit %d %+v", o.Exit, gapsOf(t, o))
+	}
+	if o = Classify(Input{Base: both, Head: both, Require: []string{"mutants"}}); o.Exit != report.ExitNotJudged {
+		t.Fatalf("gate.require mutants: exit %d", o.Exit)
+	}
+}
+
+func TestInChangedCodeUsesSpansAndPairSides(t *testing.T) {
+	changes := &Changes{Files: map[string]*File{
+		"a.go": {Path: "a.go", Hunks: []Hunk{{OldStart: 10, OldLines: 1, NewStart: 10, NewLines: 1}}},
+		"n.go": {Path: "n.go", Whole: true},
+	}}
+	for _, c := range []struct {
+		f    findings.Finding
+		want bool
+	}{
+		{crapAt(t, "a.go", "Body", 20, 5, 15), true}, // the body changed, not the first line
+		{crapAt(t, "a.go", "Above", 20, 1, 9), false},
+		{crapAt(t, "n.go", "Added", 20, 1, 9), true},
+		{crapAt(t, "z.go", "Untouched", 20, 1, 9), false},
+		{finding(t, findings.PairKey(findings.Dup, "z.go#p/A", "a.go#p/B"), 0.9, "z.go", 1,
+			`{"a":{"file":"z.go","start_line":1,"end_line":5},"b":{"file":"a.go","start_line":8,"end_line":12}}`), true},
+		{finding(t, findings.TestKey(findings.ZeroKill, "p.TestX"), 0, "n.go", 0, ""), true},
+	} {
+		if got := inChangedCode(c.f, changes); got != c.want {
+			t.Errorf("%s: %v, want %v", c.f.Key, got, c.want)
+		}
+	}
+}
