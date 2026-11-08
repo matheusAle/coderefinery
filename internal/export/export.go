@@ -92,13 +92,16 @@ type Method struct {
 	Missed  int    `json:"missed"`
 }
 
-// Footprint is the lines (and unit ordinals) one test executed in one file.
+// Footprint is the lines (and unit ordinals) one test executed in one file;
+// SetupLines and SetupUnits are the part only its fixtures ran (schema 2).
 type Footprint struct {
-	Run   int64  `json:"run"`
-	Test  string `json:"test"`
-	File  string `json:"file"`
-	Lines []int  `json:"lines"`
-	Units []int  `json:"units"`
+	Run        int64  `json:"run"`
+	Test       string `json:"test"`
+	File       string `json:"file"`
+	Lines      []int  `json:"lines"`
+	Units      []int  `json:"units"`
+	SetupLines []int  `json:"setup_lines"`
+	SetupUnits []int  `json:"setup_units"`
 }
 
 // Target is a function a test calls directly (line 0: the whole file).
@@ -273,7 +276,7 @@ func addFootprints(ctx context.Context, s *store.Store, run int64, l *Layers) er
 	}
 	for _, f := range fps {
 		l.Footprints = append(l.Footprints, Footprint{Run: run, Test: f.Test, File: f.Path, Lines: list(f.Lines.Ints()),
-			Units: list(f.Units.Ints())})
+			Units: list(f.Units.Ints()), SetupLines: list(f.SetupLines.Ints()), SetupUnits: list(f.SetupUnits.Ints())})
 	}
 	targets, err := s.Targets(ctx, run)
 	if err != nil {
