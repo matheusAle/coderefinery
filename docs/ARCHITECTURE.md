@@ -70,11 +70,18 @@ source + tests ──────────► .coderefinery/coderefinery.db �
    matrix (`testreport`), the footprint findings (`footprint.Analyze`) and
    duplicated tests (the dry engine over test files).
 4. Both write their findings (`internal/findings`: line-number-free keys, short
-   ids) to the snapshot, print text tables or one JSON document
-   (`internal/report`) and exit 0, 3 (a gate finding) or 4 (a required layer
-   was not judged; 3 wins when both apply). A section whose layer is missing is
-   "not judged" and names the measure command and flags that add it.
-5. **export** (`internal/export`) writes one snapshot as JSON (the oracle reads
+   ids) to the snapshot, mark the ones an active decision accepts
+   (`internal/decisions`: still reported, `accepted (who: why)`, never gating),
+   print text tables or one JSON document (`internal/report`) and exit 0, 3 (an
+   unaccepted gate finding) or 4 (a required layer was not judged; 3 wins when
+   both apply). A section whose layer is missing is "not judged" and names the
+   measure command and flags that add it.
+   measure, assay and refine each end by appending one history line
+   (`internal/history`: commit, tree, branch, tool, layers, totals; assay and
+   refine total only the kinds they judged).
+5. **decide** (`internal/cli/decide.go` over `internal/decisions`) appends
+   accept / revoke events; **history** folds the history lines per snapshot.
+6. **export** (`internal/export`) writes one snapshot as JSON (the oracle reads
    it), the whole store as SQLite, or a single-snapshot gzipped bundle.
 
 ## The store
@@ -127,7 +134,7 @@ proven differentially (`tools/treediff`, see `PARSERS.md`).
 | package | role |
 |---|---|
 | `cmd/coderefinery` | entry point: usage, `update`, `version`, the hidden `__go-exec` (the Go footprint wrapper's callback) and `__update-check`; every other command goes to `internal/cli`. `mutator.go` wires `internal/mutate` into `measure` |
-| `internal/cli` | the command surface (design-cli §2): global flags anywhere on the line, one flag parser, the exit-code table, the gitignore warning, and the `measure`, `assay`, `refine`, `export` commands |
+| `internal/cli` | the command surface (design-cli §2): global flags anywhere on the line, one flag parser, the exit-code table, the gitignore warning, and the `measure`, `assay`, `refine`, `history`, `decide`, `export` commands |
 | `internal/config` | `.coderefinery/config.json` (§2.8): every key with its default, `DisallowUnknownFields` decoding, `--set key=value`, validation; precedence defaults < file < `--set` |
 | `internal/measure` | `coderefinery measure` (§2.2): the per-language plan contract (`Language`, `Plan`, package comment) and one `plan_<lang>.go` per language (Python, Go, TypeScript/JavaScript, Java, Rust) plus the `--test-command` plan; file selection and module grouping, the snapshot key and input hashes (`tree.go`), running steps, writing results / coverage / footprints per module (`write.go`), reuse, `--changed`, `--fresh`, `--plan`, `--repeat`, `--renders` (`renders.go`), the `Mutator` seam, the text and JSON reports |
 | `internal/testrun` | the module plans `measure` adapts for Go, JS/TS, Java and Rust: commands, JUnit reporters, coverage reports, footprint collectors, removal of stale reports (`ModulePlan`), Rust workspace roots |
@@ -146,6 +153,8 @@ proven differentially (`tools/treediff`, see `PARSERS.md`).
 | `internal/report` | the shared presentation layer (§2.5, §2.7): the `--json` envelope (`Doc`), text tables and sections, the not-judged model, the exit-code mapping |
 | `internal/findings` | the one finding model (§4): `Finding`, line-number-free `Key` per kind, `Kind` (layer, gate or advice), 8-hex `Short`, `Classify` for the ratchet; stdlib-only, imports nothing internal |
 | `internal/store` | the store (§3; `internal/store/README.md`): open, migrate, atomic runs, typed writers and readers per layer, bitsets and `bits_*` functions, R*Tree spans, findings, text-first history and decisions, FTS5, GC, export copies, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`) |
+| `internal/decisions` | the decision state every gate reads (§4.2): the last event per key, `accepted` / `expired` (the day after `--expires`) / `revoked`, `Apply` (marks findings accepted), `Stale`, and the validated `Accept` / `Revoke` writers |
+| `internal/history` | the history lines (§4.1): measure's totals from the stored runs, assay's and refine's over-threshold counts per judged kind (`Counts`, `TotalKey`), `Judged` (what a snapshot's latest assay and refine judged), `Fold` (one row per snapshot) and the `history` table, trend and series |
 | `internal/export` | `coderefinery export` (§2.6): the snapshot as JSON, `--sqlite` (`VACUUM INTO`), `--bundle` (file or HTTP PUT) |
 | `internal/selfupdate` | `coderefinery update` and the passive update notice: release format (`latest.json`, `SHA256SUMS`, ed25519 `SHA256SUMS.sig`, built-in public key), download + verify + atomic replace, the 24 h cached check run by a detached `coderefinery __update-check` (only on a terminal, never under `CI`); release side in `tools/release`, layout in `docs/release.md` |
 | `internal/discover` | upstream crapper's `discover.py`: languages, test-file rules, the source walk, `Resolve` (pathlib), `git status` / merge-base changed files, `Select` (paths and filters) |

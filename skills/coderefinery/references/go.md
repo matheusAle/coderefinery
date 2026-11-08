@@ -49,8 +49,8 @@ directories. Namespace: the import path; methods are `import/path.Receiver`.
 ## Untested arms
 
 - Granularity `block`, from the coverprofile: `if count == 0 · block 21-23
-  never executed`. It names unexecuted code inside an executed decision, never
-  an arm, and is never called a branch. Read the decision to find which arm
+  never executed`. It names unexecuted code inside an executed branch point, never
+  an arm, and is never called a branch. Read the branch point to find which arm
   the block is in.
 
 ## Approximate or different

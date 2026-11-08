@@ -136,7 +136,7 @@ Every time you are asked to make a change follow:
 * `--changed` (all three commands) narrows to added, modified and untracked files from `git status`; `assay --base <ref>` to the files changed since the merge base with `<ref>`. In assay and refine it only narrows what is listed: CRAP inputs, the covering set and unique kills still use the whole tree. In measure it runs only the modules that hold a changed file; the others keep their stored runs. Outside a git repository `--changed` exits 1 with git's message.
 * Every finding has an 8-character ID in the first column (`6b38cb2a`), stable across edits. Quote it when you report or discuss a finding.
 * A section that lacks a measured layer is not judged and says which command adds it: `not judged: missing results+mutants: run coderefinery measure --mutants`. Run that command; never read a not-judged section as clean.
-* Exit codes, every command: 0 nothing at or over a threshold. 1 usage, config, git or internal error (one line `coderefinery: <message>`). 2 cannot measure: a test or the build failed, the runner wrote no results, or a tool is missing (the line names what to install; other modules are still stored). 3 a gate failed: a finding at or over its threshold. 4 not judged: a section named with `--only`, or a layer listed in config `gate.require`, has no measured data. `--report-only` (assay, refine) exits 0 even with findings.
+* Exit codes, every command: 0 nothing at or over a threshold. 1 usage, config, git or internal error (one line `coderefinery: <message>`). 2 cannot measure: a test or the build failed, the runner wrote no results, or a tool is missing (the line names what to install; other modules are still stored). 3 a gate failed: a finding at or over its threshold that no decision accepts (see Decisions). 4 not judged: a section named with `--only`, or a layer listed in config `gate.require`, has no measured data. `--report-only` (assay, refine) exits 0 even with findings.
 * `--json` (a global flag: `coderefinery assay --json`) prints one JSON document instead of text: `{"schema":1,"command","snapshot","sections","findings","not_judged"}`. `coderefinery export --json` prints everything the snapshot holds (runs, layers, findings); give it a file outside the project, or under `.coderefinery/`, to write one.
 
 ### Reference files
@@ -188,7 +188,7 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 ## Refine
 
 * Run `coderefinery refine` after `measure --per-test --mutants`. It runs no test. Sections: `Gaps`, `Kills`, `Footprints`, `Duplicated tests`, `Same function, different levels` (`--only gaps,kills,footprints,dups,levels`).
-* Gaps, one row per gap: `survived: + -> -`, `uncovered: 0 -> 1 · line never executed`, or an untested arm of a decision some test reached (`if not items · true arm never taken`, Go `block 21-23 never executed`).
+* Gaps, one row per gap: `survived: + -> -`, `uncovered: 0 -> 1 · line never executed`, or an untested arm of a branch point some test reached (`if not items · true arm never taken`, Go `block 21-23 never executed`).
 * Cover the uncovered: an `uncovered:` row is code no test executes. Write a test for it.
 * Kill the survivors: a `survived:` row is a change the tests did not notice. Add or sharpen the assertion that would fail.
 * Delete dead code: a survivor that no honest test can kill marks code that does nothing. Remove it.
@@ -205,6 +205,21 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * Deleting every shadowed test keeps every killed mutant killed. Prove it: after deleting, re-run `coderefinery measure --per-test --mutants=all`, then `refine`; no mutant that was killed may now survive.
 * `--group` gives one row per parametrized test instead of one per case.
 * Exit 0: no gate finding. Exit 3: a survivor, a test that kills nothing or is shadowed, or a duplicated test pair. Exit 4: a section named with `--only` was not judged (`refine --only kills` before `measure --mutants`).
+
+## Decisions
+
+* Never run `coderefinery decide accept` without the user's explicit say-so for that finding. Fix the finding instead; propose an acceptance only when the user says the finding is the right call (a parser complex by nature, a seam test that repeats a check on purpose).
+* Always record who decided and why: `coderefinery decide accept <id> --why "<the user's reason>" --who <the user>`. `--why` is required. `--who` defaults to `git config user.email`; pass the person who decided. Add `--expires YYYY-MM-DD` when the acceptance should be reconsidered.
+* An accepted finding is still listed, its row ending `accepted (who: why)`, with `"status": "accepted"` in `--json`; it never fails a gate. From the day after `--expires` it gates again.
+* The ID, the full key (`crap:src/cart.py#cart.Cart/total`) or a pattern with `*` (`dup:src/legacy/*`, every matching gate finding) names what to decide. A pattern accepts many findings at once: only with the user's say-so for all of them.
+* `decide revoke <id> --why "..."` ends an acceptance. `decide list` shows every decided key and its state (accepted, expired, revoked); `decide list --stale` the acceptances no current finding matches; `decide prune` revokes those. Run assay and refine first: prune only counts the kinds they judged on the working tree.
+* Decisions are lines in `.coderefinery/decisions/decisions.jsonl`. Commit the file with the change: the pull request review is where an acceptance is approved. Never edit its lines to change a decision; append one with `decide`.
+
+## History
+
+* Every measure, assay and refine run appends one line to `.coderefinery/history/<YYYY-MM>.jsonl`: commit, branch, tool version, measured layers and totals. Commit these files.
+* `coderefinery history` prints one row per snapshot, newest first, then the trend, e.g. `trend 1a2b3c4d5e6f → 9f8e7d6c5b4a: CRAP≥ 290 → 288 (-2)`. `--metric crap_over` (or `dup_pairs`, `score`, `survived`, `zero_kill`, `shadowed`, `tests`, `suite_s`) prints one total per snapshot with its change; `--since YYYY-MM-DD`, `--limit N`, `--json`.
+* Report the trend of the totals your change moved.
 
 ## Refactoring
 

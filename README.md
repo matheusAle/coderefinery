@@ -110,6 +110,8 @@ Run from the project root (or pass `--root`). Each command takes `--help`.
 coderefinery measure --per-test --mutants   # once per change: results, coverage, footprints, kill matrix
 coderefinery assay                          # code quality; exit 3 when a finding is over its threshold
 coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test
+coderefinery history                        # how the totals evolved, one row per snapshot
+coderefinery decide accept <id> --why "..." # accept a finding on the record: it no longer gates
 ```
 
 `measure` is the only command that runs tests. `assay` and `refine` read the
@@ -121,6 +123,8 @@ store and never run anything; a section whose data was not measured says so
 | `measure` | runs each module's tests once (plus per-test, mutants, React renders on request) | the store's layers |
 | `assay` | CRAP per function, duplicate functions, duplicate JSX, React component and hook metrics | findings |
 | `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels | findings |
+| `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`) | – |
+| `decide` | `accept` / `revoke` a finding with who and why (and `--expires`), `list [--stale]`, `prune` | `.coderefinery/decisions/decisions.jsonl` |
 | `export` | the snapshot as JSON (`--json [FILE\|-]`), a SQLite copy (`--sqlite FILE`), a single-snapshot bundle (`--bundle FILE\|URL`) | the export |
 | `update` | replaces this binary with the latest release (`--check`: only say whether there is one) | the binary |
 | `version` | prints the version (also `--version`) | – |
@@ -134,7 +138,7 @@ Global flags: `--root PATH`, `--config FILE`, `--set key=value` (repeatable),
 | 0 | ok; no unaccepted finding at or over a threshold |
 | 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
 | 2 | cannot measure: a test or build failed, the runner wrote no results, or a tool is missing (one line names what to install); other modules are still stored |
-| 3 | gate failed: a finding at or over its threshold |
+| 3 | gate failed: an unaccepted finding at or over its threshold |
 | 4 | not judged: a section named in `--only`, or a layer `gate.require` lists, is missing |
 
 `--report-only` (assay, refine) exits 0 even with findings.
@@ -142,9 +146,11 @@ Global flags: `--root PATH`, `--config FILE`, `--set key=value` (repeatable),
 Everything coderefinery writes lives in `.coderefinery/` at the root:
 `coderefinery.db` (the store: SQLite, a rebuildable cache, never committed),
 `work/` (raw reports, generated collector files, mutation workers; cleared per
-run) and the optional, committed `config.json`. Ignore the store in git with
-exactly this block (a plain `.coderefinery/` line could not re-include the
-config):
+run), the optional, committed `config.json`, and the committed text record:
+`history/<YYYY-MM>.jsonl` and `decisions/decisions.jsonl` (one JSON line per
+event; the store indexes them and re-imports a file whenever it changed, after
+a checkout, a merge or a hand edit). Ignore the store in git with exactly this
+block (a plain `.coderefinery/` line could not re-include the config):
 
 ```
 /.coderefinery/*
@@ -384,6 +390,62 @@ hooks). They run in the same workers, with the same attribution, as every
 other site. Details:
 [docs/design-react.md §13](docs/design-react.md).
 
+## History
+
+Every `measure`, `assay` and `refine` run appends one line to
+`.coderefinery/history/<YYYY-MM>.jsonl`:
+
+```
+{"schema":1,"at":"2026-11-08T21:57:37Z","commit":"7b0fc6c9…","tree":"b12fb348…","branch":"main","event":"assay","tool":"v0.3.0","layers":["coverage","footprints","mutants","results"],"totals":{"crap_over":0,"dup_pairs":0,"functions":5,"jsx_pairs":0,"react_violations":0}}
+```
+
+measure totals `tests`, `suite_s`, `mutants`, `killed`, `survived`,
+`uncovered` and `score` (killed / mutants, %); assay and refine count the
+findings over threshold of every kind they judged (`crap_over`, `dup_pairs`,
+`jsx_pairs`, `react_violations`, `survived`, `uncovered`, `untested_arms`,
+`zero_kill`, `shadowed`, `dup_test_pairs`, advice kinds), so a line also says
+what was judged. `coderefinery history` folds the lines into one row per
+snapshot (commit and tree), newest first, and prints the trend from the
+oldest row shown to the newest:
+
+```
+When              Commit        Branch  CRAP≥  Dups  JSX  React  Score%  Survived  Zero-kill  Shadowed  Dup tests  Tests  Suite s  Layers
+2026-11-08 21:57  7b0fc6c95a0a  main        0     0    0      0     100         0          1         4          0      9     0.43  coverage,footprints,mutants,results
+2026-11-08 21:57  94d8f04118ee  main        0     0    0      0    85.7         1          1         4          0      8     7.39  coverage,footprints,mutants,results
+
+trend 94d8f04118ee → 7b0fc6c95a0a: Score% 85.7 → 100 (+14.3) · Survived 1 → 0 (-1) · Tests 8 → 9 (+1) · Suite s 7.39 → 0.43 (-6.96)
+```
+
+(fixtures/python-footprints, then a test that kills its survivor.)
+
+`--metric NAME` prints one total per snapshot with its change, `--since
+YYYY-MM-DD` and `--limit N` (default 20) narrow, `--json` gives the rows and
+the lines.
+
+## Decisions
+
+Some findings are the right call: a parser complex by nature, a seam test
+that repeats a check on purpose. Accept them on the record:
+
+```bash
+coderefinery decide accept f3cdba0d --why "two report shapes on purpose" [--who ana@x.io] [--expires 2027-01-31]
+```
+
+The argument is the 8-character ID printed next to every finding (or 4+ of
+its digits), the full key, or a pattern with `*` over the current gate
+findings (`dup:src/legacy/*`). `--why` is required; `--who` defaults to
+`git config user.email`. The event is appended to
+`.coderefinery/decisions/decisions.jsonl` (committed, reviewed in the pull
+request like code, `merge=union`); the last event per key wins. An accepted
+finding is still reported, its row ending `accepted (who: why)` and its JSON
+`"status": "accepted"`, and never fails assay, refine or diff; from the day
+after `--expires` it gates again. `decide revoke <id> --why "..."` ends an
+acceptance; `decide list [--stale]` shows every decided key (accepted,
+expired, revoked) or only those no current finding matches; `decide prune`
+revokes the stale ones, counting only the finding kinds the latest assay and
+refine of the working tree judged. The skill never accepts a finding without
+the user's say-so.
+
 ## Export
 
 `coderefinery export --json` prints the working tree's snapshot (runs,
@@ -432,6 +494,8 @@ cmd/coderefinery    the binary: dispatch, the hidden __go-exec route, end-to-end
 internal/cli        the command surface: global flags, flag parser, exit codes, commands
 internal/measure    measure: modules, language plans, input hashing, reuse, the run loop
 internal/store      the SQLite store (schema, layers, bitsets, history/decision text, GC)
+internal/history    history lines (totals per run) and their fold; internal/decisions the
+                    decision state (accept, revoke, expiry, stale) every gate reads
 internal/assay      assay; internal/refine refine; internal/report text tables and JSON;
                     internal/findings finding kinds and keys; internal/export export
 internal/...        crap (complexity, CRAP), dry (duplicates), mutate (sites, workers,

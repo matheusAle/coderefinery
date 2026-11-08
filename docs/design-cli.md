@@ -256,7 +256,7 @@ finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT
         value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
 not_judged(snapshot_id INT, layer TEXT, section TEXT, reason TEXT, PRIMARY KEY(snapshot_id, section))
 decision(seq INTEGER PRIMARY KEY, key TEXT, verdict TEXT, who TEXT, why TEXT, at TEXT, expires TEXT, commit_sha TEXT, src TEXT, line INT, UNIQUE(src, line))
-history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, branch TEXT, event TEXT, layers TEXT, totals TEXT /*json*/,
+history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, branch TEXT, event TEXT, tool TEXT /*schema 3*/, layers TEXT, totals TEXT /*json*/,
         src TEXT, line INT, UNIQUE(src, line))
 text_import(path TEXT PRIMARY KEY, size INT, sha256 TEXT, lines INT)
 search_doc(id INTEGER PRIMARY KEY, kind TEXT /*test|finding|decision*/, key TEXT, text TEXT, UNIQUE(kind, key))
@@ -334,11 +334,15 @@ next open. Deleting the DB loses only measured data.
 ## 4. History, decisions, ratchet, diff
 
 ### 4.1 History line (schema 1)
-`{"schema":1,"at":"…","commit":"…","tree":"…","branch":"main","event":"measure|assay|refine|diff",
+`{"schema":1,"at":"…","commit":"…","tree":"…","branch":"main","event":"measure|assay|refine|diff","tool":"v0.3.0",
 "layers":["results","coverage","footprints","mutants"],"totals":{"functions":…,"crap_over":…,"dup_pairs":…,
 "jsx_pairs":…,"react_violations":…,"mutants":…,"killed":…,"survived":…,"score":…,"tests":…,"zero_kill":…,
 "shadowed":…,"suite_s":…,"regressions":…}}`, appended by each command to `<YYYY-MM>.jsonl`.
-`history` folds to the latest line per (commit, tree).
+`history` folds to the latest line per (commit, tree). `tool` (schema 3, `003_history_tool.sql`) is the version
+that wrote the line. assay and refine write a finding-kind total only for the kinds they judged (0 = judged,
+clean; `uncovered`, `untested_arms`, `dup_test_pairs` and the advice kinds beside the keys above), so the latest
+assay and refine line of a snapshot say what was judged: `decide prune` and the diff read that
+(`history.Judged`).
 
 ### 4.2 Decisions
 Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict":"accept|revoke","who":"…","why":"…",

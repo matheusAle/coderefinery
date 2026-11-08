@@ -42,11 +42,11 @@ coderefinery measure --mutants && coderefinery refine --only gaps   # React oper
   `(hook)`); each function passed to a `use*` call (`Cart#useEffect#1
   (callback)`, numbered per hook name); each local handler `const f = () => {}`
   / `function f() {}` in the unit body and each inline JSX attribute function
-  (`Cart.onSubmit (handler)`, repeats `#2`). Their decisions are not charged to
+  (`Cart.onSubmit (handler)`, repeats `#2`). Their branch points are not charged to
   the unit. `.map`, `.filter` and `setTimeout` callbacks stay in their
   enclosing entry. `--set react.split=false` gives one row per function, as
   crapper.
-- Complexity uses the TypeScript decisions (if, loops, catch, case, ternary,
+- Complexity uses the TypeScript branch points (if, loops, catch, case, ternary,
   `&&`, `||`, `??`, `?.`). A unit body's coverage span still includes its
   extracted entries' lines.
 
@@ -65,9 +65,9 @@ de4e1ded  setter-effects         1      0  Cart           src/Cart.tsx:16
   pass-through, state, effects, deps, setter-effects, jsx-depth, elements,
   inline-functions, inline-objects, nested) are in `coderefinery assay --only
   react --json`, under `sections.react.units`.
-- Render complexity is 1 + the decisions in what the unit renders (returned
+- Render complexity is 1 + the branch points in what the unit renders (returned
   JSX, early-return conditions, one per `.map` inside JSX); logic is 1 + the
-  other body decisions.
+  other body branch points.
 - Open props (`"open_props": true` in JSON): part of the props type could not
   be read, so the props counts are lower bounds. Props types are followed
   across the project's modules (imports, re-exports, index files, tsconfig

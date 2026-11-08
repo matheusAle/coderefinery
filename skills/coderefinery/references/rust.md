@@ -59,7 +59,7 @@ Namespace: `crate::module`; methods are `crate::module::Type`.
 ## Untested arms
 
 - Granularity `region`, from llvm-cov: `region 13:5-15:6 never executed`. It
-  names unexecuted code inside an executed decision, not an arm.
+  names unexecuted code inside an executed branch point, not an arm.
 
 ## Approximate or different
 

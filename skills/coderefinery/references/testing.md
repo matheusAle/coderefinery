@@ -138,16 +138,16 @@ ID        Where                 Function                       Gap
   code does nothing: delete it.
 - `uncovered: <change> · line never executed`: no test runs that line. Write
   the test.
-- An untested arm: a decision some test reached, with an arm no test took.
+- An untested arm: a branch point some test reached, with an arm no test took.
   Write the test that takes it; if no honest input reaches it, delete the dead
-  arm. A decision on a line that never ran is plain uncovered code and is not
+  arm. A branch point on a line that never ran is plain uncovered code and is not
   listed as an arm. The text depends on the language's granularity:
 
 | granularity | languages | text | precision |
 |---|---|---|---|
 | `branch` | Python (coverage.py arcs), TS/JS (Istanbul) | `true arm never taken`, `false arm never taken`, `body never entered`, `exit never taken`, `handler never entered`, `case 2 never matched`, `default never matched`, `operand 2 never evaluated` | names the arm |
-| `branch-count` | Java (JaCoCo) | `if (x) · 1 of 2 branches never taken` (one row per decision) | read the line to find the arm |
-| `block` | Go (coverprofile) | `block 21-23 never executed` | unexecuted code inside an executed decision; never called a branch |
+| `branch-count` | Java (JaCoCo) | `if (x) · 1 of 2 branches never taken` (one row per branch point) | read the line to find the arm |
+| `block` | Go (coverprofile) | `block 21-23 never executed` | unexecuted code inside an executed branch point; never called a branch |
 | `region` | Rust (llvm-cov) | `region 13:5-15:6 never executed` | as block |
 | `line` | node:test, LCOV from `--test-command` | counts per line | as branch-count |
 
@@ -187,7 +187,7 @@ b774b56d  tests/test_quote.py::test_three_items_are_counted                  1  
 | row | do |
 |---|---|
 | Kills 0, `(no kills)` or `(no kills; runs N fns)` | The test notices no change to the code. Delete it, or rewrite it to assert the behaviour it claims to test. |
-| Unique 0, tests under Shadowed by | Read those tests. If they are at the same or a lower level, delete this one. If this test guards a seam (an integration boundary the lower tests stub out), keep it and say why in the commit message. |
+| Unique 0, tests under Shadowed by | Read those tests. If they are at the same or a lower level, delete this one. If this test guards a seam (an integration boundary the lower tests stub out), keep it and say why in the commit message; to stop it gating, ask the user, then `coderefinery decide accept <id> --why "seam: ..." --who <the user>`. |
 | Unique 0, `-` under Shadowed by | The covering set needs it. Not an offender; keep it. |
 | Shadowed by a self-checking oracle | When most shadowing comes from one test that compares two implementations with each other (an equivalence oracle), deleting the shadowed tests leaves the code guarded by that one oracle. Keep the specific tests; note it. |
 | `(flaky; left out)` | Fix the test; do not delete it. |

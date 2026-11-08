@@ -86,7 +86,7 @@ are split into their hook callbacks and handlers in the CRAP table (see
 - Express-style route callbacks are their own entries (`GET /users#2`). The
   detection has no receiver check, so `cache.get("k", cb)` becomes `GET k`.
 - Class-field arrows and `var`/`module.exports` functions are not entries, and
-  their decisions are counted nowhere.
+  their branch points are counted nowhere.
 - Object or class-expression methods inside a named class's method are counted
   twice and namespaced to the outer class.
 - Files the parser rejects contribute nothing: `export type * from "m"`, a bare

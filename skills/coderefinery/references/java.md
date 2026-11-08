@@ -45,7 +45,7 @@ Namespace: `package.Class`, the function name is the method name.
 - Units are JaCoCo probes; refine's footprints section says `java probe`. Arms
   are named for if/else, switch cases and loops; a compound condition
   (`a && b`) lands on the `if`'s arms, never on an operand, and an arm without
-  a probe of its own shows its tests on the next decision.
+  a probe of its own shows its tests on the next branch point.
 - Targets are the calls of the `@Test` method (lambdas, helper methods of the
   test class); `x.foo()` names every `foo` of the module classes the test file
   sees. Constructors are never targets.
@@ -70,7 +70,7 @@ Namespace: `package.Class`, the function name is the method name.
 ## Untested arms
 
 - Granularity `branch-count`, from JaCoCo `mb`/`cb` per line. refine prints
-  one row per decision with the count, e.g.
+  one row per branch point with the count, e.g.
   `if (items.size() == 0) · 1 of 2 branches never taken`: JaCoCo does not say
   which arm, so read the line and find it yourself.
 
