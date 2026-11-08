@@ -1,5 +1,10 @@
 # Upstream reference tools
 
+Reference: the upstream tools the value oracle (`cmd/oracle`, README.md) records
+`values/` from and runs in `record`, `live` and `selftest`. coderefinery does not
+reproduce their CLI or output, only their values (docs/design-cli.md §7).
+`harness/fetch-upstream.sh` recreates `upstream/` at the commits below.
+
 Installed 2026-11-03, each into its own venv exactly where its wrapper script
 expects it (`upstream/<tool>/.venv`, `pip install -e '.[dev]'`), with
 `harness/env.sh` sourced so pip's cache lives in `.local/cache/pip`.
@@ -15,11 +20,11 @@ pytest 9.2.0 (Python 3.12.3). mutator imports crapper from the sibling
 checkout `upstream/crapper/src` (see `mutator/crapper_link.py`); crapper is not
 installed into mutator's venv.
 
-Toolchain used for fixtures and golden runs: Go 1.26.1 (asdf), Node 24.13.0,
+Toolchain used for fixtures and recorded values: Go 1.26.1 (asdf), Node 24.13.0,
 npm 11.6.2, vitest 3.2.7 + @vitest/coverage-v8 3.2.7, c8 10.1.3, coverage.py
 7.17.1.
 
-## Upstream test suites (`.venv/bin/pytest -q`, logs in `harness/logs/pytest-*.log`)
+## Upstream test suites (`.venv/bin/pytest -q`, logs in `harness/logs/pytest-*.log`, not committed)
 
 | Tool    | Passed | Failed | Notes |
 |---------|--------|--------|-------|
@@ -27,10 +32,11 @@ npm 11.6.2, vitest 3.2.7 + @vitest/coverage-v8 3.2.7, c8 10.1.3, coverage.py
 | dryer   | 80     | 0      | |
 | mutator | 76     | 0      | 27 s; runs real pytest / node / go subprocesses. |
 
-## Behaviour worth knowing (found while building fixtures and golden files)
+## Behaviour worth knowing (found while building fixtures and recording values)
 
-These are upstream behaviours the golden files capture as-is. coderefinery has to
-match them to pass the harness, or the spec has to choose to diverge on purpose.
+Upstream behaviours the recorded values capture as they are. coderefinery
+matches them, or differs on purpose and lists the case in
+`oracle-deviations.txt` (docs/DEVIATIONS.md, "Oracle deviations").
 
 1. **ECMAScript `#private` methods are not entries.** crapper drops `#record()`
    (typescript fixture) and `#compact()` (javascript fixture) entirely, and
@@ -39,25 +45,19 @@ match them to pass the harness, or the spec has to choose to diverge on purpose.
    happen because the function list comes from crapper.
 2. **dryer ignores `.js/.jsx/.mjs/.cjs`.** Its `discover.py` docstring says the
    extensions match crapper and mutator, but its table only has
-   `.ts/.tsx/.mts/.cts`. On the javascript fixture dryer prints
+   `.ts/.tsx/.mts/.cts`. On the javascript fixtures dryer prints
    `No source files to analyze.`, exits 0 and writes no `.metrics/dry.edn`.
-   The `dry/javascript/*` cases pin that.
+   The `dry/javascript/*` values pin an empty set.
 3. **mutator never finds Go coverage when the module path is not a suffix of
    the directory path.** `go test -coverprofile` writes keys like
    `example.com/ubfix/calc.go`. crapper maps them through `bind_sources`, but
    mutator's `_lookup` only matches by path suffix. Every site comes out
    `uncovered`, with the stderr line `No coverage data for calc.go; ...`, and
    the run exits 0 (`mutate/go/full`). This hits any normal module checked out
-   outside GOPATH. `mutate/go/no-coverage` runs the Go mutants for real.
-4. **mutator repeats `Wrote <file>` lines.** Every file it processes re-lists
-   every snapshot written so far (in `mutate/typescript/full` stderr,
-   `badge.edn` appears 6 times). Cosmetic, on stderr only.
-5. **Coverage-tool output goes to the tool's own stdout.** crapper's (and
-   mutator's) coverage commands inherit stdio, so pytest / vitest / node --test /
-   go test output comes before the report on stdout, and the `+ (cwd) cmd`
-   lines go to stderr. A byte-compatible coderefinery has to run the same commands
-   with inherited stdio.
-6. **Python interpreter choice differs between the tools.** crapper runs
+   outside GOPATH. `mutate/go/include-uncovered` (`--no-coverage`) runs the Go
+   mutants for real. coderefinery's `measure` maps the profile keys through
+   `go.mod`, so `mutate/go*/full` are listed oracle deviations.
+4. **Python interpreter choice differs between the tools.** crapper runs
    `<project>/.venv/bin/python`, otherwise `python3` from PATH, and
    `pip install`s coverage/pytest into it when they are missing. With no venv
    that is a global install. mutator runs `<project>/.venv/bin/python`,
@@ -65,22 +65,17 @@ match them to pass the harness, or the spec has to choose to diverge on purpose.
    ships a `.venv` symlink to `.local/venvs/fixture-python` so both tools use
    the same interpreter, and `env.sh` sets `PIP_REQUIRE_VIRTUALENV=1` as a
    backstop.
-7. **The Vitest config is analysed as source.** `vitest.config.ts` shows up in
+5. **The Vitest config is analysed as source.** `vitest.config.ts` shows up in
    `mutator --scan` (`0 mutation sites`). It contributes no crap entries
    because it has no functions.
 
-## Nondeterminism (what the harness masks, and what it cannot)
+## Nondeterminism
 
-* `:tested-at` in every `.metrics/mutate/*.edn` is wall-clock time (with
-  `TZ=UTC` from env.sh). Semantic comparison ignores it (`-ignore-keys`), and
-  "raw equal" is judged after masking it.
-* Test-runner durations and clock times on stdout: vitest `Start at` /
-  `Duration`, node `(0.37ms)` / `duration_ms`, go `ok pkg 0.865s`, pytest
-  `in 0.02s`. These are masked to `<DUR>` / `<TIME>`. `-no-normalize` shows them.
-* Absolute scratch paths (in stderr `+ (<root>) ...`, `Wrote <root>/...`,
-  pytest `rootdir:`, vitest `RUN v3.2.7 <root>`) are masked to `<ROOT>`.
 * **mutator timeouts depend on load.** A mutant's timeout is
   `max(2 s, 10 × baseline)`. A Go mutant has to recompile, and when two
   mutators share the CPU (`-live`) it can exceed that and count as *killed*.
-  Seen once: `geometry/shapes.go:13 <= -> <` in `mutate/go/no-coverage`. Golden
-  mode and `-live -serial` were stable on every run.
+  Seen once: `geometry/shapes.go:13 <= -> <` in the Go `--no-coverage` run.
+  The oracle therefore runs upstream with `--timeout-factor 1000` and ours with
+  `measure --min-timeout 300` (README.md, "Mutant timeouts").
+* `:tested-at` in every upstream `.metrics/mutate/*.edn` is wall-clock time;
+  the oracle never reads it.

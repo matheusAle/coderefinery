@@ -2,7 +2,7 @@
 # Recreates upstream/ — the reference tools the harness compares against —
 # at the commits recorded in harness/UPSTREAM.md, with the same pinned
 # tree-sitter versions. Only needed for `run.sh live|record|selftest`;
-# golden-mode `run.sh check` works without it.
+# golden mode (`run.sh`, `run.sh oracle`) works without it.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/harness/env.sh"

@@ -1,5 +1,9 @@
 # Self-audit: coderefinery's gates run on coderefinery
 
+Reference (dated 2026-11-04): this audit ran the old CLI (`crap`, `dry`, `mutate`, `test`, `tests`), which
+Phase 2 removed (2026-11-08). Its commands, flags, `.metrics/` paths and DEVIATIONS row numbers are those of
+that date. A fresh self-audit with `measure`, `assay` and `refine` is pending.
+
 - Date: 2026-11-04
 - HEAD: `07edbc3` ("Document the test gates and teach the skill to act on them")
 - Scope: the root module (`cmd/`, `internal/`, `tools/`). `fixtures/`, `**/testdata/`, `harness/` and `bench/` are not ours to judge and were left out of the findings.

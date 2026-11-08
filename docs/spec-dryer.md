@@ -1,5 +1,9 @@
 # spec-dryer — structural duplicate finder (Go re-implementation spec)
 
+Reference: upstream dryer's behaviour, the pairs and scores `harness/cmd/oracle` checks; coderefinery's
+CLI is `docs/design-cli.md` (`assay --only dry`, `refine --only dups`). Upstream's CLI, stdout and
+`.metrics/dry.edn` below describe upstream only.
+
 Reference: `upstream/dryer` @ `66ff6d2` (Python 3.11+, `tree-sitter>=0.24`, `tree-sitter-language-pack>=0.7`).
 Verified against: Python 3.12.3, `tree-sitter 0.26.0`, `tree-sitter-language-pack 1.23.1` (all 80 upstream tests pass). Every number in this doc was produced by running upstream on that stack.
 
@@ -103,7 +107,7 @@ Exit codes:
   2  unknown output format
 ```
 
-The directory sentence is **one long line**, because the f-string does not wrap it. Upstream HELP output is 2349 bytes, md5 `740bd09b788b09a72ecfc61a09992bb7`; golden-test it byte for byte.
+The directory sentence is **one long line**, because the f-string does not wrap it. Upstream HELP output is 2349 bytes, md5 `740bd09b788b09a72ecfc61a09992bb7`.
 HELP ends with exactly one `\n`.
 
 ### 1.3 Exit codes and streams
@@ -117,7 +121,7 @@ HELP ends with exactly one `\n`.
 | no files selected | `"No source files to analyze.\n"` | — | 0. **No metrics file is written.** |
 | normal run | report (§6) | Clojure warnings, one line each: `"dryer: <file>:<line>: <msg>"`, then `"Wrote <abs root>/.metrics/dry.edn"` | 0 |
 
-Upstream crashes with a traceback (exit 1) when git is not installed, when a file cannot be read, or in the comment-callee bug (§4.6). Go: give the first two a clean stderr message and exit 1. For the third, see §4.6.
+Upstream crashes with a traceback (exit 1) when git is not installed, when a file cannot be read, or in the comment-callee bug (§4.6).
 
 Write order: stdout report, then the stderr `Wrote` line. Clojure warnings are printed during the scan, before the report. Tests should capture the two streams separately.
 
@@ -369,7 +373,7 @@ Consequences, all verified:
 
 ### 4.6 Upstream bug: comment as the last named child before the args
 
-`foo /* c */ (x)` is legal in Go, Java, TS, and Rust. `callee(comment)` → NONE gets appended, and `pr` raises `TypeError: cannot print None`. The whole run crashes with a traceback (verified with Go). Recommendation: treat it as absent (skip the append) and record it as a deliberate deviation. No test depends on the crash.
+`foo /* c */ (x)` is legal in Go, Java, TS, and Rust. `callee(comment)` → NONE gets appended, and `pr` raises `TypeError: cannot print None`. The whole run crashes with a traceback (verified with Go). coderefinery skips the comment callee (the call keeps its other parts; `internal/dry/normalize.go`). No test depends on the crash.
 
 ---
 
@@ -470,16 +474,16 @@ Verified: README invoice/receipt → `score 0.890909090909`, spans 3-13 / 3-14, 
 
 | # | Quirk | Recommendation |
 |---|---|---|
-| Q1 | Any ancestor dir named test/tests/spec/specs/__tests__ hides every file | replicate (parity) |
+| Q1 | Any ancestor dir named test/tests/spec/specs/__tests__ hides every file | replicate |
 | Q2 | `--changed` ignores existing positionals. They are not even used as filters. | replicate |
 | Q3 | Filters match the **absolute** path | replicate |
 | Q4 | Java anonymous-class methods in field initializers and initializer blocks are candidates | replicate |
 | Q5 | Comment as callee crashes (§4.6) | **fix**: skip NONE, document it |
 | Q6 | Clojure `#'`, `##`, `x#` stop the reader | replicate (warnings match upstream) |
 | Q7 | Two candidates on the same file and same line span are never paired | replicate |
-| Q8 | Grammar version is unpinned upstream (`>=0.7`). Node shapes vary by pack build. | pin the parity target to **language-pack 1.23.1** |
+| Q8 | Grammar version is unpinned upstream (`>=0.7`). Node shapes vary by pack build. | pin the value target to **language-pack 1.23.1** |
 | Q9 | Python trailing indented comments extend `end_line` | replicate (affects `--min-lines`) |
-| Q10 | No JS support | parity: ignore `.js`. Adding JS later is a new feature with no oracle. |
+| Q10 | No JS support | ignore `.js`. Adding JS later is a new feature with no oracle. |
 
 ---
 
@@ -537,7 +541,7 @@ Grammar inventory for pack 1.23.1 (visible named kinds): python 123, typescript 
 4. Acceptance per language:
    - (a) every upstream test case reproduces score and verdict
    - (b) the corpus matches printed normalized trees 100% for "exact" languages and ≥ 98% of candidates for "near"
-   - (c) the `.metrics/dry.edn` for each fixture tree is byte-identical
+   - (c) the pairs and scores of each fixture tree equal upstream's (now `harness/cmd/oracle`)
 5. Track any construct the hand parser does not model as a known divergence in a table. Never fall back silently.
 
 ---
@@ -633,6 +637,7 @@ CLJ (defn a [x] ()) contains "[:list :literal]";  {foo 1} prints == {bar 2};  #{
 - `node_count(K)` = 1. `node_count([:list :symbol :literal])` = 4. `pr(K("symbol"))` = `:symbol`.
 
 ### 10.4 Output and CLI
+Upstream's output and CLI cases. They only mattered to the old `coderefinery dry` port, removed in Phase 2.
 - `render_edn([Duplicate(0.875,"clojure",a.clj 10-14,b.clj 20-24,30,31)])` ==
   `"{:candidates [\n {:score 0.875\n  :language \"clojure\"\n  :left {:file \"a.clj\", :start-line 10, :end-line 14}\n  :right {:file \"b.clj\", :start-line 20, :end-line 24}\n  :left-nodes 30\n  :right-nodes 31}\n]}\n"`
 - `format_text` of the same → `"DUPLICATE score=0.88\n  a.clj:10-14\n  b.clj:20-24\n"`. Empty → `"No duplicate candidates found.\n"`.
@@ -667,7 +672,9 @@ CLJ (defn a [x] ()) contains "[:list :literal]";  {foo 1} prints == {bar 2};  #{
 | fixtures/typescript | loose | `src/router.ts` 19-21 ~ 23-25, 19-21 ~ 27-29, 23-25 ~ 27-29 (all 1.0, 48/48), then the stats pair |
 | fixtures/javascript | any | `No source files to analyze.` (exit 0, no metrics file) |
 
-Regenerate these with Appendix B whenever fixtures change. Do not hand-edit them.
+Regenerate these with Appendix B whenever fixtures change. Do not hand-edit them. The oracle's recorded
+values are `harness/values/dry/<fixture>/<variant>.json`, at the thresholds `harness/oracle.txt` names
+(0.8, coderefinery's default, not upstream's 0.82).
 
 ---
 
@@ -722,4 +729,4 @@ for n in pick(data, tree.root_node):
                       "fps": len(fingerprints(v)), "norm": pr(v)}))
 ```
 
-Go tests: for each corpus file, run the Go extractor and require equal `start`, `end`, `nodes`, and `norm` per candidate, in order. For Clojure use `dryer.clojure_read.read_source` + `is_candidate_form` + `normalize` + `max_line`. For CLI goldens, run `python -m dryer --root <copy>` and compare stdout, stderr, and `.metrics/dry.edn` byte for byte. Replace the absolute root in `Wrote …`.
+Go tests: for each corpus file, run the Go extractor and require equal `start`, `end`, `nodes`, and `norm` per candidate, in order. For Clojure use `dryer.clojure_read.read_source` + `is_candidate_form` + `normalize` + `max_line`.

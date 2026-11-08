@@ -4,7 +4,7 @@
 # fixtures/python-footprints (docs/design-footprints.md) and fixtures/python-setup
 # (pytest fixtures: refine's setup-only rule), and
 # node_modules for the TS/JS ones (ts-footprints and js-footprints too) and
-# fixtures/react (`coderefinery react`). fixtures/rust-footprints needs
+# fixtures/react (assay --only react, measure --renders). fixtures/rust-footprints needs
 # cargo, cargo-nextest and cargo-llvm-cov on PATH (nothing is installed here).
 # The harness fixtures (setup.sh) are untouched.
 # Installs stay under .local/ and the fixture dirs; deletes use literal paths only.

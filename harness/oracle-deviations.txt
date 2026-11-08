@@ -4,7 +4,7 @@
 # A listed case passes as DEVIATION only when every diff is one its rule
 # allows, and fails when it has no diff (the fix stopped working).
 
-# Upstream bug #3 (harness/UPSTREAM.md, docs/DEVIATIONS.md M1): mutator looks
+# Upstream bug #3 (harness/UPSTREAM.md; docs/DEVIATIONS.md O1): mutator looks
 # Go coverprofile keys (import paths) up by file path suffix, finds no Go
 # coverage in a module whose path is not its directory, and reports every site
 # uncovered. measure maps the keys through go.mod, so the covered sites run.

@@ -340,11 +340,11 @@ file is possible but must write to distinct `--coverage.reportsDirectory`/`--cov
    - mocha + c8, node:test: V8 inspector preload (4.4); plain JS needs no remap; TS needs the 4.2 decoder.
    - Fallback for anything else, flaky attribution (concurrent tests) or hook failure: one native coverage
      run per test file. Granularity is then "test file", the footprint is the file's total.
-2. **Put all JS in generated files under `.metrics/`, extend the user's config, never edit it** (the
-   `design-react.md` §11 pattern). A single Node post-step `.metrics/pertest-remap.mjs`, spawned by Go after the
+2. **Put all JS in generated files under `.coderefinery/work/raw/` (`.metrics/` when this was written), extend the user's config, never edit it** (the
+   `design-react.md` §11 pattern). A single Node post-step `pertest-remap.mjs` there, spawned by Go after the
    run, resolves everything it needs from the user's own `node_modules` via `createRequire`, so no new
    dependency is added, and emits the standard file. Go stays stdlib-only (JSON only).
-3. **Standard output (`.metrics/tests/footprints.json`)**, ids as in the JUnit model
+3. **Standard output (`footprints.json`; built: `measure --per-test` stores it, design-footprints §3)**, ids as in the JUnit model
    (`classname` + `name`):
 
    ```json

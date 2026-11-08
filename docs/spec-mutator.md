@@ -1,5 +1,9 @@
 # spec-mutator — implementation-ready spec for a stdlib-only Go port
 
+Reference: upstream mutator's behaviour, the mutation sites and outcomes `harness/cmd/oracle` checks;
+coderefinery's CLI is `docs/design-cli.md` (`measure --mutants`, `refine`). Upstream's CLI, stdout and
+`.metrics/mutate` snapshots below describe upstream only.
+
 Reference: `upstream/mutator` @ `a5a0cb8` (2026-10-21), `upstream/crapper` @ `6fd92c4`.
 All 76 upstream tests pass. Facts marked **[probe]** were checked by running upstream against
 tree-sitter 0.26.0 + tree-sitter-language-pack 1.23.1 in a throwaway venv (`/tmp/tsvenv`, outside the repo).
@@ -55,7 +59,7 @@ Post-parse conflicts (exit 1, message + HELP on stderr), checked in this order:
 3. `--scan` + `--mutate-all` → `--scan cannot be combined with --mutate-all`
 4. `--scan` + `--max-workers` → `--scan cannot be combined with --max-workers`
 
-HELP text: reproduce `cli.py` lines 54–134 verbatim. The skipped-directory list is
+HELP text: `cli.py` lines 54–134. The skipped-directory list is
 `sorted(SKIP_DIRS ∪ TEST_DIRS)` joined `", "` with `", and "` before the last item:
 `.clj-kondo, .git, .hg, .idea, .metrics, .svn, .venv, __pycache__, __tests__, build, coverage, dist, node_modules, out, spec, specs, target, test, testdata, tests, vendor, and venv`.
 
@@ -262,7 +266,7 @@ Disambiguations tree-sitter makes, which a port must reproduce **[probe]**:
   1. `normalize`: URL-unquote, `\`→`/`, strip the `file:` prefix, strip leading `./` repeatedly, collapse `//`.
   2. Exact: a normalized key equals the normalized absolute source path.
   3. Suffix rank over `/`-split non-empty parts. If the key ends with the source parts → rank `(0, extra)`. Else, if the source is strictly longer and ends with the key → `(1, missing)`. Keep the minimum rank. If the keys at that rank (deduped by parts) number ≠1 → None. Effectively, the relative report key that is the longest suffix of the absolute path wins, and `b/app.py` never steals `a/b/app.py`.
-- **UPSTREAM BUG [probe]**: Go profile keys are import paths (`example.com/ubfix/calc.go`). They are only a suffix of the absolute path when the directory tree mirrors the module path. For any ordinary module (`module example.com/x`) the lookup returns None, so every Go site is **UNCOVERED** and nothing runs unless `--no-coverage` is given. The repo's `fixtures/go` (`example.com/ubfix`) hits this. Decide: replicate (exact parity) or map the import path → file through `go.mod` (recommended, behind a parity flag).
+- **UPSTREAM BUG [probe]**: Go profile keys are import paths (`example.com/ubfix/calc.go`). They are only a suffix of the absolute path when the directory tree mirrors the module path. For any ordinary module (`module example.com/x`) the lookup returns None, so every Go site is **UNCOVERED** and nothing runs unless `--no-coverage` is given. The repo's `fixtures/go` (`example.com/ubfix`) hits this. coderefinery's `measure` maps the keys through `go.mod`, so its covered Go sites run; the oracle lists the `mutate/go*/full` cases as deviations (`harness/oracle-deviations.txt`; upstream bug #3 in `harness/UPSTREAM.md`).
 
 ### 4.3 Site coverage
 - `--no-coverage` → every site covered.
@@ -283,7 +287,7 @@ Disambiguations tree-sitter makes, which a port must reproduce **[probe]**:
 | go | `go.mod` | `go test -count=1 <pkg>`, where pkg = `.` or `./<rel dir of source from the go.mod dir>` (one argv element even with spaces/`;`) |
 | typescript | `package.json` | `npm test` |
 | rust | `Cargo.toml` | `cargo test` |
-| python | `pyproject.toml`, `pytest.ini`, `setup.cfg` | `<py> -m pytest` if `pytest.ini` or `conftest.py` exists in the dir, or `"pytest"` ⊂ pyproject.toml text, or setup.cfg exists with `"pytest"` ⊂ text. Else `<py> -m unittest discover`. `<py>` = `<dir>/.venv/bin/python`, then `<dir>/venv/bin/python` (absolute, symlink **not** resolved, must be a file and executable). Else mutator's own `sys.executable` (Go port: pick `python3` on PATH and document it) |
+| python | `pyproject.toml`, `pytest.ini`, `setup.cfg` | `<py> -m pytest` if `pytest.ini` or `conftest.py` exists in the dir, or `"pytest"` ⊂ pyproject.toml text, or setup.cfg exists with `"pytest"` ⊂ text. Else `<py> -m unittest discover`. `<py>` = `<dir>/.venv/bin/python`, then `<dir>/venv/bin/python` (absolute, symlink **not** resolved, must be a file and executable). Else mutator's own `sys.executable` (coderefinery: `python3` on PATH, `testplan.SelfPython`) |
 | other | – | `["false"]` |
 
 ### 5.2 CommandRunner.run(command, cwd, timeout)
@@ -319,7 +323,7 @@ Disambiguations tree-sitter makes, which a port must reproduce **[probe]**:
 
 ### 6.1 Backups (legacy)
 - `restore_backups(root)`: runs before coverage, only in non-scan runs that have ≥1 selected file. For every file under `root/target/mutator-backup/` (sorted): write its bytes to `root/<rel>` (mkdir parents), unlink the backup, stderr `Restored <abs> from an interrupted mutation.` Empty dirs remain.
-- The current code **never creates backups**. `engine._backup` and `engine._drop_bytecode` are dead code (only tests call them). `_restore_if_dirty(path, original)` rewrites the source if it changed after the run (defensive). The port needs only restore + restore-if-dirty.
+- The current code **never creates backups**. `engine._backup` and `engine._drop_bytecode` are dead code (only tests call them). `_restore_if_dirty(path, original)` rewrites the source if it changed after the run (defensive). coderefinery's mutation workers are copies under `.coderefinery/work/workers/` and never edit the project's own files, so it has no backup restore.
 
 ---
 
@@ -418,12 +422,11 @@ Sites only need leaves plus (a) parent-kind classification and (b) the nearest s
 
 Is token-level enough? Go: use go/ast, not tokens. Python: yes (tokens + prev-token + case/statement stack). Java & Rust: tokens + bracket/context stacks (generic heuristics). TS/JS: **no**, type-position exclusion and JSX need structure.
 
-Other parity hazards:
-- JSON key encoder (§2.4) and EDN escaping are needed for byte-identical `:outcomes` keys. Without them, a snapshot written by the Python tool and read by the port mismatches ids for non-ASCII or `<>&` content and re-runs everything.
-- `splitlines` / `rstrip` character sets (§7.1) for `:hash` parity.
-- Width/len in the report use code points (`utf8.RuneCountInString`).
-- Go coverage bug (§4.2) changes the whole Go outcome. The harness must either pass `--no-coverage` for Go or pin the decision.
-- Every write rewrites all snapshots (`:tested-at` changes in unrelated files). Harness diffs should ignore `:tested-at`.
+Other value hazards:
+- Go coverage bug (§4.2) changes the whole Go outcome; the oracle lists those cases as deviations.
+- coderefinery stores mutants in its own store (`docs/design-cli.md` §3), not in upstream's snapshot EDN, so the
+  JSON key encoder (§2.4), EDN escaping and `:hash` rules matter only when reading upstream's `.metrics/mutate`
+  (the oracle's record mode).
 
 ---
 
@@ -479,6 +482,7 @@ Fake runner: exec `src/demo.py` in the cwd and check `add(1,2)==3`. Source `def 
 - covered_lines=None & not ignore → all uncovered + "No coverage data". `mutation_warning=2` with 2 sites → no WARNING.
 
 ### 9.4 CLI (`test_cli.py`, boundaries)
+Upstream's CLI cases. They only mattered to the old `coderefinery mutate` port, removed in Phase 2.
 - `--lines "2, 4"` → {2,4}. `--lines 0` → 1. `--timeout-factor 0`/`-1` → 1. `--max-workers 0`/`nope` → 1. `--scan --max-workers 2` → 1. `--not-a-flag` → 1. `--mutate-all --since-last-run` → 1 (stderr "cannot be combined", empty stdout). `--help` → 0 (stdout has `uml-viewer`, `__pycache__`, `testdata`; empty stderr).
 - `--changed` outside git → exit 128, stderr `not a git repository`, no "No source files". Changed detection keeps `café.py`, `my file.py`, new nested untracked, renamed-to path. It drops deleted and old rename paths, and `target/skip.py`. `--root sub --changed` → only files under sub.
 - `--scan --no-coverage --changed` on a freshly `git add`ed `src/demo.py` → stdout has `demo.py:2`.

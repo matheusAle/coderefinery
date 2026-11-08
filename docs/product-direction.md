@@ -2,7 +2,8 @@
 
 Status: agreed with the owner on 2026-11-08. The technical design is `docs/design-cli.md`. This
 document says what changes and why, in plain language. Use it as the source for the website
-redesign: positioning, story, terms, and what is going away.
+redesign: positioning, story, terms, and what is going away. Phase 2 removed the old commands on
+2026-11-08: §1 and §9 describe the product before that cut.
 
 ## 1. Where we are
 

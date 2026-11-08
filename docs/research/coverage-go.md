@@ -123,7 +123,7 @@ text profiles are simpler and avoid a process per operation.
   are unique (section 2.1). Summing is only needed to total a package's tests (block -> total hits).
 - Direct vs transitive split: the file's import path tells the package; "direct" = blocks in the test's own
   package (`go list -f '{{.ImportPath}} {{.Dir}}'` maps import path <-> dir; coverprofile keys are import paths,
-  `example.com/xp/pricing/pricing.go`, cf. M1/`--fix-go-coverage` in `docs/DEVIATIONS.md`). Call-depth is not in
+  `example.com/xp/pricing/pricing.go`; `measure` maps them to files through `go.mod`, cf. upstream bug #3 in `harness/UPSTREAM.md`). Call-depth is not in
   the data: direct-package blocks include transitive helpers called inside the same package, and a test
   that merely asserts on the return of `Quote` still executes the pricing blocks. "Direct" is
   package-level only unless we later compare against the symbol under test by name.
@@ -245,7 +245,7 @@ per test (count mode); D = overlay one process (atomic, without covdata conversi
    `go test -exec` wrapper subcommand (`-covermode=count -coverpkg=<module packages> -count=1 -json`). One
    `go test` invocation gives (i) the normal `results.json` stream, (ii) per-test `<importpath>/<Test>.out`
    cross-package profiles. No overlay, no `TestMain` injection, no edits to the project, files only under
-   `.metrics/tests/go/`. Reuses `coverage.ParseGoBlocks` (positions + sum) and keeps `count` mode, which is
+   `.coderefinery/work/raw/go[/<slug>]/` (built: the hidden `coderefinery __go-exec`, `measure --per-test`). Reuses `coverage.ParseGoBlocks` (positions + sum) and keeps `count` mode, which is
    needed for the derived else arms. Cost on this repo's heaviest package: ~2x the plain run (10.4 s vs 5.1 s),
    0.2-1.3 s on the fixtures.
 2. **Footprint model**: per test, the set of `(import-path file, block position)` with count>0, sparsified at
@@ -272,5 +272,5 @@ per test (count mode); D = overlay one process (atomic, without covdata conversi
   (`ClearCounters`, atomic requirement), `cfile/emit.go:152` (mode set lazily), `src/testing/testing.go:2335-2349`
   (`m.Run` repeated, issue 23129), `src/testing/match.go` (subtest name rewriting, not re-verified),
   `src/cmd/cover` (block construction), `src/cmd/covdata`.
-- Repo: `docs/design-tests.md` (Go row), `internal/coverage/branch_go.go`, `docs/DEVIATIONS.md` M1,
+- Repo: `docs/design-tests.md` (Go row), `internal/coverage/branch_go.go`, `harness/oracle-deviations.txt` (`mutate/go*`),
   `docs/self-audit.md` C3.

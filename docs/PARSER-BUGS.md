@@ -84,9 +84,10 @@ line 546, a `map_or(` call whose arguments are preceded by comments and end in
 
 ## Found by benchmarks
 
-Output diffs between upstream and coderefinery from `bench/run.sh` (crap
-`--no-coverage`, dry, mutate `--scan` on 12 pinned repos, see
-`bench/RESULTS.md`). Every other repo/workload was byte-identical. Check each
+Output diffs between upstream and coderefinery from `bench/run.sh` (the old
+`crap --no-coverage`, `dry` and `mutate --scan` commands, before Phase 2
+removed them, on 12 pinned repos, see `bench/RESULTS.md`). Every other
+repo/workload was identical. Check each
 with `go run ./tools/treediff FILE`.
 
 | lang | repro | ours | tree-sitter | where / impact |

@@ -81,7 +81,7 @@ HTTPS). Say so in the release notes.
 
 | workflow | when | what |
 |---|---|---|
-| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; parity 36/36 (macOS) |
+| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; value oracle `harness/run.sh oracle` against `harness/values` (macOS) |
 | `release.yml` | tag `v*` | see below |
 | `site.yml` | push to main touching `site/`, called by `release.yml`, manual on main; pull requests only build | `npm ci && npm run build` in `site/`, then `wrangler pages deploy dist --project-name coderefinery --branch main` |
 

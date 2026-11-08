@@ -209,7 +209,7 @@ useful to resolve the binary without the `.bin` side file (VERIFIED shape).
 
 1. Replace `cargo llvm-cov nextest` for the footprint run with: `cargo llvm-cov show-env` (parse its
    KEY='value' lines in Go, no shell) + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` pointing at
-   a generated `.metrics/runner.sh`. One test run gives one profraw per test; this is stable nextest, no
+   a generated `runner.sh` (under `.coderefinery/work/raw/rust[/<slug>]/`; `.metrics/` when this was written). One test run gives one profraw per test; this is stable nextest, no
    experimental flags and no Cargo.toml edit. Keep the tee variant if the aggregate `cargo llvm-cov report`
    must stay byte-compatible with the current flow.
 2. Branch data: pass `--branch` to `show-env` and set `RUSTC_BOOTSTRAP=1` only when the user did not set a

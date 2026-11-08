@@ -189,7 +189,7 @@ unittest, `dynamic_context=test_function` via a temp rcfile. Never `COVERAGE_COR
 (`export_footprints.py`, 11 s) when the schema version is unknown. Both intersect with the JSON branch universe,
 merge `|setup|run|teardown` per nodeid, drop context `""`.
 
-**Output JSON to standardise on** (`.metrics/tests/python[/<slug>]/coverage/footprints.json`):
+**Output JSON to standardise on** (`footprints.json`; built as design-footprints §3, stored by `measure --per-test`):
 ```
 {"format":1,"coverage_version":"7.17.2",
  "branch_arms":{"app/quote.py":[[4,5],[4,6],[7,8],[7,9]]},

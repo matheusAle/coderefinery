@@ -1,13 +1,13 @@
 # design-cli: measure → assay → refine over one store
 
-Status: design; Day 0 built (`internal/store` schema v1, `internal/findings`). Replaces crap / dry / mutate / test / tests / react. Story and doc-cleanup schedule:
+Status: Phases 1 and 2 built (store, `measure`, `assay`, `refine`, `export`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phases 3 and 4 are designs. Story and doc-cleanup schedule:
 `docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
 **value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
 
 ## 1. Goals and non-goals
 
 Goals: (1) each suite runs **once** per input state and every analysis reads what `measure` stored
-(today up to six commands re-run it); (2) one test plan per language, one coverage model, one finding
+(before Phase 2, up to six commands re-ran it); (2) one test plan per language, one coverage model, one finding
 model, one exit-code table, one machine format; (3) incremental: unchanged modules and functions are not
 re-measured, a diff runs only impacted tests and mutates only changed functions; (4) a ratchet gate with
 human-recorded decisions; (5) upstream-exact values (CRAP, similarity, mutant sites and outcomes).
@@ -386,9 +386,9 @@ merge-base bundle the same way and run `diff --base-bundle <file>`; a weekly `--
 (`latest.json`, `vX.Y.Z/<file>`) already 404s `stores/…` without a bucket read. Phase 4 says so in its header
 and adds a test that `GET`/`HEAD /dl/stores/<x>` is 404. Users' CI keeps the plain file/URL contract.
 
-## 5. Mapping from today's surface
+## 5. Mapping from the old surface (removed in Phase 2)
 
-| today | new |
+| old | new |
 |---|---|
 | `crap` | `measure` + `assay --only crap` |
 | `crap --no-coverage` | `assay` with no store (CC-only gate) |
@@ -472,16 +472,20 @@ phase that ran the site).
 
 ## 7. Testing
 
-- **Value oracle (harness/)**: `cmd/compare` becomes `cmd/oracle`. `record` runs upstream (pinned, as
-  now) and projects its `.metrics` EDN to `golden/<tool>/<fixture>/<variant>/values.json`; `check` runs
-  `measure [--mutants=all] [--include-uncovered]` + `export --json` and projects to the same sets:
+- **Value oracle (harness/, built)**: `harness/cmd/oracle` (`harness/run.sh`; `cmd/compare` and the
+  stdout goldens are deleted). `record` runs upstream (pinned) and projects its `.metrics` EDN to
+  `harness/values/<tool>/<fixture>/<variant>.json`, case by case from `harness/oracle.txt`; the default
+  check runs, through the store adapter, `measure [--mutants=all] [--include-uncovered]`, `assay --only
+  crap|dry` and `export --json`, and projects to the same sets (cases listed in
+  `harness/oracle-deviations.txt` pass as DEVIATION):
   CRAP `(ns, name) → (cc, coverage, crap)` at 4 dp over non-React-split rows (oracle passes
   `--set react.split=false`); dryer `{a|b} → score` at the variant's threshold/min-lines/min-nodes;
-  mutator `(file, form, start, end, original, replacement) → outcome`, React operators filtered out;
-  `--plan --json` sites against upstream `--scan`. Exit/stdout/stderr/raw-bytes columns, normalisation and
-  `textdiff` are deleted; `-float-tol`, `-live`, timeouts (`--min-timeout 300` / `--timeout-factor 1000`) stay.
-  Variants shrink to those that change values (coverage on/off, loose dry, mutate full/uncovered) on
-  the four fixtures; the bench parity check (benchmarks §5) uses the same projection.
+  mutator `(file, form, start, end, original, replacement) → outcome`, React operators filtered out
+  (comparing `--plan --json` sites with upstream `--scan` is not built). Exit/stdout/stderr/raw-bytes
+  columns, normalisation and `textdiff` are deleted; `-float-tol`, `-live`, timeouts (`--min-timeout 300` /
+  `--timeout-factor 1000`) stay. Variants are those that change values (crap coverage, upstream-coverage and
+  no-coverage, dry default and loose, mutate full and include-uncovered) over the fixtures `oracle.txt`
+  lists; the bench parity check (benchmarks §5) uses the same projection.
 - **Store**: crash between run write and snapshot completion, concurrent reader during measure, migration
   N-1→N, newer-schema refusal, GC, deterministic keys (same tree ⇒ same snapshot), text re-import after
   append, rewrite, union merge and DB deletion.
@@ -504,6 +508,11 @@ Day 0, one owner freezes `internal/store` schema v1 + types and `internal/findin
 | 2 assay + refine, **the cut** | `internal/assay` (crap, dry, jsx, react over the store); `internal/refine` (testreport + footprint analysis + gaps + dup tests); `internal/report` (text tables, JSON); harness crap/dry oracle; delete §5 list and old commands | oracle values pass for crap/dry/mutate; e2e green; dead-code pass clean | README usage, DEVIATIONS→oracle deviations, skill SKILL.md + references (gate order measure → assay → refine, the gitignore block), site copy, bench runner; release **v0.2.0** with the launcher pin |
 | 3 history, decide, diff, export | `internal/history`, `internal/decisions` (name clash: crap's branch "decisions" become `branch points` in code), `internal/diff` (git hunks, line map, rename map, classification), `internal/export` (json, sqlite, bundle + HTTP PUT/GET) | diff cases of §7 pass | README ratchet/decide, skill rule: never `decide accept` without the user's say-so |
 | 4 CI impact | `internal/impact` (selection, carry + remap), measure `--base/--base-bundle`, per-test mutant narrowing for every collector, `.github/workflows/ci.yml` dogfooding (R2 `stores/` via wrangler), `/dl` 404 test for `stores/` | equivalence test passes; CI on a PR runs < full suite | CI guide in README, release.md (bucket layout), site "CI" copy |
+
+Status (2026-11-08): Phases 1 and 2 are built and the cut is done: the old commands, their help texts,
+EDN writers and stdout formats, and the byte-parity harness are deleted (§5 delete list). The oracle
+(`harness/run.sh`) gives 92 cases: 82 PASS, 10 listed DEVIATION, 0 FAIL. `export` (Phase 3) is built
+ahead; history, decide and diff are not. v0.2.0 is not released yet.
 
 ## 9. Owner answers (2026-11-08; no open questions)
 

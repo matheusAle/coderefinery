@@ -3,7 +3,7 @@
 Goal: for every test, which lines AND which branches it executes, so coderefinery can build
 (a) the inverse index "branch -> tests", (b) direct targets vs transitive dependencies per test,
 (c) footprint comparison between tests. Constraint: never edit pom/build files; CLI properties,
-agent args and generated files under `.metrics/` or `target/` are fine.
+agent args and generated files under `.coderefinery/` (`.metrics/` when this was written) or `target/` are fine.
 
 Verified hands-on on 2026-11-06: Temurin 21.0.13 (already installed under asdf, not downloaded), Maven 3.9.9
 (downloaded, 10 MB), JaCoCo 0.8.12 (plugin, agent, cli, core), Surefire 3.2.5, JUnit Jupiter 5.10.2,
@@ -108,7 +108,7 @@ ExecutionDataReader). It also showed the transitive footprint: `QuoteServiceTest
 
 Delivery options for coderefinery: `go:embed` the prebuilt 2.6 KB jar (Java 11 target; build with `--release 8`
 and replace `ProcessHandle` by a UUID if Java 8 projects must be supported), write it to
-`.metrics/coderefinery/coderefinery-pertest.jar`. Shipping source and running `javac` is worse: it needs the
+`.coderefinery/work/raw/java[/<slug>]/` (`.metrics/` when this was written). Shipping source and running `javac` is worse: it needs the
 launcher and agent jars on the compile classpath.
 
 ### 2.3 From sessions to lines and branches
@@ -171,7 +171,7 @@ ambiguous: `(file, line, cb)` with the count from XML, i.e. the current `GranBra
 | **Pitest** [V] | Runs its own per-test coverage during the "pre scan": `--exportLineCoverage` writes `linecoverage.xml`: `<block classname method number><tests><test name=.../>`. Test names are `<class>.<JUnit uniqueId>`. Blocks are basic blocks per method (number = index in method); the XML has NO line attribute, so mapping to lines needs bytecode line tables or the `mutations.xml` rows that carry `<lineNumber>` and `<blocks>`. Branch arms are not distinguished beyond blocks. Killing attribution is already in `mutations.csv` (killingTest) and `mutations.xml`. Ran via the command-line main class with a classpath built by us (`pitest-command-line`, `pitest-junit5-plugin`, plus `junit-platform-launcher` on `--classPath`, otherwise the minion exits "UNKNOWN_ERROR"): 9 s end to end for 9 tests, coverage phase 5 s. `pitest-maven` itself needs the junit5 plugin declared as a plugin dependency in the pom [S], which we may not edit; the CLI route avoids it. Useful as a SECOND source when mutation is already running: free per-test block coverage with the exact same test ids used for kill attribution. Not enough for lines/branch counts. |
 | **IntelliJ coverage agent** [S] | "Track per test coverage" works only with the IntelliJ IDEA runner and JUnit/TestNG, and "Show Coverage per Test turns branch coverage off" (JetBrains docs, https://www.jetbrains.com/help/idea/code-coverage.html). Binary `.ic` format, IDE tied. Not usable. |
 | **OpenClover** [S] | Records per-test coverage in `clover.db` (`getTestHits`), supports test optimization (Ant: class level) and `showUniqueCoverage`. Needs source instrumentation (`clover:setup`), a different compiler pass and a Java API to read the db; no Go-readable format. Rejected: heavy, invasive, no verified branch-per-test data. (https://openclover.org/doc/manual/4.3.0/hacking--measuring-per-test-coverage-for-manual-tests.html) |
-| **Gradle** [S, Gradle not installed here] | `jacoco` plugin adds the agent to the `test` task; `./gradlew test --tests 'pkg.Foo'` for per-class runs, and the same listener works through Gradle's JUnit Platform because the listener is discovered by ServiceLoader from the test runtime classpath. To add the jar without editing build files use an init script (`--init-script`, a file we generate under `.metrics/`) doing `allprojects { tasks.withType(Test) { classpath += files(listenerJar); jvmArgs(...) } }`, and `-Pxxx` cannot add the agent by itself. Dump location: `build/jacoco/test.exec`. Unverified. |
+| **Gradle** [S, Gradle not installed here] | `jacoco` plugin adds the agent to the `test` task; `./gradlew test --tests 'pkg.Foo'` for per-class runs, and the same listener works through Gradle's JUnit Platform because the listener is discovered by ServiceLoader from the test runtime classpath. To add the jar without editing build files use an init script (`--init-script`, a file we generate under `.coderefinery/work/raw/`) doing `allprojects { tasks.withType(Test) { classpath += files(listenerJar); jvmArgs(...) } }`, and `-Pxxx` cannot add the agent by itself. Dump location: `build/jacoco/test.exec`. Unverified. |
 | **JaCoCo `jmx` / `output=tcpserver`** [S] | Agent options `jmx=true` exposes `org.jacoco:type=Runtime` MBean (`dump(boolean reset)`, `reset()`, `setSessionId`). `output=tcpserver,address=...,port=...` lets a client dump/reset over TCP (jacococli `dump`). Both need an external actor timed to test boundaries, which Go cannot know in real time; the in-process listener is simpler and race free. |
 
 ## 5. Per-class fallback (verified)

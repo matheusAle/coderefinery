@@ -1,14 +1,14 @@
 # design-tests: test results, per-test kills, untested branches
 
-Status: Track A (`internal/testresult`, `testrun`, `testreport`, `mutate --attribute`) and Track B are built; the owner decisions are in §9. Source: the owner's feature request and `designs/motion-spec.md` §8b
-(S7 dedup, S8 relevance). Everything here is **opt-in**. Default `crap`, `dry` and `mutate` keep their
-stdout, stderr, exit codes, `--help` and `.metrics` bytes; `harness/run.sh check` stays at 36/36 after
-every merge. The new crap/dry/mutate flags follow the `--fix-go-coverage` precedent: they are left out of
-the upstream `--help` text and are documented in README, SKILL.md and DEVIATIONS.md ("Additions").
-The code stays stdlib-only Go. `coderefinery` never installs anything for these features. When something
-is missing it prints one line naming what to install and exits 1.
+Status: built. `coderefinery measure` runs each module's tests once and stores the results, coverage
+and, with `--mutants`, the kill matrix; `coderefinery refine` judges the tests from what it stored
+(`docs/design-cli.md` §2.2, §2.4). This doc holds the parts they share: the test-result model and its
+canonical ids (§1), the per-language plans (§2), how a kill is credited to tests (§3), the kill-matrix
+analysis (§4), where it all lives in the store (§5), untested branch arms (§6) and duplicated tests
+(§7). Per-test footprints: `docs/design-footprints.md`. `coderefinery` never installs anything; when
+something is missing it prints one line naming what to install (exit 2, other modules still measured).
 
-## 1. Data model: `internal/testresult` (Track A owns it; everyone reads it)
+## 1. Data model: `internal/testresult`
 
 ```go
 package testresult
@@ -18,7 +18,7 @@ const (Pass Status = "pass"; Fail Status = "fail"; Skip Status = "skip"; Error S
 
 type Case struct {
     ID       string   // canonical id, §1.1. Stable across runs and tools; the kill-matrix join key
-    Locator  string   // repo-relative POSIX test file; else the tool's container (Go import path, nextest binary id)
+    Locator  string   // repo-relative POSIX test file; else the tool's container (Go import path, nextest binary id, FQCN)
     File     string   // repo-relative POSIX test file, "" when it cannot be resolved
     Suite    []string // class / describe path, outermost first
     Name     string   // leaf name incl. parameters: "test_rate[gold]", "TestX/sub"
@@ -40,10 +40,11 @@ func ParseJUnit(r io.Reader, root, toolHint string) (*Run, error)
 func ParseGoJSON(r io.Reader, root string) (*Run, error) // ignores non-JSON lines (runner output is merged)
 func Merge(runs ...*Run) *Run
 func (r *Run) Failing() []string                         // IDs with fail|error and !Parent, sorted
+func (r *Run) Rebase(prefix string)                      // module-relative ids -> repo-relative
 ```
 
 JUnit status: a `<failure>` child is fail, `<error>` is error, `<skipped>` is skip, anything else is pass.
-Duration comes from `time`. `toolHint` (the wrapper knows which tool it ran) beats sniffing the root
+Duration comes from `time`. `toolHint` (the plan knows which tool it ran) beats sniffing the root
 element name (`pytest`, `vitest tests`, `jest tests`, `Mocha Tests`, `nextest-run`, Surefire schema).
 Go: the last `pass|fail|skip` action per (Package, Test) wins. A `fail` event with a Package but no Test,
 or `[build failed]`, sets BuildFailed.
@@ -61,340 +62,213 @@ or `[build failed]`, sets BuildFailed.
 | Kaocha / test2junit | the ns resolved to a file under the test paths (`-`→`_`); var name | none |
 | `go test -json` | the package import path (File is resolved by grepping the package's `_test.go` files for `func TestX(`); Name = `TestX/sub/...` | everything from the first `/` |
 
-## 2. `coderefinery test` (Track A, `internal/testrun`)
+measure writes ids relative to the repo root (`Rebase` adds the module dir), so ids from different
+modules never collide.
 
-Runs each detected project's tests once, with a JUnit reporter (go: `-json`) and branch coverage, and
-writes §5's files. Detection reuses the mutator test plan (`internal/testplan`, extracted in step 0):
-the language markers and the cwd of spec-mutator §5.1. The modules are the nearest-marker dirs of the
-selected source files (crapper's §5.3 module rule). Each module runs once.
+## 2. measure's per-language plans
 
-Flags: `--root <path>`, `--test-command <cmd>` (`/bin/sh -c`, cwd root; coderefinery exports
-`CODEREFINERY_RESULTS=<abs file>`, which must receive JUnit XML or `go test -json`, and
-`CODEREFINERY_COVERAGE_DIR=<abs dir>`, optional), `--no-coverage`, `--repeat <n>` (default 1; a test whose
-status differs between runs is recorded as `:flaky`), `--changed`, `--verbose`, positional paths or
-filters (as crap). Usage errors follow the upstream style (`<msg>\n\n<HELP>` on stderr, exit 1).
-Exit: **0** every case passed or skipped · **1** usage, or a missing tool/plugin (the one-line hint) ·
-**2** a case failed or errored, BuildFailed, or the runner exited non-zero without writing results.
-Test output is streamed (inherited), as crap does. Then one line per module on stderr:
-`python .: pytest 12 passed, 0 failed, 1 skipped (branch coverage, contexts)`, and finally `Wrote <abs runs.edn>`.
+`coderefinery measure` runs each module once with a JUnit reporter (Go: `-json`) and branch coverage
+(`internal/measure`, one `plan_<lang>.go` per language; Go, JS/TS, Java and Rust build their commands
+in `internal/testrun`). The module of a source file is the nearest dir holding the language's marker
+(JS/TS: the nearest `package.json`, a file with none is listed as not measured; Rust: the cargo
+workspace). Every output goes under `.coderefinery/work/raw/<lang>[/<slug>]/` (R, D, C, CD below),
+cleared at the start of each measure and, unless `--keep-raw`, at its end. Reports a tool insists on
+writing elsewhere (`target/surefire-reports`, nextest's `junit.xml`, JaCoCo's report) are copied in
+after the run; stale copies of them are removed before it, so a deleted test never comes back.
 
-### 2.1 Per language (implementation order: Python, Go, TS/JS, Java, Rust, Clojure)
+Flags that change the run: `--no-coverage` (results only), `--repeat N` (run N times; a test whose
+status differs between runs is stored as flaky), `--test-command CMD` (`/bin/sh -c` in the root instead of
+the plans: it must write JUnit XML or `go test -json` to `$CODEREFINERY_RESULTS` and may write
+`coverage.json`, `coverage.out` or `lcov.info` to `$CODEREFINERY_COVERAGE_DIR`; config
+`measure.test-command` does the same per module dir), `--per-test` (the footprint collectors,
+`docs/design-footprints.md`), `--mutants` (§3). A failing test, a build failure or a runner that wrote
+no results exits 2; the module's data is still stored.
 
-| lang | command (cwd = plan cwd) | reporter, how it is enabled | missing → one-line hint (exit 1) | branch source → granularity | `mutate --attribute` | approximate / unsupported |
+### 2.1 Per language
+
+| lang | command (cwd = module dir) | reporter, how it is enabled | missing → one-line hint (exit 2) | coverage → granularity | mutant command (§3) | approximate / unsupported |
 |---|---|---|---|---|---|---|
-| Python (pytest) | `<py> -m coverage run --branch --data-file=D [--source=S] -m pytest --junitxml=R -o junit_family=xunit1 --maxfail=0`, then `coverage json --show-contexts -o C.json` and `coverage lcov -o C.lcov`. If `pytest_cov` imports: `<py> -m pytest --cov=S --cov-branch --cov-context=test --cov-report= ...` with `COVERAGE_FILE=D` instead of `coverage run` (`--cov-context=test` only with coverage.py ≥ 5.0 and pytest-cov ≥ 2.8; before coverage.py 6.3 the `coverage` commands get `COVERAGE_FILE=D` instead of `--data-file=D`: docs/design-footprints.md §6) | built in. `--maxfail=0` cancels an `-x` in addopts | `coverage is not installed for <py>: run <py> -m pip install coverage` | coverage.py JSON `missing_branches` → **branch** (statement-level `if/elif/for/while/match` arcs; no arcs for `try/except`, `with`, short-circuit `and/or`, ternaries or comprehension `if`s: docs/research/coverage-python.md §4) | narrowed to the covering tests (§3.3), else the full suite | `unittest discover` projects: `unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command`. Contexts need pytest-cov; without it there is no narrowing, only a note |
-| Go | `go test -json -count=1 -covermode=count -coverprofile=C.out ./...` per module; stdout → R.json | `-json` (stdlib) | none | coverprofile blocks → **block**, never called branch | `go test -json -count=1 <pkg>`: package-scoped, already narrow | subtests are separate cases; a parent with failed subtests is not credited |
-| TS/JS Vitest | `npm test -- --reporter=default --reporter=junit --outputFile.junit=R --coverage --coverage.reporter=json --coverage.reporter=lcov --coverage.reportsDirectory=CD --coverage.reportOnFailure=true`, env `CI=true` | built-in junit reporter | provider missing: `install the Vitest coverage provider: npm i -D @vitest/coverage-v8@<vitest version>` | `coverage-final.json` branchMap → **branch** (arm-precise: if, cond-expr, binary-expr operands, switch cases, default args) | full suite (`npm test -- <reporter args>`) | only when `scripts.test`'s first token is `vitest`/`jest`/`mocha`; any other script: `cannot add a JUnit reporter to npm test ("<script>"): pass --test-command` |
-| TS/JS Jest | `npm test -- --ci --reporters=default --reporters=jest-junit --coverage --coverageReporters=json --coverageReporters=lcov --coverageDirectory=CD`, env `JEST_JUNIT_OUTPUT_FILE=R JEST_JUNIT_ADD_FILE_ATTRIBUTE=true` | jest-junit plugin | `install jest-junit: npm i -D jest-junit` | same JSON → **branch** | full suite | as above |
-| TS/JS Mocha | `npx --no-install c8 --reporter=json --reporter=lcov --reports-dir=CD npm test -- --reporter mocha-junit-reporter --reporter-options mochaFile=R` | mocha-junit-reporter | `install mocha-junit-reporter c8: npm i -D mocha-junit-reporter c8` | c8 JSON → **branch** | full suite | node:test and other runners: `--test-command` only |
-| Java Maven | `mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0`; copy `target/surefire-reports/TEST-*.xml` → R/ and `target/site/jacoco/jacoco.xml` → C.xml | Surefire always writes XML | none (Maven resolves the plugin, as crap already does) | JaCoCo `<line mb cb>` → **branch-count** (which line and how many arms, not which arm) | full module suite. The worker's `target/surefire-reports` is cleared before every run | Gradle: `test` only (`./gradlew test jacocoTestReport --continue`, `build/test-results/test/`); without the jacoco plugin: `apply the jacoco plugin to get coverage, or pass --no-coverage`. mutate has no Gradle plan (upstream), so attribution needs `--test-command` |
-| Rust | `cargo llvm-cov nextest --no-report --no-fail-fast --config-file N --profile coderefinery`, then `cargo llvm-cov report --json --output-path C.json` and `--lcov --output-path C.lcov`. N (generated under §5) holds `[profile.coderefinery] fail-fast = false` and `[profile.coderefinery.junit] path = "junit.xml"`; the result is copied to R | nextest JUnit | `install cargo-nextest: cargo install cargo-nextest --locked` (and likewise `cargo-llvm-cov`) | llvm-cov JSON regions → **region**; real **branch** only with `--branch` (nightly), and then it says branch | `cargo nextest run` with the generated profile (it replaces `cargo test`) | plain `cargo test` has no stable JUnit (`--format junit` is nightly `-Z`): unsupported, hint above. nextest runs no doctests, so a mutant that only a doctest kills survives under `--attribute`. `--config-file` replaces the project's own `.config/nextest.toml`. tarpaulin has no branch data |
-| Clojure | deps.edn `:test` alias running Kaocha: `clj -M:test --plugin kaocha.plugin/junit-xml --junit-xml-file R --plugin cloverage --cov-output CD --lcov` | kaocha-junit-xml | `add lambdaisland/kaocha-junit-xml (and lambdaisland/kaocha-cloverage) to the :test alias` | Cloverage HTML forms → **form** | full suite | speclj, bb and `clj -M:spec`: unsupported (`--test-command`). lein test2junit: parser only |
+| Python (pytest) | with pytest-cov: `<py> -m pytest --cov=<root>... --cov-branch [--cov-context=test] --cov-report= --junitxml=R -o junit_family=xunit1 --maxfail=0 --ignore=<root>/.coderefinery`, env `COVERAGE_FILE=D` (one `--cov` per source root; `--cov-context=test` only with coverage.py ≥ 5.0 and pytest-cov ≥ 2.8). Without it: `<py> -m coverage run --branch [--source=S] -m pytest <same reporter>`. Then `coverage json --show-contexts -o C.json` (before coverage.py 6.3 the `coverage` commands get `COVERAGE_FILE=D` instead of `--data-file=D`: docs/design-footprints.md §6) | built in. `--maxfail=0` cancels an `-x` in addopts | `cannot run <py>: install Python 3 or create the project's .venv`; `pytest is not installed for <py>: run <py> -m pip install pytest`; `coverage is not installed for <py>: run <py> -m pip install coverage` | coverage.py JSON arcs → **branch** (statement-level `if/elif/for/while/match` arcs; no arcs for `try/except`, `with`, short-circuit `and/or`, ternaries or comprehension `if`s: docs/research/coverage-python.md §4). coverage.py < 5.0 has no `coverage json`: results are stored, no coverage layer (exit 2) | `<py> -m pytest <reporter> --ignore=… <node ids>`, narrowed to the covering tests | `unittest discover` projects: `unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command` |
+| Go | `go test -json -count=1 -covermode=count -coverprofile=C.out ./...`; stdout → R.json | `-json` (stdlib) | `go is not installed: install Go or pass --test-command` | coverprofile blocks → **block**, never called branch; profile keys (import paths) map to files through `go.mod` | `go test -json -count=1 -run '^(TestA\|TestB)$' <their packages>`, else `./...`: the module's packages, narrowed to the covering top-level tests | subtests are separate cases; a parent with failed subtests is not credited |
+| TS/JS Vitest | `npm test -- --reporter=default --reporter=junit --outputFile.junit=R --coverage --coverage.reporter=json --coverage.reporter=lcov --coverage.reportsDirectory=CD --coverage.reportOnFailure=true [--coverage.experimentalAstAwareRemapping=true] --exclude=.coderefinery/**`, env `CI=true` (AST-aware remapping from Vitest 3.2) | built-in junit reporter | `install the Vitest coverage provider: npm i -D @vitest/coverage-v8@<vitest version>` | `coverage-final.json` branchMap → **branch** (arm-precise: if, cond-expr, binary-expr operands, switch cases, default args) | `npm test -- <test files> <reporter>`, narrowed to the covering tests' files | only when `scripts.test`'s first token is `vitest`/`jest`/`mocha` (or `node --test`, below); any other script: `cannot add a JUnit reporter to npm test ("<script>"): pass --test-command` |
+| TS/JS Jest | `npm test -- --ci --reporters=default --reporters=<jest-junit wrapper> --coverage --coverageReporters=json --coverageReporters=lcov --coverageDirectory=CD --testPathIgnorePatterns=…`, env `JEST_JUNIT_OUTPUT_FILE=R JEST_JUNIT_ADD_FILE_ATTRIBUTE=true` and the classname/title templates; the ignore patterns are the project's (`jest --showConfig`) plus `<rootDir>/\.coderefinery/` | jest-junit, through a generated wrapper that keeps titles holding `$'`/`$&` | `install jest-junit: npm i -D jest-junit` | same JSON → **branch** | as Vitest (file paths as escaped regexps) | as above |
+| TS/JS Mocha | `npx --no-install c8 --reporter=json --reporter=lcov --reports-dir=CD npm test -- --reporter mocha-junit-reporter --reporter-options mochaFile=R,… --ignore=.coderefinery/**` | mocha-junit-reporter | `install mocha-junit-reporter: npm i -D mocha-junit-reporter`; `install c8: npm i -D c8` | c8 JSON → **branch** | `npm test -- <reporter>`: the whole suite, never narrowed (Mocha adds positional files to its configured spec instead of replacing it) | no per-test collector |
+| TS/JS node:test | the script's `node … --test …` with `--test-reporter=junit --test-reporter-destination=R --test-reporter=spec --test-reporter-destination=stderr` and, with coverage, `--experimental-test-coverage --test-reporter=lcov` | built in | a script holding shell operators: the `cannot add a JUnit reporter` hint | LCOV → **line** (node reports V8 ranges, not arms: branch counts per line) | the script with the junit reporter: the full suite | no per-test collector |
+| Java Maven | `mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0`; `target/surefire-reports/TEST-*.xml` → R/ and `target/site/jacoco/jacoco.xml` → C.xml. A project that binds JaCoCo's `prepare-agent` itself keeps its agent (no second one; design-cli §6 bug 3) | Surefire always writes XML | `mvn is not installed: install Maven or pass --test-command` | JaCoCo `<line mb cb>` → **branch-count** (which line and how many arms, not which arm) | `mvn -q test -Dsurefire.skipAfterFailureCount=0 -Djacoco.skip=true`: the full module suite, never narrowed | Gradle: `./gradlew` (else `gradle`) `test jacocoTestReport --continue`, `build/test-results/test/`; without the jacoco plugin: `apply the jacoco plugin to get coverage, or pass --no-coverage`; no per-test collector; mutant command `./gradlew` (else `gradle`) `cleanTest test --continue`, JUnit from `build/test-results/test`, never narrowed |
+| Rust | `cargo llvm-cov nextest --no-report --no-fail-fast --config-file N --profile coderefinery`, then `cargo llvm-cov report --json --output-path C.json` and `--lcov --output-path C.lcov`. N (generated under the raw dir) holds `[profile.coderefinery] fail-fast = false` and `[profile.coderefinery.junit] path = "junit.xml"`; the JUnit file is copied to R. The module is the cargo workspace | nextest JUnit | `install cargo-nextest: cargo install cargo-nextest --locked` (and likewise `cargo-llvm-cov`) | llvm-cov JSON regions → **region**; branch outcomes → **branch** in files that have them | `cargo nextest run` with the generated profile and `CARGO_TARGET_DIR=<worker module dir>/target` (a shared target dir would let parallel workers run each other's mutant): the whole workspace, never narrowed | plain `cargo test` has no stable JUnit (`--format junit` is nightly `-Z`). nextest runs no doctests, so a mutant only a doctest kills survives. `--config-file` replaces the project's own `.config/nextest.toml`. tarpaulin has no branch data |
+| Clojure | none: `no measure plan for clojure yet: pass --test-command` (the files are listed as not measured) | – | – | – | with `--test-command`: Kaocha's `clj -M:test` plus `--plugin kaocha.plugin/junit-xml --junit-xml-file R` (`internal/mutate/attribute.go`) | speclj, bb and `clj -M:spec`: no JUnit reporter |
 
-R = results path, D = coverage data file, C/CD = coverage outputs. All paths follow §5.
+R = results path, D = coverage data file, C/CD = coverage outputs.
 
-## 3. `mutate --attribute` (Track A)
+## 3. Attribution: who kills each mutant (`measure --mutants`)
 
-- Baseline and mutants run the §5.1 plan of spec-mutator **plus** the column "mutate --attribute" injection
-  above. The fail-fast overrides are in the commands (`--maxfail=0`, `skipAfterFailureCount=0`,
-  `--no-fail-fast`, nextest `fail-fast=false`). Each worker writes its report to
-  `<worker>/.coderefinery/results.{xml,json}`, deleted before every run (`.coderefinery` is never linked).
-  `--test-command` runs get `CODEREFINERY_RESULTS` pointing there. The baseline cache key includes the
-  attribute mode.
-- The baseline must produce a parseable report with zero failing cases. No report → exit 1 with the
-  §2.1 hint (or `--test-command must write JUnit XML or go test -json to $CODEREFINERY_RESULTS`). A failing
-  baseline keeps exit 2, and stderr adds `failing tests: <ids...>`.
-- Outcome classification does not change (`timed_out or rc≠0` → killed). Attribution for a killed mutant:
-  - timeout → `["<timeout>"]`. A partial report is ignored, and the kill is credited to no test.
-  - otherwise `Run.Failing()`. If that is empty (compile error, collection error, BuildFailed, no report)
-    → `["<build>"]`.
-- History: under `--attribute`, a carried `killed` outcome that has no `:killed-by` entry is **selected**
-  (re-run once). This is a one-time migration cost. Without the flag, selection is upstream §7.1.
-- stdout under the flag only: KILLED site-log lines get ` · by <first id>` plus ` (+N)` when there are more.
-  The table is unchanged.
+- Each mutant runs in a worker under `.coderefinery/work/workers/<n>/` (design-cli §3.7) with the
+  plan's mutant command (the column above; `--test-command` runs the command with
+  `CODEREFINERY_RESULTS` pointing at the worker's report). Without a plan command, the language's
+  built-in plan (`internal/testplan`) gets the same reporter (`internal/mutate/attribute.go`; for Java
+  only a Maven plan: `only Maven projects have a built-in mutant command: pass --test-command`). The
+  fail-fast overrides are in the commands (`--maxfail=0`, `skipAfterFailureCount=0`, nextest
+  `fail-fast=false`).
+- A **canary** runs first in an unmutated worker. Its failures are never credited with a kill; a test
+  that passes in the real tree but fails in the worker is stored as worker-unstable and refine lists it
+  apart (design-cli §6 bug 5).
+- Classification: a timeout kills, credited to `<timeout>`; exit 0 survives; failing tests outside the
+  canary's failures kill and are the killers; a run with no report or a build failure kills, credited
+  to `<build>`. Timeout = `max(--min-timeout, --timeout-factor × baseline)` (defaults 2 s, 10).
+- **Narrowing**: with footprints (`--per-test`, or a stored footprints layer) and a runner that can
+  select tests, a mutant runs only the tests whose footprint covers its line (more than 200, or none:
+  the full suite). A survivor of a narrowed run is re-run with the full module suite, so killed and
+  survived equal a full-suite run; only the kill set can be a subset. Config
+  `mutants.confirm-survivors: false` keeps a narrowed survivor without that re-run (faster, may
+  report a survivor the full suite kills); it is part of the mutants run key. Cost ≈ Σ T(covering tests) +
+  survivors × T(suite).
+- `--include-uncovered` also runs sites on lines no test covers; otherwise they are stored as
+  `uncovered`. `--mutants=changed` (the default) carries killed outcomes of functions whose digest did
+  not change (design-cli §3.5); `--mutants=all` runs every site.
 
-### 3.1 Snapshot: the `:killed-by` key
+## 4. The kill matrix: `refine` kills and levels (`internal/testreport`)
 
-`.metrics/mutate/<ns>.edn` gains one **last** top-level key, after `:forms`, written only when non-empty:
-```
-{:version 1 :tested-at "…" :source "…" :namespace "…" :outcomes {…} :forms […] :killed-by {"<mutation id>" ["<test id>" …] …}}
-```
-Keys are the exact `:outcomes` key strings, sorted the same way. Values are sorted, deduped test IDs and
-sentinels (`"<build>"`, `"<timeout>"`), rendered with the existing EDN string escaping. Merge rules extend
-spec-mutator §7.5: kept entries follow kept outcomes; fresh entries come only from attributed runs. A
-**default** run keeps entries for outcomes it carried, drops entries for mutants it re-ran, and keeps other
-files' entries untouched. With no `:killed-by` in the input, the bytes match upstream (golden test). Upstream
-mutator ignores the unknown key when reading.
-
-### 3.2 Cost
-
-Per file: `1 baseline + selected mutants × T(suite)`, divided by the workers, as with plain mutate. Upstream
-plans never pass fail-fast flags, so the extra cost over plain mutate is reporter I/O (≈1.0–1.1×). It
-reaches T(suite)/T(first failure) only where the project configured fail-fast (pytest `-x`, Vitest/Jest
-`bail`, nextest's default `fail-fast=true`). The first attributed run also re-runs every carried kill.
-
-### 3.3 Python narrowing (the only one in v1)
-
-Used when `.metrics/tests/python[/<slug>]/coverage/coverage.json` has contexts and is newer than every `.py` under
-the module. For each mutant, tests = the contexts on `site.line ∪ site.anchor_line` (pytest-cov label
-`<nodeid>|run`, with `|setup|run|teardown` stripped). The mutant runs `<py> -m pytest <nodeids…>` + the
-reporter. Fall back to the full suite when the set is empty, has more than 200 ids, or the argv would exceed
-100 KB. **A survivor of a narrowed run is re-run with the full suite**, so killed/survived equals the full
-suite; only the kill set can be a subset. Cost ≈ Σ T(covering tests) + survivors × T(suite).
-
-## 4. `coderefinery tests`: the relevance report (Track A, `internal/testreport`)
-
-Inputs: every `:killed-by` in `.metrics/mutate/**/*.edn`, every results file under `.metrics/tests/`
-(the test universe, durations, statuses, `:flaky`), and Python contexts (optional). Flags: `--root`,
-`--changed`, `--group`. Exit: **0** clean · **3** a zero-kill test or a shadowed test in scope ·
-**2** the latest results contain failing cases or BuildFailed ("fix the tests first") · **1** usage, or no
-`:killed-by` anywhere (`no attribution data: run coderefinery mutate --attribute`).
+refine reads the snapshot's results and mutants layers (`refine --only kills,levels`). Exit **3** when
+a test kills nothing or is shadowed; **4** when a section named in `--only` lacks its layer.
 
 ```go
 package testreport
 type Mutant struct {
-    ID, File, Namespace, Form, Original, Mutant string // decoded from the mutation id JSON
+    ID, File, Namespace, Form, Original, Mutant string
     Start, End int
     Killed     bool
     KilledBy   []string // real test IDs only, sorted
     Sentinel   string   // "", "<build>", "<timeout>"
 }
 type Matrix struct {
-    Tests        []testresult.Case // results ∪ every id in KilledBy (synthesised Case when unseen); sorted by ID
+    Tests        []testresult.Case // results ∪ killers; sorted by ID
     Mutants      []Mutant          // sorted by ID
     Kills        map[string][]int  // test ID -> ascending indices into Mutants
     Unattributed map[string]int    // sentinel -> count
+    // ... Flaky, Runs (functions executed per test), Stale
 }
-func Load(root string) (*Matrix, error)
-func (m *Matrix) ByBase() *Matrix // --group rows: cases collapse onto Base (kills = union)
+func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix // rows: cases fold onto a row id (kills = union)
 type Level string // "unit" | "integration" | "api" | "e2e"
 type Row struct {
     ID, File      string
     Level         Level
     LevelInferred bool     // decided by fan-out, shown as "unit~"
     Kills, Unique, Fns int // Fns = distinct (namespace, form) among the kills
-    Runs          int      // functions executed per contexts; -1 when unknown
+    Runs          int      // functions executed per footprints; -1 when unknown
     InCover       bool
     ShadowedBy    []string
     Flaky         bool
     Cases         int
+    Duration      float64  // +Inf when unknown
 }
 func Analyze(m *Matrix, durations map[string]float64) []Row
+func SameFunction(m *Matrix, rows []Row) []LevelGroup
 ```
 
 Definitions. **kills** = mutants whose KilledBy contains the test. **unique** = kills that no other row has
-(computed at the row granularity: cases by default, the S8 per-case table; parametrized groups with
-`--group`). **Cover** = greedy set cover over U = mutants with ≥1 real killer. Each step picks the row with
-the most uncovered kills. Ties go to the lower level (unit<integration<api<e2e), then the smaller duration
-(missing = +∞), then the smaller ID. It stops when U is covered. Rows with unique>0 are always in the
-cover. **shadowed by** (rows outside the cover with kills>0) = the same greedy algorithm run over that
-row's kills using only cover rows. Up to 2 IDs are printed, then `+N`. Deleting every shadowed row keeps
-the killed set. Exit 3 counts zero-kill and shadowed rows. A zero-unique row in the cover is reported but
-is not an offender, because the cover needs it. Flaky rows (`test --repeat`) are left out of the math and
-listed separately (fix them, don't delete them). Sentinel kills are counted only in the footer. A test id
-in `:killed-by` that is missing from the current results gets a stderr note `stale test id <id>` and is
-dropped.
+(computed at the row granularity: cases by default; parametrized groups with `--group`; Go fuzz seeds
+always fold onto their fuzz target). **Cover** = greedy set cover over U = mutants with ≥1 real killer.
+Each step picks the row with the most uncovered kills. Ties go to the lower level
+(unit<integration<api<e2e), then the smaller duration (missing = +∞), then the smaller ID. It stops when
+U is covered. Rows with unique>0 are always in the cover. **shadowed by** (rows outside the cover with
+kills>0) = the same greedy algorithm run over that row's kills using only cover rows. Up to 2 IDs are
+printed, then `+N`. Deleting every shadowed row keeps the killed set. A zero-unique row in the cover is
+reported but is not an offender, because the cover needs it. Flaky rows (`measure --repeat`),
+worker-unstable, failing and skipped tests are left out of the math and listed apart ("Left out of the
+math": fix them, don't delete them). Sentinel kills are counted only in a note. A killer id missing from
+the results gets a note `refine: stale test id <id> …` and is dropped.
 
 **Level**, first match on the test file's lowercased path segments, then its name:
 e2e `e2e end2end end-to-end cypress playwright acceptance`, `*.e2e.*`, `*_e2e*` · api `api contract
 contracts http rest graphql` (dirs only), `*.api.*`, `test_api_*`, `*_api_test.*` · integration
 `integration integration_tests integration-tests it functional`, `*IT.java`, `*ITCase.java`, `*.int.*`,
 `*.integration.*`, `test_integration_*`, `*_integration_test.*` (Go keeps integration tests in the package), Rust `<crate>/tests/*.rs` · unit `unit unit_tests unittest`,
-`*.unit.*`. Otherwise fan-out: the distinct namespaces among the killed forms, plus the functions executed
-per contexts. ≤2 gives `unit~`, ≥3 gives `integration~`.
+`*.unit.*`. Otherwise fan-out: the distinct namespaces among the killed forms, or the functions executed
+per footprints when larger. ≤2 gives `unit~`, ≥3 gives `integration~`.
 
-`--changed`: the rows are tests in changed test files plus tests that kill a mutant in a changed source file.
-All math still runs over the whole matrix, so unique and cover never depend on the scope.
+**Same function, different levels** (`levels`, advice): each form killed by rows at ≥2 levels. If the
+higher level's kills in that form ⊆ the lower levels' kills: `keep <lower>; <higher> adds no kills
+here`. Otherwise: `keep both; <higher> kills N here that <lower> tests miss: push a <lower> test down`.
 
-Text report (stdout). The ID column is `tw = max(4, min(72, max rune len))`, never truncated:
-```
-Test relevance: 5 tests, 12 killed mutants (11 attributed)
-Test                                              Kills Unique  Fns Level         Shadowed by
------------------------------------------------------------------------------------------------
-tests/test_pricing.py::test_tier_rate                 4      4    1 unit          -
-tests/test_pricing.py::test_coupon_never_goes_negative 1     1    1 unit          -
-tests/test_pricing.py::test_unknown_tier_pays_full_price 1   1    1 unit          -
-tests/e2e/test_checkout.py::test_pays                 3      0    1 e2e           tests/test_pricing.py::test_tier_rate
-tests/test_pricing.py::test_price_returns_a_number    0      0    0 unit          (no kills; runs 1 fn)
-tests/test_pricing.py::test_settle_called             0      0    0 unit          (no kills; runs 2 fns)
+`--changed`: only rows of tests in changed test files, or that kill a mutant in a changed source file,
+are listed. All math still runs over the whole matrix, so unique and cover never depend on the scope.
+Findings: `zero-kill:<test id>`, `shadowed:<test id>` (gate), `level:<file>#<ns>/<form>` (advice);
+`--json` adds each row (kills, unique, fns, level, in cover, shadowed by, duration) under
+`sections.kills.tests`.
 
-Same function, different levels
-billing.pricing defn/price: unit 4 (test_tier_rate) · e2e 3 (test_pays) · keep unit; e2e adds no kills here
+## 5. Where it lives: the store
 
-Unattributed kills: 1 <timeout>, 0 <build>
-Offenders: 2 tests kill nothing, 1 test is shadowed
-```
-Row format: `f"{id:<tw} {kills:5d} {unique:6d} {fns:4d} {level:<13} {shadow}"`. Rows sort by
-(offender last, -unique, -kills, ID). The "same function" section lists each form killed by rows at ≥2
-levels. If the higher level's kills in that form ⊆ the lower levels' kills, it prints `keep <lower>; <higher>
-adds no kills here`. Otherwise it prints `keep both; <higher> kills N here that <lower> tests miss: push a
-<lower> test down`. Empty sections are omitted. stderr ends with `Wrote <abs>/.metrics/tests.edn`.
+No files of their own: everything is a table of `.coderefinery/coderefinery.db` (schema in
+`docs/design-cli.md` §3.4), read by refine and `export --json`.
 
-## 5. `.metrics` layout and EDN shapes
+| data | table | layer |
+|---|---|---|
+| the cases of a run (§1), flaky marks, worker-unstable tests | `test` | results |
+| coverage per file version: executed lines, the unit universe, units taken | `cov` (+ `unit` rows, `cov_method` for JaCoCo methods) | coverage |
+| mutants with their outcome, sentinel and whether the run was narrowed | `mutant` | mutants |
+| killers per mutant (canonical test ids) | `kill` | mutants |
+| findings of refine (`zero-kill`, `shadowed`, `survivor`, `uncovered`, `arm`, `level`, `dup-test`, footprint advice) | `finding`, `not_judged` | – |
 
-```
-.metrics/tests/runs.edn                       last `coderefinery test` run (index)
-.metrics/tests/<lang>[/<slug>]/results.xml    JUnit (Surefire/Gradle: results/ dir of TEST-*.xml)
-.metrics/tests/<lang>[/<slug>]/results.json   go test -json stream (Go)
-.metrics/tests/<lang>[/<slug>]/coverage/      python .coverage coverage.json lcov.info · go coverage.out ·
-                                              ts coverage-final.json lcov.info · java jacoco.xml ·
-                                              rust llvm-cov.json lcov.info nextest.toml · clojure html/ lcov.info
-.metrics/tests.edn                            `tests` report
-.metrics/branches.edn                         `crap --branches`
-.metrics/mutate/<ns>.edn                      + :killed-by (§3.1)
-```
-`<slug>` = the module dir relative to root with `/`→`__`, omitted at the root (crapper §5.3). A module dir
-holds one tool's output. `test` rewrites the dir of each module it ran and leaves the others alone. One
-`.metrics/tests/results.xml` would collide in multi-language repos, hence the dirs. Crap and mutate never
-glob `.metrics/`, so these files cannot change default numbers.
+Raw reports stay under `.coderefinery/work/raw/` only with `--keep-raw`.
 
-EDN uses the `internal/edn` string/number rules, one map per line inside a vector, like crap.edn:
-```
-{:version 1 :tested-at "2026-11-03T12:00:00-03:00" :runs [
-  {:language "python" :module "." :tool "pytest" :command "…" :exit 0 :results ".metrics/tests/python/results.xml" :coverage ".metrics/tests/python/coverage/coverage.json" :granularity "branch" :contexts true :pass 12 :fail 0 :skip 1 :error 0 :flaky []}
-]}
-{:version 1 :generated-at "…" :rows "test" :tests [
-  {:id "tests/test_pricing.py::test_tier_rate" :file "tests/test_pricing.py" :level "unit" :level-inferred false :kills 4 :unique 4 :fns 1 :runs 1 :cases 3 :in-cover true :shadowed-by [] :flaky false}
-] :levels [
-  {:namespace "billing.pricing" :form "defn/price" :by-level {:unit ["…"] :e2e ["…"]} :recommendation "keep-lower"}
-] :unattributed {:timeout 1 :build 0}}
-{:version 1 :generated-at "…" :branches [
-  {:file "billing/pricing.py" :line 16 :decision "if total <= 0" :arm "true" :granularity "branch" :text "true arm never taken"}
-]}
-```
-`:rows` is `"case"` (default) or `"test"` (`--group`). Each row also carries `:duration` (seconds, `nil` when
-unknown). runs.edn rows also carry `:build-failed`. A `--test-command` run writes `.metrics/tests/command/results`
-(JUnit or go -json, sniffed) and `command/coverage/` (`$CODEREFINERY_COVERAGE_DIR`). `:recommendation` is `"keep-lower"` or `"keep-both"`.
+## 6. Untested branches: `refine --only gaps`
 
-## 6. Untested branches (Track B)
+**Raw data**: the coverage layer stores, per file, the unit universe the tool reported and the units
+the run took (§2.1 granularity column; unit ids are the footprint collectors', design-footprints §3).
+Go blocks keyed by repo path through `go.mod`; Rust regions and branch outcomes
+(`coverage.ReadLlvmUnits`); Istanbul arms; coverage.py arcs; JaCoCo branch counts per line.
 
-**Raw data** (`internal/coverage`, new files `branch_*.go`; coverage still never imports crap):
-```go
-type ArmHit struct {
-    Line, Column, EndLine, EndColumn int // where the tool locates the arm/block/region (columns may be 0)
-    FromLine, ToLine int                 // coverage.py arcs only (ToLine < 0 = function exit)
-    Index, Of        int                 // arm k of n (Istanbul, BRDA, JaCoCo mb+cb)
-    Kind             string              // tool kind: if|cond-expr|binary-expr|switch|default-arg|arc|block|region|line-count|form
-    Hits             int
-}
-type BranchFile struct{ Granularity string; Arms []ArmHit } // branch|branch-count|block|region|form
-type BranchBundle struct{ Files map[string]*BranchFile; Keys []string; Missing map[string]string } // language -> why there is no data
-func LoadBranches(root string) (*BranchBundle, error)
-```
-Per language, `.metrics/tests/<lang>/**` (from `test`) is read first. Otherwise the CRAP reports already on
-disk: Go profile → block; JaCoCo line `mb/cb` → branch-count; LCOV `BRDA` (Vitest/c8, llvm-cov
-`--branch`) → branch-count; Cloverage HTML → form. Python CRAP LCOV has no BRDA, so it gets `Missing =
-"no branch data: run coderefinery test"`. tarpaulin gives `"tarpaulin reports lines only"`. Files are
-matched with the existing `SelectKey`.
-
-**Decisions** (`internal/crap/decisions.go`, new): the same nodes the complexity predicates count, with
+**Decisions** (`internal/crap/decisions.go`): the same nodes the complexity predicates count, with
 their arms.
 ```go
-type Arm struct{ Label string; StartLine, EndLine int } // "true" "false" "body" "exit" "case <n>" "handler" "operand <n>"
-type Decision struct{ Path string; Line, Column, EndLine int; Kind, Header string; Arms []Arm }
+type Arm struct{ Label, Text string; StartLine, StartColumn, EndLine, EndColumn int } // "true" "false" "body" "exit" "case <n>" "default" "no match" "handler" "error" "operand <n>"
+type Decision struct{ Path string; Line, Column, EndLine int; Kind, Header string; Arms []Arm; ReachLine, ReachColumn int }
 func Decisions(source, path, projectRoot string) ([]Decision, error) // per-language, preorder; Clojure via its scanner (form lines)
 ```
-**Mapping** (`internal/branch`, new; imports crap + coverage):
+**Mapping** (`internal/branch`, used by `internal/footprint`'s index):
 - An arc (from, to) belongs to the decision on line `from`, and to the arm whose span contains `to`.
-  Otherwise it is the `false`/`exit` arm.
-- An Istanbul or BRDA entry belongs to the decision on its line, ties broken by column. The arm is Index.
-- A Go block or Rust region with Hits=0 belongs to the innermost decision arm that contains its start.
-- A JaCoCo line-count belongs to the decision(s) on that line.
-- Only arms of **executed** decisions are reported. A decision on a never-executed line is plain uncovered
-  code, and CRAP/UNCOVERED already show it.
-- Text per granularity (block/region/form are never called a branch):
+  Otherwise it is the `false`/`exit` arm (`ArcArm`).
+- An Istanbul entry belongs to the decision on its line, ties broken by column. The arm is its index
+  (`IstanbulArm`).
+- A Go block or Rust region belongs to the innermost decision arm that contains its start (`BlockArm`).
+- An llvm branch outcome belongs to the condition or operand on its position (`LlvmArm`).
+- A JaCoCo branch count lands on the decision of its line, arm `counted`: the tool says how many of
+  the line's branches ran, never which. refine prints one row per such decision.
+- Only arms of **executed** decisions are reported (another arm of the decision ran). A decision on a
+  never-executed line is plain uncovered code: CRAP and uncovered mutants already show it.
+- Text per granularity (block and region are never called a branch):
   branch → `true arm never taken`, `body never entered`, `exit never taken`, `case 2 never matched`,
-  `operand 2 (b) never evaluated` · branch-count → `1 of 4 branches missed` · block →
-  `block 13-15 never executed` · region → `region 13:5-15:6 never executed` · form → `2 of 5 forms not covered`.
+  `operand 2 (b) never evaluated` · branch-count → `if (items.size() == 0) · 1 of 2 branches never
+  taken` · block → `block 13-15 never executed` · region → `region 13:5-15:6 never executed`.
 - `Header` = the decision's first line up to `:`/`{`, trimmed, at most 60 runes, then `…`.
 
-**`crap --branches`**. The CRAP report and crap.edn are unchanged. Then on stdout:
+The gaps table lists survivors first (gate), then uncovered mutants and untested arms (advice):
 ```
-
-Untested branches (python branch, go block, java branch-count)
-billing/pricing.py:16 if total <= 0 · true arm never taken
-billing/pricing.py:21 for item in items · body never entered
-calc/calc.go:12 if x > 0 · block 13-15 never executed
-No branch data: rust (tarpaulin reports lines only)
+Gaps: 1 survivor, 0 uncovered, 2 untested arms (go block, python branch)
+ID        Where                  Function                          Gap
+…         billing/pricing.py:16  billing.pricing/price             survived: >= -> >
+…         billing/pricing.py:16  billing.pricing/price             if total <= 0 · true arm never taken
+…         calc/calc.go:12        calc/Abs                          if x > 0 · block 13-15 never executed
 ```
-Lines sort by (path, line, column), restricted to the selected files (`--changed` too), and are written to
-`.metrics/branches.edn`. `--no-coverage --branches` is a usage error (`--no-coverage cannot be combined with
---branches`). Exit codes are unchanged (missing branch data is not an error).
+Keys: `survivor:`/`uncovered:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` and
+`arm:<file>#<function>#<decision>#<arm>#<n>` (design-cli §4.3). A file changed since measure is left
+out with a note.
 
-**`mutate --branches`**. An UNCOVERED site line gets a reason: ` · in the true arm of :16 (if total <= 0),
-never taken` when the site lies in an untested arm, ` · line never executed` otherwise, and ` · no coverage
-data for file` when the lookup is None. Nothing else changes, and `--scan` is not affected.
+## 7. Duplicated tests: `refine --only dups`
 
-## 7. `dry --tests` (Track B)
+dryer's engine over test files only (`discover.IterFilesWith(roots, keep, includeTests)`: the walk
+keeps test directories and test files): both sides are test functions, scored as `assay --only dry`
+scores functions (`thresholds.dry`, `dry.min-lines`, `dry.min-nodes`). Empty bodies and disabled tests
+(`@Disabled`, `@Ignore`, `#[ignore]`, pytest/unittest skip) are dropped before pairing. It needs no
+store. Each pair is a gate finding `dup-test:<a>|<b>`, the sides named as assay names them
+(`<file>#<ns>/<name>`, nested spans `#k`, no line numbers). Action: merge into a parametrized test.
 
-The selection walk does not prune test dirs and does not apply the test-file rule (a new
-`discover.IterFilesWith(roots, keep, includeTests)`, in a new file). `--changed` keeps changed test files.
-The output format, threshold, pairing and `.metrics/dry.edn` shape are unchanged. Test spans simply appear
-as `path:start-end`. Without the flag, the bytes match upstream.
+## 8. Owner decisions
 
-## 8. Build plan
-
-**Step 0: seams (one small PR, before the tracks fork, harness 36/36):**
-1. Move `testPlan` and its helpers from `internal/mutate/runner.go` into `internal/testplan` (a pure move;
-   mutate calls it; delete the dead originals).
-2. Add `Attribute`, `Branches` to `mutate.Options` and `ParseArgs` (hidden), wire them into `fileOptions`
-   as no-ops, and change `formatSiteLog(sites, status, annotate func(Site, string) string)` (nil keeps
-   today's bytes).
-3. Add `writeResults(..., killedBy map[string][]string, attributed bool)`, still writing nothing new.
-4. Export any `internal/coverage` helper Track A needs (`PythonExecutable`, `PythonSources`).
-5. Golden test: a snapshot without `:killed-by` round-trips byte-identically.
-
-**Track A**, which owns `internal/testresult`, `internal/testrun`, `internal/testreport`,
-`internal/mutate/attribute*.go`, the `:killed-by` code in `internal/mutate/metrics.go`, and the `test` and
-`tests` entries in `cmd/coderefinery/main.go`:
-- A1 testresult parsers + ID rules, with goldens recorded from real reporters per tool.
-- A2 `test`.
-- A3 `mutate --attribute`: injection, worker reports, sentinels, re-selection, Python narrowing.
-- A4 `tests`: Matrix, cover, levels, text/EDN, `--changed`, exits.
-Each of A2 and A3 goes Python → Go → TS/JS → Java → Rust → Clojure.
-
-**Track B**, which owns `internal/coverage/branch_*.go`, `internal/crap/decisions*.go`, the `--branches`
-code in `internal/crap/cli.go`, `internal/branch`, `internal/mutate/branches.go` (the annotator), the
-`internal/dry` `--tests` code, and the new `internal/discover` function:
-- B1 Decisions.
-- B2 loaders.
-- B3 mapping + `crap --branches` + branches.edn.
-- B4 `mutate --branches`.
-- B5 `dry --tests`.
-B1–B4 go Python → Go → TS/JS → Java → Rust → Clojure.
-
-**Shared seams and conflict rules.**
-- `internal/mutate`: after step 0 each track edits only its own new files, plus A's hunk in metrics.go and
-  each track's single call site in engine.go/workers.go, which sit in different functions.
-- `internal/coverage`: B adds new files only. A only reads.
-- The §5 paths and file names are the A→B contract: A writes them, B reads them. B tests against checked-in
-  sample reports and never waits for A.
-- Docs: both tracks append notes to their PR descriptions, and Track C writes the docs.
-- Gate for every PR: `make ci`, then `harness/run.sh check` = 36/36.
-- Builder rules: toolchains and plugins for fixtures install only under `.local/` (`harness/env.sh`). Never
-  `rm -rf` a variable. No commits without the owner.
-
-**Track C, after A and B:**
-- SKILL.md, additive. The Quality Gates order becomes crap → dry (then `dry --tests --threshold 0.8`:
-  merge into a parametrized test) → `mutate --changed --use-existing-coverage --attribute` → `tests`.
-  Actions per row: `(no kills…)` → delete the test, or make it assert behaviour. `Shadowed by X` → delete
-  it, unless it is the only test at its level that documents the behaviour. Keep-lower recommendation →
-  move the case down a level. Untested-branch line → write the test for that arm. Exit 2 → fix the tests
-  first.
-- README: commands table rows and usage lines.
-- ARCHITECTURE: package rows.
-- DEVIATIONS: a new "Additions (opt-in)" table listing every flag and file above.
-
-## 9. Owner decisions (were the open questions)
-
-1. **Decided: yes.** Exit 3 counts zero-kill tests and **shadowed** tests (zero unique and not in the covering
-   set). A zero-unique test that the cover needs is reported but is not an offender.
-2. **Decided: hidden.** `--attribute` / `--branches` (mutate), `--branches` (crap), `--tests` (dry) stay out of
-   the upstream `--help`, which stays byte-identical. The new `test` and `tests` subcommands are listed in the
-   top-level `coderefinery` usage.
-3. **Decided: per-case by default.** `tests` rows are cases (`test_tier_rate[gold]`); `--group` collapses them
-   to parametrized groups (`:rows "test"`). `--cases` does not exist.
-4. **Decided: nextest is acceptable** for Rust attribution (no doctests; the generated `--config-file` replaces
-   the project's nextest.toml). Plain `cargo test` gets the one-line `install cargo-nextest` hint.
-5. **Decided: no TS/JS narrowing in v1.** TS/JS mutants run the full suite.
-6. **Decided: `test --repeat N` is enough** for flake detection in v1.
+1. Exit 3 counts zero-kill tests and **shadowed** tests (zero unique and not in the covering set). A
+   zero-unique test that the cover needs is reported but is not an offender.
+2. Rows are cases (`test_tier_rate[gold]`) by default; `refine --group` folds them onto their base
+   (parametrized groups, `sections.kills.rows` = `"test"`).
+3. nextest is acceptable for Rust (no doctests; the generated `--config-file` replaces the project's
+   nextest.toml). Plain `cargo test` gets the one-line `install cargo-nextest` hint.
+4. `measure --repeat N` is enough for flake detection.

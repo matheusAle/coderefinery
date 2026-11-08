@@ -1,9 +1,11 @@
 # design-footprints: per-test footprints crossed with the kill matrix
 
 Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b), the
-JS/TS collector for Jest and Vitest (§6c), the Java collector for Maven (§6d) and the Rust collector (§6e) are built; Gradle and Mocha collectors are later waves (§8). Everything is **opt-in** (`test --footprints`) and additive to
-`docs/design-tests.md`: without footprints, `test`, `runs.edn`, `tests` and `tests.edn` keep their
-bytes; crap, dry and mutate never read these files (harness 36/36). Research and measurements:
+JS/TS collector for Jest and Vitest (§6c), the Java collector for Maven (§6d) and the Rust collector (§6e) are built; Gradle, Mocha and node:test collectors are later waves (§8).
+`coderefinery measure --per-test` collects them into the store's footprints layer (level 1,
+`docs/design-cli.md` §2.2); `coderefinery refine --only footprints` reports the findings (§2) and
+`measure --mutants` narrows each mutant to the tests whose footprint covers it. Test results and
+the kill matrix: `docs/design-tests.md`. Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
 
 ## 1. What is computed
@@ -24,15 +26,15 @@ Per test T (a case of the results, `internal/testresult` id):
 Functions are crap's (`crap.FunctionsInFile`), named `namespace/name`
 (`shop.pricing.PricingService/price`), the same functions mutate names its forms after. A unit maps
 onto a function by its line (innermost span), and onto the decision and arm crap counts by the
-`crap --branches` rules (`internal/branch`; arcs via `branch.ArcArm`).
+rules of design-tests §6 (`internal/branch`; arcs via `branch.ArcArm`).
 
-## 2. Findings (`coderefinery tests`)
+## 2. Findings (`refine --only footprints`)
 
 | finding | rule | action |
 |---|---|---|
-| **Re-tested dependency** | f ∈ deps(T); kills(T, f) ≠ ∅ and ⊆ kills(own(f), f); own(f) ≠ ∅, own coverage of f ≥ `--own-coverage` (0.8) and own mutation score of f ≥ `--own-score` (0.8) | T re-checks what f's own tests already check: assert T's own behaviour, or stub f |
+| **Re-tested dependency** | f ∈ deps(T); kills(T, f) ≠ ∅ and ⊆ kills(own(f), f); own(f) ≠ ∅, own coverage of f ≥ `refine.own-coverage` (0.8) and own mutation score of f ≥ `refine.own-score` (0.8) | T re-checks what f's own tests already check: assert T's own behaviour, or stub f |
 | **Only guard of a dependency** | f ∈ deps(T); kills(T, f) − kills(own(f), f) ≠ ∅ (no threshold; own(f) may be empty) | move the check down into f's unit tests (keep-lower), then T may stop asserting it |
-| **Same path, same checks** | A, B with different bases (parametrized cases are already one test), equal non-empty kill sets, a shared weighty target, Jaccard over covered units ≥ `--same-path` (0.9); over lines when neither covers a unit | merge or parametrize. Same path with different kills is fine |
+| **Same path, same checks** | A, B with different bases (parametrized cases are already one test), equal non-empty kill sets, a shared weighty target, Jaccard over covered units ≥ `refine.same-path` (0.9); over lines when neither covers a unit | merge or parametrize. Same path with different kills is fine |
 | **Same assertion** | an assertion fingerprint present in ≥ 2 test bases that share a weighty target | parametrize, or keep one |
 
 - **Own coverage of f**: the share of f's units covered by the union of own(f); a function with no
@@ -61,20 +63,28 @@ onto a function by its line (innermost span), and onto the decision and arm crap
   whose token tree holds a call (`assert!(matches!(parse(x), Ok(_)))` too; a capitalized callee,
   `Ok(..)`, is a constructor); a unit test's file, which the results do not name, is found from its
   id (§6e). Other languages register a finder in `assertionFinders`.
-- Flaky tests and ids missing from the latest results are left out. Everything is per case over the
-  whole matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is
-  shown), `--group` does not regroup the footprint sections.
+- Only passing tests count: flaky, failing, skipped and worker-unstable tests and ids missing from
+  the results are left out. Code a test reached only in
+  pytest fixture setup is not one of its dependencies (§6). Everything is per case over the whole
+  matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is shown),
+  `--group` does not regroup the footprint section. A file changed since measure is left out with a
+  note.
 
-**Exit codes: unchanged.** The findings are advice with legitimate exceptions (a seam test that must
-assert through a dependency, a deliberately duplicated smoke check), so they never count towards
-exit 3, which stays "a test kills nothing or is shadowed". A footprints file that cannot be read gets
-`footprints left out: <error>` on stderr.
+**Advice, never a gate.** The findings have legitimate exceptions (a seam test that must assert
+through a dependency, a deliberately duplicated smoke check), so they never count towards exit 3,
+which stays "a test kills nothing or is shadowed" (design-tests §4). Keys: `retested:…`,
+`only-guard:…`, `same-path:…`, `same-assertion:…` (design-cli §4.3). The section needs the
+footprints layer; without the mutants layer only same assertion is judged (and naming the section
+in `--only` exits 4, unless a gate finding makes it 3). A section not judged names the command that
+adds every missing layer, e.g. `missing footprints+mutants: run coderefinery measure --per-test
+--mutants`.
 
-## 3. The standard file (format 1)
+## 3. The footprint doc and its store tables
 
-Every collector writes `.metrics/tests/<lang>[/<slug>]/footprints.json` (slug as in design-tests
-§5). Paths are repo-relative POSIX; test ids are the canonical `testresult` ids (the JUnit model
-id, with the module prefix `Rebase` adds); test files never appear in `files`.
+Every collector builds one `footprint.Doc` per module (`internal/footprint/model.go`). Paths are
+repo-relative POSIX; test ids are the canonical `testresult` ids (the JUnit model id, with the module
+prefix `Rebase` adds); test files never appear in `files`. measure writes the doc, as JSON, to
+`.coderefinery/work/raw/<lang>[/<slug>]/footprints.json` (format 1, kept only with `--keep-raw`):
 
 ```json
 {"format": 1, "language": "python", "module": ".", "tool": "coverage.py 7.17.1 (pytest-cov contexts)",
@@ -93,94 +103,86 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 | `targets` | `function` (a target names a function by a line inside it; Python gives the code object's first line, the decorator line of a decorated function, and `name`) or `file` (a target without `line` = every function of the file) |
 | `files[f].lines` | executable lines (coverage.py: executed ∪ missing) |
 | `files[f].units[]` | `id` (unique in the file, stable while the file is unchanged), `kind` (`arc`, `block`, `else`, `region`, `branch`, `probe`), `line` (1-based; an arc's from line), optional `col`, `end_line`, `end_col`, `to` (arc target; negative = leaves the code object starting at -to), `arm`/`of` (typed branch arm k of n, 1-based), `type` (the tool's decision type: Istanbul `if`, `cond-expr`, `binary-expr`, `switch`, `default-arg`) |
-| `tests[t].covered[f]` | the lines and unit ids t executed in f (sparse: files it did not touch are absent) |
+| `tests[t].covered[f]` | the lines and unit ids t executed in f (sparse: files it did not touch are absent); `setup_lines`/`setup_units`: the part only pytest fixture setup/teardown ran (§6) |
 
-Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
-`footprint.Read` refuses another `format`. Unit id conventions: Python arc `from>to` (`9>11`,
-`13>-8`); Go block `l.c-l.c` and derived implicit else `l.c!else` (the `if`'s position); Istanbul `<type>@<line>#<rank>.<k>` (the decision's mapped line, its rank among that type's decisions on the line, the arm); JaCoCo `<classId>:<probe>`;
-llvm-cov region `l1:c1-l2:c2` (kind `region`), branch outcome `l1:c1-l2:c2#t|f` (kind `branch`,
-type `condition`, arm 1 true / 2 false of 2).
+Unit id conventions: Python arc `from>to` (`9>11`, `13>-8`); Go block `l.c-l.c` and derived implicit
+else `l.c!else` (the `if`'s position); Istanbul `<type>@<line>#<rank>.<k>` (the decision's mapped line,
+its rank among that type's decisions on the line, the arm); JaCoCo `<classId>:<probe>`; llvm-cov region
+`l1:c1-l2:c2` (kind `region`), branch outcome `l1:c1-l2:c2#t|f` (kind `branch`, type `condition`, arm 1
+true / 2 false of 2).
 
-## 4. Outputs
+**In the store** (`docs/design-cli.md` §3.4), one footprints run per module (layer `footprints`,
+producer 2), written in the same transaction as its tests:
 
-- `.metrics/tests/<lang>[/<slug>]/footprints.json` (§3); `runs.edn` gains `:footprints "<path>"`
-  on that run only. Python also leaves `footprints/` (the plugin and helper), `coverage/contexts.json`
-  and `coverage/targets/targets-<pid>.json`; Go leaves `footprints/go-exec.sh` (the wrapper) and
-  `coverage/tests/<package>.prof` (each test's executed blocks); JS/TS leaves `footprints/` (the
-  setup file, the generated Vitest config, the V8 converter), `coverage/pertest/` (the hooks'
-  `pertest-*.json`), `coverage/pertest-istanbul/` (V8, converted) and `coverage/pertest-fallback/<n>/`
-  (reruns); Java leaves `footprints/` (the listener and helper sources, the stubs, their classes),
-  `coverage/jacoco.exec` (the agent's file with a session per test), `coverage/runtime.txt` and
-  `coverage/probes.txt` (the probe map); Rust leaves `footprints/runner.sh` (the target runner) and
-  its instrumented build in `<target>/coderefinery-footprints` (§6e); its per-test profiles are
-  deleted once read.
-- `.metrics/tests/arms.edn`, the inverse index, written by `test --footprints`; every unit of the
-  universe, untaken ones with `:tests []`:
+| doc part | table |
+|---|---|
+| `files[f].units` | `unit` rows of the file version (`uid` = the unit id, ordinals append-only per file version) |
+| `tests[t]` | `test` rows of the footprints run (a footprint id the results lack is added as a passing test) |
+| `tests[t].covered[f]` | `footprint(test_id, fv_id, lines, units, setup_lines, setup_units)`: little-endian bitsets over line numbers and unit ordinals |
+| `tests[t].targets` | `target(test_id, fv_id, line, name, func_id)`: line 0 = the whole file |
+
+The universe (lines and units of each file) is also the coverage layer's `cov` row when the plan's
+coverage reader shares the collector's unit ids, which every built plan does, so coverage and
+footprints name a unit alike. Files under `.coderefinery/` are dropped.
+
+## 4. What measure --per-test prints
+
+`--per-test` replaces the plain run with the collecting one (one run: the results and coverage
+come from it too). Per module, measure's summary adds a line `<lang> <module>: <note>` when the
+collector degraded; the run's exit status never changes for it:
+
+- a language or runner without a collector: `no per-test footprints for <lang> yet: level 0 data
+  only`, `<runner> has no per-test collector (Jest and Vitest have one): level 0 data only`,
+  `node:test has no per-test collector: level 0 data only`, `Gradle has no per-test collector yet
+  (Maven has one): level 0 data only`, `no per-test footprints with a test command`;
+- a collector that ran but could not build the doc: `no footprints: <why>` (the footprints run is
+  stored with status `error`), e.g. Python `no footprints: no per-test contexts (they need coverage.py
+  5+ and pytest-cov 2.8+): run <py> -m pip install -U coverage pytest-cov`; Mocha `no footprints:
+  mocha has no per-test collector yet (Jest and Vitest have one)`; the JS/TS safety net (§6c) `no
+  footprints: per-test counters do not add up to the coverage report (<n> arms differ; first: …)`;
+  Java `no footprints: no per-test sessions: the JaCoCo agent or the listener did not run (a pom
+  <argLine> without @{argLine}, or a provider other than the JUnit Platform)`; Rust `no footprints:
+  the coverage report maps no source file under <dir> (were the test binaries built from another
+  copy of the crate?)`;
+- degraded Python footprints: one `line footprints only, no branch arms: …` note (§6, tiers).
+
+A collector that cannot be set up makes the module "cannot measure" (exit 2, one line, other
+modules still measured): JS/TS `cannot set up per-test footprints: Vitest <v> has no
+ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@<v>` (Vitest < 3.2 with coverage-v8 only),
+`… Jest projects (<n> configs) are not supported`, `… jest --showConfig failed in <dir>: …`; Java
+`per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH`, `cannot set up per-test
+footprints: <javac error>`; Rust `cannot set up per-test footprints: cargo llvm-cov show-env: <error>`
+and `… no llvm-cov in <sysroot bin>: rustup component add llvm-tools-preview`.
+
+Usage errors (exit 1): `--per-test needs coverage: drop --no-coverage`, `--test-command runs level 0
+and --mutants only: drop --per-test`.
+
+## 5. What reads them
+
+- `refine --only footprints` (§2): one `Footprints` table (ID, Finding, Detail), summary
+  `<granularity>: <n> tests, <m> findings`:
   ```
-  {:version 1 :generated-at "…" :arms [
-    {:file "src/shop/pricing.py" :unit "16>18" :line 16 :granularity "branch" :function "shop.pricing.PricingService/shipping" :decision "if total >= 100" :arm "false" :tests ["tests/test_quote.py::test_two_items_are_counted"]}
-  ]}
+  re-tested dependency  <T> re-tests <f> · 1 kill there, all also made by its own tests (<own…>; 100% covered, 3/3 mutants killed)
+  only guard            <T> is the only guard of <f> for 1 mutant: >= -> > · its own tests: <own…>
+  same path             <A> ~ <B> · footprint 1.00 · same 1 kill · target <f>
+  same assertion        <assertion text, 60 runes> · <file>:<line> <name>, <file>:<line> <name> · target <f>
   ```
-  `:function`, `:decision`, `:arm` are `nil` when the unit is not inside a scored function or not
-  located on a decision. Every `test` run deletes it first (it is derived from the footprints that
-  run rewrites); every run also deletes each module's stale `footprints.json`.
-- `tests` stdout: the sections after "Same function, different levels", before the footer:
-  ```
-  Test footprints (python branch): 8 tests, 4 findings
-
-  Re-tested dependencies: assert the test's own behaviour, or stub the dependency
-  <T> re-tests <f> · 1 kill there, all also made by its own tests (<own…>; 100% covered, 3/3 mutants killed)
-
-  Only guard of a dependency: move the check down into the dependency's unit tests
-  <T> is the only guard of <f> for 1 mutant: src/shop/pricing.py:16 >= -> > · its own tests: <own…>
-
-  Same path, same checks: merge or parametrize
-  <A> ~ <B> · footprint 1.00 · same 1 kill · target <f>
-
-  Same assertion in tests sharing a target: parametrize, or keep one
-  <assertion text, 60 runes> · <file>:<line> <name>, <file>:<line> <name> · target <f>
-  ```
-  Empty sections are omitted; the header line is always printed when footprints exist. Lists show 2
-  items then `+N` (mutants: 3); own tests by leaf name; "no test targets it" when own(f) = ∅.
-- `tests.edn`: a last top-level key, only with footprints:
-  `:footprints {:granularity {"python" "branch"} :tests 8 :thresholds {:own-coverage 0.8 :own-score 0.8 :same-path 0.9} :retested [{:test :function :file :kills :own :own-coverage :own-killed :mutants}] :only-guard [{:test :function :file :mutants [<mutation ids>] :own}] :same-path [{:tests [a b] :targets :jaccard :kills}] :same-assertion [{:text :fingerprint :targets :sites [{:test :file :line}]}]}`.
-
-## 5. CLI
-
-- `coderefinery test --footprints`: collects (one run, the normal results and coverage too). Stderr
-  summary ends `(branch coverage, contexts, footprints)` and `Wrote <root>/.metrics/tests/arms.edn`.
-  A language without a collector: `<lang> <module>: no per-test footprints for <lang> yet` (no file,
-  exit unchanged). Usage errors (exit 1): `--no-coverage cannot be combined with --footprints`,
-  `--test-command cannot be combined with --footprints`. Python without per-test contexts
-  (no pytest-cov, coverage.py < 5 or pytest-cov < 2.8) runs its tests as usual and prints
-  `python <module>: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov
-  2.8+): run <py> -m pip install -U coverage pytest-cov`; degraded Python footprints print one
-  `python <module>: line footprints only, no branch arms: …` line (§6, tiers). JS/TS (exit
-  1): `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D
-  @vitest/coverage-istanbul@<v>` (Vitest < 3.2 with coverage-v8 only), `... Jest projects (<n>
-  configs) are not supported`, `... jest --showConfig failed in <dir>: ...`. Mocha runs as usual and
-  prints `typescript <module>: no footprints: mocha has no per-test collector yet (Jest and Vitest
-  have one)`. A failed safety net (§6c) prints `typescript <module>: no footprints: per-test
-  counters do not add up to the coverage report (<n> arms differ; first: <file> <type>:<line>:<arm>
-  report <a>, tests <b>)` and writes no file. Java (exit 1): `per-test footprints need javac (a
-  JDK): set JAVA_HOME or put javac on PATH`, `cannot set up per-test footprints: <javac error>`;
-  a run without sessions prints `java <module>: no footprints: no per-test sessions: the JaCoCo agent
-  or the listener did not run (a pom <argLine> without @{argLine}, or a provider other than the
-  JUnit Platform)`; Gradle prints `java <module>: no footprints: Gradle footprints not supported yet
-  (Maven only)`. Rust (exit 1): `cannot set up per-test footprints: cargo llvm-cov show-env:
-  <error>` and `... no llvm-cov in <sysroot bin>: rustup component add llvm-tools-preview`;
-  binaries built from another copy of the crate print `rust <module>: no footprints: the coverage
-  report maps no source file under <dir> (...)`.
-- `coderefinery tests [--own-coverage x] [--own-score x] [--same-path x]` (0 ≤ x ≤ 1): adds the
-  sections when any `runs.edn` record has `:footprints`.
+  Lists show 2 items then `+N` (mutants: 3); own tests by leaf name; "no test targets it" when
+  own(f) = ∅. Thresholds: `--set refine.own-coverage=x`, `refine.own-score`, `refine.same-path` (0 < x
+  ≤ 1). `--json` puts the counts and thresholds under `sections.footprints` and each finding's detail
+  under `findings`.
+- `refine --only gaps` builds the arm → tests index (`footprint.Arms`) over the coverage layer to
+  name each untested arm by its decision (design-tests §6).
+- `measure --mutants` narrows each mutant to the tests whose footprint lines hold the site's line
+  (design-tests §3).
+- `export --json` lists the layer's rows (`sections.layers.footprints`, `targets`).
 
 ## 6. Python collector (built)
 
 ```
 COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/targets PYTHONPATH=<out>/footprints[:$PYTHONPATH] \
   <py> -m pytest --cov=S --cov-branch --cov-context=test --cov-report= <junit args> -p coderefinery_targets
-<py> -m coverage json --show-contexts --data-file=D -o coverage.json       # unchanged; the branch universe
-<py> -m coverage lcov ...                                                    # unchanged
+<py> -m coverage json --show-contexts --data-file=D -o coverage.json       # the coverage layer; the branch universe
 <py> -I <out>/footprints/coderefinery_footprints.py D <module dir> <out>/coverage/contexts.json
 ```
 
@@ -209,42 +211,45 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/tar
   module, in test files, unmeasured, or `<lambda>`/`<genexpr>` are dropped.
 - **What coverage.py cannot see** (research §4, corrected in design-tests §2.1): no arcs for
   `try/except`, `with`, `a and b`, ternaries or comprehension `if`s. Mutation covers those.
-- **Cost** (fixture, 8 tests): `test` 0.80 s vs `test --footprints` 0.86 s; footprints.json 3.5 KB.
+- **Cost** (fixture, 8 tests, measured 2026-11 with the old `test` command, which ran the same
+  collector): plain run 0.80 s vs footprints 0.86 s; footprints.json 3.5 KB.
   Research on 590 tests: contexts +15% over branch coverage, data file ×2, helper 0.13 s (fast
   path) vs 11.6 s (API path).
 
-**Tiers.** What the module gets, from best to none; a degraded tier prints one stderr line and
+**Tiers.** What the module gets, from best to none; a degraded tier prints one note (§4) and
 the run's exit status never changes.
 
-| tier | when | footprints.json | stderr |
+| tier | when | footprints | note |
 |---|---|---|---|
 | branch | a reader read the per-test arcs and the report lists branch arcs | `granularity "branch"`, arc units | — |
 | line (report) | the arcs were read but `coverage json` lists no `executed_branches`/`missing_branches` (coverage.py < 6.5) | `granularity "line"`: the helper's lines, no unit | `python <m>: line footprints only, no branch arms: coverage.py <v>'s JSON report lists no branch arcs (6.5+ does): run <py> -m pip install -U coverage pytest-cov` |
 | line (contexts) | no reader worked (`reader: none`, or no `contexts.json`): an unknown schema and a missing or failing API | `granularity "line"`: the lines of `coverage json --show-contexts`' per-line contexts, no unit | `python <m>: line footprints only, no branch arms: the per-test arcs are unreadable (<why>), the lines come from coverage json --show-contexts` |
-| none | no per-test context: no pytest-cov, coverage.py < 5, pytest-cov < 2.8 (then `--cov-context` is not passed, so the tests still run), or a report without test contexts | no file, no `:footprints` | `python <m>: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run <py> -m pip install -U coverage pytest-cov` |
+| none | no per-test context: no pytest-cov, coverage.py < 5, pytest-cov < 2.8 (then `--cov-context` is not passed, so the tests still run), or a report without test contexts | a footprints run with status `error`, no rows | `python <m>: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run <py> -m pip install -U coverage pytest-cov` |
 
 A line footprint covers exactly the lines the arcs gave (verified on the fixture) and keeps its
-targets. It claims no arm: `files[f].units` is empty, so `arms.edn` lists none of its lines;
+targets. It claims no arm: `files[f].units` is empty, so the arm index lists none of its lines;
 the analysis (§2) then uses lines, as it already does for a function without units (own
 coverage over body lines, same-path Jaccard over lines; a function is weighty only through its
-mutants), and the `tests` header and `tests.edn` say `python line` (`branch+line` when modules of
+mutants), and refine's footprints summary says `python line` (`branch+line` when modules of
 one language differ). On the fixture the four findings are the same as with branches.
 
-**Version compatibility** (`test` itself, footprints or not): `--cov-context=test` is passed
-only when coverage.py ≥ 5.0 and pytest-cov ≥ 2.8 (older ones reject it and the whole run
-failed); `coverage run/json/lcov` get `--data-file` from coverage.py 6.3, `COVERAGE_FILE` before
-(5.x had no such option and lost its coverage report). Versions are probed once per module with
-the project's interpreter (`import coverage` / `import pytest_cov` plus the version; an unknown
-version counts as recent). `coverage lcov` exists from 6.3; before it the optional step fails.
+**Version compatibility** (measure's Python plan, footprints or not): `--cov-context=test` is
+passed only when coverage.py ≥ 5.0 and pytest-cov ≥ 2.8 (older ones reject it and the whole run
+failed); `coverage run/json` get `--data-file` from coverage.py 6.3, `COVERAGE_FILE` before (5.x
+had no such option and lost its coverage report). Versions are probed with the project's
+interpreter (`import coverage` / `import pytest_cov` plus the version; an unknown version counts as
+recent) and are part of the module's input hash. coverage.py < 5.0 has no `coverage json`: the
+results are stored, the coverage run is an error (exit 2).
 
 **Version matrix** (`TestPythonFootprintsVersionMatrix`: the fixture under each venv in
 `PY_FOOTPRINTS_VENVS`; CI job `python-footprints`, ubuntu, Python 3.12.3, pytest 9.2.0; local
-run 2026-11-07, macOS, Python 3.12.3; time = one `test --footprints` with its 8 tests, on a quiet
-machine; under load the same runs took 10-20 s):
+run 2026-11-07, macOS, Python 3.12.3; time = one run of the old `test --footprints` with its 8
+tests, on a quiet machine; under load the same runs took 10-20 s; the test now runs
+`measure --per-test` and checks the layers and the kept `footprints.json`):
 
 | coverage.py / pytest-cov | reader | granularity | identical to 7.17.1? | time |
 |---|---|---|---|---|
-| 4.5.4 / 2.10.1 | — (no contexts) | none: tests run, install line | — | 1.49 s |
+| 4.5.4 / 2.10.1 | — (no contexts) | none: tests run, install line; no coverage layer (no `coverage json`) | — | 1.49 s |
 | 5.2.1 / 2.12.0 (oldest pair with contexts) | sqlite; api identical | line (report has no branch arcs) | lines plus each called function's `def` line (5.x's Python tracer on 3.12; the analysis never counts a function's first line); same findings | 1.66 s |
 | 5.5 / 2.12.1 | sqlite; api identical | line | as 5.2.1 | 1.28 s |
 | 6.5.0 / 4.0.0 | sqlite; api identical | branch | tests and units identical; the universe adds line 1 (module docstring) | 1.47 s |
@@ -253,34 +258,34 @@ machine; under load the same runs took 10-20 s):
 | 7.17.2 / 7.1.0 (latest) | sqlite; api identical | branch | identical | 1.55 s |
 
 Each row also forces the contexts line tier (`CODEREFINERY_FOOTPRINT_READER=json`), which gives
-the same covered lines. `crap` and `mutate` keep upstream's `coverage run --data-file`, so their
-Python coverage needs coverage.py 6.3+ (out of this collector's scope).
+the same covered lines.
 
 ## 6b. Go collector (built)
 
 ```
 go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.out -coverpkg=./... \
   -exec <out>/footprints/go-exec.sh ./...
-# go-exec.sh: exec '<coderefinery>' test --go-exec <out>/coverage/tests <module dir> "$@"
+# go-exec.sh: exec '<coderefinery>' __go-exec <out>/coverage/tests <module dir> "$@"
 ```
 
 - **One process per test** (research §2.1, §9): go test compiles each coverage test binary once
-  and hands it to the wrapper, generated under `.metrics` (never in the project), which calls this
-  binary back in the hidden `test --go-exec` mode (`footprint.GoExec`). It lists the binary's tests
+  and hands it to the wrapper, generated under the raw dir (never in the project), which calls this
+  binary back through the hidden command `coderefinery __go-exec <tests dir> <module dir> <binary>
+  <flags>` (`footprint.GoExec`; not in the usage). It lists the binary's tests
   (`-test.list`; `Test`, `Example`, `Fuzz` names, not benchmarks) and runs each alone with
   `-test.run '^T$'`, its own `-test.coverprofile` and its own covdata dir (deleted after the run).
   The top-level runs' output is the normal `go test -json` stream (results.json keeps its ids);
   a test with subtests is run again per leaf subtest (`^T$/^sub$`, each level quoted), silently,
   so each leaf case has its own footprint, parent setup included. Parents get none: they are not
   cases. The profile go test asked for is the sum of the top-level runs, so `coverage.out` stays;
-  with `--footprints` it is the `-coverpkg` profile (cross-package blocks, one section per test
+  with `--per-test` it is the `-coverpkg` profile (cross-package blocks, one section per test
   binary). Each test binary writes `<package dir below the module, / -> __>.prof`: `dir <package
   dir>`, then per test `test <name>` and its executed blocks.
 - **Universe** (`footprint.BuildGo`): the merged profile's blocks keyed by repo path, summed per
   block; `nstmt == 0` blocks (an empty `default:` or `else {}`) are unknown, never untaken; files
   outside the module and test files are left out. Lines are the lines the blocks span.
 - **Units**: blocks (`block`, `l.c-l.c`), located on crap's decision arms by the
-  `crap --branches` rule (the innermost arm holding the block start, `branch.BlockArm`), and the
+  design-tests §6 rule (the innermost arm holding the block start, `branch.BlockArm`), and the
   derived implicit else of an `if` without one (`else`, `l.c!else`, arm `false`): the test ran
   the block holding the condition more often than the then block (count mode; both blocks must be
   measured). `&&`/`||` operands are not blocks and are never units.
@@ -292,16 +297,17 @@ go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.ou
   the file's imports (aliases included), `F` in the test's own package (internal tests), `x.M` to
   every method `M` of the test's package and of the module packages the file imports. A subtest's
   targets are its test function's.
-- **Mutation data**: `mutate --attribute` on Go needs `--fix-go-coverage` when the module path
-  does not mirror the directories (DEVIATIONS M1), and runs only the mutated package's tests
-  (upstream's plan), so a test in another package never kills a mutant: the cross-package
-  findings (re-tested dependency, only guard) need a test command that runs the module's packages
-  by path, e.g. `--test-command 'go test -json -count=1 ./pricing ./quote > "$CODEREFINERY_RESULTS"'`
-  (`./...` skips the worker's linked package dirs). Same-package findings need nothing.
-- **Cost** (warm build cache, macOS arm64): `fixtures/go-footprints` (8 tests, 2 packages) `test`
-  0.52 s vs `test --footprints` 0.60 s (0.84 s on the first run with `-coverpkg`), footprints.json
-  5.4 KB; this repo's `internal/edn` (2 tests) 0.37 s vs 0.43 s, `internal/coverage` (28 tests)
-  0.46 s vs 1.09 s with a 140 KB `.prof`. Tests run serially, one process each.
+- **Mutation data**: measure maps the profile's import-path keys to files through `go.mod`, so
+  coverage gates every site whatever the module path. `measure --mutants` runs a mutant against the
+  module's packages, narrowed to the top-level tests whose footprint covers the site (`go test -json
+  -count=1 -run '^(TestA|TestB)$' <their packages>`); a survivor is confirmed with `./...`. A test in
+  another package kills a mutant like any other, so the cross-package findings (re-tested
+  dependency, only guard) need no test command.
+- **Cost** (warm build cache, macOS arm64, measured with the old `test` command): `fixtures/go-footprints`
+  (8 tests, 2 packages) plain 0.52 s vs footprints 0.60 s (0.84 s on the first run with `-coverpkg`),
+  footprints.json 5.4 KB; this repo's `internal/edn` (2 tests, since deleted) 0.37 s vs 0.43 s,
+  `internal/coverage` (28 tests) 0.46 s vs 1.09 s with a 140 KB `.prof`. Tests run serially, one
+  process each.
 - **Limits**: a test that fails or panics alone is recorded as it ran alone (an order-dependent
   test fails in the results too); a run that writes no profile (a panic before exit) has no
   footprint. Method calls are resolved by name, so a common name (`String`) may name several
@@ -309,15 +315,15 @@ go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.ou
 
 ## 6c. JS/TS collector (built)
 
-Everything generated lives under `.metrics/tests/typescript[/<slug>]/footprints/`; the project is
-never edited (the `design-react.md` §11 pattern, sharing its config/`--showConfig` helpers).
+Everything generated lives under `.coderefinery/work/raw/typescript[/<slug>]/footprints/`; the
+project is never edited (the `design-react.md` §11 pattern, sharing its config/`--showConfig` helpers).
 
 | runner | mechanism | runs |
 |---|---|---|
 | Jest (babel-plugin-istanbul, the default provider) | `setup.jest.cjs` in `setupFilesAfterEnv` (the user's entries from `jest --showConfig` first, ours last: the CLI list replaces the config's) snapshots `globalThis.__coverage__` in `beforeEach`/`afterEach` and keeps the sparse difference; the test id is the jest-circus suite chain (read from the state symbol `JEST_STATE_SYMBOL`) | the normal `npm test -- … --coverageProvider=babel --setupFilesAfterEnv …` |
 | Vitest + `@vitest/coverage-istanbul` | `setup.vitest.mjs` (first in `test.setupFiles` of a generated `vitest.config.mjs` that imports the user's) diffs `globalThis.__VITEST_COVERAGE__`; raw maps are in esbuild coordinates and are moved back with the file's `inputSourceMap` by a stdlib VLQ decoder (greatest lower bound on the generated line) | one: `vitest run --config <generated> --root <pkg>` with the JUnit reporter and `--coverage.provider=istanbul` |
 | Vitest + `@vitest/coverage-v8` only (≥ 3.2) | the setup file takes V8 precise coverage (`node:inspector`, `takePreciseCoverage` resets the counters, so each take is a delta) of the scripts under the package; `v8_convert.mjs` converts every (test, script) take with the `ast-v8-to-istanbul` inside the project's `@vitest/coverage-v8` and Vitest's `parseAstAsync`, parsing again for every conversion (a reused AST silently loses the `&&`/`||`/`??` arms), with Vitest's own SSR-plumbing filter; wrapper length from the `=>{{` marker (fails loudly if absent), map from the inline `sourceMappingURL` | two: the normal run (Vitest's own report would be starved by our takes), then `vitest run --config <generated> --coverage.enabled=false --reporter=dot` and the converter (both optional steps: the exit code is the normal run's) |
-| Mocha + c8, node:test | not built (`no footprints: mocha has no per-test collector yet`; `measure` runs node:test with its junit and lcov reporters, level 0 only) | — |
+| Mocha + c8, node:test | not built (`no footprints: mocha has no per-test collector yet (Jest and Vitest have one)`; node:test: `node:test has no per-test collector: level 0 data only`) | — |
 
 - **Units**: every Istanbul branch arm, `<type>@<line>#<rank>.<k>` (`if@6#0.1`: named by its mapped
   location, not Istanbul's counter id, which differs between a hook's transpiled maps and a report
@@ -325,7 +331,7 @@ never edited (the `design-react.md` §11 pattern, sharing its config/`--showConf
   and a view onto the first copy's universe, design-cli §6 bug 6), kind `branch`, `arm`/`of`, `type`;
   `line`/`col` are the branch's start in the original source (a `switch` arm: its `case`). Lines are
   statement start lines. `sourceFile.locate` names the decision and arm with `branch.IstanbulArm`
-  (the `crap --branches` rule: same type, same line, nearest column). Files outside the package,
+  (design-tests §6: same type, same line, nearest column). Files outside the package,
   under `node_modules` or test files are left out.
 - **Ids**: Vitest `ctx.task.file.filepath` and the suite chain up to the file; Jest `testPath` and
   the circus parents of the running test (`expect.getState().currentTestName` only when the symbol
@@ -344,14 +350,14 @@ never edited (the `design-react.md` §11 pattern, sharing its config/`--showConf
   the sequential run.
 - **Safety net**: per file, the per-test deltas plus what ran outside any test (module load, between
   tests) must add up to the run's `coverage-final.json`, arm by arm keyed `(type, line, arm)` in
-  original coordinates; otherwise no file and one line (§5). For V8 the report is the first run's
+  original coordinates; otherwise no footprints and one note (§4). For V8 the report is the first run's
   (`experimentalAstAwareRemapping`), so the check also proves the two runs and the conversion agree.
   It held on every fixture and on the concurrent copies.
 - **What differs from the research**: targets are functions (parsed), not the file heuristic of §8.
   V8 counts a `default-arg` arm as taken whenever the function runs (Istanbul only when the default
   is used); everything else gave identical arm sets: on `fixtures/ts-footprints` the Istanbul and V8
   routes write identical `files` and `tests`. Module top-level code belongs to no test.
-- **Cost** (fixtures, 8 tests, best of 3, `test` vs `test --footprints`): Jest 1.17 s vs 1.09 s
+- **Cost** (fixtures, 8 tests, best of 3, the old `test` vs `test --footprints`): Jest 1.17 s vs 1.09 s
   (noise); Vitest + coverage-istanbul 1.33 s vs 1.47 s; Vitest + coverage-v8 1.34 s vs 2.88 s (the
   second run and the conversion). `footprints.json` 3.4 KB. Research on 2000 tests: Istanbul hook
   +17 %, V8 collection +70 % plus a conversion that grows with tests × touched scripts.
@@ -371,8 +377,9 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
 
 - **Delivery (decision)**: the Java side is **source** embedded in the binary
   (`internal/footprint/java/`), compiled on demand with the project's `javac` (`JAVA_HOME`, else
-  `PATH`) into `.metrics/tests/java[/<slug>]/footprints/classes`, once (again only when the
-  embedded source changes). No jar in the repository, no build step, the Go side stays stdlib. The
+  `PATH`) into `.coderefinery/work/raw/java[/<slug>]/footprints/classes` (the raw dir is cleared
+  per measure, so each `measure --per-test` compiles it again). No jar in the repository, no build
+  step, the Go side stays stdlib. The
   listener compiles with `--release 8` (else the JDK's default) against three stubs of the JUnit
   Platform types with `-implicit:none`, so only its class is emitted and no JUnit or JaCoCo jar is
   needed at compile time (JaCoCo's `RT`/`IAgent` and `TestIdentifier.getSource` are reached by
@@ -383,8 +390,8 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
   the agent's session `coderefinery-outside` again. Dumps are appended under a file lock to the
   agent's own destfile, which also gets the agent's end-of-JVM dump. The exec therefore holds the
   whole run: the `report` goal reads it and `jacoco.xml` equals a plain run's (verified on the
-  fixture: every `<line>` and counter identical, only `<sessioninfo>` rows differ), so crapper's
-  coverage needs no second run (research §8.1 solved by merging the sessions). It also records the
+  fixture: every `<line>` and counter identical, only `<sessioninfo>` rows differ), so the coverage
+  layer needs no second run (research §8.1 solved by merging the sessions). It also records the
   test JVM's `localRepository` (Surefire sets it) and `java.home` in `coverage/runtime.txt`.
 - **Probe map** (`ProbeMap`, run once after the tests by the test JVM's `java`, on
   `org.jacoco.core` and ASM from the local repository the report goal just resolved): per class with
@@ -418,24 +425,25 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
 - **Test ids**: Surefire's. The class is the test's `MethodSource`/`ClassSource` (else the unique
   id's `[class:]`, `[nested-class:]` with `$`, or Vintage `[runner:]`), the name its legacy
   reporting name; the pair goes through `testresult`'s Surefire parser and `Rebase`, so `vip()` is
-  `…::QuoteServiceTest::vip` and `tiers(String)[1]` keeps its index, as in `results/`.
+  `…::QuoteServiceTest::vip` and `tiers(String)[1]` keeps its index, as in the results.
 - **Targets** (`java_targets.go`, static, `function`): the calls of the `@Test` method (lambdas and
   anonymous classes included; helper methods of the test class followed): `foo()` through the
   file's static imports, `Type.foo()` to the module class `Type` the file sees (its package,
   single-type and on-demand imports), `x.foo()` on anything else to every method `foo` of those
   classes (receivers are not typed). Constructors are not crap functions, so `new T()` names none.
-- **Mutation data**: `mutate --attribute` runs the existing plan (`mvn -q test
-  -DexcludeTags=no-mutate`, Surefire reports per mutant): kills are credited per test case, across
-  packages of the module, so every finding works without a `--test-command`.
+- **Mutation data**: `measure --mutants` runs `mvn -q test -Dsurefire.skipAfterFailureCount=0
+  -Djacoco.skip=true` per mutant (the whole module suite; Maven is never narrowed), Surefire reports
+  per mutant: kills are credited per test case, across packages of the module, so every finding
+  works without a `--test-command`.
 - **Limits**: Maven with the JUnit Platform provider (JUnit 5; JUnit 4 through Vintage). JUnit 4
   on the classic provider, TestNG, a pom `<argLine>` without `@{argLine}` or a pom
   `additionalClasspathElements` leave no session: `no footprints: no per-test sessions …` (the
   research's per-class `-Dtest=` fallback is not built). Jupiter parallelism is forced off; Surefire
   forks are fine (each appends under the lock). What runs outside tests (`@BeforeAll`, static
-  initializers on first load) belongs to no test. Gradle: one line, no file (an init script could
-  inject the same listener; not built).
-- **Cost** (`fixtures/java-footprints`, 8 tests, Maven 3.9.9, Temurin 21, warm, best of 3): `test`
-  3.5 s vs `test --footprints` 3.1 s (Maven dominates; noise); the first run in a project adds ~2 s
+  initializers on first load) belongs to no test. Gradle: one note, level 0 data only (an init
+  script could inject the same listener; not built).
+- **Cost** (`fixtures/java-footprints`, 8 tests, Maven 3.9.9, Temurin 21, warm, best of 3, the old
+  `test` command): plain 3.5 s vs footprints 3.1 s (Maven dominates; noise); the first run in a project adds ~2 s
   (javac of the listener and the helper). `jacoco.exec` 3.0 KB, `probes.txt` 0.6 KB,
   `footprints.json` 5.6 KB. Research: the listener costs ~0 on 3000 tests (6.3 s vs 6.7 s).
 
@@ -478,12 +486,12 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
   units (`#t`, `#f`, type `condition`): `if`/`while` conditions and each `&&`/`||` operand. `match`
   arms and `?` have regions only. Files outside the crate, test files and `mod tests` items are
   left out; instantiations of a generic add up. The doc's granularity is `region`; a file with
-  branch records is `branch`, and arms.edn labels its region units `region`. Lines are the lines
+  branch records is `branch`, and the arm index labels its region units `region`. Lines are the lines
   the regions span. A test's footprint is its export's regions with a count and outcomes taken.
 - **Location** (`sourceFile.locateRust`): a region by `branch.BlockArm` (the arm holding its
   start), except the one-column region on the closing brace of an `if` without else, which llvm
   counts when the condition is false (arm `false`); a branch outcome by `branch.LlvmArm`, the
-  `crap --branches` rule (an operand's arm gets the outcome: `operand 2 false`). A region outside
+  design-tests §6 rule (an operand's arm gets the outcome: `operand 2 false`). A region outside
   every arm is straight-line code and does not make a function weighty (as Go blocks).
 - **Test ids**: nextest's `<binary id>::<test name>`, an integration test by its file
   (`tests/quote.rs::vip_quote_total`), exactly as `internal/testresult` names them.
@@ -495,12 +503,13 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
   declarations of the test's module and body (aliases, lists, globs). `x.m()` names every method `m`
   of the types imported there or defined in the test's module and its glob imports (receiver types
   are not inferred). Helpers declared in the test's module are followed.
-- **Mutation data**: mutate's Rust plan runs the whole crate with nextest, so cross-binary findings
-  need nothing more. With a shared `CARGO_TARGET_DIR`, `mutate --attribute` gives each worker its
-  own target dir (workers are copies of one crate; a shared dir ran another worker's mutant).
+- **Mutation data**: `measure --mutants` runs the whole workspace with `cargo nextest run` and the
+  generated profile per mutant (never narrowed), so cross-binary findings need nothing more. Every
+  worker builds with `CARGO_TARGET_DIR=<worker module dir>/target`: a shared target dir would let
+  parallel workers run each other's mutant.
 - **Cost** (`fixtures/rust-footprints`, 8 tests, 2 binaries, warm, best of 3, macOS arm64, rust
-  1.99.1, nextest 0.9.151, cargo-llvm-cov 0.9.1): `test` 0.86 s (nextest + two `cargo llvm-cov
-  report`) vs `test --footprints` 0.74 s (one nextest run, the merge and 8 exports in Go); the
+  1.99.1, nextest 0.9.151, cargo-llvm-cov 0.9.1; the old `test` command): plain 0.86 s (nextest +
+  two `cargo llvm-cov report`) vs footprints 0.74 s (one nextest run, the merge and 8 exports in Go); the
   first footprint run builds once more (1.9 s, 2.5 MB build dir); `footprints.json` 9.9 KB. Per
   test, profiles are ~1 KB and nothing else stays on disk. Research on 600 tests: ~15 ms CPU per
   export, 9 s on 8 workers; it grows with the binary's size, not the test's.
@@ -512,18 +521,22 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
 
 ## 7. Seams for collectors
 
-A collector is: a plan hook in `internal/testrun/plan.go` that adds its run arguments/env/steps and
-sets `plan.footprints` to a function returning a `*footprint.Doc`; `testrun` writes it, records it in
-`runs.edn` and builds `arms.edn`. Generated files go under `.metrics/tests/<lang>[/<slug>]/`, never
-into the project. If a unit kind is new, extend `sourceFile.locate` (`internal/footprint/index.go`)
-with the matching `internal/branch` rule so arms.edn names the decision and arm; add an assertion
-finder to `assertionFinders` (`assertions.go`). The analysis and report need no change.
+A collector is a plan hook that adds its run arguments/env/steps and a function returning a
+`*footprint.Doc`: `Plan.Footprints` of the language's `internal/measure/plan_<lang>.go` (Python), or
+`plan.footprints` in `internal/testrun/plan.go`, which reaches measure through
+`testrun.ModulePlan.Footprints` (Go, JS/TS, Java, Rust). Setup writes (plugins, wrappers, generated
+configs) go in `Prepare`, never in `Plan` (`measure --plan` must write nothing). measure writes the doc
+to the store (§3). Generated files go under `.coderefinery/work/raw/<lang>[/<slug>]/`, never into the
+project; files a run leaves behind elsewhere are listed for removal before the next run. If a unit
+kind is new, extend `sourceFile.locate` (`internal/footprint/index.go`) with the matching
+`internal/branch` rule so the arm index names the decision and arm; add an assertion finder to
+`assertionFinders` (`assertions.go`). The analysis and refine need no change.
 
 ## 8. Collector plan for later waves
 
 | lang | mechanism (research) | units / granularity | targets | cost (research) |
 |---|---|---|---|---|
-| Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (`test --go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
+| Go | **built (§6b)**: compile once, one process per test through the `go test -exec` wrapper (hidden `__go-exec`): `-covermode=count -coverpkg=./... -count=1 -json`, each test `-test.run '^T$'` with its own `-test.coverprofile`; sparsified to count>0 | `block` (`l.c-l.c`) and derived `else`; `nstmt == 0` blocks are unknown, never untaken; no `&&`/`||` | `function`, static: the calls of the test body | ~1.1–2.4× the plain run (§6b) |
 | JS/TS | built for Jest and Vitest (§6c); Mocha + c8 and node:test: a V8 `--require`/`--import` preload, plain JS offsets map straight to the source | `branch` (Istanbul arms; V8 block ranges for Mocha) | `function` (§6c) | §6c |
 | Java | **built for Maven (§6d)**: one Maven run, JaCoCo agent + an embedded JUnit Platform listener dumping/resetting a session per test, exec parsed in Go, probes mapped by a one-shot probe-map helper; Gradle (an init script) and the per-class `-Dtest=` fallback are not built | `probe` (`<classId>:<probe>`, edge + single-probe line credit) | `function`, static: the calls of the `@Test` method | ≈0 over a normal run (§6d) |
 | Rust | **built (§6e)**: `cargo llvm-cov show-env --branch` + `cargo nextest run` with `CARGO_TARGET_<HOST>_RUNNER` = a generated runner giving each test process its own profraw (chained to the project's runner; per binary under a `cfg(..)` runner); `llvm-profdata merge` + `llvm-cov export` per test in a worker pool | `region` (`l1:c1-l2:c2`) and, with `--branch` (`RUSTC_BOOTSTRAP=1` on stable), `branch` (`#t`/`#f`) for `if`/`&&`/`||`; `match`/`?` stay regions in the same file | `function`, static: the calls of the `#[test]` body (§6e) | ~15 ms CPU per test export; the fixture is faster than the plain run (§6e) |

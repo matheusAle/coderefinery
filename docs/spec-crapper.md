@@ -1,9 +1,13 @@
 # crapper — implementation spec for a stdlib-only Go port
 
+Reference: upstream crapper's behaviour, the CRAP and coverage values `harness/cmd/oracle` checks;
+coderefinery's CLI is `docs/design-cli.md` (`measure` + `assay --only crap`). Upstream's CLI, stdout and
+`.metrics/crap.edn` below describe upstream only.
+
 Reference: `upstream/crapper` @ `6fd92c4` (Python ≥3.11, `tree-sitter` + `tree-sitter-language-pack`).
 Behaviour marked **[obs]** was verified by running upstream with tree-sitter 0.26.0 and
 tree-sitter-language-pack 1.23.1 (the versions pip installs today). Grammar versions change node shapes, so
-treat **[obs]** rows as the parity target. Everything else comes from reading the source.
+treat **[obs]** rows as the value target. Everything else comes from reading the source.
 
 Upstream test status: 145/146 pass. The failure (`test_project_snapshot_is_readable_as_crap4clj_edn`) only
 needs `bb` (babashka) on PATH.
@@ -158,8 +162,6 @@ A NaN threshold never trips. `inf` formats as `inf`.
 Exit codes: `0` ok/help/no files · `1` usage error, or any uncaught exception (Python traceback, e.g. a
 malformed Go profile, malformed JaCoCo XML, `git` missing, an unreadable go.mod or Cargo.toml) ·
 `2` threshold · `N` = git's exit status when `--changed` fails (e.g. 128).
-For the Go port: on internal errors print a one-line message to stderr and exit 1. Byte-exact traceback
-parity is not a goal.
 
 Coverage subprocesses **inherit stdout/stderr**. Test-runner output therefore lands on crapper's stdout
 **before** the report. Keep inheriting.
@@ -669,8 +671,9 @@ Non-zero → `Rust coverage exited {code} in {module}. Rust coverage will score 
 
 ### 5.4 Loading (`load_bundle(root)`)
 Reads text with errors=replace. An empty file is skipped. Paths are de-duplicated by resolved path. Glob
-order is filesystem order upstream (os.scandir, unsorted). **Go port: sort each glob's matches
-lexically.** That only affects precedence between duplicate keys (see LCOV).
+order is filesystem order upstream (os.scandir, unsorted). That only affects precedence between
+duplicate keys (see LCOV). coderefinery does not glob reports: `measure` reads the reports its own run
+wrote.
 - **LCOV**: `root.glob("target/coverage/**/lcov.info")` (`**` = zero or more dirs, so it includes
   `target/coverage/lcov.info`; pathlib matches dot-dirs), then `root.glob("coverage/**/lcov.info")`. Merged
   by `dict.update` per file: a later file **replaces** an earlier record with the same raw SF key but keeps
@@ -977,6 +980,8 @@ equivalent); `findall` non-overlap semantics. Expected: exact.
 ---
 
 ## 8. Test cases (→ Go unit tests + harness)
+Upstream's test cases and observed values. The CLI cases (help, usage errors, threshold exit codes,
+`--coverage-command`) only mattered to the old `coderefinery crap` port, removed in Phase 2.
 U = upstream test, O = observed on upstream **[obs]**. Format: `path` (root `/proj` unless noted) →
 `[(namespace, name, cc)]` in output order.
 
@@ -1246,13 +1251,11 @@ choose                         demo.core                              2   N/A   
 view                           ui.view                                2   N/A       N/A
 ```
 - `--use-existing-coverage src/demo/core.clj` with lcov DA 3,4 hit → `:coverage 100.0`, `:crap 2.0`. All misses + `--threshold 1` → exit 2. crap == threshold (1.0 vs 1) → 0. `--no-coverage --threshold 1` → 0.
-- `--help` → 0, stdout contains `uml-viewer`, `.clj-kondo`, `.test.cts`. `--not-an-option`/`--root`/`--threshold nope`/`--no-coverage --coverage-command true` → 1.
 - Selection: `--source-root src`, a `src` dir positional, `src/demo/core.clj core` (path + filter), `notes.md` (→ "No source files to analyze.", exit 0).
 - `--changed` with fake status ` M src/demo/core.clj\0` → includes choose; git failure 128 + `fatal: not a git repository` → exit 128, stderr contains it, nothing on stdout. Status `?? src/kept.clj\0` → only kept.
   `_changed_files`: ` M x\0?? sources/keep.py\0` → `[x, sources/keep.py]` (non-source files are kept at this stage). Error code 1 + `git failed` → GitError(1, "git failed"). 128 + empty stderr → "git status failed".
   Real git: a deleted `keep.go`, an untracked `café.go`, `fresh/new.go` → Cafe + New. `--root pkg` limits to `pkg/inside.go`.
 - `--coverage-command "exit 3"` (status 3) with a stale 100% lcov → `:coverage 0.0`, `:crap 6.0`, exit 0. Status 0 → `:coverage 100.0`.
-- `_take`: `["ok","--opt",""]` and `["--opt","-1"]` → "requires a value".
 - Discovery: `language_of` table (§2); `types.d.ts`→nil; `app.test.cts` → language typescript, is_test true; `conftest.py`, `src/app.test.js`, `src/app.spec.mjs`, `tests/test_board.py` → test.
   Tree with `src/app.py`, `tests/hidden.py`, `target/gen.py` → `[src/app.py]`; missing root → `[]`; file root → `[file]`.
 
@@ -1293,6 +1296,9 @@ app.get("/users", (req, res) => req.id ?? 0);
 ```
 
 ### 8.10 Runners (argv-level; mock `run_shell`)
+Upstream's coverage runners. coderefinery has no port of them: `measure`'s per-language plans run the
+tests and collect coverage (`internal/measure`). The oracle's `upstream-coverage` variant hands
+crapper's own coverage command to `measure --test-command`.
 - vitest (`"test":"vitest run"` + vitest.config.ts) → no `c8`; contains `vitest run --coverage`, `--coverage.reporter=lcov`, `--coverage.reportsDirectory=<dir>`, `--coverage.include=src/book.ts`, and no test file.
 - `coverage` script → `["npm","run","coverage"]`. `"test":"node --test"` → the exact c8 argv.
 - Nearest package.json/Cargo.toml (`web/`, `src-tauri/`). The report slug `src-tauri` → `target/coverage/rust/src-tauri/lcov.info`.
@@ -1307,7 +1313,10 @@ app.get("/users", (req, res) => req.id ?? 0);
 
 ---
 
-## 9. Upstream quirks to preserve (parity), each flagged
+## 9. Upstream quirks, each flagged
+
+They describe upstream. The oracle compares values only, so a quirk matters to coderefinery when it
+changes which functions are scored or their complexity, coverage or CRAP; output-only quirks (15) do not.
 1. Test-dir detection uses absolute path components (§2): projects under `…/tests/…` find nothing.
 2. Naming a test **dir** explicitly yields nothing. Naming a test file works.
 3. `-s` and `--changed` silently ignore existing positional paths.

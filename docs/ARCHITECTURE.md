@@ -1,132 +1,187 @@
 # coderefinery architecture
 
 `coderefinery` is one Go binary (no cgo; standard library only, except
-`modernc.org/sqlite`, which only `internal/store` may import) that
-re-implements Uncle Bob's crapper, dryer and mutator:
+`modernc.org/sqlite`, which only `internal/store` may import). It measures a
+project's tests once and judges the code and the tests from what it stored
+(`docs/design-cli.md`):
 
 ```
-coderefinery crap   [flags] [paths]   # crapper
-coderefinery dry    [flags] [paths]   # dryer
-coderefinery mutate [flags] [paths]   # mutator
-coderefinery test   [flags] [paths]   # addition: run the tests, JUnit results + branch coverage
-coderefinery tests  [flags]           # addition: test relevance from mutate --attribute kills
-coderefinery react  [flags] [paths]   # addition: React component/hook metrics (docs/design-react.md)
-coderefinery measure [flags] [paths]  # new surface (docs/design-cli.md): run once, store every layer
+coderefinery measure [flags] [paths]   # run each module's tests once; store results, coverage,
+                                       # per-test footprints (--per-test), mutants (--mutants),
+                                       # React renders (--renders)
+coderefinery assay   [flags] [paths]   # code quality: CRAP, duplicates, duplicate JSX, React metrics
+coderefinery refine  [flags] [paths]   # test relevance: gaps, kills, footprints, duplicated tests, levels
+coderefinery export  --json|--sqlite|--bundle   # the store for other tools and CI
+coderefinery update | version
 ```
 
-Same flags, stdout, exit codes and `.metrics/` files as the Python originals.
-Specs: `docs/spec-{crapper,dryer,mutator}.md`. Upstream source:
-`upstream/<tool>/src`.
+Everything coderefinery writes lives in `<root>/.coderefinery/`. The metrics
+are Uncle Bob's crapper, dryer and mutator, re-implemented in Go: their
+values (complexity, coverage, CRAP; duplicate scores; mutation sites and
+outcomes) are checked against upstream by the value oracle (below). Their
+CLI, stdout and `.metrics/` files are not reproduced. Specs of upstream:
+`docs/spec-{crapper,dryer,mutator}.md`. Upstream source: `upstream/<tool>/src`
+(`harness/fetch-upstream.sh`).
 
 ## Build
 
 ```
-make build      # bin/coderefinery
-make ci         # gofmt check + go vet + go test ./... + build
+make build      # bin/coderefinery (CGO_ENABLED=0)
+make ci         # gofmt check + go vet + go mod verify + go test ./... + build
 make treediff   # parser parity over the default Python corpus
+harness/run.sh  # value oracle: bin/coderefinery vs harness/values
 ```
 
 The Makefile sources `harness/env.sh`, which keeps GOCACHE, GOPATH and
-GOMODCACHE under `.local/`. Acceptance: `harness/run.sh check -tool crap -fixture python`.
+GOMODCACHE under `.local/`.
 
-## The key decision: one tree shape for all three tools
+## Data flow
 
-All three upstream tools walk tree-sitter CSTs. coderefinery has one hand-written
+```
+                 measure                               assay / refine / export
+source + tests ──────────► .coderefinery/coderefinery.db ─────────────────────► findings, text, --json
+                 per module, per layer:                 read one snapshot; never run a test
+                 results     JUnit / go test -json
+                 coverage    lines, branch arms / blocks / regions / probes
+                 footprints  per test: lines, units, direct targets (--per-test)
+                 mutants     per site: outcome, killers (--mutants)
+                 renders     per component: renders, mounts, durations (--renders)
+```
+
+1. **measure** (`internal/measure`) selects files (`discover`), groups them
+   into modules (nearest project marker; a file with none is listed as not
+   measured), hashes each module's inputs and reuses a stored run whose key
+   (module, layer, input hash, producer version, options) matches. Otherwise it
+   runs the language's plan (`plan_<lang>.go`; Go, JS/TS, Java and Rust build on
+   `internal/testrun`) with no store transaction open, parses what the tools
+   wrote under `.coderefinery/work/raw/` (`testresult`, `coverage`, the
+   `footprint` collectors) and writes each module's layer in one transaction.
+   `--mutants` hands each module to the mutation engine (`internal/mutate`,
+   wired in by `cmd/coderefinery/mutator.go`), which reads the coverage,
+   footprints and results runs from the store, runs every mutant in a worker
+   under `.coderefinery/work/workers/` and writes the mutants run.
+   `--renders` runs the React profiler (`internal/react`) once more per
+   React module. Raw reports are cleared at the end unless `--keep-raw`.
+2. **assay** (`internal/assay`) reads the working tree's snapshot: CRAP from
+   crap's readers and the stored coverage layer, dup and JSX pairs from the dry
+   engine, React unit metrics (`internal/react`) joined with the renders layer.
+3. **refine** (`internal/refine`) reads results, coverage, footprints and
+   mutants: survivors, uncovered mutants and untested arms (`branch`), the kill
+   matrix (`testreport`), the footprint findings (`footprint.Analyze`) and
+   duplicated tests (the dry engine over test files).
+4. Both write their findings (`internal/findings`: line-number-free keys, short
+   ids) to the snapshot, print text tables or one JSON document
+   (`internal/report`) and exit 0, 3 (a gate finding) or 4 (a required layer
+   was not judged; 3 wins when both apply). A section whose layer is missing is
+   "not judged" and names the measure command and flags that add it.
+5. **export** (`internal/export`) writes one snapshot as JSON (the oracle reads
+   it), the whole store as SQLite, or a single-snapshot gzipped bundle.
+
+## The store
+
+`<root>/.coderefinery/coderefinery.db`: SQLite (WAL, STRICT tables, embedded
+migrations; schema and API in `internal/store/README.md`, design in
+`docs/design-cli.md` §3). A snapshot is a (commit, tree hash) of the working
+tree (a root git ignores is keyed on its content); runs hang off snapshots
+and are carried (one row, no copy) when their key matches. Files, functions
+(with digests) and coverage units are stored per file version; coverage and
+footprints are bitsets over line numbers and unit ordinals, queried with the
+`bits_*` SQL functions and R*Tree spans. Findings, `not_judged` rows, the
+history and decision indexes (text-first JSONL under `.coderefinery/history/`
+and `decisions/`) and an FTS5 search index complete it. The database is a
+cache: deleting it loses only measured data. Scratch files go under
+`.coderefinery/work/`, removed only through `store.ClearWork`.
+
+## Policy: upstream is a value oracle
+
+coderefinery has its own CLI, output, exit codes and store; none of them
+mirrors upstream. What must match upstream are the **values**:
+
+- per function: crapper's complexity, coverage % and CRAP (4 places);
+- per duplicate pair: dryer's Jaccard score (12 places) at the same threshold,
+  `min-lines` and `min-nodes`;
+- per mutation site: mutator's sites (file, namespace, form, byte span,
+  original, replacement) and outcomes (killed, survived, uncovered).
+
+`harness/cmd/oracle` checks them case by case (`harness/oracle.txt`) against
+values recorded from upstream (`harness/values/`); `harness/README.md` has
+the details. A value that differs on purpose (an upstream bug we fix, or
+coverage collected differently by design) is listed in
+`harness/oracle-deviations.txt` and explained in `DEVIATIONS.md`, as are the
+parser differences that change values. When a value is in doubt, run upstream
+(`harness/run.sh live`) and match it. coderefinery's additions (React
+operators, React split rows, footprints, refine) have no upstream value and
+are tested by their own unit and e2e tests.
+
+The trees the metrics walk are the reason the values can match: all three
+upstream tools walk tree-sitter CSTs, and coderefinery has one hand-written
 parser per language that emits a tree with the **tree-sitter shape** of the
 pinned grammar (tree-sitter 0.26.0, tree-sitter-language-pack 1.23.1): same
 node type names, named/anonymous flag, field names, byte offsets, row/column
-points and nesting. The tools are then 1:1 ports of the Python logic over that
-tree. Parser parity is proven differentially (`tools/treediff`, see
-`PARSERS.md`).
+points and nesting. crap's readers, dry's normalizer and mutate's site rules
+are then 1:1 ports of the Python logic over that tree. Parser parity is
+proven differentially (`tools/treediff`, see `PARSERS.md`).
 
 ## Packages
 
-| package | upstream counterpart | role |
-|---|---|---|
-| `cmd/coderefinery` | the three entry points | subcommand dispatch |
-| `internal/syntax` | py-tree-sitter `Node` | the shared `Node`/`Tree` types, walkers, `Dump` (parity format), `SExp` (`str(node)`), builders (`Leaf`, `Inner`, `Build`, `SetField`, `Finish`), extra placement shared by the parsers (`ExtraParent`, `InsertExtra`, `RemoveHidden`) |
-| `internal/lang` | `tree_sitter_language_pack.get_parser` | registry: grammar name -> parser; `GrammarFor(path)` |
-| `internal/lang/python` | tree-sitter-python | hand-written Python parser |
-| `internal/lang/rust` | tree-sitter-rust | hand-written Rust parser (lazy lexer, token trees, macro_rules!) |
-| `internal/source` | `Path.read_text(errors="replace")` | CPython-exact UTF-8 replace decoding + universal newlines |
-| `internal/discover` | `crapper/discover.py` | languages, test-file rules, walk, `Resolve` (pathlib), `git status` changed files, `Select` (the `cli.select_files` skeleton crap, dry and mutate share, with per-tool hooks) |
-| `internal/model` | `crapper/model.py` | `Function`, `Entry` |
-| `internal/coverage` | `crapper/coverage.py`, `runners.py` | LCOV / Go profile / JaCoCo / Cloverage loaders, report-key matching, per-function percent, coverage runners |
-| `internal/crap` | crapper | complexity readers per language, CRAP, sort, report, EDN, CLI |
-| `internal/dry` | dryer | selection, per-language candidates, normalization, fingerprints, Jaccard pairing, text/EDN reports, Clojure reader (`clojure.go`) |
-| `internal/mutate` | mutator | complete port: sites (tree rules + Clojure reader), coverage gating, differential selection, worker overlays, snapshots; `--fix-go-coverage` (DEVIATIONS M1). Plus the store-backed engine of `measure --mutants` (`measure.go`, `docs/design-cli.md` §2.2, §3.5, §3.7): `Measure(ctx, store, Request) -> Report` reads the coverage, footprints and results runs, carries killed outcomes of functions with an unchanged form digest from the module's previous mutants run (`--mutants=changed`), runs a canary per test command in an unmutated worker (its failures are never credited; those the results pass are stored as `worker-unstable` test rows and in the run note: bug 5), narrows each mutant to the tests whose footprint covers it (`selectors.go`; survivors confirmed with the full suite) and writes the mutants run in one transaction after the last test. Workers mirror the project under `.coderefinery/work/workers/<n>` (`workdir.go`: copies, dependency dirs linked, `.coderefinery` never mirrored, sized by `work.max-mb`, cleared with `store.ClearWork`); measure's JS plans exclude `.coderefinery/` from real-tree runs (`discovery_test.go` proves the arguments; Go, pytest, Cargo and Maven skip it by default). End-to-end equivalence and canary tests live in `internal/mutate/e2e`. The old command keeps its `target/mutation-workers` overlays until the Phase 2 cut |
-| `internal/edn` | the tools' EDN writers | `String`, `Number4` |
-| `internal/pyjson` | `json.dumps(ensure_ascii=True)` | mutator ids |
-| `internal/pyfmt` | Python float semantics | `Round`, `Fixed`, `Repr`, `ParseFloat`, `ParseInt` |
-| `internal/cliutil` | the tools' argparse/`main` tails | `Value` (an option's value), `Main` (help, run, git error and `<prefix>: <error>` to exit codes) for every subcommand |
-| `internal/treediff` | — | oracle runner + dump comparison (used by the tool and by tests); `Parity`, the body of every parser's `TestParityWithTreeSitter` |
-| `internal/testutil` | — | stdlib-only test helpers (`WriteFile`, `ReadFile`, `Git`, `InitRepo`) any package's own tests can import |
-| `tools/oracle/oracle.py` | — | upstream tree-sitter dumper (run with an upstream venv python) |
-| `tools/treediff` | — | CLI over `internal/treediff` |
-| `tools/dryoracle` | — | dryer parity per candidate: `dryer_oracle.py` (upstream dryer venv) vs `internal/dry` on spans, node counts and printed normalized forms; `go run ./tools/dryoracle PATH...` |
-
-Additions (opt-in, no upstream counterpart; contract in `docs/design-tests.md`):
-
 | package | role |
 |---|---|
-| `internal/testplan` | the mutator test plan (command + cwd per language, upstream `runner.py test_plan`), moved out of `internal/mutate` so `test` and `mutate` share it |
-| `internal/testresult` | JUnit XML (pytest, Vitest, jest-junit, Mocha, Surefire, Gradle, nextest, Kaocha, test2junit) and `go test -json` parsed into one `Run` of `Case`s with canonical, tool-stable test IDs |
-| `internal/testrun` | `coderefinery test`: runs each project once with a JUnit reporter and branch coverage, writes `.metrics/tests/` (`runs.edn`, results, coverage); the reporter injection `mutate --attribute` reuses |
-| `internal/testreport` | `coderefinery tests`: kill matrix from `:killed-by`, unique kills, greedy covering set, shadowed and zero-kill tests, levels, `.metrics/tests.edn` |
-| `internal/footprint` | per-test footprints (`docs/design-footprints.md`): the standard `footprints.json` every collector writes, the Python collector (embedded pytest plugin + `.coverage` helper), the analysis crossing footprints with the kill matrix (re-tested dependency, only guard, same path, same assertion), the `tests` sections and the `arms.edn` inverse index |
-| `internal/branch` | maps tool branch data onto the decisions crap counts and renders the `crap --branches` section and `.metrics/branches.edn` |
-| `internal/coverage/branch*.go` | branch loaders: coverage.py arcs (branch), Istanbul JSON (branch) / V8 / LCOV `BRDA` (branch-count), JaCoCo `mb`/`cb` (branch-count), Go profile (block), llvm-cov (region, or branch with `--branch`), Cloverage (form) |
-| `internal/react` | `coderefinery react` (contract in `docs/design-react.md`): function components and custom hooks from the TSX/JSX tree, hook callbacks and handlers split into their own CRAP entries, render/logic complexity, props, hooks and render-cost metrics, thresholds, report and `.metrics/react.edn` |
-| `internal/store` | the measure → assay → refine store (`docs/design-cli.md` §3; schema v1 and API in `internal/store/README.md`): `.coderefinery/coderefinery.db` (SQLite via `modernc.org/sqlite`, WAL, STRICT), embedded migrations, typed writers/readers per layer (runs, tests, coverage, footprints as bitsets + `bits_*` SQL functions, R*Tree spans, mutants + kills, renders, findings), atomic run commit, text-first history/decisions with re-import, FTS5 search, GC, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`). Written by `measure` |
-| `internal/measure` | `coderefinery measure` (`docs/design-cli.md` §2.2, Phase 1): the per-language plan contract (`Language`, `Plan`, `ModuleFinder`, `MutateCommand`, `Coverage`; package comment) with one `plan_<lang>.go` per language (`plan_python.go` is the reference) and the generic `--test-command` plan; file selection and module grouping, the snapshot key and module input hashes (`tree.go`), running steps with no transaction open, writing results / coverage / footprints per module in one store transaction, reuse by input hash (carried runs), `--changed`, `--fresh`, `--plan`, `--repeat`, the `Mutator` seam to `internal/mutate`, the text and JSON reports |
-| `internal/config` | `.coderefinery/config.json` (§2.8): every key with its default, `DisallowUnknownFields` decoding, `--set key=value` overrides, validation; precedence defaults < file < `--set` |
-| `internal/cli` | the new command surface (§2): global flags anywhere on the line, one flag parser, the exit-code table (0–4), the gitignore warning, the `measure` command; `cmd/coderefinery` hands a line to it when `cli.Handles` names a new command, the old commands keep their own parsers until the Phase 2 cut |
-| `internal/findings` | the one finding model (`docs/design-cli.md` §4): `Finding`, line-number-free `Key` and its constructors per kind, `Kind` (layer, gate/advice severity), 8-hex `Short` + `Resolve`, `Status` + `Classify` (new / worsened / unchanged / fixed) for the ratchet; stdlib-only, imports nothing internal |
-| `internal/selfupdate` | `coderefinery update` and the passive update notice (DEVIATIONS X11): release format (`latest.json`, `SHA256SUMS`, ed25519 `SHA256SUMS.sig`, built-in public key), download + verify + atomic replace, the 24 h cached check run by a detached `coderefinery __update-check`; release side in `tools/release`, layout in `docs/release.md` |
+| `cmd/coderefinery` | entry point: usage, `update`, `version`, the hidden `__go-exec` (the Go footprint wrapper's callback) and `__update-check`; every other command goes to `internal/cli`. `mutator.go` wires `internal/mutate` into `measure` |
+| `internal/cli` | the command surface (design-cli §2): global flags anywhere on the line, one flag parser, the exit-code table, the gitignore warning, and the `measure`, `assay`, `refine`, `export` commands |
+| `internal/config` | `.coderefinery/config.json` (§2.8): every key with its default, `DisallowUnknownFields` decoding, `--set key=value`, validation; precedence defaults < file < `--set` |
+| `internal/measure` | `coderefinery measure` (§2.2): the per-language plan contract (`Language`, `Plan`, package comment) and one `plan_<lang>.go` per language (Python, Go, TypeScript/JavaScript, Java, Rust) plus the `--test-command` plan; file selection and module grouping, the snapshot key and input hashes (`tree.go`), running steps, writing results / coverage / footprints per module (`write.go`), reuse, `--changed`, `--fresh`, `--plan`, `--repeat`, `--renders` (`renders.go`), the `Mutator` seam, the text and JSON reports |
+| `internal/testrun` | the module plans `measure` adapts for Go, JS/TS, Java and Rust: commands, JUnit reporters, coverage reports, footprint collectors, removal of stale reports (`ModulePlan`), Rust workspace roots |
+| `internal/testplan` | how a source file's tests run (upstream mutator's `runner.py` test plan): command and working directory; the mutants engine uses it, measure reuses its markers and cwd rules |
+| `internal/testresult` | JUnit XML (pytest, Vitest, jest-junit, Mocha, Surefire, Gradle, nextest, Kaocha, test2junit) and `go test -json` parsed into one `Run` of `Case`s with canonical, tool-stable test ids (`docs/design-tests.md` §1) |
+| `internal/coverage` | upstream crapper's `coverage.py`: LCOV, Go profile, JaCoCo, Cloverage, Istanbul and llvm-cov readers, report-key matching (`SelectKey`, `NormalizePath`), per-function percent (`Bundle`); measure parses reports once and assay rebuilds a bundle from the stored layer |
+| `internal/footprint` | per-test footprints (`docs/design-footprints.md`): the `Doc` every collector builds (Python plugin + helper, Go `-exec` wrapper and `GoExec`, Jest/Vitest hooks, the Java listener, the Rust runner), the arm index (`Arms`), and the analysis refine runs (re-tested dependency, only guard, same path, same assertion) |
+| `internal/branch` | maps tool branch data (arcs, Istanbul arms, Go blocks, llvm regions and branches, JaCoCo probes) onto the decision arms crap counts (`crap.Decisions`), and the arm texts refine prints |
+| `internal/mutate` | the mutants engine of `measure --mutants` (§2.2, §3.5, §3.7): mutator's site rules (tree rules, Clojure reader, React operators in `react_sites.go` on files with JSX or a `react` import, unless `mutants.react` is false), function digests and carried outcomes (`--mutants=changed`), a canary run per test command in an unmutated worker, narrowing to the tests whose footprint covers a site (`selectors.go`; survivors confirmed with the full suite unless `mutants.confirm-survivors` is false; Mocha never narrowed), kill attribution from the JUnit report (`attribute.go`), workers under `.coderefinery/work/workers/<n>` (`workdir.go`: copies, dependency dirs linked, `.coderefinery` never mirrored). One store transaction per module after the last test. End-to-end tests in `internal/mutate/e2e` |
+| `internal/assay` | `coderefinery assay` (§2.3): sections `crap`, `dry`, `jsx`, `react`; coverage from the store (`coverage.go`), React split rows (`react.split`), findings, text and JSON |
+| `internal/refine` | `coderefinery refine` (§2.4): sections `gaps`, `kills`, `footprints`, `dups`, `levels`; fuzz seeds folded per target, worker-unstable tests left out of the math, findings, text and JSON |
+| `internal/testreport` | the kill-matrix analysis refine runs: unique kills, greedy covering set, shadowed and zero-kill tests, test levels |
+| `internal/crap` | crapper: complexity readers per language (`lang_<lang>.go`, `crap.Readers`), decisions with their arms (`decisions.go`), file selection, `Score`, `RoundMetric` |
+| `internal/dry` | dryer: selection, per-language candidates, normalization, fingerprints, Jaccard pairing (`FindDuplicates`), the Clojure reader, duplicate JSX (`jsx.go`) |
+| `internal/react` | React function components and custom hooks (`docs/design-react.md`): units, hook callbacks and handlers as their own CRAP entries, render/logic complexity, props (with type resolution), hooks and render-cost metrics, limits; the render profiler (DevTools hook, generated Vitest/Jest setup) and the join of its output to units |
+| `internal/report` | the shared presentation layer (§2.5, §2.7): the `--json` envelope (`Doc`), text tables and sections, the not-judged model, the exit-code mapping |
+| `internal/findings` | the one finding model (§4): `Finding`, line-number-free `Key` per kind, `Kind` (layer, gate or advice), 8-hex `Short`, `Classify` for the ratchet; stdlib-only, imports nothing internal |
+| `internal/store` | the store (§3; `internal/store/README.md`): open, migrate, atomic runs, typed writers and readers per layer, bitsets and `bits_*` functions, R*Tree spans, findings, text-first history and decisions, FTS5, GC, export copies, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`) |
+| `internal/export` | `coderefinery export` (§2.6): the snapshot as JSON, `--sqlite` (`VACUUM INTO`), `--bundle` (file or HTTP PUT) |
+| `internal/selfupdate` | `coderefinery update` and the passive update notice: release format (`latest.json`, `SHA256SUMS`, ed25519 `SHA256SUMS.sig`, built-in public key), download + verify + atomic replace, the 24 h cached check run by a detached `coderefinery __update-check` (only on a terminal, never under `CI`); release side in `tools/release`, layout in `docs/release.md` |
+| `internal/discover` | upstream crapper's `discover.py`: languages, test-file rules, the source walk, `Resolve` (pathlib), `git status` / merge-base changed files, `Select` (paths and filters) |
+| `internal/model` | crapper's `Function` and `Entry` |
+| `internal/source` | `Path.read_text(errors="replace")`: CPython-exact UTF-8 replace decoding + universal newlines |
+| `internal/pyfmt` | Python float semantics the values depend on: `Round` (`round(x, n)`), `Repr` |
+| `internal/syntax` | the shared `Node`/`Tree` types, walkers, `Dump` (parity format), `SExp`, builders (`Leaf`, `Inner`, `Build`, `SetField`, `Finish`), extra placement shared by the parsers |
+| `internal/lang` | registry: grammar name -> parser; `GrammarFor(path)` |
+| `internal/lang/{python,golang,java,rust,typescript}` | hand-written parsers emitting the tree-sitter shape (`PARSERS.md`) |
+| `internal/treediff` | oracle runner + dump comparison for parser parity; `Parity`, the body of every parser's `TestParityWithTreeSitter` |
+| `internal/testutil` | stdlib-only test helpers (`WriteFile`, `ReadFile`, `Git`, `InitRepo`) |
+| `tools/oracle/oracle.py` | upstream tree-sitter dumper (run with an upstream venv python) |
+| `tools/treediff` | CLI over `internal/treediff` |
+| `tools/dryoracle` | dryer parity per candidate: `dryer_oracle.py` (upstream dryer venv) vs `internal/dry` on spans, node counts and printed normalized forms |
+| `tools/release` | builds and signs release manifests (`docs/release.md`) |
+| `harness/` | the value oracle (`harness/README.md`); its own stdlib-only module |
 
-Inside existing packages: `internal/crap/decisions.go` (decision nodes with
-their arms) and `branches.go` (`--branches`); `internal/mutate/attribute.go`
-(`--attribute`, the `:killed-by` snapshot key) and `branches.go` (UNCOVERED
-reasons); `internal/discover/tests.go` (`IterFilesWith`, for `dry --tests`).
-
-Dependency direction: `cmd -> crap/dry/mutate -> coverage, discover, lang -> syntax`.
-`coverage` imports `model`, `discover`, `source`; it never imports `crap`.
-Mutator must reuse `crap.FunctionsInFile`, `discover.*` and
-`coverage.LoadBundle/NormalizePath/ParseJacocoIndex` (upstream mutator
-imports these crapper internals).
-
-Additions: `testplan -> coverage, discover`; `testrun -> testplan, testresult,
-crap, coverage`; `mutate -> testplan, testresult, testrun, branch, store`;
-`testreport -> mutate, testresult, testrun, footprint`;
-`footprint -> crap, branch, dry, lang`; `testrun -> footprint`; `crap -> branch -> coverage`;
-`react -> crap, coverage, lang`.
-`testresult` and `findings` import nothing internal; `store -> findings`.
-New surface: `cmd -> cli -> measure, config`; `measure -> store, footprint, testresult, testplan, coverage, crap, discover`
-(measure never imports mutate: `cmd` wires the mutate engine into `measure.Options.Mutator`, `cmd/coderefinery/mutator.go`).
-
-## Test-relevance data flow (additions)
+Dependency direction (`go list`; arrows point at what a package imports):
 
 ```
-coderefinery test          -> .metrics/tests/runs.edn
-                              .metrics/tests/<lang>[/<module>]/results.{xml,json}, coverage/
-coderefinery mutate --attribute
-                           -> each mutant run gets a JUnit reporter; the failing
-                              case IDs of a killed mutant -> :killed-by in
-                              .metrics/mutate/<ns>.edn (or "<timeout>" / "<build>")
-                              (Python: per-test contexts from test's coverage narrow the run)
-coderefinery test --footprints
-                           -> also .metrics/tests/<lang>[/<module>]/footprints.json,
-                              .metrics/tests/arms.edn (arm -> tests)
-coderefinery tests         <- :killed-by + .metrics/tests/ results (the test universe,
-                              durations, flaky) + footprints.json when present
-                           -> report on stdout, .metrics/tests.edn
-coderefinery crap --branches
-                           <- .metrics/tests/<lang>/ coverage, else the CRAP reports on disk
-                           -> "Untested branches" section, .metrics/branches.edn
+cmd/coderefinery -> cli, measure, mutate, footprint, store, selfupdate
+cli     -> assay, refine, export, measure, config, report, store
+assay   -> measure, crap, dry, react, coverage, footprint, findings, report, store, ...
+refine  -> assay, measure, footprint, testreport, branch, dry, findings, report, store, ...
+export  -> measure, report, store
+measure -> testrun, testplan, testresult, footprint, coverage, crap, react, config, report, store
+mutate  -> testrun, testplan, testresult, coverage, crap, lang, store
+testrun -> footprint, react, testplan, testresult
+footprint -> crap, branch, coverage, dry, lang, testresult
+crap -> branch, coverage, lang -> syntax;  dry, react -> lang;  coverage -> discover, model, pyfmt, source
+report -> findings, store;  store -> findings;  testreport -> testresult
 ```
 
-Default crap and mutate runs never read `.metrics/tests/`, so these
-files cannot change default output.
+`measure` never imports `mutate`: `cmd` passes the engine in
+`measure.Options.Mutator`. `findings`, `testresult`, `branch`, `discover`,
+`config` and `model` import nothing internal; `coverage` never imports `crap`.
 
 ## The Node contract
 
@@ -175,7 +230,7 @@ Rules every parser must honour:
   expressions.
 - Parsers return an error for input they cannot handle. They do not emulate
   tree-sitter ERROR recovery (yet). Tools treat a parse error as "no
-  functions/candidates/sites in this file" (see DEVIATIONS.md).
+  functions/candidates/sites in this file" (DEVIATIONS.md A2).
 
 Builders: parsers set only type/flags/field/byte spans (`syntax.Leaf`,
 `syntax.Inner` fits a parent to its children), then call `syntax.Finish(root,
@@ -190,39 +245,35 @@ src)` once, which sets every `Parent` and derives every `Point`.
    node inventory in `PARSERS.md` to prioritise: what the tools read must be
    exact first; dryer needs the full named structure.
 4. Add a parity test like `internal/lang/python/parity_test.go` (one `treediff.Parity` call listing the corpora).
-5. Write the tool readers over the tree: e.g. `internal/crap/lang_<lang>.go`
+5. Write the metric readers over the tree: e.g. `internal/crap/lang_<lang>.go`
    registered in `crap.Readers` (signature `func(source, path, projectRoot string) ([]model.Function, error)`).
+6. To measure its tests, add `internal/measure/plan_<lang>.go` (the plan
+   contract is the package comment; `plan_python.go` is the reference). Until
+   then its files are listed as not measured (`no measure plan for <lang> yet:
+   pass --test-command`).
 
 Go may instead be parsed with `go/parser` + `go/ast` (spec-crapper §4.3
-recommends it); then convert to the tree-sitter-go shape if dryer/mutator
+recommends it); then convert to the tree-sitter-go shape if dry/mutate
 need the tree, or implement the Go readers on `go/ast` directly.
 
-## How tools consume trees
+## How the metrics consume trees
 
-Tools are line-by-line ports of the upstream Python over `*syntax.Node`.
+crap's readers, dry's normalizer and mutate's site rules are line-by-line
+ports of the upstream Python over `*syntax.Node`.
 Example (`internal/crap/lang_python.go` vs upstream `languages/python.py`):
 `tree.Root.Descendants` ≙ `descendants(tree.root_node)`, `n.ChildOfType("identifier")`
 ≙ `child_of_type(node, "identifier")`, `crap.Complexity(n, isDecision, skip)` ≙
 `complexity(node, _is_decision, _skip)`. Keep names and control flow close to
 upstream so diffs against the Python stay reviewable.
 
-## Parity policy
-
-Default = match upstream byte for byte: stdout, stderr messages, exit codes,
-`.metrics/*` files, including every documented upstream quirk (spec §9 lists
-for each tool). Deviations are allowed only
-
-- where exact parity is impossible or meaningless (Python tracebacks become a
-  one-line `crapper: <error>` on stderr with exit 1; glob order is sorted), or
-- behind an explicit flag,
-
-and every deviation is listed in `DEVIATIONS.md`. When in doubt, run upstream
-(`upstream/<tool>/<tool>` or the harness `live` mode) and match it.
-
 ## Tests
 
-`go test ./...` — unit tests ported from upstream `tests/*.py` (Python-relevant
-parts so far), spec goldens (§8), a smoke test that runs the whole crap
-pipeline on `internal/crap/testdata/e2e` against output recorded from
-upstream, and the parser parity test (skipped when the upstream venv is
-missing). The harness (`harness/run.sh check`) is the end-to-end gate.
+`go test ./...` (`make test`): unit tests per package (many ported from
+upstream `tests/*.py`), spec goldens, the parser parity tests (skipped when
+the upstream venv is missing), the store's lifecycle and smoke tests, the
+mutants engine e2e (`internal/mutate/e2e`) and the command e2e in
+`cmd/coderefinery/*_e2e_test.go` (measure, mutants, renders, assay, refine on
+the fixtures; skipped under `-short` or without a fixture's toolchain). Tests
+assert named values (fluent expectations on rows and keys), plus a smoke run of
+the binary. The value oracle (`harness/run.sh`; CI's `oracle` job) is the
+end-to-end gate against upstream.
