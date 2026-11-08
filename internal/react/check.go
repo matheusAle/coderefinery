@@ -106,29 +106,3 @@ func SortUnits(units []Unit, violations []Violation) []Unit {
 	})
 	return out
 }
-
-// SortEntries orders entries like crap: scored by -CRAP, unscored by -CC,
-// then namespace, name, path.
-func SortEntries(entries []Entry) []Entry {
-	out := append([]Entry(nil), entries...)
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if (a.Crap == nil) != (b.Crap == nil) {
-			return a.Crap != nil
-		}
-		if a.Crap != nil && *a.Crap != *b.Crap {
-			return *a.Crap > *b.Crap
-		}
-		if a.Crap == nil && a.Complexity != b.Complexity {
-			return a.Complexity > b.Complexity
-		}
-		if a.Namespace != b.Namespace {
-			return a.Namespace < b.Namespace
-		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return a.Path < b.Path
-	})
-	return out
-}

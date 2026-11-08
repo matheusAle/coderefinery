@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -173,5 +174,91 @@ func TestLoadLcovLinesKeepsBranchCountsPerLine(t *testing.T) {
 	testutil.WriteFile(t, lcov, "SF:src/a.ts\nDA:1,1\nend_of_record\n")
 	if cov, _ := LoadLcovLines(root, ".", lcov); cov.Files["src/a.ts"].Granularity != "" || len(cov.Files["src/a.ts"].Units) != 0 {
 		t.Fatalf("no BRDA: %+v", cov.Files["src/a.ts"])
+	}
+}
+
+// fakePython is a project whose .venv python answers measure's probe with
+// these versions ("" = the module is not installed).
+func fakePython(t *testing.T, coverage, pytestCov string) (string, Env) {
+	t.Helper()
+	root := discover.Resolve(t.TempDir())
+	probe := `{"python":"3.12.3","pytest":"9.2.0"`
+	if coverage != "" {
+		probe += `,"coverage":"` + coverage + `"`
+	}
+	if pytestCov != "" {
+		probe += `,"pytest_cov":"` + pytestCov + `"`
+	}
+	writeMode(t, filepath.Join(root, ".venv", "bin", "python"), "#!/bin/sh\necho '"+probe+"}'\n", 0o755)
+	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n")
+	src := testutil.WriteFile(t, filepath.Join(root, "app", "a.py"), "x = 1\n")
+	return root, Env{Root: root, Out: filepath.Join(root, ".coderefinery", "work", "raw", "python"),
+		Module: Module{Lang: "python", Dir: root, Rel: ".", Files: []string{src}}, Level: Level{Coverage: true, PerTest: true}}
+}
+
+func TestPythonPerTestAddsThePluginAndTheHelper(t *testing.T) {
+	root, env := fakePython(t, "7.17.1", "7.0.0")
+	p, err := python{}.Plan(env)
+	if err != nil || p.Hint != "" || p.Footprints == nil || len(p.Steps) != 3 {
+		t.Fatalf("plan %+v (%v)", p, err)
+	}
+	run, helper := p.Steps[0], p.Steps[2]
+	data := filepath.Join(env.Out, "coverage", ".coverage")
+	files := footprint.NewPythonFiles(env.Out)
+	if got := strings.Join(run.Argv, " "); !strings.Contains(got, " --cov=app --cov-branch --cov-context=test --cov-report= ") ||
+		!strings.HasSuffix(got, " -p "+footprint.PythonPlugin) {
+		t.Errorf("pytest argv %s", got)
+	}
+	if want := append([]string{"COVERAGE_FILE=" + data}, files.Env()...); !reflect.DeepEqual(run.Env, want) {
+		t.Errorf("env %v", run.Env)
+	}
+	py := filepath.Join(root, ".venv", "bin", "python")
+	if !reflect.DeepEqual(helper.Argv, []string{py, "-I", files.Helper, data, root, files.Contexts}) || !helper.Optional {
+		t.Errorf("helper step %+v", helper)
+	}
+	if discover.Exists(files.Dir) {
+		t.Error("planning writes nothing")
+	}
+	if err := p.Prepare(); err != nil || !discover.IsFile(files.Helper) || !discover.IsFile(filepath.Join(files.Dir, footprint.PythonPlugin+".py")) {
+		t.Errorf("prepare writes the collector under the raw dir: %v", err)
+	}
+}
+
+func TestOldCoveragePyGetsNoContextsAndCOVERAGE_FILE(t *testing.T) {
+	// coverage.py 4.5 with pytest-cov 2.10: pytest-cov rejects --cov-context, coverage has no --data-file
+	root, env := fakePython(t, "4.5", "2.10.1")
+	p, _ := python{}.Plan(env)
+	data := filepath.Join(env.Out, "coverage", ".coverage")
+	if run := strings.Join(p.Steps[0].Argv, " "); p.Hint != "" || strings.Contains(run, "--cov-context") || !strings.Contains(run, "--cov-branch --cov-report=") {
+		t.Fatalf("pytest argv %s", run)
+	}
+	if report := p.Steps[1]; strings.Contains(strings.Join(report.Argv, " "), "--data-file") || !reflect.DeepEqual(report.Env, []string{"COVERAGE_FILE=" + data}) || !report.Optional {
+		t.Errorf("report step %+v", report)
+	}
+	py := filepath.Join(root, ".venv", "bin", "python")
+	if _, err := p.Footprints(); err == nil || err.Error() != "no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+py+" -m pip install -U coverage pytest-cov" {
+		t.Errorf("footprints: %v", err)
+	}
+	// coverage.py 5.5 with pytest-cov 2.12: contexts and the collector, still COVERAGE_FILE for the report
+	_, env = fakePython(t, "5.5", "2.12.1")
+	if p, _ = (python{}).Plan(env); len(p.Steps) != 3 || !strings.Contains(strings.Join(p.Steps[0].Argv, " "), "--cov-context=test") ||
+		p.Steps[1].Env == nil || strings.Contains(strings.Join(p.Steps[1].Argv, " "), "--data-file") {
+		t.Errorf("5.5 plan: %+v", p.Steps)
+	}
+	// pytest-cov 2.7 predates --cov-context even with coverage.py 7
+	_, env = fakePython(t, "7.17", "2.7.1")
+	if p, _ = (python{}).Plan(env); strings.Contains(strings.Join(p.Steps[0].Argv, " "), "--cov-context") {
+		t.Errorf("pytest-cov 2.7 plan: %+v", p.Steps[0])
+	}
+	// coverage.py 6.2 without pytest-cov: `coverage run` reads COVERAGE_FILE too
+	_, env = fakePython(t, "6.2", "")
+	if p, _ = (python{}).Plan(env); !strings.Contains(strings.Join(p.Steps[0].Argv, " "), "-m coverage run --branch --source=app -m pytest") ||
+		!reflect.DeepEqual(p.Steps[0].Env, []string{"COVERAGE_FILE=" + filepath.Join(env.Out, "coverage", ".coverage")}) {
+		t.Errorf("6.2 coverage run: %+v", p.Steps[0])
+	}
+	// smoke: 6.3 and later pass --data-file and no extra env
+	_, env = fakePython(t, "6.3", "")
+	if p, _ = (python{}).Plan(env); !strings.Contains(strings.Join(p.Steps[1].Argv, " "), "--data-file="+filepath.Join(env.Out, "coverage", ".coverage")) || p.Steps[1].Env != nil {
+		t.Errorf("6.3 report: %+v", p.Steps[1])
 	}
 }

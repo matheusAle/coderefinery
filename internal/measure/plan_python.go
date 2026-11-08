@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testplan"
@@ -101,14 +100,35 @@ func pythonToolchain(py string, v map[string]string) string {
 }
 
 // PythonSourceRoots are the top-level packages (or modules) of the
-// module's selected source files, sorted: one --cov per root (bug 1 of
-// design-cli §6: a single comma-joined --cov=docs,src measures nothing).
+// module's selected source files (test files left out), sorted: one --cov
+// per root (bug 1 of design-cli §6: a single comma-joined --cov=docs,src
+// measures nothing).
 func PythonSourceRoots(dir string, files []string) []string {
-	joined := coverage.PythonSources(dir, files)
-	if joined == "" {
+	dir = discover.Resolve(dir)
+	set := map[string]bool{}
+	for _, f := range files {
+		if discover.Suffix(f) != ".py" || discover.IsTestFile(f) {
+			continue
+		}
+		rel, ok := discover.RelativeTo(discover.Resolve(f), dir)
+		if !ok {
+			continue
+		}
+		top, _, nested := strings.Cut(rel, "/")
+		if !nested {
+			if i := strings.LastIndexByte(top, '.'); i > 0 {
+				top = top[:i]
+			}
+		}
+		set[top] = true
+	}
+	if len(set) == 0 {
 		return nil
 	}
-	roots := strings.Split(joined, ",")
+	roots := make([]string, 0, len(set))
+	for r := range set {
+		roots = append(roots, r)
+	}
 	sort.Strings(roots)
 	return roots
 }

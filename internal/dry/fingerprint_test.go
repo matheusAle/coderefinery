@@ -221,23 +221,6 @@ func TestCountSharedStopsOnceTheNeedIsOutOfReach(t *testing.T) {
 	}
 }
 
-func TestAPairExactlyAtTheThresholdIsReported(t *testing.T) {
-	// 23 shared, 2 + 3 own: 23/28 = 0.821428571429, the TS fixture's borderline score
-	left := idEntry("a.go", 1, append(idRange(0, 23), 100, 101))
-	right := idEntry("b.go", 1, append(idRange(0, 23), 200, 201, 202))
-	at := FindDuplicates([]Entry{left, right}, 23.0/28)
-	if len(at) != 1 || at[0].Score != 23.0/28 || ednFloat(at[0].Score) != "0.821428571429" ||
-		at[0].Left != left.Span || at[0].Right != right.Span || at[0].LeftNodes != 21 || at[0].RightNodes != 21 {
-		t.Fatalf("at 23/28: %+v", at)
-	}
-	if above := FindDuplicates([]Entry{left, right}, math.Nextafter(23.0/28, 1)); len(above) != 0 {
-		t.Fatalf("one ulp above 23/28: %+v", above)
-	}
-	if below := FindDuplicates([]Entry{left, right}, 0.82); len(below) != 1 {
-		t.Fatalf("at the default 0.82: %+v", below)
-	}
-}
-
 func TestTheSizeBoundKeepsASubsetAtTheThreshold(t *testing.T) {
 	// 4 ids inside 5: the score is the size bound itself, 4/5, equal to the
 	// parsed --threshold 0.8
@@ -297,4 +280,21 @@ func distinctSpanPairs(entries []Entry) int {
 		}
 	}
 	return n
+}
+
+func TestAPairExactlyAtTheThresholdIsReported(t *testing.T) {
+	// 23 shared, 2 + 3 own: 23/28 = 0.821428571429, the TS fixture's borderline score
+	left := idEntry("a.go", 1, append(idRange(0, 23), 100, 101))
+	right := idEntry("b.go", 1, append(idRange(0, 23), 200, 201, 202))
+	at := FindDuplicates([]Entry{left, right}, 23.0/28)
+	if len(at) != 1 || at[0].Score != 23.0/28 ||
+		at[0].Left != left.Span || at[0].Right != right.Span || at[0].LeftNodes != 21 || at[0].RightNodes != 21 {
+		t.Fatalf("at 23/28: %+v", at)
+	}
+	if above := FindDuplicates([]Entry{left, right}, math.Nextafter(23.0/28, 1)); len(above) != 0 {
+		t.Fatalf("one ulp above 23/28: %+v", above)
+	}
+	if below := FindDuplicates([]Entry{left, right}, 0.82); len(below) != 1 {
+		t.Fatalf("at the default 0.82: %+v", below)
+	}
 }

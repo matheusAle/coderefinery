@@ -1,11 +1,11 @@
 package mutate
 
-// React mutation operators (mutate --react, docs/design-react.md §13). A
+// React mutation operators (measure --mutants on files that import react, docs/design-react.md §13). A
 // coderefinery addition: upstream mutator has no React operators. They read
 // the same TSX/JSX tree as the upstream rules and add sites next to them, so
 // every site still belongs to a crapper function (its form id), keeps the
 // upstream mutation id shape and goes through the same coverage gate,
-// selection, snapshot and --attribute paths. Each site carries a Label, the
+// selection, carrying and attribution paths. Each site carries a Label, the
 // description the site log and the scan print instead of `<orig> -> <mutant>`.
 
 import (

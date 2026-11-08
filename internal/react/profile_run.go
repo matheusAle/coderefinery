@@ -5,32 +5,20 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 )
 
 // profileHook is the React DevTools-hook profiler, embedded as text and
-// written under .metrics/react-profile/ with a per-runner header.
+// written by measure --renders under the module's raw dir with a per-runner
+// header.
 //
 //go:embed profile_hook.js
 var profileHook string
-
-// ProfileDir is .metrics/react-profile[/<slug>] for a package: slug is the
-// package dir relative to root with / -> __, omitted at the root.
-func ProfileDir(root, pkg string) string {
-	base := filepath.Join(root, ".metrics", "react-profile")
-	rel, ok := discover.RelativeTo(discover.Resolve(pkg), discover.Resolve(root))
-	if !ok || rel == "." || rel == "" {
-		return base
-	}
-	return filepath.Join(base, strings.ReplaceAll(rel, "/", "__"))
-}
 
 func jsString(s string) string {
 	b, _ := json.Marshal(s)
@@ -47,8 +35,6 @@ var (
 		"vitest.config.mjs", "vitest.config.cjs"}
 	viteConfigNames = []string{"vite.config.ts", "vite.config.mts", "vite.config.cts", "vite.config.js",
 		"vite.config.mjs", "vite.config.cjs"}
-	jestConfigNames = []string{"jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs",
-		"jest.config.cts", "jest.config.json"}
 )
 
 func firstFile(dir string, names []string) string {
@@ -56,24 +42,6 @@ func firstFile(dir string, names []string) string {
 		if p := filepath.Join(dir, n); discover.IsFile(p) {
 			return p
 		}
-	}
-	return ""
-}
-
-// ProfileRunner picks the package's test runner: Vitest first (the test
-// script or a vitest.config.*), then Jest (the test script, a jest.config.*
-// or a "jest" key in package.json). "" when neither is used.
-func ProfileRunner(pkg string) string {
-	var data packageJSON
-	if raw, err := os.ReadFile(filepath.Join(pkg, "package.json")); err == nil {
-		_ = json.Unmarshal(raw, &data)
-	}
-	script := data.Scripts["test"]
-	switch {
-	case strings.Contains(script, "vitest") || firstFile(pkg, vitestConfigNames) != "":
-		return "vitest"
-	case strings.Contains(script, "jest") || firstFile(pkg, jestConfigNames) != "" || len(data.Jest) > 0:
-		return "jest"
 	}
 	return ""
 }
@@ -267,39 +235,4 @@ func ProfileCommand(runner, pkg, root, out string, extra []string) ([]string, er
 		return append(append(NodeBin(pkg, root, "jest"), args...), extra...), nil
 	}
 	return nil, fmt.Errorf("renders: no Vitest or Jest test setup in %s", pkg)
-}
-
-// RunProfile runs each package's tests with the render profiler and merges
-// the results. failed reports a test run that exited non-zero; err is a
-// one-line reason the run could not be instrumented or measured. The test
-// output goes to stderr: stdout is the report.
-func RunProfile(root string, files []string, stderr io.Writer) (p Profile, failed bool, err error) {
-	packages := coverage.TypescriptPackages(root, files)
-	if len(packages) == 0 {
-		return p, false, fmt.Errorf("--profile: no package.json above the analyzed files")
-	}
-	runner := &coverage.Runner{Stdout: stderr, Stderr: stderr}
-	for _, pkg := range packages {
-		name := ProfileRunner(pkg)
-		out := ProfileDir(root, pkg)
-		old, _ := filepath.Glob(filepath.Join(out, "profile-*.json"))
-		for _, f := range old {
-			_ = os.Remove(f)
-		}
-		cmd, err := ProfileCommand(name, pkg, root, out, nil)
-		if err != nil {
-			return p, false, err
-		}
-		p.Runners = append(p.Runners, name)
-		if runner.RunShell(coverage.Argv(cmd...), pkg) != 0 {
-			return p, true, nil
-		}
-		if err := p.ReadProfiles(out); err != nil {
-			return p, false, err
-		}
-	}
-	if problem := p.Problem(); problem != "" {
-		return p, false, fmt.Errorf("%s", problem)
-	}
-	return p, false, nil
 }

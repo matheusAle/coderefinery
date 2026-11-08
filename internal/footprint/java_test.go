@@ -550,13 +550,13 @@ func TestJavaIncludesKeepTheModulesTopPackages(t *testing.T) {
 }
 
 func TestJavaFilesComposeTheMavenRun(t *testing.T) {
-	f := NewJavaFiles("/r/.metrics/tests/java")
+	f := NewJavaFiles("/r/.coderefinery/work/raw/java")
 	want := []string{
 		"-Djacoco.propertyName=coderefineryAgent",
-		`-DargLine=@{coderefineryAgent},includes=a.*:b.* "-Dcoderefinery.footprints.dir=/r/.metrics/tests/java/coverage" -Djunit.jupiter.execution.parallel.enabled=false`,
-		"-Dmaven.test.additionalClasspath=/r/.metrics/tests/java/footprints/classes",
-		"-Djacoco.destFile=/r/.metrics/tests/java/coverage/jacoco.exec",
-		"-Djacoco.dataFile=/r/.metrics/tests/java/coverage/jacoco.exec",
+		`-DargLine=@{coderefineryAgent},includes=a.*:b.* "-Dcoderefinery.footprints.dir=/r/.coderefinery/work/raw/java/coverage" -Djunit.jupiter.execution.parallel.enabled=false`,
+		"-Dmaven.test.additionalClasspath=/r/.coderefinery/work/raw/java/footprints/classes",
+		"-Djacoco.destFile=/r/.coderefinery/work/raw/java/coverage/jacoco.exec",
+		"-Djacoco.dataFile=/r/.coderefinery/work/raw/java/coverage/jacoco.exec",
 	}
 	if got := f.MavenArgsFor("a.*:b.*", ""); !reflect.DeepEqual(got, want) {
 		t.Errorf("args:\n got %q\nwant %q", got, want)

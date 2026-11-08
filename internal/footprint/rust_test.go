@@ -103,7 +103,7 @@ func rustshopRun(t *testing.T) (string, *RustRun, string) {
 		"../elsewhere/x.rs": {{1, 1, 2, 2, 1}},
 	}, map[string][][]int{pricingRs: {{13, 12, 13, 23, 1, 6}, {23, 12, 23, 26, 3, 2}}})
 	tools, log := fakeLLVM(t, universe)
-	out := filepath.Join(discover.Resolve(t.TempDir()), ".metrics", "tests", "rust")
+	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
 	files := NewRustFiles(out)
 	if err := files.Install(nil); err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestBuildRustTurnsEachTestsExportIntoTheStandardFile(t *testing.T) {
 }
 
 func TestRustFilesInstallARunnerThatGivesEachTestItsProfile(t *testing.T) {
-	out := filepath.Join(discover.Resolve(t.TempDir()), ".metrics", "tests", "rust")
+	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
 	f := NewRustFiles(out)
 	writeFile(t, filepath.Join(f.Prof, "shop", "stale-1.profraw"), "x", 0o666)
 	if err := f.Install([]string{"env", "QEMU LD=/x y"}); err != nil {

@@ -7,8 +7,7 @@ package mutate
 // benchmarks 2026-11-07 bug 5), Vite's fs checks under jsdom and Jest's
 // crawler (it skips symlinked files) all see files inside the worker;
 // dependency dirs are links; build output, VCS dirs and .coderefinery itself
-// are never mirrored, so workers do not nest. The old `mutate` command keeps
-// its symlink overlays (workers.go) until the Phase 2 cut.
+// are never mirrored, so workers do not nest.
 
 import (
 	"fmt"

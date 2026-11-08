@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/matheusAle/coderefinery/internal/edn"
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
 )
 
 // RenderStats are one component's renders in the profiled test run.
@@ -192,60 +189,3 @@ func JoinRenders(units []Unit, p Profile) (rows []RenderRow, notRendered []strin
 
 // FlagText marks a row that confirms the static render-cost risk.
 const FlagText = "re-renders with inline props"
-
-// FormatRenders is the "Runtime renders" report section.
-func FormatRenders(rows []RenderRow, notRendered []string, runners []string) string {
-	lines := []string{"", "Runtime renders (" + strings.Join(runners, ", ") +
-		" test run; durations are React actualDuration in ms, noisy)", ""}
-	var names, namespaces []string
-	data := make([][]string, len(rows))
-	for i, r := range rows {
-		ns, inline, flag := r.Namespace, itoa(r.Inline), ""
-		if r.Ambiguous > 1 {
-			ns, inline = "("+itoa(r.Ambiguous)+" components)", "-"
-		}
-		if r.Flagged {
-			flag = FlagText
-		}
-		names, namespaces = append(names, r.Name), append(namespaces, ns)
-		data[i] = []string{r.Name, ns, itoa(r.Stats.Renders), itoa(r.Stats.Mounts), itoa(r.Stats.Updates()),
-			pyfmt.Fixed(r.UpdatesPerMount(), 1), pyfmt.Fixed(r.Stats.TotalMs, 1), pyfmt.Fixed(r.Stats.MaxMs, 1),
-			inline, flag}
-	}
-	if len(rows) == 0 {
-		lines = append(lines, "No analyzed component rendered in the tests.")
-	} else {
-		lines = append(lines, table([]column{
-			{"Component", true, width(30, 48, names)}, {"Namespace", true, width(35, 72, namespaces)},
-			{"Renders", false, 0}, {"Mounts", false, 0}, {"Updates", false, 0}, {"Upd/Mount", false, 0},
-			{"TotalMs", false, 0}, {"MaxMs", false, 0}, {"Inline", false, 0}, {"Flag", true, 0},
-		}, data)...)
-	}
-	if len(notRendered) > 0 {
-		lines = append(lines, "", "Not rendered by the tests: "+strings.Join(notRendered, ", "))
-	}
-	return strings.Join(lines, "\n") + "\n"
-}
-
-// RendersEDN is the :renders value of .metrics/react.edn.
-func RendersEDN(rows []RenderRow, notRendered []string, runners []string) string {
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		ns, path := edn.String(r.Namespace), edn.String(r.Path)
-		if r.Ambiguous > 1 {
-			ns, path = "nil", "nil"
-		}
-		out[i] = "  {:name " + edn.String(r.Name) + ", :namespace " + ns + ", :path " + path +
-			", :renders " + itoa(r.Stats.Renders) + ", :mounts " + itoa(r.Stats.Mounts) +
-			", :updates " + itoa(r.Stats.Updates()) + ", :total-ms " + edn.Number4(r.Stats.TotalMs) +
-			", :max-ms " + edn.Number4(r.Stats.MaxMs) + ", :inline-props " + itoa(r.Inline) +
-			", :ambiguous " + itoa(r.Ambiguous) + ", :flagged " + fmt.Sprint(r.Flagged) + "}"
-	}
-	return "{:runners " + ednStrings(runners) + ", :not-rendered " + ednStrings(notRendered) + ",\n  " +
-		ednVector("components", out) + "}"
-}
-
-// WithRenders adds the :renders key to a RenderEDN document.
-func WithRenders(doc, renders string) string {
-	return strings.TrimSuffix(doc, "}\n") + "\n :renders " + renders + "}\n"
-}

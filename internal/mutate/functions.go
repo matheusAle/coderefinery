@@ -15,7 +15,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/pyjson"
 )
 
 // isPySpace is Python str.isspace for one character.
@@ -136,28 +135,16 @@ func formID(name string, private bool) string {
 	return "defn/" + name
 }
 
-// mutationID is functions.mutation_id: compact json.dumps of the site.
+// mutationID is a site's id: the compact JSON array [file, namespace, form,
+// start, end, original, mutant] (upstream's mutation_id shape; HTML
+// characters and non-ASCII are written as they are).
 func mutationID(file, namespace, form string, start, end int, original, mutant string) string {
-	return pyjson.Dumps([]any{file, namespace, form, start, end, original, mutant}, ",", ":")
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode([]any{file, namespace, form, start, end, original, mutant}) // strings and ints always encode
+	return strings.TrimSuffix(b.String(), "\n")
 }
-
-// mutationField is functions._mutation_field: element index of the decoded
-// id when it is a string.
-func mutationField(mutation string, index int) (string, bool) {
-	var value any
-	if err := json.Unmarshal([]byte(mutation), &value); err != nil {
-		return "", false
-	}
-	list, ok := value.([]any)
-	if !ok || len(list) <= index {
-		return "", false
-	}
-	s, ok := list[index].(string)
-	return s, ok
-}
-
-func mutationFile(m string) (string, bool)      { return mutationField(m, 0) }
-func mutationNamespace(m string) (string, bool) { return mutationField(m, 1) }
 
 // projectFunctions is functions.project_functions. A file the hand parser
 // cannot read contributes no functions (DEVIATIONS.md A2).
@@ -220,7 +207,7 @@ type fileUnit struct {
 	lines     []string // source.splitlines()
 	functions []model.Function
 	private   []bool // per function
-	react     bool   // mutate --react: add the React operators' sites
+	react     bool   // add the React operators' sites (files that import react)
 }
 
 func newFileUnit(source, path, root, key string) *fileUnit {
@@ -294,31 +281,6 @@ func (u *fileUnit) digests() map[formKey]string {
 			b.WriteString(digest(u.lines, fn.StartLine, fn.EndLine))
 		}
 		out[k] = sha256Hex(b.String())
-	}
-	return out
-}
-
-// formSpan is one functions.form_spans value.
-type formSpan struct {
-	key        formKey
-	start, end int
-	name       string
-	private    bool
-}
-
-// spans is functions.form_spans, in first-seen order.
-func (u *fileUnit) spans() []formSpan {
-	var out []formSpan
-	at := map[formKey]int{}
-	for i, fn := range u.functions {
-		k := u.formKey(i)
-		if j, ok := at[k]; ok {
-			out[j].start = min(out[j].start, fn.StartLine)
-			out[j].end = max(out[j].end, fn.EndLine)
-			continue
-		}
-		at[k] = len(out)
-		out = append(out, formSpan{k, fn.StartLine, fn.EndLine, fn.Name, u.private[i]})
 	}
 	return out
 }

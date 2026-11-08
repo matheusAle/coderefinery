@@ -354,7 +354,7 @@ func (sf *sourceFile) onDecision(u Unit) bool {
 }
 
 // locateGo maps a Go unit onto the decision and arm crap counts: a block by
-// the arm holding its start (crap --branches), a derived else onto the
+// the arm holding its start (internal/branch), a derived else onto the
 // false arm of its if.
 func (sf *sourceFile) locateGo(u Unit) (decision, arm string) {
 	switch u.Kind {

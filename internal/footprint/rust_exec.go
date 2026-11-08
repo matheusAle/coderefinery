@@ -32,7 +32,7 @@ type RustFiles struct {
 	Prof   string // coverage/prof: <binary id>/<test>-<pid>.profraw and <test>.bin (the binary that ran it)
 }
 
-// NewRustFiles lays the files out under out (.metrics/tests/rust[/<slug>]).
+// NewRustFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewRustFiles(out string) RustFiles {
 	dir := filepath.Join(out, "footprints")
 	return RustFiles{Dir: dir, Runner: filepath.Join(dir, "runner.sh"), Prof: filepath.Join(out, "coverage", "prof")}
@@ -64,7 +64,7 @@ func (f RustFiles) Install(chain []string) error {
 	for _, a := range chain {
 		exec += " " + shellQuote(a)
 	}
-	script := "#!/bin/sh\n# cargo target runner of coderefinery test --footprints: one profile per test process.\n" +
+	script := "#!/bin/sh\n# cargo target runner of coderefinery measure --per-test: one profile per test process.\n" +
 		"# nextest lists tests through the runner too (no NEXTEST_TEST_NAME): that profile is dropped.\n" +
 		"if [ -z \"$NEXTEST_TEST_NAME\" ]; then\n  export LLVM_PROFILE_FILE=/dev/null\nelse\n" +
 		"  d=" + shellQuote(f.Prof) + "/\"$NEXTEST_BINARY_ID\"\n  mkdir -p \"$d\"\n" +

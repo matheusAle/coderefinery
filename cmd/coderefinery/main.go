@@ -1,6 +1,7 @@
-// Command coderefinery bundles stdlib-only ports of Uncle Bob's crapper, dryer
-// and mutator: `coderefinery crap|dry|mutate [flags] [paths]`, with the same
-// flags, stdout, exit codes and .metrics files as the originals.
+// Command coderefinery measures a project's tests once and judges its code
+// and tests from what it stored: `coderefinery measure`, then `assay` (CRAP,
+// duplicates, duplicate JSX, React metrics) and `refine` (test relevance),
+// over one store in .coderefinery/ (docs/design-cli.md).
 package main
 
 import (
@@ -11,51 +12,32 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/cli"
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/dry"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/mutate"
-	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/selfupdate"
-	"github.com/matheusAle/coderefinery/internal/testreport"
-	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
-const usage = `Usage: coderefinery <command> [options] [path-or-filter ...]
+const usage = `Usage: coderefinery [global flags] <command> [flags] [path|filter ...]
 
-Commands:
-  measure  run each module's tests once: results, coverage, footprints -> .coderefinery/coderefinery.db
-  assay    judge the code from the store: CRAP, duplicates, duplicate JSX, React metrics
-  refine   judge the tests from the store: gaps, kills, footprints, duplicated tests, levels
+Commands (measure first; assay and refine read what it stored):
+  measure  run each module's tests once and store what they do in .coderefinery/:
+           results and coverage; per-test footprints (--per-test), the kill matrix
+           (--mutants), React render counts (--renders)
+  assay    judge the code: CRAP, duplicates, duplicate JSX, React metrics
+  refine   judge the tests: gaps, kills, footprints, duplicated tests, levels
   export   the store as JSON (--json [FILE|-]), a SQLite copy (--sqlite FILE) or a
            single-snapshot bundle (--bundle FILE|URL)
-           (global flags of these: --root --config --set --json --verbose --quiet)
-
-Commands of the current surface (replaced by measure, assay and refine in v0.2.0):
-  crap     CRAP metric (crapper): complexity x coverage, .metrics/crap.edn
-  dry      structural duplicates (dryer), .metrics/dry.edn
-  mutate   mutation testing (mutator), .metrics/mutate/
-  test     run the tests with JUnit results and coverage, .metrics/tests/
-  tests    test relevance: kills, unique kills, shadowed tests, .metrics/tests.edn
-  react    React components and hooks: per-callback CRAP, props, hooks, render cost, .metrics/react.edn
   update   replace this binary with the latest release (--check: only report)
+  version  print the version
 
-Run "coderefinery <command> --help" for the command's options.
+Global flags: --root PATH  --config FILE  --set KEY=VALUE  --json  --verbose  --quiet
+
+Run "coderefinery <command> --help" for the command's flags.
 Run "coderefinery --version" to print the version.
 `
 
 // version is stamped by release builds:
 // go build -ldflags "-X main.version=v1.2.3" ./cmd/coderefinery
 var version string
-
-var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
-	"crap":   crap.Main,
-	"dry":    dry.Main,
-	"mutate": mutate.Main,
-	"test":   testrun.Main,
-	"tests":  testreport.Main,
-	"react":  react.Main,
-}
 
 func main() {
 	info, _ := debug.ReadBuildInfo()
@@ -88,7 +70,7 @@ func isTerminal(f *os.File) bool {
 func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
-		return 2
+		return 1
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
@@ -102,15 +84,11 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 	case footprint.GoExecCommand: // hidden: the Go per-test collector's go test -exec wrapper calls it
 		return footprint.GoExec(args[1:], stdout, stderr)
 	}
-	if cli.Handles(args) {
-		return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine}, stdout, stderr)
-	}
-	cmd, ok := commands[args[0]]
-	if !ok {
+	if !cli.Handles(args) {
 		fmt.Fprintf(stderr, "coderefinery: unknown command %q\n\n%s", args[0], usage)
-		return 2
+		return 1
 	}
-	return cmd(args[1:], stdout, stderr)
+	return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine}, stdout, stderr)
 }
 
 // identify names the running binary's version and how it was built: the

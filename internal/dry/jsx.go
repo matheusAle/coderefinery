@@ -2,32 +2,25 @@ package dry
 
 import (
 	"cmp"
-	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/cliutil"
 	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/edn"
 	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
 )
 
-// dry --jsx (docs/design-react.md §12): duplicated JSX element subtrees
+// Duplicate JSX (assay --only jsx, docs/design-react.md §12): JSX element subtrees
 // inside and across components, the "extract a component" signal. Every
 // element (and fragment) of a .tsx/.jsx/.js file is a candidate; it is
 // normalized with dryer's normalizer plus the JSX rules below, fingerprinted
 // by the same interner and paired by the same size-pruned parallel Jaccard
 // loop (groupHits). Pairs where one side holds the other are dropped, and a
 // pair is only reported when no reported pair encloses it. The function
-// report and .metrics/dry.edn are untouched; the JSX pairs get their own
-// section and .metrics/dry-jsx.edn.
+// pairs are their own section beside the function pairs.
 
 // JSXOptions are the --jsx settings. Any --jsx-* flag turns --jsx on.
 type JSXOptions struct {
@@ -40,43 +33,6 @@ type JSXOptions struct {
 // DefaultJSXOptions are the --jsx defaults (calibration: design-react §12).
 func DefaultJSXOptions() JSXOptions {
 	return JSXOptions{Enabled: true, Threshold: 0.82, MinElements: 4, MinNodes: 40}
-}
-
-// jsxArg parses a --jsx flag at args[i]: the index after it, or 0 when
-// args[i] is not one; msg is a usage error.
-func (o *Options) jsxArg(args []string, i int) (next int, msg string) {
-	arg := args[i]
-	if arg != "--jsx" && arg != "--jsx-threshold" && arg != "--jsx-min-elements" && arg != "--jsx-min-nodes" {
-		return 0, ""
-	}
-	if !o.JSX.Enabled {
-		o.JSX = DefaultJSXOptions()
-	}
-	if arg == "--jsx" {
-		return i + 1, ""
-	}
-	v, err := cliutil.Value(args, i, arg)
-	if err != nil {
-		return 0, err.Error()
-	}
-	if arg == "--jsx-threshold" {
-		t, err := pyfmt.ParseFloat(v)
-		if err != nil {
-			return 0, arg + " requires a number"
-		}
-		o.JSX.Threshold = t
-		return i + 2, ""
-	}
-	n, err := pyfmt.ParseInt(v)
-	if err != nil || n < 0 {
-		return 0, arg + " requires a non-negative integer"
-	}
-	if arg == "--jsx-min-elements" {
-		o.JSX.MinElements = n
-	} else {
-		o.JSX.MinNodes = n
-	}
-	return i + 2, ""
 }
 
 // isJSXFile: the extensions that may hold JSX (.ts cannot).
@@ -399,61 +355,4 @@ func JSXInFiles(files []string, root string, o JSXOptions) ([]JSXDuplicate, erro
 		all = append(all, jsxCandidatesIn(text, path, displayPath(path, root))...)
 	}
 	return findJSXDuplicates(all, o), nil
-}
-
-func tagLabel(tag string) string { return "<" + tag + ">" }
-
-// FormatJSXText is the "Duplicate JSX" section of the text report.
-func FormatJSXText(dups []JSXDuplicate) string {
-	head := "\nDuplicate JSX\n=============\n\n"
-	if len(dups) == 0 {
-		return head + "No duplicate JSX candidates found.\n"
-	}
-	sideText := func(s JSXSide) string {
-		return fmt.Sprintf("  %s:%d-%d %s %d elements", s.File, s.StartLine, s.EndLine, tagLabel(s.Tag), s.Elements)
-	}
-	blocks := make([]string, len(dups))
-	for i, d := range dups {
-		blocks[i] = fmt.Sprintf("DUPLICATE score=%.2f\n%s\n%s", d.Score, sideText(d.Left), sideText(d.Right))
-	}
-	return head + strings.Join(blocks, "\n\n") + "\n"
-}
-
-// RenderJSXEDN is .metrics/dry-jsx.edn (and the --edn stdout section).
-func RenderJSXEDN(dups []JSXDuplicate) string {
-	if len(dups) == 0 {
-		return "{:jsx-candidates []}\n"
-	}
-	sideEDN := func(s JSXSide) string {
-		return fmt.Sprintf("{:file %s, :start-line %d, :end-line %d, :tag %s, :elements %d, :nodes %d}",
-			edn.String(s.File), s.StartLine, s.EndLine, edn.String(s.Tag), s.Elements, s.Nodes)
-	}
-	rows := make([]string, len(dups))
-	for i, d := range dups {
-		rows[i] = " {:score " + ednFloat(d.Score) + "\n  :left " + sideEDN(d.Left) + "\n  :right " + sideEDN(d.Right) + "}"
-	}
-	return "{:jsx-candidates [\n" + strings.Join(rows, "\n") + "\n]}\n"
-}
-
-// runJSX prints the JSX section and writes .metrics/dry-jsx.edn; it
-// returns the metrics path.
-func runJSX(opts Options, files []string, root string, stdout io.Writer) (string, error) {
-	dups, err := JSXInFiles(files, root, opts.JSX)
-	if err != nil {
-		return "", err
-	}
-	rendered := RenderJSXEDN(dups)
-	path := filepath.Join(root, ".metrics", "dry-jsx.edn")
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, []byte(rendered), 0o666); err != nil {
-		return "", err
-	}
-	if opts.Format == "edn" {
-		fmt.Fprint(stdout, rendered)
-	} else {
-		fmt.Fprint(stdout, FormatJSXText(dups))
-	}
-	return path, nil
 }

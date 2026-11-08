@@ -1,21 +1,8 @@
 package footprint
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
-	"strings"
-	"time"
-
-	"github.com/matheusAle/coderefinery/internal/edn"
 )
-
-// ArmsFile is the inverse index arm -> tests, written by `test --footprints`.
-const ArmsFile = "arms.edn"
-
-// GeneratedAt stamps arms.edn (swappable in tests).
-var GeneratedAt = func() string { return time.Now().Format("2006-01-02T15:04:05-07:00") }
 
 // Arm is one unit of the universe with the tests that execute it.
 type Arm struct {
@@ -65,33 +52,4 @@ func Arms(root string, docs []*Doc) []Arm {
 		}
 	}
 	return out
-}
-
-func optString(s string) string {
-	if s == "" {
-		return "nil"
-	}
-	return edn.String(s)
-}
-
-// RenderArms is .metrics/tests/arms.edn: one map per unit.
-func RenderArms(arms []Arm) string {
-	var b strings.Builder
-	b.WriteString("{:version 1 :generated-at " + edn.String(GeneratedAt()) + " :arms [")
-	for _, a := range arms {
-		fmt.Fprintf(&b, "\n  {:file %s :unit %s :line %d :granularity %s :function %s :decision %s :arm %s :tests %s}",
-			edn.String(a.File), edn.String(a.Unit), a.Line, edn.String(a.Granularity), optString(a.Function),
-			optString(a.Decision), optString(a.Arm), ednStrings(a.Tests))
-	}
-	b.WriteString("\n]}\n")
-	return b.String()
-}
-
-// WriteArms writes the index under .metrics/tests and returns its path.
-func WriteArms(root string, docs []*Doc) (string, error) {
-	path := filepath.Join(root, ".metrics", "tests", ArmsFile)
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return "", err
-	}
-	return path, os.WriteFile(path, []byte(RenderArms(Arms(root, docs))), 0o666)
 }

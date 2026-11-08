@@ -235,22 +235,81 @@ func better(a Row, ga int, b Row, gb int) bool {
 	return a.ID < b.ID
 }
 
-// sortRows is (offender last, -unique, -kills, ID); flaky rows last of all.
-func sortRows(rows []Row) {
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if a.Flaky != b.Flaky {
-			return !a.Flaky
+// LevelGroup is one form killed at two or more levels.
+type LevelGroup struct {
+	Namespace, Form string
+	ByLevel         map[Level][]string // level -> row IDs (sorted)
+	KillsAt         map[Level]int      // level -> distinct kills in the form
+	Higher, Lower   Level
+	Extra           int // kills of the highest level the lower ones miss
+}
+
+// Recommendation is "keep-lower" or "keep-both".
+func (g LevelGroup) Recommendation() string {
+	if g.Extra == 0 {
+		return "keep-lower"
+	}
+	return "keep-both"
+}
+
+// SameFunction is every form killed by rows at two or more levels, by
+// namespace and form (flaky rows left out).
+func SameFunction(m *Matrix, rows []Row) []LevelGroup {
+	type key struct{ ns, form string }
+	byForm := map[key]map[Level]map[string]bool{}
+	kills := map[key]map[Level]map[int]bool{}
+	for _, r := range rows {
+		if r.Flaky {
+			continue
 		}
-		if a.Offender() != b.Offender() {
-			return !a.Offender()
+		for _, k := range r.kills {
+			mu := m.Mutants[k]
+			fk := key{mu.Namespace, mu.Form}
+			if byForm[fk] == nil {
+				byForm[fk], kills[fk] = map[Level]map[string]bool{}, map[Level]map[int]bool{}
+			}
+			if byForm[fk][r.Level] == nil {
+				byForm[fk][r.Level], kills[fk][r.Level] = map[string]bool{}, map[int]bool{}
+			}
+			byForm[fk][r.Level][r.ID] = true
+			kills[fk][r.Level][k] = true
 		}
-		if a.Unique != b.Unique {
-			return a.Unique > b.Unique
+	}
+	var out []LevelGroup
+	for fk, levels := range byForm {
+		if len(levels) < 2 {
+			continue
 		}
-		if a.Kills != b.Kills {
-			return a.Kills > b.Kills
+		g := LevelGroup{Namespace: fk.ns, Form: fk.form, ByLevel: map[Level][]string{}, KillsAt: map[Level]int{}}
+		var present []Level
+		for l, ids := range levels {
+			present = append(present, l)
+			for id := range ids {
+				g.ByLevel[l] = append(g.ByLevel[l], id)
+			}
+			sort.Strings(g.ByLevel[l])
+			g.KillsAt[l] = len(kills[fk][l])
 		}
-		return a.ID < b.ID
+		sort.Slice(present, func(i, j int) bool { return levelOrder[present[i]] < levelOrder[present[j]] })
+		g.Lower, g.Higher = present[0], present[len(present)-1]
+		lower := map[int]bool{}
+		for _, l := range present[:len(present)-1] {
+			for k := range kills[fk][l] {
+				lower[k] = true
+			}
+		}
+		for k := range kills[fk][g.Higher] {
+			if !lower[k] {
+				g.Extra++
+			}
+		}
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		return out[i].Form < out[j].Form
 	})
+	return out
 }

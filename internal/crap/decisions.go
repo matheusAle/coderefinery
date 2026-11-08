@@ -1,7 +1,7 @@
 package crap
 
 // Decisions: the nodes the complexity predicates count, with their arms
-// (docs/design-tests.md §6, B1). `crap --branches` and `mutate --branches`
+// (docs/design-tests.md §6, B1). the footprint index and refine's untested arms
 // map tool branch data onto them (internal/branch).
 
 import (

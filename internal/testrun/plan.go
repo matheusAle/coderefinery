@@ -7,26 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/matheusAle/coderefinery/internal/testresult"
 )
-
-// Dir is .metrics/tests/<language>[/<slug>] for a module (§5): slug is the
-// module dir relative to root with / -> __, omitted at the root.
-func Dir(root, language, module string) string {
-	base := filepath.Join(root, ".metrics", "tests", language)
-	rel, ok := discover.RelativeTo(discover.Resolve(module), discover.Resolve(root))
-	if !ok || rel == "." || rel == "" {
-		return base
-	}
-	return filepath.Join(base, strings.ReplaceAll(rel, "/", "__"))
-}
 
 // ModuleRel is the module dir relative to root, "." at the root.
 func ModuleRel(root, module string) string {
@@ -44,72 +32,19 @@ type module struct {
 	files    []string // selected files inside it
 }
 
-// markers extends the mutate test-plan markers with Gradle builds.
-func markers(language string) []string {
-	if language == "java" {
-		return []string{"pom.xml", "build.gradle", "build.gradle.kts"}
-	}
-	return testplan.Markers[language]
-}
-
-// modules groups files by (language, nearest-marker dir), sorted.
-func modules(root string, files []string) []module {
-	byKey := map[string]*module{}
-	var keys []string
-	for _, f := range files {
-		lang := discover.LanguageOf(f)
-		if lang == "" {
-			continue
-		}
-		dir := testplan.NearestMarker(f, root, markers(lang)...)
-		if lang == "rust" {
-			dir = RustWorkspaceRoot(dir, root)
-		}
-		k := lang + "\x00" + dir
-		m := byKey[k]
-		if m == nil {
-			m = &module{language: lang, dir: dir}
-			byKey[k] = m
-			keys = append(keys, k)
-		}
-		m.files = append(m.files, f)
-	}
-	order := map[string]int{"python": 0, "go": 1, "typescript": 2, "java": 3, "rust": 4, "clojure": 5}
-	sort.Slice(keys, func(i, j int) bool {
-		a, b := byKey[keys[i]], byKey[keys[j]]
-		if a.language != b.language {
-			return order[a.language] < order[b.language]
-		}
-		return a.dir < b.dir
-	})
-	out := make([]module, len(keys))
-	for i, k := range keys {
-		out[i] = *byKey[k]
-	}
-	return out
-}
-
 // step is one command of a plan.
 type step struct {
 	argv     []string
-	shell    string
 	env      []string // extra KEY=VALUE
 	goJSON   string   // capture stdout (go test -json) into this file, echo the test output
 	optional bool     // a report step: its failure does not fail the run
-}
-
-func (s step) display() string {
-	if s.argv == nil {
-		return s.shell
-	}
-	return testplan.Command{Argv: s.argv}.Display()
 }
 
 // plan is how one module runs.
 type plan struct {
 	module
 	tool        string
-	out         string // .metrics/tests/<lang>[/<slug>]
+	out         string // the module's raw dir: .coderefinery/work/raw/<lang>[/<slug>]
 	results     string // the results file or dir under out
 	coverageRep string // main coverage report under out, "" without
 	granularity string
@@ -128,33 +63,6 @@ type plan struct {
 func (p *plan) setup(fn func() error) { p.prepare = append(p.prepare, fn) }
 
 func (p *plan) covDir() string { return filepath.Join(p.out, "coverage") }
-
-// pyImports is whether py can import module.
-func pyImports(py, dir, module string) bool {
-	cmd := exec.Command(py, "-c", "import "+module)
-	cmd.Dir = dir
-	return cmd.Run() == nil
-}
-
-// Version probes: the import, then the version's major.minor on stdout.
-const (
-	coverageProbe  = "import coverage; print('%d.%d' % coverage.version_info[:2])"
-	pytestCovProbe = "import pytest_cov\ntry:\n    import importlib.metadata as m; print(m.version('pytest-cov'))\nexcept Exception:\n    pass"
-)
-
-// pyVersion runs probe with py: ok is whether its import worked, version
-// what it printed ("" when nothing).
-func pyVersion(py, dir, probe string) (version string, ok bool) {
-	cmd := exec.Command(py, "-c", probe)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err == nil
-}
-
-// pyAtLeast is atLeast with an unknown version ("") taken as recent.
-func pyAtLeast(version string, major, minor int) bool {
-	return version == "" || atLeast(version, major, minor)
-}
 
 func onPath(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
@@ -209,18 +117,30 @@ func testScript(dir string) (string, bool) {
 	return s, ok
 }
 
-// buildPlan decides the commands for one module (§2.1).
-func buildPlan(root string, m module, opts Options) *plan {
-	return buildPlanAt(root, m, opts, Dir(root, m.language, m.dir))
+// Options are what a module's plan depends on: the level measure asked for.
+type Options struct {
+	NoCoverage bool // results only
+	Footprints bool // per-test footprints (measure --per-test)
 }
 
-// buildPlanAt is buildPlan with every output under out.
+// loadResults parses the module's report with IDs relative to the repo.
+func loadResults(root string, p *plan) (*testresult.Run, error) {
+	if !discover.Exists(p.results) {
+		return nil, fmt.Errorf("no results at %s", p.results)
+	}
+	run, err := testresult.Load(p.results, p.dir, p.tool)
+	if err != nil {
+		return nil, err
+	}
+	run.Rebase(ModuleRel(root, p.dir))
+	return run, nil
+}
+
+// buildPlanAt decides the commands for one module, every output under out.
 func buildPlanAt(root string, m module, opts Options, out string) *plan {
 	p := &plan{module: m, out: out}
 	noCov := opts.NoCoverage
 	switch m.language {
-	case "python":
-		pythonPlan(p, root, noCov, opts.Footprints)
 	case "go":
 		goPlan(p, root, noCov, opts.Footprints)
 	case "typescript":
@@ -229,8 +149,6 @@ func buildPlanAt(root string, m module, opts Options, out string) *plan {
 		javaPlan(p, root, noCov, opts.Footprints)
 	case "rust":
 		rustPlan(p, root, noCov, opts.Footprints)
-	case "clojure":
-		clojurePlan(p, noCov)
 	default:
 		p.hint = "no test runner for " + m.language + ": pass --test-command"
 	}
@@ -238,100 +156,6 @@ func buildPlanAt(root string, m module, opts Options, out string) *plan {
 		p.coverageRep, p.granularity, p.contexts = "", "none", false
 	}
 	return p
-}
-
-func pythonPlan(p *plan, root string, noCov, footprints bool) {
-	py := testplan.ProjectInterpreter(p.dir)
-	p.tool = "pytest"
-	if !testplan.UsesPytest(p.dir) && !pyImports(py, p.dir, "pytest") {
-		p.hint = "unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command"
-		return
-	}
-	if !pyImports(py, p.dir, "pytest") {
-		p.hint = fmt.Sprintf("pytest is not installed for %s: run %s -m pip install pytest", py, py)
-		return
-	}
-	p.results = filepath.Join(p.out, "results.xml")
-	reporter := PytestReporter(p.results)
-	if noCov {
-		p.steps = []step{{argv: append([]string{py, "-m", "pytest"}, reporter...)}}
-		return
-	}
-	covVersion, hasCoverage := pyVersion(py, p.dir, coverageProbe)
-	if !hasCoverage {
-		p.hint = fmt.Sprintf("coverage is not installed for %s: run %s -m pip install coverage", py, py)
-		return
-	}
-	data := filepath.Join(p.covDir(), ".coverage")
-	jsonRep := filepath.Join(p.covDir(), "coverage.json")
-	lcov := filepath.Join(p.covDir(), "lcov.info")
-	src := coverage.PythonSources(p.dir, p.files)
-	p.coverageRep, p.granularity = jsonRep, "branch"
-	p.cleanup = []string{data, jsonRep, lcov}
-	covPlugin, hasCov := pyVersion(py, p.dir, pytestCovProbe)
-	// --cov-context needs coverage.py 5.0 and pytest-cov 2.8; older ones reject it
-	contexts := hasCov && pyAtLeast(covVersion, 5, 0) && pyAtLeast(covPlugin, 2, 8)
-	if hasCov {
-		p.contexts = contexts
-		cov := "--cov"
-		if src != "" {
-			cov = "--cov=" + src
-		}
-		args := []string{py, "-m", "pytest", cov, "--cov-branch"}
-		if contexts {
-			args = append(args, "--cov-context=test")
-		}
-		args = append(append(args, "--cov-report="), reporter...)
-		p.steps = []step{{argv: args, env: []string{"COVERAGE_FILE=" + data}}}
-	} else {
-		run := dataFile(covVersion, data, []string{py, "-m", "coverage", "run", "--branch"})
-		if src != "" {
-			run.argv = append(run.argv, "--source="+src)
-		}
-		run.argv = append(append(run.argv, "-m", "pytest"), reporter...)
-		p.steps = []step{run}
-	}
-	jsonStep := dataFile(covVersion, data, []string{py, "-m", "coverage", "json", "--show-contexts"})
-	lcovStep := dataFile(covVersion, data, []string{py, "-m", "coverage", "lcov"})
-	jsonStep.argv, jsonStep.optional = append(jsonStep.argv, "-o", jsonRep), true
-	lcovStep.argv, lcovStep.optional = append(lcovStep.argv, "-o", lcov), true
-	p.steps = append(p.steps, jsonStep, lcovStep)
-	if footprints {
-		pythonFootprints(p, root, py, data, jsonRep, contexts)
-	}
-}
-
-// dataFile is a `coverage` step on data: the commands take --data-file from
-// coverage.py 6.3, older ones read COVERAGE_FILE.
-func dataFile(version, data string, argv []string) step {
-	if !pyAtLeast(version, 6, 3) {
-		return step{argv: argv, env: []string{"COVERAGE_FILE=" + data}}
-	}
-	return step{argv: append(argv, "--data-file="+data)}
-}
-
-// pythonFootprints adds the collector (docs/design-footprints.md §6): the
-// direct-target plugin and the C tracer on the pytest run, then the helper
-// that reads the per-test contexts out of the data file. Without contexts
-// the run goes on and the module gets no footprints, only the install line.
-func pythonFootprints(p *plan, root, py, data, jsonRep string, contexts bool) {
-	if !contexts {
-		p.footprints = func() (*footprint.Doc, error) { return nil, footprint.PythonNoContexts(py) }
-		return
-	}
-	files := footprint.NewPythonFiles(p.out)
-	p.setup(func() error {
-		if err := files.Install(); err != nil {
-			return fmt.Errorf("cannot write the footprint collector: %v", err)
-		}
-		return nil
-	})
-	run := &p.steps[0]
-	run.argv = append(run.argv, "-p", footprint.PythonPlugin)
-	run.env = append(run.env, files.Env()...)
-	p.cleanup = append(p.cleanup, files.Stale()...)
-	p.steps = append(p.steps, step{argv: []string{py, "-I", files.Helper, data, p.dir, files.Contexts}, optional: true})
-	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildPython(root, p.dir, jsonRep, py, files) }
 }
 
 func goPlan(p *plan, root string, noCov, footprints bool) {
@@ -528,7 +352,7 @@ func javaPlan(p *plan, root string, noCov, footprints bool) {
 }
 
 // javaFootprints adds the collector (docs/design-footprints.md §6d): the
-// listener, compiled under .metrics, on the test classpath; the JaCoCo
+// listener, compiled under the raw dir, on the test classpath; the JaCoCo
 // agent, extended through a composed argLine, writes into our exec file,
 // which the report goal reads.
 func javaFootprints(p *plan, root string, args []string, property string) []string {
@@ -590,43 +414,4 @@ func rustPlan(p *plan, root string, noCov, footprints bool) {
 	if footprints && !noCov {
 		rustFootprints(p, root, config)
 	}
-}
-
-func clojurePlan(p *plan, noCov bool) {
-	p.tool = "kaocha"
-	p.results = filepath.Join(p.out, "results.xml")
-	reporter, hint := KaochaReporter(p.dir, p.results)
-	if hint == "" && !noCov && !strings.Contains(testplan.ReadOrEmpty(filepath.Join(p.dir, "deps.edn")), "kaocha-cloverage") {
-		hint = "add lambdaisland/kaocha-junit-xml (and lambdaisland/kaocha-cloverage) to the :test alias"
-	}
-	if hint == "" && !onPath("clj") {
-		hint = "clj is not installed: install the Clojure CLI or pass --test-command"
-	}
-	if hint != "" {
-		p.hint = hint
-		return
-	}
-	args := append([]string{"clj", "-M:test"}, reporter...)
-	if !noCov {
-		cd := p.covDir()
-		args = append(args, "--plugin", "cloverage", "--cov-output", cd, "--lcov")
-		p.coverageRep, p.granularity = filepath.Join(cd, "lcov.info"), "form"
-		p.cleanup = []string{p.coverageRep}
-	}
-	p.steps = []step{{argv: args}}
-}
-
-// commandPlan is --test-command: one shell run at the root.
-func commandPlan(root string, opts Options, files []string) *plan {
-	lang := "command"
-	p := &plan{module: module{language: lang, dir: root, files: files}, tool: "", out: filepath.Join(root, ".metrics", "tests", lang)}
-	p.results = filepath.Join(p.out, "results")
-	p.granularity = "none"
-	env := []string{"CODEREFINERY_RESULTS=" + p.results}
-	if !opts.NoCoverage {
-		env = append(env, "CODEREFINERY_COVERAGE_DIR="+p.covDir())
-		_ = os.MkdirAll(p.covDir(), 0o777)
-	}
-	p.steps = []step{{shell: opts.TestCommand, env: env}}
-	return p
 }

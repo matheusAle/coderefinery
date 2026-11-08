@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/report"
 )
 
@@ -161,7 +162,7 @@ func (r *Result) rendersSection(top int) report.Section {
 	for _, row := range r.React.Renders {
 		flag := ""
 		if row.Flagged {
-			flag = "re-renders with inline props"
+			flag = react.FlagText
 		}
 		tb.Add(row.Name, fmt.Sprint(row.Renders), fmt.Sprint(row.Mounts), fmt.Sprint(row.Updates), report.Fixed(row.UpdatesPerMount, 1),
 			report.Fixed(row.TotalMs, 1), report.Fixed(row.MaxMs, 1), flag)

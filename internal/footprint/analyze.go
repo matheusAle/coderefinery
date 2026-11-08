@@ -13,7 +13,7 @@ type Thresholds struct {
 	SamePath    float64 // Jaccard over covered units from which two tests take the same path
 }
 
-// Defaults are the thresholds `coderefinery tests` uses unless told otherwise.
+// Defaults are refine's thresholds (refine.own-coverage, own-score, same-path) unless config says otherwise.
 var Defaults = Thresholds{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9}
 
 // Case is a test of the results (the test universe), as internal/testresult has it.

@@ -1,12 +1,9 @@
 package mutate
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/matheusAle/coderefinery/internal/lang"
 )
@@ -188,96 +185,5 @@ func TestReactSitesBelongToCrapperFormsAndKeepTheIDShape(t *testing.T) {
 func TestReactOperatorsIgnoreOtherLanguages(t *testing.T) {
 	if got := discoverRaw("def f(a):\n    return a and b\n", "python", "a.py", true); len(got) != 1 || got[0].Category != "logical" {
 		t.Fatalf("python sites %+v", got)
-	}
-}
-
-func TestReactFlagIsParsedAndHidden(t *testing.T) {
-	if o := ParseArgs([]string{"--react", "--scan", "src"}); !o.React || !o.Scan || o.Help || len(o.Positionals) != 1 {
-		t.Fatalf("parsed %+v", o)
-	}
-	if ParseArgs([]string{"src"}).React || strings.Contains(Help, "--react") {
-		t.Fatal("--react is opt-in and not in the upstream --help")
-	}
-}
-
-const cartTSX = "export function Cart({ ok, onGo }) {\n  return <div>{ok && <p>ok</p>}<b onClick={onGo} /></div>;\n}\n"
-
-func TestReactScanAddsLabelledSitesAndTheDefaultScanIsUnchanged(t *testing.T) {
-	root := tempRoot(t)
-	writeFile(t, filepath.Join(root, "src", "Cart.tsx"), cartTSX)
-	plain := cli("--scan", "--no-coverage", "--root", root)
-	if want := "Scan: 1 mutation sites in src/Cart.tsx\n  src/Cart.tsx:2 && -> ||  [defn/Cart]\n"; plain.code != 0 || plain.stdout != want {
-		t.Fatalf("default scan %+v", plain)
-	}
-	r := cli("--scan", "--no-coverage", "--react", "--root", root)
-	want := "Scan: 4 mutation sites in src/Cart.tsx\n" +
-		"  src/Cart.tsx:2 drop render <p>  [defn/Cart]\n" +
-		"  src/Cart.tsx:2 always render <p>  [defn/Cart]\n" +
-		"  src/Cart.tsx:2 && -> ||  [defn/Cart]\n" +
-		"  src/Cart.tsx:2 noop onClick  [defn/Cart]\n"
-	if r.code != 0 || r.stdout != want || r.stderr != "" {
-		t.Fatalf("react scan %+v", r)
-	}
-}
-
-// cartTest stands in for a test that asserts the <p> renders when ok and
-// never clicks the button: it fails when `{ok && <p>ok</p>}` changes.
-func cartTest(cwd string, _ time.Duration) int {
-	text, err := os.ReadFile(filepath.Join(cwd, "src", "Cart.tsx"))
-	if err != nil || !strings.Contains(string(text), "{ok && <p>ok</p>}") {
-		return 1
-	}
-	return 0
-}
-
-func outcomesOfRoot(root string) map[string]bool {
-	out := map[string]bool{}
-	for _, o := range SnapshotOutcomes(root) {
-		out[o.ID] = o.Killed
-	}
-	return out
-}
-
-func TestReactMutantsShareTheSnapshotAndRerunDifferentially(t *testing.T) {
-	root := tempRoot(t)
-	path := writeFile(t, filepath.Join(root, "src", "Cart.tsx"), cartTSX)
-	runner := &fakeRunner{decide: cartTest}
-	o := baseOptions(runner)
-	o.react = true
-	first := mutateOK(t, path, root, o)
-	if len(first.Forms) != 1 || first.Forms[0].ID != "defn/Cart" || first.Forms[0].Killed != 3 || first.Forms[0].Survived != 1 || first.Forms[0].Sites != 4 {
-		t.Fatalf("forms %+v", first.Forms)
-	}
-	if runner.calls != 5 || readFile(t, path) != cartTSX {
-		t.Fatalf("baseline + 4 mutants, source restored: %d calls", runner.calls)
-	}
-	log := formatSiteLog(first.Sites, first.Statuses, nil)
-	if log != "KILLED    src/Cart.tsx:2 drop render <p>\nKILLED    src/Cart.tsx:2 always render <p>\n"+
-		"KILLED    src/Cart.tsx:2 && -> ||\nSURVIVED  src/Cart.tsx:2 noop onClick\n" {
-		t.Fatalf("site log:\n%s", log)
-	}
-	noop := `["src/Cart.tsx","Cart","defn/Cart",80,84,"onGo","() => {}"]`
-	if got := outcomesOfRoot(root); len(got) != 4 || got[noop] || !got[`["src/Cart.tsx","Cart","defn/Cart",52,67,"ok && <p>ok</p>","false"]`] {
-		t.Fatalf("snapshot outcomes %v", got)
-	}
-
-	// Unchanged form: only the survivor runs again (the baseline is cached
-	// in o.baselines).
-	o.mutateAll = false
-	second := mutateOK(t, path, root, o)
-	if runner.calls != 6 || second.Forms[0].Killed != 3 || second.Forms[0].Survived != 1 {
-		t.Fatalf("differential rerun: %d calls, %+v", runner.calls, second.Forms[0])
-	}
-
-	// Without --react the same form id carries the upstream kill and
-	// nothing runs; the React outcomes leave the snapshot.
-	plain := baseOptions(runner)
-	plain.mutateAll = false
-	third := mutateOK(t, path, root, plain)
-	if runner.calls != 6 || third.Forms[0].ID != "defn/Cart" || third.Forms[0].Killed != 1 || third.Forms[0].Sites != 1 {
-		t.Fatalf("plain run: %d calls, %+v", runner.calls, third.Forms[0])
-	}
-	if got := outcomesOfRoot(root); len(got) != 1 || !got[`["src/Cart.tsx","Cart","defn/Cart",55,57,"&&","||"]`] {
-		t.Fatalf("plain snapshot outcomes %v", got)
 	}
 }

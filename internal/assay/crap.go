@@ -63,7 +63,7 @@ func (w *work) typescript() (tsAnalysis, error) {
 			files = append(files, f)
 		}
 	}
-	units, entries, err := react.Analyze(files, w.root, nil)
+	units, entries, err := react.Analyze(files, w.root)
 	if err != nil {
 		return w.ts, err
 	}

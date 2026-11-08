@@ -41,40 +41,6 @@ func names(forms []*Form) string {
 	return strings.Join(out, " ")
 }
 
-var sample = Duplicate{Score: 0.875, Language: "clojure", Left: Span{"a.clj", 10, 14}, Right: Span{"b.clj", 20, 24}, LeftNodes: 30, RightNodes: 31}
-
-func TestEDNReportMatchesTheTextFields(t *testing.T) {
-	want := "{:candidates [\n {:score 0.875\n  :language \"clojure\"\n  :left {:file \"a.clj\", :start-line 10, :end-line 14}\n  :right {:file \"b.clj\", :start-line 20, :end-line 24}\n  :left-nodes 30\n  :right-nodes 31}\n]}\n"
-	if got := RenderEDN([]Duplicate{sample}); got != want {
-		t.Fatalf("got %q", got)
-	}
-	if got := RenderEDN(nil); got != "{:candidates []}\n" {
-		t.Fatalf("empty: %q", got)
-	}
-}
-
-func TestTextReportMatchesDry4clj(t *testing.T) {
-	if got := FormatText([]Duplicate{sample}); got != "DUPLICATE score=0.88\n  a.clj:10-14\n  b.clj:20-24\n" {
-		t.Fatalf("got %q", got)
-	}
-	if got := FormatText(nil); got != "No duplicate candidates found.\n" {
-		t.Fatalf("empty: %q", got)
-	}
-	two := FormatText([]Duplicate{sample, sample})
-	if strings.Count(two, "\n\nDUPLICATE") != 1 || !strings.HasSuffix(two, "24\n") {
-		t.Fatalf("two blocks: %q", two)
-	}
-}
-
-func TestEDNFloat(t *testing.T) {
-	for v, want := range map[float64]string{1.0: "1.0", 0.875: "0.875", 49.0 / 55: "0.890909090909",
-		23.0 / 28: "0.821428571429", 3.0 / 7: "0.428571428571", 0.525: "0.525"} {
-		if got := ednFloat(v); got != want {
-			t.Errorf("ednFloat(%v) = %s, want %s", v, got, want)
-		}
-	}
-}
-
 func TestReportsStructuralDuplicatesWithLineRanges(t *testing.T) {
 	root := t.TempDir()
 	writeSource(t, root, "left.cljc", "(ns sample.left)\n\n(defn alpha [xs]\n  (let [ys (filter odd? xs)]\n    (map inc ys)))\n")
@@ -155,17 +121,6 @@ const receipt = `(ns billing.receipt)
      :flagged (count flagged), :total (reduce + 0 amounts)
      :tax (reduce + 0 taxes)}))
 `
-
-func TestExtraBindingScoresBelowOne(t *testing.T) {
-	root := t.TempDir()
-	writeSource(t, root, "invoice.clj", invoice)
-	writeSource(t, root, "receipt.clj", receipt)
-	found := duplicatesIn(t, root, 4, 20, 0.82)
-	want := Duplicate{Score: 49.0 / 55, Language: "clojure", Left: Span{"invoice.clj", 3, 13}, Right: Span{"receipt.clj", 3, 14}, LeftNodes: 158, RightNodes: 166}
-	if len(found) != 1 || found[0] != want || ednFloat(found[0].Score) != "0.890909090909" {
-		t.Fatalf("found %+v", found)
-	}
-}
 
 func TestThreeCopiesMakeThreePairs(t *testing.T) {
 	body := "(let [ys (filter odd? xs)]\n    (map inc ys))"
@@ -372,5 +327,16 @@ func TestClojureNumbersAreLiterals(t *testing.T) {
 	}
 	if got := strings.Join(kinds, " "); got != "lit lit lit lit lit lit lit sym sym sym lit" {
 		t.Fatalf("kinds %s", got)
+	}
+}
+
+func TestExtraBindingScoresBelowOne(t *testing.T) {
+	root := t.TempDir()
+	writeSource(t, root, "invoice.clj", invoice)
+	writeSource(t, root, "receipt.clj", receipt)
+	found := duplicatesIn(t, root, 4, 20, 0.82)
+	want := Duplicate{Score: 49.0 / 55, Language: "clojure", Left: Span{"invoice.clj", 3, 13}, Right: Span{"receipt.clj", 3, 14}, LeftNodes: 158, RightNodes: 166}
+	if len(found) != 1 || found[0] != want {
+		t.Fatalf("found %+v", found)
 	}
 }

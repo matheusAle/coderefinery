@@ -64,34 +64,3 @@ func TestSortEntries(t *testing.T) {
 		t.Errorf("unscored by complexity: %s", got)
 	}
 }
-
-func TestFormatReportShowsNAAndExactLayout(t *testing.T) {
-	text := FormatReport([]model.Entry{entry("score", nil, 3)})
-	want := "CRAP Report\n===========\nLanguages: clojure\n\n" +
-		"Function                       Namespace                             CC    Cov%     CRAP\n" +
-		strings.Repeat("-", 88) + "\n" +
-		"score                          demo.core                              3   N/A       N/A\n"
-	if text != want {
-		t.Fatalf("report:\n%q\nwant\n%q", text, want)
-	}
-	empty := FormatReport(nil)
-	if empty != "CRAP Report\n===========\n"+"Function                       Namespace                             CC    Cov%     CRAP\n"+strings.Repeat("-", 88)+"\n" {
-		t.Fatalf("empty report: %q", empty)
-	}
-}
-
-func TestRenderEDN(t *testing.T) {
-	got := RenderEDN([]model.Entry{
-		{Name: "layout", Namespace: "uml-viewer.layout", Complexity: 8, Coverage: f(82.0), Crap: f(3.4)},
-		{Name: `q"\`, Namespace: "n", Complexity: 1},
-	})
-	want := "{:entries [\n" +
-		"  {:name \"layout\", :namespace \"uml-viewer.layout\", :complexity 8, :coverage 82.0, :crap 3.4}\n" +
-		"  {:name \"q\\\"\\\\\", :namespace \"n\", :complexity 1, :coverage nil, :crap nil}\n]}\n"
-	if got != want {
-		t.Fatalf("edn:\n%s\nwant\n%s", got, want)
-	}
-	if RenderEDN(nil) != "{:entries []}\n" {
-		t.Fatal("empty edn")
-	}
-}

@@ -138,7 +138,7 @@ func TestDifferentCalleeIsNotTheSameStructure(t *testing.T) {
 	writeSource(t, root, "a.py", "def alpha(xs):\n    return filter(xs, odd)\n")
 	writeSource(t, root, "b.py", "def beta(xs):\n    return select(xs, odd)\n")
 	found := scanAll(t, root, 0.0)
-	if len(found) != 1 || ednFloat(found[0].Score) != "0.428571428571" || found[0].LeftNodes != 19 || found[0].RightNodes != 19 {
+	if len(found) != 1 || score12(found[0].Score) != "0.428571428571" || found[0].LeftNodes != 19 || found[0].RightNodes != 19 {
 		t.Fatalf("found %+v", found)
 	}
 }
@@ -225,7 +225,7 @@ func TestADifferentCalleeNameLowersTheScore(t *testing.T) {
 	found := scanAll(t, root, 0.0)
 	var got []string
 	for _, d := range found {
-		got = append(got, ednFloat(d.Score))
+		got = append(got, score12(d.Score))
 	}
 	if strings.Join(got, " ") != strings.Join(scores, " ") {
 		t.Fatalf("scores %v, want %v", got, scores)
@@ -289,7 +289,7 @@ func TestAnInterpolatedStringIsNotAPlainLiteral(t *testing.T) {
 	plain := forms(t, "python", "def alpha(xs):\n    return \"xs\"\n", "a.py")
 	interp := forms(t, "python", "def beta(items):\n    return f\"{items}\"\n", "b.py")
 	found := FindDuplicates(append(plain, interp...), 0.0)
-	if len(found) != 1 || ednFloat(found[0].Score) != "0.285714285714" || found[0].LeftNodes != 11 || found[0].RightNodes != 19 {
+	if len(found) != 1 || score12(found[0].Score) != "0.285714285714" || found[0].LeftNodes != 11 || found[0].RightNodes != 19 {
 		t.Fatalf("found %+v", found)
 	}
 }
@@ -553,4 +553,13 @@ func TestShapePrimitives(t *testing.T) {
 	if jaccard(0, 0, 0) != 0.0 {
 		t.Fatal("empty jaccard")
 	}
+}
+
+// score12 is a score at dryer's 12 decimals, trailing zeros trimmed.
+func score12(v float64) string {
+	t := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.12f", v), "0"), ".")
+	if !strings.Contains(t, ".") {
+		t += ".0"
+	}
+	return t
 }

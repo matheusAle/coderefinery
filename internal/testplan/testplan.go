@@ -1,6 +1,6 @@
 // Package testplan decides how a project's tests run for one source file
 // (upstream mutator/runner.py test_plan): the command and its working
-// directory. mutate runs the plan; `coderefinery test` reuses its language
+// directory. Mutant attribution runs the plan; measure reuses its language
 // markers and cwd rules.
 package testplan
 
@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 )
 
@@ -20,21 +19,21 @@ import (
 type Command struct {
 	Shell string
 	Argv  []string
-	Env   []string // extra KEY=VALUE for the child (mutate --attribute reporters); nil for upstream plans
+	Env   []string // extra KEY=VALUE for the child (attribution reporters); nil for upstream plans
 }
 
 // Display is runner.display_command.
 func (c Command) Display() string {
 	var prefix string
 	for _, kv := range c.Env {
-		prefix += coverage.ShellQuote(kv) + " "
+		prefix += ShellQuote(kv) + " "
 	}
 	if c.Argv == nil {
 		return prefix + c.Shell
 	}
 	quoted := make([]string, len(c.Argv))
 	for i, a := range c.Argv {
-		quoted[i] = coverage.ShellQuote(a)
+		quoted[i] = ShellQuote(a)
 	}
 	return prefix + strings.Join(quoted, " ")
 }
@@ -195,4 +194,22 @@ func Plan(root, src, language, override string) (Command, string) {
 		return Command{Argv: []string{"cargo", "test"}}, dir
 	}
 	return Command{Argv: PythonCommand(dir)}, dir
+}
+
+// ShellQuote is shlex.quote.
+func ShellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	safe := true
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("_@%+=:,./-", c)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }

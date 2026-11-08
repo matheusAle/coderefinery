@@ -1,7 +1,7 @@
 package testrun
 
 // The JS/TS footprint collector's plan (docs/design-footprints.md §8): the
-// generated hooks and config live under .metrics/tests/typescript[/<slug>]/,
+// generated hooks and config live under the module's .coderefinery/work/raw/<slug>/,
 // the user's project is never edited.
 
 import (
@@ -29,8 +29,7 @@ type jsCollector struct {
 	tool    string
 	v8      bool     // Vitest with coverage-v8: hooks in a second run, converted after
 	rerun   []string // argv of a footprint run (Jest/Vitest istanbul: the main run's coverage flags)
-	env     []string
-	final   string // coverage-final.json the safety net compares with
+	final   string   // coverage-final.json the safety net compares with
 	convert []string
 }
 
@@ -98,7 +97,7 @@ func (c *jsCollector) vitest() error {
 	setup, config := filepath.Join(c.files.Dir, "setup.vitest.mjs"), filepath.Join(c.files.Dir, "vitest.config.mjs")
 	c.p.setup(func() error {
 		return c.files.Install(map[string]string{setup: c.files.VitestSetup(c.p.dir, c.v8),
-			config: react.ExtendVitestConfig("test --footprints", react.VitestUserConfig(c.p.dir), setup)})
+			config: react.ExtendVitestConfig("measure --per-test", react.VitestUserConfig(c.p.dir), setup)})
 	})
 	bin := append(react.NodeBin(c.p.dir, c.root, "vitest"), "run", "--config", config, "--root", c.p.dir)
 	if c.v8 {

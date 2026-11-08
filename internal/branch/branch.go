@@ -1,8 +1,7 @@
 // Package branch maps tool branch data (internal/coverage) onto the decision
 // nodes crap counts for cyclomatic complexity (internal/crap/decisions.go)
-// and renders the `crap --branches` section and .metrics/branches.edn
-// (docs/design-tests.md §6). Only arms of decisions that executed are
-// reported: a decision on a line that never ran is plain uncovered code.
+// (docs/design-tests.md §6): the footprint index locates each unit on its
+// decision and arm, and refine names the arms no test took.
 package branch
 
 // Arm is one way out of a decision. A zero span (StartLine 0) is "the

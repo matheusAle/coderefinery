@@ -31,7 +31,7 @@ func propsOf(t *testing.T, root string, names ...string) map[string]Props {
 	for _, n := range names {
 		files = append(files, filepath.Join(root, n))
 	}
-	units, _, err := Analyze(files, root, nil)
+	units, _, err := Analyze(files, root)
 	if err != nil {
 		t.Fatal(err)
 	}

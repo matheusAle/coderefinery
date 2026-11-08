@@ -2,7 +2,6 @@ package crap
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/model"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/treediff"
@@ -236,122 +234,6 @@ func TestJavaIsARegisteredReader(t *testing.T) {
 	fns, err := FunctionsInFile("java", javaScoreSource, "Sample.java", "/proj")
 	if err != nil || len(fns) != 1 || fns[0].Name != "score" {
 		t.Fatalf("FunctionsInFile(java) = %v, %v", fns, err)
-	}
-}
-
-// JaCoCo INSTRUCTION coverage through the reader's names: nested classes
-// look up the `$` binary name, the start line includes annotations and the
-// nearest JaCoCo method line wins, anonymous classes in field initialisers
-// miss (their JaCoCo class is Outer$1).
-func TestJavaJacocoCoverageMapping(t *testing.T) {
-	xml := `<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
-<report name="r"><package name="demo/pkg">
-<class name="demo/pkg/Board"><method name="place" line="5"><counter type="INSTRUCTION" missed="1" covered="3"/></method>
-<method name="place" line="20"><counter type="INSTRUCTION" missed="4" covered="0"/></method>
-<method name="run" line="9"><counter type="LINE" missed="0" covered="1"/></method></class>
-<class name="demo/pkg/Board$Inner"><method name="tick" line="12"><counter type="INSTRUCTION" missed="0" covered="2"/></method></class>
-<class name="demo/pkg/Board$1"><method name="run" line="9"><counter type="INSTRUCTION" missed="0" covered="5"/></method></class>
-</package></report>`
-	index, err := coverage.ParseJacocoIndex(xml)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := `package demo.pkg;
-public class Board {
-    Runnable r = new Runnable() { public void run() {} };
-    @Deprecated
-    public void place(int x) {
-        if (x > 0 && ready) return;
-    }
-
-    class Inner {
-        void tick() { return; }
-    }
-
-    void missing() {}
-
-    @Override
-    @Deprecated
-    public void place(String s) {
-        place(s.length());
-    }
-}
-`
-	fns, err := JavaFunctions(src, "src/demo/pkg/Board.java", "/proj")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle := coverage.NewBundle()
-	bundle.Jacoco = index
-	got := map[string]string{}
-	for _, fn := range fns {
-		key := fmt.Sprintf("%s#%s@%d", fn.JacocoClass, fn.Name, fn.StartLine)
-		if pct, ok := bundle.PercentFor(fn); ok {
-			got[key] = fmt.Sprint(pct)
-		} else {
-			got[key] = "nil"
-		}
-	}
-	want := map[string]string{
-		"demo.pkg.Board#run@3":         "nil", // only a LINE counter on Board#run; Board$1 is never consulted
-		"demo.pkg.Board#place@4":       "75",  // @Deprecated line 4, nearest JaCoCo line 5
-		"demo.pkg.Board$Inner#tick@10": "100",
-		"demo.pkg.Board#missing@13":    "nil",
-		"demo.pkg.Board#place@15":      "0", // nearest is line 20 (0%), not line 5
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("coverage:\n got  %v\n want %v", got, want)
-	}
-}
-
-const e2eJavaReport = `CRAP Report
-===========
-Languages: java
-
-Function                       Namespace                             CC    Cov%     CRAP
-----------------------------------------------------------------------------------------
-score                          demo.Board                             6  87.5%      6.1
-place                          demo.Board                             2   0.0%      6.0
-run                            demo.Board                             2   0.0%      6.0
-place                          demo.Board                             3  75.0%      3.1
-empty                          demo.Board.Cell                        2  50.0%      2.5
-speed                          demo.Board.Mode                        1   0.0%      2.0
-speed                          demo.Board.Mode                        1   0.0%      2.0
-`
-
-const e2eJavaEDN = `{:entries [
-  {:name "score", :namespace "demo.Board", :complexity 6, :coverage 87.5, :crap 6.0703}
-  {:name "place", :namespace "demo.Board", :complexity 2, :coverage 0.0, :crap 6.0}
-  {:name "run", :namespace "demo.Board", :complexity 2, :coverage 0.0, :crap 6.0}
-  {:name "place", :namespace "demo.Board", :complexity 3, :coverage 75.0, :crap 3.1406}
-  {:name "empty", :namespace "demo.Board.Cell", :complexity 2, :coverage 50.0, :crap 2.5}
-  {:name "speed", :namespace "demo.Board.Mode", :complexity 1, :coverage 0.0, :crap 2.0}
-  {:name "speed", :namespace "demo.Board.Mode", :complexity 1, :coverage 0.0, :crap 2.0}
-]}
-`
-
-// Smoke: the whole pipeline on a Java tree with a synthetic jacoco.xml,
-// against output recorded from upstream crapper (--use-existing-coverage,
-// so no Maven run).
-func TestSmokeJavaExistingCoverageMatchesUpstream(t *testing.T) {
-	root := copyTree(t, "e2e_java")
-	code, stdout, stderr := runCrap("--root", root, "--use-existing-coverage", "--threshold", "5")
-	if code != 2 {
-		t.Fatalf("exit %d, want 2; stderr %s", code, stderr)
-	}
-	if stdout != e2eJavaReport {
-		t.Fatalf("stdout:\n%s\nwant:\n%s", stdout, e2eJavaReport)
-	}
-	metrics := filepath.Join(root, ".metrics", "crap.edn")
-	if want := "Wrote " + metrics + "\nCRAP threshold exceeded: 6.1 > 5.0\n"; stderr != want {
-		t.Fatalf("stderr %q, want %q", stderr, want)
-	}
-	edn, err := os.ReadFile(metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(edn) != e2eJavaEDN {
-		t.Fatalf("crap.edn:\n%s\nwant:\n%s", edn, e2eJavaEDN)
 	}
 }
 

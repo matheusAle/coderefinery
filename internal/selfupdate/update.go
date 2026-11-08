@@ -21,8 +21,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/matheusAle/coderefinery/internal/cliutil"
 )
 
 // Help is `coderefinery update --help`.
@@ -101,13 +99,26 @@ func parseArgs(args []string) (check, help bool, message string, exitCode int) {
 // date, 1 on a failure or a usage error. Errors leave the binary untouched.
 func Main(args []string, stdout, stderr io.Writer, opts Options) int {
 	check, help, message, exitCode := parseArgs(args)
-	return cliutil.Main(help, message, exitCode, "coderefinery update", stdout, stderr, func() (int, error) {
-		opts = opts.withDefaults()
-		if check {
-			return 0, Check(context.Background(), stdout, opts)
+	if help {
+		w := stdout
+		if exitCode != 0 {
+			w = stderr
 		}
-		return 0, Update(context.Background(), stdout, opts)
-	})
+		fmt.Fprint(w, message)
+		return exitCode
+	}
+	opts = opts.withDefaults()
+	var err error
+	if check {
+		err = Check(context.Background(), stdout, opts)
+	} else {
+		err = Update(context.Background(), stdout, opts)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "coderefinery update: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // howToUpdate is the command that updates a Release or GoInstall build.

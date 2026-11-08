@@ -130,43 +130,6 @@ func TestUpdatesPerMountThresholdIsInclusive(t *testing.T) {
 	}
 }
 
-func TestFormatRendersAndEDN(t *testing.T) {
-	rows := []RenderRow{
-		{Name: "Clicker", Namespace: "Clicker", Path: "src/Clicker.tsx", Stats: RenderStats{4, 1, 2.25, 1.5}, Inline: 3, Flagged: true},
-		{Name: "Row", Ambiguous: 2, Stats: RenderStats{3, 3, 0.3, 0.1}},
-	}
-	got := FormatRenders(rows, []string{"IconButton", "TodoList.Row"}, []string{"vitest"})
-	want := `
-Runtime renders (vitest test run; durations are React actualDuration in ms, noisy)
-
-Component                      Namespace                           Renders Mounts Updates Upd/Mount TotalMs MaxMs Inline Flag
------------------------------------------------------------------------------------------------------------------------------
-Clicker                        Clicker                                   4      1       3       3.0     2.2   1.5      3 re-renders with inline props
-Row                            (2 components)                            3      3       0       0.0     0.3   0.1      -
-
-Not rendered by the tests: IconButton, TodoList.Row
-`
-	if got != want {
-		t.Fatalf("FormatRenders:\n%s\nwant:\n%s", got, want)
-	}
-	if empty := FormatRenders(nil, nil, []string{"jest"}); !strings.HasSuffix(empty, "\n\nNo analyzed component rendered in the tests.\n") {
-		t.Fatalf("empty = %q", empty)
-	}
-	doc := WithRenders("{:entries []\n :components []\n :violations []}\n", RendersEDN(rows, []string{"IconButton"}, []string{"vitest"}))
-	wantDoc := `{:entries []
- :components []
- :violations []
- :renders {:runners ["vitest"], :not-rendered ["IconButton"],
-  :components [
-  {:name "Clicker", :namespace "Clicker", :path "src/Clicker.tsx", :renders 4, :mounts 1, :updates 3, :total-ms 2.25, :max-ms 1.5, :inline-props 3, :ambiguous 0, :flagged true}
-  {:name "Row", :namespace nil, :path nil, :renders 3, :mounts 3, :updates 0, :total-ms 0.3, :max-ms 0.1, :inline-props 0, :ambiguous 2, :flagged false}
-]}}
-`
-	if doc != wantDoc {
-		t.Fatalf("EDN:\n%s\nwant:\n%s", doc, wantDoc)
-	}
-}
-
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -180,29 +143,6 @@ func writeTree(t *testing.T, files map[string]string) string {
 		}
 	}
 	return dir
-}
-
-func TestProfileRunnerPrefersVitestThenJest(t *testing.T) {
-	cases := []struct {
-		files map[string]string
-		want  string
-	}{
-		{map[string]string{"package.json": `{"scripts":{"test":"vitest run"}}`}, "vitest"},
-		{map[string]string{"package.json": `{"scripts":{"test":"jest"}}`, "vitest.config.ts": ""}, "vitest"},
-		{map[string]string{"package.json": `{"scripts":{"test":"jest --ci"}}`}, "jest"},
-		{map[string]string{"package.json": `{"jest":{"testEnvironment":"jsdom"}}`}, "jest"},
-		{map[string]string{"package.json": `{}`, "jest.config.cjs": ""}, "jest"},
-		{map[string]string{"package.json": `{"scripts":{"test":"mocha"}}`}, ""},
-	}
-	for _, c := range cases {
-		if got := ProfileRunner(writeTree(t, c.files)); got != c.want {
-			t.Errorf("%v: runner %q, want %q", c.files, got, c.want)
-		}
-	}
-	if _, err := ProfileCommand("", t.TempDir(), t.TempDir(), t.TempDir(), nil); err == nil ||
-		!strings.HasPrefix(err.Error(), "renders: no Vitest or Jest test setup in ") {
-		t.Fatalf("no runner error = %v", err)
-	}
 }
 
 func TestVitestUserConfigFollowsTheScriptThenTheConfigFiles(t *testing.T) {
@@ -222,9 +162,9 @@ func TestVitestUserConfigFollowsTheScriptThenTheConfigFiles(t *testing.T) {
 }
 
 func TestGeneratedFilesPutTheHookFirst(t *testing.T) {
-	config := VitestConfig("/p/vitest.config.ts", "/p/.metrics/react-profile/setup.vitest.mjs")
+	config := VitestConfig("/p/vitest.config.ts", "/p/.coderefinery/work/raw/typescript/renders/setup.vitest.mjs")
 	for _, want := range []string{`import base from "/p/vitest.config.ts";`,
-		`const SETUP = "/p/.metrics/react-profile/setup.vitest.mjs";`, "setupFiles: [SETUP, ...files]",
+		`const SETUP = "/p/.coderefinery/work/raw/typescript/renders/setup.vitest.mjs";`, "setupFiles: [SETUP, ...files]",
 		`typeof base === "function" ? async (env) => extend(await base(env))`} {
 		if !strings.Contains(config, want) {
 			t.Errorf("vitest config lacks %q:\n%s", want, config)
@@ -257,24 +197,5 @@ func TestJestArgsKeepTheUserSetupFiles(t *testing.T) {
 	}
 	if _, err := JestArgs([]byte(`nope`), "a", "b"); err == nil || !strings.HasPrefix(err.Error(), "renders: cannot read jest --showConfig") {
 		t.Fatalf("bad JSON error = %v", err)
-	}
-}
-
-func TestProfileDirIsPerPackage(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "packages", "ui"), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if got := ProfileDir(root, root); got != filepath.Join(root, ".metrics", "react-profile") {
-		t.Fatalf("root dir = %q", got)
-	}
-	if got := ProfileDir(root, filepath.Join(root, "packages", "ui")); got != filepath.Join(root, ".metrics", "react-profile", "packages__ui") {
-		t.Fatalf("package dir = %q", got)
-	}
-}
-
-func TestParseArgsProfileFlag(t *testing.T) {
-	if !ParseArgs([]string{"--profile", "--no-coverage"}).Profile || ParseArgs(nil).Profile {
-		t.Fatal("--profile not parsed")
 	}
 }

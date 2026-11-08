@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -33,22 +34,17 @@ func TestHelpMentionsVersionAndNoArgsIsAUsageError(t *testing.T) {
 		t.Fatalf("help: code=%d stdout=%q", code, stdout)
 	}
 	code, stdout, stderr := runCapture(nil, "v1")
-	if code != 2 || stdout != "" || stderr != usage {
+	if code != 1 || stdout != "" || stderr != usage {
 		t.Fatalf("no args: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
-func TestUnknownCommandNamesItAndExits2(t *testing.T) {
-	code, stdout, stderr := runCapture([]string{"--versions"}, "v1")
-	if code != 2 || stdout != "" || stderr != "coderefinery: unknown command \"--versions\"\n\n"+usage {
-		t.Fatalf("got code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-}
-
-func TestSubcommandHelpIsDispatchedUnchanged(t *testing.T) {
-	code, stdout, _ := runCapture([]string{"dry", "--help"}, "v1")
-	if code != 0 || !strings.HasPrefix(stdout, "Usage: dryer [options] [path-or-filter ...]\n") {
-		t.Fatalf("got code=%d stdout=%q", code, stdout)
+func TestUnknownCommandNamesItAndExits1(t *testing.T) {
+	for _, cmd := range []string{"--versions", "crap", "dry", "mutate", "test", "tests", "react"} {
+		code, stdout, stderr := runCapture([]string{cmd}, "v1")
+		if code != 1 || stdout != "" || stderr != "coderefinery: unknown command \""+cmd+"\"\n\n"+usage {
+			t.Fatalf("%s: got code=%d stdout=%q stderr=%q", cmd, code, stdout, stderr)
+		}
 	}
 }
 
@@ -106,18 +102,22 @@ func TestReleaseLdflagsStampTheBinary(t *testing.T) {
 	}
 }
 
-func TestAdditionsAreDispatched(t *testing.T) {
-	for _, c := range []struct{ cmd, prefix string }{
-		{"test", "Usage: coderefinery test [options] [path-or-filter ...]\n"},
-		{"tests", "Usage: coderefinery tests [options]\n"},
-		{"react", "Usage: coderefinery react [options] [path-or-filter ...]\n"},
-	} {
-		code, stdout, _ := runCapture([]string{c.cmd, "--help"}, "v1")
-		if code != 0 || !strings.HasPrefix(stdout, c.prefix) {
-			t.Errorf("%s --help: code=%d stdout=%q", c.cmd, code, stdout[:min(60, len(stdout))])
+// The usage lists exactly the commands of the new surface, and each one's
+// --help is its own.
+func TestUsageListsTheCommandsAndEachHelpIsDispatched(t *testing.T) {
+	var listed []string
+	for _, line := range strings.Split(usage, "\n") {
+		if f := strings.Fields(line); strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && len(f) > 1 {
+			listed = append(listed, f[0])
 		}
-		if !strings.Contains(usage, "\n  "+c.cmd+" ") {
-			t.Errorf("usage lists %s", c.cmd)
+	}
+	if want := []string{"measure", "assay", "refine", "export", "update", "version"}; !reflect.DeepEqual(listed, want) {
+		t.Fatalf("usage lists %v, want %v:\n%s", listed, want, usage)
+	}
+	for _, cmd := range []string{"measure", "assay", "refine", "export"} {
+		code, stdout, _ := runCapture([]string{cmd, "--help"}, "v1")
+		if code != 0 || !strings.HasPrefix(stdout, "Usage: coderefinery "+cmd+" ") {
+			t.Errorf("%s --help: code=%d stdout=%q", cmd, code, stdout[:min(60, len(stdout))])
 		}
 	}
 }

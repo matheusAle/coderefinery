@@ -44,7 +44,7 @@ func TestCommandRunnerCodesOutputAndTimeouts(t *testing.T) {
 		t.Fatalf("timeout %+v", res)
 	}
 	if res := r.Run(Command{Argv: []string{"definitely-not-a-command-coderefinery"}}, dir, 0); res.Code != 127 ||
-		res.Output != "[Errno 2] No such file or directory: 'definitely-not-a-command-coderefinery'" {
+		res.Output != "cannot run definitely-not-a-command-coderefinery: not found" {
 		t.Fatalf("spawn failure %+v", res)
 	}
 	if res := r.Run(Command{Shell: "kill -9 $$"}, dir, 0); res.Code != -9 {

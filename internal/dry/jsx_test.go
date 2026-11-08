@@ -229,36 +229,6 @@ func TestJSXScoreIsJaccardOfSubtreeFingerprints(t *testing.T) {
 	expectPairs(t, findJSXDuplicates(all, o))
 }
 
-func TestJSXFlagsAreHiddenAndImplyJSX(t *testing.T) {
-	if strings.Contains(Help, "--jsx") {
-		t.Fatal("--jsx is listed in --help")
-	}
-	if opts := ParseArgs(nil); opts.JSX.Enabled {
-		t.Fatalf("jsx on by default: %+v", opts.JSX)
-	}
-	if opts := ParseArgs([]string{"--jsx"}); opts.JSX != DefaultJSXOptions() || opts.Help {
-		t.Fatalf("--jsx: %+v", opts.JSX)
-	}
-	opts := ParseArgs([]string{"--jsx-min-nodes", "10", "src", "--jsx-threshold", "0.9", "--jsx-min-elements", "2"})
-	if want := (JSXOptions{Enabled: true, Threshold: 0.9, MinElements: 2, MinNodes: 10}); opts.JSX != want || opts.Help {
-		t.Fatalf("got %+v", opts.JSX)
-	}
-	if !reflect.DeepEqual(opts.Positionals, []string{"src"}) || opts.Threshold != 0.82 {
-		t.Fatalf("dry options changed: %+v", opts)
-	}
-	for args, msg := range map[string]string{
-		"--jsx-threshold x":     "--jsx-threshold requires a number",
-		"--jsx-min-nodes -1":    "--jsx-min-nodes requires a value",
-		"--jsx-min-elements no": "--jsx-min-elements requires a non-negative integer",
-		"--jsx-min-elements":    "--jsx-min-elements requires a value",
-	} {
-		opts := ParseArgs(strings.Fields(args))
-		if !opts.Help || opts.ExitCode != 1 || !strings.HasPrefix(opts.Message, msg+"\n\n") {
-			t.Errorf("%s: %+v", args, opts)
-		}
-	}
-}
-
 func TestJSXSelectionAddsJSXFilesWithoutChangingDry(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	write := func(rel, text string) {
@@ -296,49 +266,6 @@ func TestJSXSelectionAddsJSXFilesWithoutChangingDry(t *testing.T) {
 	jsx.Positionals = []string{"src/b.jsx"}
 	if got := rel(jsx); !reflect.DeepEqual(got, []string{"src/b.jsx"}) {
 		t.Fatalf("named .jsx: %q", got)
-	}
-}
-
-func TestDryJSXWritesItsOwnSectionAndMetrics(t *testing.T) {
-	root, _ := filepath.EvalSymlinks(t.TempDir())
-	for name, src := range map[string]string{"src/A.tsx": jsxCardA, "src/B.jsx": jsxCardB} {
-		_ = os.MkdirAll(filepath.Join(root, "src"), 0o755)
-		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dryEDN := filepath.Join(root, ".metrics", "dry.edn")
-	jsxEDN := filepath.Join(root, ".metrics", "dry-jsx.edn")
-
-	code, out, errs := runDry("--root", root)
-	plain, _ := os.ReadFile(dryEDN)
-	if _, err := os.Stat(jsxEDN); code != 0 || out != "No duplicate candidates found.\n" || err == nil {
-		t.Fatalf("default: exit %d %q %q (dry-jsx.edn: %v)", code, out, errs, err)
-	}
-
-	code, out, errs = runDry("--root", root, "--jsx")
-	wantOut := "No duplicate candidates found.\n\nDuplicate JSX\n=============\n\n" +
-		"DUPLICATE score=1.00\n  src/A.tsx:2-8 <section> 5 elements\n  src/B.jsx:3-9 <section> 5 elements\n"
-	if code != 0 || out != wantOut || errs != "Wrote "+dryEDN+"\nWrote "+jsxEDN+"\n" {
-		t.Fatalf("--jsx: exit %d\n%s\n%q", code, out, errs)
-	}
-	withJSX, _ := os.ReadFile(dryEDN)
-	if string(withJSX) != string(plain) {
-		t.Fatalf("dry.edn changed under --jsx:\n%s", withJSX)
-	}
-	wantEDN := "{:jsx-candidates [\n {:score 1.0\n" +
-		`  :left {:file "src/A.tsx", :start-line 2, :end-line 8, :tag "section", :elements 5, :nodes 43}` + "\n" +
-		`  :right {:file "src/B.jsx", :start-line 3, :end-line 9, :tag "section", :elements 5, :nodes 43}}` + "\n]}\n"
-	if got, _ := os.ReadFile(jsxEDN); string(got) != wantEDN {
-		t.Fatalf("dry-jsx.edn:\n%s", got)
-	}
-
-	// --edn prints dry's map, then the JSX map
-	if _, out, _ := runDry("--root", root, "--jsx", "--edn"); out != "{:candidates []}\n"+wantEDN {
-		t.Fatalf("--edn:\n%s", out)
-	}
-	if _, out, _ := runDry("--root", root, "--jsx-min-elements", "6"); !strings.HasSuffix(out, "\nNo duplicate JSX candidates found.\n") {
-		t.Fatalf("min elements 6:\n%s", out)
 	}
 }
 

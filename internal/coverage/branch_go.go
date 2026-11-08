@@ -39,34 +39,3 @@ func ParseGoBlockLine(raw string, n int) (b GoBlock, ok bool, err error) {
 	}
 	return b, true, nil
 }
-
-// ParseGoBlocks reads a Go coverprofile keeping block columns. Go's cover
-// tool counts basic blocks: an `if` body is a block, its condition is not.
-// Granularity: block (never called a branch). Repeated blocks (one per test
-// binary) add up.
-func ParseGoBlocks(text string) (*BranchSet, error) {
-	set := &BranchSet{}
-	index := map[string]map[[4]int]int{}
-	for i, raw := range SplitLines(text) {
-		b, ok, err := ParseGoBlockLine(raw, i+1)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		if index[b.File] == nil {
-			index[b.File] = map[[4]int]int{}
-			set.add(b.File, &BranchFile{Language: "go", Granularity: GranBlock})
-		}
-		f := set.Files[b.File]
-		if at, ok := index[b.File][b.Pos]; ok {
-			f.Arms[at].Hits += b.Hits
-			continue
-		}
-		index[b.File][b.Pos] = len(f.Arms)
-		f.Arms = append(f.Arms, ArmHit{Line: b.Pos[0], Column: b.Pos[1], EndLine: b.Pos[2], EndColumn: b.Pos[3],
-			Kind: KindBlock, Hits: b.Hits, Reached: -1})
-	}
-	return set, nil
-}

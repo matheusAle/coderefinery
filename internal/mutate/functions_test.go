@@ -7,6 +7,7 @@ package mutate
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -92,32 +93,19 @@ func TestOwnerIsTheTightestFunction(t *testing.T) {
 	}
 }
 
-func TestMutationIDsAreCompactPythonJSON(t *testing.T) {
-	got := mutationID("src/caf/é<&.py", "caf.é<&", "defn/g", 23, 24, ">", ">=")
-	esc := `\` + "u00e9" // json.dumps escape of é
-	want := `["src/caf/` + esc + `<&.py","caf.` + esc + `<&","defn/g",23,24,">",">="]`
-	if got != want {
-		t.Fatalf("got %s\nwant %s", got, want)
+// A site id is the compact JSON array of its parts, HTML characters and
+// non-ASCII as they are (no \u escapes), and distinct per replacement.
+func TestMutationIDsAreCompactJSONArrays(t *testing.T) {
+	id := mutationID("src/café.py", "shop.café", "defn/price", 10, 12, "<", "<=")
+	if id != `["src/café.py","shop.café","defn/price",10,12,"<","<="]` {
+		t.Fatalf("id %s", id)
 	}
-	if f, ok := mutationFile(got); !ok || f != "src/caf/é<&.py" {
-		t.Fatalf("decoded file %q %v", f, ok)
+	var parts []any
+	if err := json.Unmarshal([]byte(mutationID("a.go", "a", "defn/f", 1, 2, "\"x\"\n", "y")), &parts); err != nil ||
+		parts[5] != "\"x\"\n" || parts[3] != 1.0 {
+		t.Fatalf("round trip %v %v", parts, err)
 	}
-	if ns, ok := mutationNamespace(got); !ok || ns != "caf.é<&" {
-		t.Fatalf("decoded namespace %q", ns)
-	}
-	for _, bad := range [][2]any{{"not-json", 0}, {`"hello"`, 0}, {"[1]", 0}, {`["only"]`, 1}} {
-		if _, ok := mutationField(bad[0].(string), bad[1].(int)); ok {
-			t.Errorf("mutationField(%v) must be None", bad)
-		}
-	}
-}
-
-func TestFormSpansMarkPrivateForms(t *testing.T) {
-	root := tempRoot(t)
-	src := "def _hide():\n    return 1\n"
-	path := writeFile(t, filepath.Join(root, "src", "demo.py"), src)
-	spans := newFileUnit(src, path, root, "src/demo.py").spans()
-	if len(spans) != 1 || !spans[0].private || spans[0].key != (formKey{"demo", "defn-/_hide"}) {
-		t.Fatalf("spans %+v", spans)
+	if mutationID("a.go", "a", "defn/f", 1, 2, "<", "<=") == mutationID("a.go", "a", "defn/f", 1, 2, "<", ">") {
+		t.Fatal("ids differ by replacement")
 	}
 }

@@ -2,8 +2,9 @@ package main
 
 // End to end: `coderefinery measure --per-test --mutants=all` then
 // `coderefinery refine` on scratch copies of the fixtures the old `tests`
-// e2e tests used (tests_e2e_test.go, *footprints*_e2e_test.go): the same
-// rows and the same footprint findings, now read from the store.
+// command's e2e tests used: the same rows and the same footprint findings,
+// now read from the store. The old text reports below (*FootprintSections)
+// are kept as the parity reference of those findings.
 
 import (
 	"encoding/json"
@@ -13,8 +14,11 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/footprint"
 )
 
 type refineDoc struct {
@@ -462,4 +466,119 @@ func TestRefineLeavesFixtureSetupOutOfReTests(t *testing.T) {
 	if got := res.keys("same-assertion"); len(got) != 1 {
 		t.Errorf("same assertion %v", got)
 	}
+}
+
+// The old `tests` report's footprint sections per fixture (the parity
+// reference footprintParity reads).
+const footprintSections = `
+Test footprints (python branch): 8 tests, 4 findings
+
+Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+tests/test_quote.py::test_vip_quote_total re-tests shop.pricing.PricingService/price · 1 kill there, all also made by its own tests (test_negative_totals_are_rejected, test_price_of_nothing_is_zero +1; 100% covered, 3/3 mutants killed)
+
+Only guard of a dependency: move the check down into the dependency's unit tests
+tests/test_quote.py::test_shipping_is_free_from_100 is the only guard of shop.pricing.PricingService/shipping for 1 mutant: src/shop/pricing.py:16 >= -> > · its own tests: test_big_orders_ship_free
+
+Same path, same checks: merge or parametrize
+tests/test_quote.py::test_three_items_are_counted ~ tests/test_quote.py::test_two_items_are_counted · footprint 1.00 · same 1 kill · target shop.quote.QuoteService/quote
+
+Same assertion in tests sharing a target: parametrize, or keep one
+assert QuoteService(PricingService()).quote([100, 100], True… · tests/test_quote.py:6 test_vip_quote_total, tests/test_quote.py:10 test_shipping_is_free_from_100 · target shop.quote.QuoteService/quote
+Offenders: 1 test kills nothing, 4 tests are shadowed
+`
+
+const goFootprintSections = `
+Test footprints (go block): 8 tests, 4 findings
+
+Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+example.com/shop/quote::TestVIPQuoteTotal re-tests example.com/shop/pricing.Service/Price · 2 kills there, all also made by its own tests (TestNegativeTotalsAreRejected, TestPriceOfNothingIsZero +1; 100% covered, 4/5 mutants killed)
+
+Only guard of a dependency: move the check down into the dependency's unit tests
+example.com/shop/quote::TestShippingIsFreeFrom100 is the only guard of example.com/shop/pricing.Service/Shipping for 1 mutant: pricing/pricing.go:28 >= -> > · its own tests: TestBigOrdersShipFree
+
+Same path, same checks: merge or parametrize
+example.com/shop/quote::TestThreeItemsAreCounted ~ example.com/shop/quote::TestTwoItemsAreCounted · footprint 1.00 · same 2 kills · target example.com/shop/quote.Service/Quote
+
+Same assertion in tests sharing a target: parametrize, or keep one
+if q, _ := New(pricing.New()).Quote([]float64{100, 100}, tru… · quote/quote_test.go:10 TestVIPQuoteTotal, quote/quote_test.go:16 TestShippingIsFreeFrom100 · target example.com/shop/quote.Service/Quote
+Offenders: 1 test kills nothing, 4 tests are shadowed
+`
+
+func jsFootprintSections(quote, lib, pricing string, line, vipLine, shipLine int) string {
+	return `
+Test footprints (typescript branch): 8 tests, 4 findings
+
+Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+` + quote + `vip quote total re-tests ` + lib + `pricing.PricingService/price · 3 kills there, all also made by its own tests (negative totals are rejected, price of nothing is zero +1; 100% covered, 5/5 mutants killed)
+
+Only guard of a dependency: move the check down into the dependency's unit tests
+` + quote + `shipping is free from 100 is the only guard of ` + lib + `pricing.PricingService/shipping for 1 mutant: ` + pricing + `:` + strconv.Itoa(line) + ` >= -> > · its own tests: big orders ship free
+
+Same path, same checks: merge or parametrize
+` + quote + `three items are counted ~ ` + quote + `two items are counted · footprint 1.00 · same 2 kills · target ` + lib + `quote.QuoteService/quote
+
+Same assertion in tests sharing a target: parametrize, or keep one
+expect(new QuoteService(new PricingService(0.9)).quote([100,… · ` + strings.TrimSuffix(quote, "::") + `:` + strconv.Itoa(vipLine) + ` vip quote total, ` + strings.TrimSuffix(quote, "::") + `:` + strconv.Itoa(shipLine) + ` shipping is free from 100 · target ` + lib + `quote.QuoteService/quote
+Offenders: 1 test kills nothing, 4 tests are shadowed
+`
+}
+
+const javaFootprintSections = `
+Test footprints (java probe): 8 tests, 4 findings
+
+Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::vipQuoteTotal re-tests shop.pricing.PricingService/price · 3 kills there, all also made by its own tests (negativeTotalsAreRejected, priceOfNothingIsZero +1; 100% covered, 5/5 mutants killed)
+
+Only guard of a dependency: move the check down into the dependency's unit tests
+src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::shippingIsFreeFrom100 is the only guard of shop.pricing.PricingService/shipping for 1 mutant: src/main/java/shop/pricing/PricingService.java:28 >= -> > · its own tests: bigOrdersShipFree
+
+Same path, same checks: merge or parametrize
+src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::threeItemsAreCounted ~ src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::twoItemsAreCounted · footprint 1.00 · same 1 kill · target shop.quote.QuoteService/quote
+
+Same assertion in tests sharing a target: parametrize, or keep one
+assertEquals(180.0, new QuoteService(new PricingService()).q… · src/test/java/shop/quote/QuoteServiceTest.java:14 vipQuoteTotal, src/test/java/shop/quote/QuoteServiceTest.java:19 shippingIsFreeFrom100 · target shop.quote.QuoteService/quote
+Offenders: 1 test kills nothing, 4 tests are shadowed
+`
+
+const rustFootprintSections = `
+Test footprints (rust region): 8 tests, 4 findings
+
+Re-tested dependencies: assert the test's own behaviour, or stub the dependency
+tests/quote.rs::vip_quote_total re-tests shop::pricing::PricingService/price · 1 kill there, all also made by its own tests (negative_totals_are_rejected, price_of_nothing_is_zero +1; 100% covered, 2/2 mutants killed)
+
+Only guard of a dependency: move the check down into the dependency's unit tests
+tests/quote.rs::shipping_is_free_from_100 is the only guard of shop::pricing::PricingService/shipping for 1 mutant: src/pricing.rs:23 >= -> > · its own tests: big_orders_ship_free
+
+Same path, same checks: merge or parametrize
+tests/quote.rs::three_items_are_counted ~ tests/quote.rs::two_items_are_counted · footprint 1.00 · same 1 kill · target shop::quote::QuoteService/quote
+
+Same assertion in tests sharing a target: parametrize, or keep one
+assert_eq!(QuoteService::new(PricingService::new()).quote(&[… · tests/quote.rs:6 vip_quote_total, tests/quote.rs:11 shipping_is_free_from_100 · target shop::quote::QuoteService/quote
+Offenders: 2 tests kill nothing, 3 tests are shadowed
+`
+
+// mavenAvailable: mvn and a JDK run outside the repo, as on the scratch copy.
+func mavenAvailable(t *testing.T) bool {
+	for _, argv := range [][]string{{"mvn", "-v"}, {"javac", "-version"}} {
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = t.TempDir()
+		if cmd.Run() != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// rustToolchainMissing names the first tool the Rust collector needs that
+// is not installed, "" when all are.
+func rustToolchainMissing() string {
+	for _, tool := range []string{"cargo", "cargo-nextest", "cargo-llvm-cov"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return tool
+		}
+	}
+	if _, _, err := footprint.FindRustTools("."); err != nil {
+		return "llvm-tools-preview (" + err.Error() + ")"
+	}
+	return ""
 }

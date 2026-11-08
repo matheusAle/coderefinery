@@ -152,18 +152,6 @@ func TestOnlyGuardListsTheMutantsTheDependencysOwnTestsMiss(t *testing.T) {
 	}
 }
 
-func TestOnlyGuardWithoutOwnTestsSaysSo(t *testing.T) {
-	in := shopInput(t)
-	delete(in.Docs[0].Tests, unitTests+"test_big_orders_ship_free")
-	rep := Analyze(in)
-	if len(rep.OnlyGuard) != 2 || rep.OnlyGuard[0].Own != nil {
-		t.Fatalf("both quote tests now guard shipping alone: %+v", rep.OnlyGuard)
-	}
-	if !strings.Contains(rep.Section(), "· no test targets it\n") {
-		t.Errorf("section:\n%s", rep.Section())
-	}
-}
-
 func TestSamePathNeedsEqualKillsAndASharedWeightyTarget(t *testing.T) {
 	rep := Analyze(shopInput(t))
 	want := []SamePath{{A: quoteTest + "test_three_items_are_counted", B: quoteTest + "test_two_items_are_counted",
@@ -230,73 +218,11 @@ func TestPythonAssertionsNeedACallAndStayInTheTestBody(t *testing.T) {
 	}
 }
 
-func TestSectionAndEDN(t *testing.T) {
-	rep := Analyze(shopInput(t))
-	rep.Granularity = map[string]string{"python": GranBranch}
-	section := rep.Section()
-	for _, want := range []string{
-		"\nTest footprints (python branch): 8 tests, 4 findings\n",
-		"\nRe-tested dependencies: assert the test's own behaviour, or stub the dependency\n" + quoteTest +
-			"test_vip_quote_total re-tests " + priceFn + " · 1 kill there, all also made by its own tests (test_negative_totals_are_rejected, test_price_of_nothing_is_zero +1; 100% covered, 3/3 mutants killed)\n",
-		"\nOnly guard of a dependency: move the check down into the dependency's unit tests\n" + quoteTest +
-			"test_shipping_is_free_from_100 is the only guard of " + shipFn + " for 1 mutant: src/shop/pricing.py:16 >= -> > · its own tests: test_big_orders_ship_free\n",
-		"\nSame path, same checks: merge or parametrize\n" + quoteTest + "test_three_items_are_counted ~ " + quoteTest +
-			"test_two_items_are_counted · footprint 1.00 · same 1 kill · target " + quoteFn + "\n",
-		"\nSame assertion in tests sharing a target: parametrize, or keep one\nassert QuoteService(PricingService()).quote([100, 100], True… · tests/test_quote.py:6 test_vip_quote_total, tests/test_quote.py:10 test_shipping_is_free_from_100 · target " + quoteFn + "\n",
-	} {
-		if !strings.Contains(section, want) {
-			t.Errorf("section lacks %q:\n%s", want, section)
-		}
-	}
-	e := rep.EDN()
-	for _, want := range []string{
-		`{:granularity {"python" "branch"} :tests 8 :thresholds {:own-coverage 0.8 :own-score 0.8 :same-path 0.9} :retested [`,
-		"\n  {:test \"" + quoteTest + "test_vip_quote_total\" :function \"" + priceFn + "\" :file \"src/shop/pricing.py\" :kills 1 :own [",
-		`:own-coverage 1.0 :own-killed 3 :mutants 3}`,
-		`:mutants ["shipping >="] :own ["` + unitTests + `test_big_orders_ship_free"]}`,
-		`{:tests ["` + quoteTest + `test_three_items_are_counted" "` + quoteTest + `test_two_items_are_counted"] :targets ["` + quoteFn + `"] :jaccard 1.0 :kills 1}`,
-		`:sites [{:test "` + quoteTest + `test_vip_quote_total" :file "tests/test_quote.py" :line 6} {:test "`,
-	} {
-		if !strings.Contains(e, want) {
-			t.Errorf("EDN lacks %q:\n%s", want, e)
-		}
-	}
-	if !strings.HasSuffix(e, "\n]}") {
-		t.Errorf("EDN ends the map: %q", e[len(e)-10:])
-	}
-}
-
-func TestKeepNarrowsToTheShownTests(t *testing.T) {
-	rep := Analyze(shopInput(t))
-	rep.Keep(func(id string) bool { return id == quoteTest+"test_two_items_are_counted" })
-	if len(rep.Retested)+len(rep.OnlyGuard)+len(rep.SameAssertion) != 0 || len(rep.SamePath) != 1 {
-		t.Errorf("kept: %+v", rep)
-	}
-}
-
 func TestStaleTestsAreLeftOut(t *testing.T) {
 	in := shopInput(t)
 	in.Cases = in.Cases[:0]
 	if rep := Analyze(in); rep.Tests != 0 || rep.Findings() != 0 {
 		t.Errorf("no test is in the results: %+v", rep)
-	}
-}
-
-func TestArmsIndexMapsEveryUnitOntoItsDecisionAndTests(t *testing.T) {
-	GeneratedAt = func() string { return "T" }
-	arms := Arms(shopRoot, []*Doc{shopDoc()})
-	if len(arms) != 8 {
-		t.Fatalf("8 arms in the universe, got %d", len(arms))
-	}
-	want := Arm{File: pricingPy, Unit: "16>18", Granularity: GranBranch, Line: 16, Function: shipFn, Decision: "if total >= 100", Arm: "false",
-		Tests: []string{quoteTest + "test_three_items_are_counted", quoteTest + "test_two_items_are_counted"}}
-	if !reflect.DeepEqual(arms[5], want) {
-		t.Errorf("arm 16>18:\n got %+v\nwant %+v", arms[5], want)
-	}
-	text := RenderArms(arms)
-	if !strings.HasPrefix(text, "{:version 1 :generated-at \"T\" :arms [\n") ||
-		!strings.Contains(text, "\n  {:file \"src/shop/quote.py\" :unit \"9>10\" :line 9 :granularity \"branch\" :function \""+quoteFn+"\" :decision \"if not items\" :arm \"true\" :tests []}\n") {
-		t.Errorf("arms.edn:\n%s", text)
 	}
 }
 
@@ -323,7 +249,7 @@ func TestWriteReadRoundTripsWithEmptyListsAsArrays(t *testing.T) {
 func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 	root := t.TempDir()
 	module := filepath.Join(root, "svc")
-	f := NewPythonFiles(filepath.Join(root, ".metrics", "tests", "python", "svc"))
+	f := NewPythonFiles(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
 	cov := testutil.WriteFile(t, filepath.Join(root, "coverage.json"), `{"meta":{"version":"7.17.1","branch_coverage":true},"files":{
 "app/a.py":{"executed_lines":[2,3],"missing_lines":[5],"executed_branches":[[2,3]],"missing_branches":[[2,5]]},
 "tests/test_a.py":{"executed_lines":[1],"missing_lines":[],"executed_branches":[],"missing_branches":[]}}}`)
@@ -356,7 +282,7 @@ func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 func pythonModuleFiles(t *testing.T, report, helper string) (root, module, cov string, f PythonFiles) {
 	root = t.TempDir()
 	module = filepath.Join(root, "svc")
-	f = NewPythonFiles(filepath.Join(root, ".metrics", "tests", "python", "svc"))
+	f = NewPythonFiles(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
 	cov = testutil.WriteFile(t, filepath.Join(root, "coverage.json"), report)
 	if helper != "" {
 		testutil.WriteFile(t, f.Contexts, helper)
@@ -444,28 +370,6 @@ func lineDoc() *Doc {
 	return doc
 }
 
-func TestLineFootprintsClaimNoArm(t *testing.T) {
-	GeneratedAt = func() string { return "T" }
-	if text := RenderArms(Arms(shopRoot, []*Doc{lineDoc()})); text != "{:version 1 :generated-at \"T\" :arms [\n]}\n" {
-		t.Errorf("arms.edn lists only units that exist:\n%s", text)
-	}
-	in := shopInput(t)
-	in.Docs = []*Doc{lineDoc()}
-	rep := Analyze(in)
-	if !reflect.DeepEqual(rep.Granularity, map[string]string{"python": GranLine}) ||
-		!strings.Contains(rep.Section(), "\nTest footprints (python line): 8 tests, 4 findings\n") {
-		t.Errorf("granularity %v:\n%s", rep.Granularity, rep.Section())
-	}
-	// own coverage and the same-path Jaccard fall back to lines: price's own tests run all its body lines
-	if len(rep.Retested) != 1 || rep.Retested[0].OwnCoverage != 1 || len(rep.SamePath) != 1 || rep.SamePath[0].Jaccard != 1 {
-		t.Errorf("retested %+v same path %+v", rep.Retested, rep.SamePath)
-	}
-	in.Docs = []*Doc{shopDoc(), lineDoc()}
-	if rep := Analyze(in); rep.Granularity["python"] != "branch+line" {
-		t.Errorf("a branch module next to a line module: %q", rep.Granularity["python"])
-	}
-}
-
 func TestPythonFilesInstallTheEmbeddedCollector(t *testing.T) {
 	f := NewPythonFiles(t.TempDir())
 	if err := f.Install(); err != nil {
@@ -546,5 +450,56 @@ func TestBuildPythonKeepsWhatOnlyFixturesRan(t *testing.T) {
 	doc, _ = BuildPython(root, module, cov, "/v/bin/python", f)
 	if got := doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"]; !reflect.DeepEqual(got.SetupLines, []int{3}) {
 		t.Errorf("a teardown-only line is setup-only: %+v", got)
+	}
+}
+
+func TestOnlyGuardWithoutOwnTestsSaysSo(t *testing.T) {
+	in := shopInput(t)
+	delete(in.Docs[0].Tests, unitTests+"test_big_orders_ship_free")
+	rep := Analyze(in)
+	if len(rep.OnlyGuard) != 2 || rep.OnlyGuard[0].Own != nil || rep.OnlyGuard[1].Own != nil {
+		t.Fatalf("both quote tests now guard shipping alone, with no own test: %+v", rep.OnlyGuard)
+	}
+}
+
+func TestArmsIndexMapsEveryUnitOntoItsDecisionAndTests(t *testing.T) {
+	arms := Arms(shopRoot, []*Doc{shopDoc()})
+	if len(arms) != 8 {
+		t.Fatalf("8 arms in the universe, got %d", len(arms))
+	}
+	want := Arm{File: pricingPy, Unit: "16>18", Granularity: GranBranch, Line: 16, Function: shipFn, Decision: "if total >= 100", Arm: "false",
+		Tests: []string{quoteTest + "test_three_items_are_counted", quoteTest + "test_two_items_are_counted"}}
+	if !reflect.DeepEqual(arms[5], want) {
+		t.Errorf("arm 16>18:\n got %+v\nwant %+v", arms[5], want)
+	}
+	untested := Arm{File: "src/shop/quote.py", Unit: "9>10", Granularity: GranBranch, Line: 9, Function: quoteFn, Decision: "if not items", Arm: "true"}
+	found := false
+	for _, a := range arms {
+		if a.File == untested.File && a.Unit == untested.Unit {
+			found = len(a.Tests) == 0 && a.Decision == untested.Decision && a.Arm == untested.Arm && a.Function == untested.Function
+		}
+	}
+	if !found {
+		t.Errorf("arm 9>10 (no test takes it) missing or wrong: %+v", arms)
+	}
+}
+
+func TestLineFootprintsClaimNoArm(t *testing.T) {
+	if arms := Arms(shopRoot, []*Doc{lineDoc()}); len(arms) != 0 {
+		t.Errorf("a line footprint lists no arm: %+v", arms)
+	}
+	in := shopInput(t)
+	in.Docs = []*Doc{lineDoc()}
+	rep := Analyze(in)
+	if !reflect.DeepEqual(rep.Granularity, map[string]string{"python": GranLine}) || rep.Tests != 8 {
+		t.Errorf("granularity %v, %d tests", rep.Granularity, rep.Tests)
+	}
+	// own coverage and the same-path Jaccard fall back to lines: price's own tests run all its body lines
+	if len(rep.Retested) != 1 || rep.Retested[0].OwnCoverage != 1 || len(rep.SamePath) != 1 || rep.SamePath[0].Jaccard != 1 {
+		t.Errorf("retested %+v same path %+v", rep.Retested, rep.SamePath)
+	}
+	in.Docs = []*Doc{shopDoc(), lineDoc()}
+	if rep := Analyze(in); rep.Granularity["python"] != "branch+line" {
+		t.Errorf("a branch module next to a line module: %q", rep.Granularity["python"])
 	}
 }

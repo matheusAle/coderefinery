@@ -14,9 +14,3 @@ func TestAtLeastComparesMajorThenMinor(t *testing.T) {
 		}
 	}
 }
-
-func TestMatchesAnyIsASubstringTest(t *testing.T) {
-	if !matchesAny("/r/src/cart.py", []string{"nope", "src/c"}) || matchesAny("/r/src/cart.py", []string{"tests"}) || matchesAny("/r/a.py", nil) {
-		t.Fatal("matchesAny")
-	}
-}

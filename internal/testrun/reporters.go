@@ -9,7 +9,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
-// The reporter pieces `test` and `mutate --attribute` share (§2.1).
+// The reporter pieces measure's plans and mutant attribution share (§2.1).
 
 // PytestReporter makes pytest write xunit1 JUnit (node ids) to results and
 // cancels a fail-fast -x in addopts.

@@ -18,7 +18,7 @@ type Function struct {
 	EndByte   int
 }
 
-// Entry is one row of the CRAP report and of .metrics/crap.edn.
+// Entry is one CRAP row: a function, its complexity, coverage and score.
 // Coverage and Crap are nil for --no-coverage.
 type Entry struct {
 	Name       string

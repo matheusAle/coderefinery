@@ -296,7 +296,7 @@ func rustCovered(m rustModule, universe map[string]*rustUniverse, units map[stri
 }
 
 // locateRust maps an llvm unit onto the decision and arm crap counts: a
-// region by the arm holding its start (crap --branches), except the
+// region by the arm holding its start (internal/branch), except the
 // one-column region on the closing brace of an if without else, which llvm
 // counts when the condition is false; a branch outcome by LlvmArm (an
 // operand's arm label gets the outcome).

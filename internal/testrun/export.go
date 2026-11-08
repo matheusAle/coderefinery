@@ -2,14 +2,15 @@ package testrun
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
 )
 
 // ModulePlan is one module's plan as internal/measure consumes it: the
-// commands, reporters and collectors `test` uses, with every output under
-// the dir PlanModule was given. Building it only probes tools; setup writes
-// wait for Prepare.
+// commands, reporters and collectors, with every output under the dir
+// PlanModule was given. Building it only probes tools; setup writes and
+// the removal of stale reports wait for Prepare.
 type ModulePlan struct {
 	Tool        string
 	Hint        string // a missing tool or plugin: nothing can run
@@ -42,6 +43,14 @@ func PlanModule(root, language, dir string, files []string, out string, coverage
 	}
 	prepare := p.prepare
 	mp.Prepare = func() error {
+		// reports a previous run left (target/surefire-reports, nextest's
+		// junit.xml, coverage files): a test since deleted must not come back
+		for _, pattern := range p.cleanup {
+			matches, _ := filepath.Glob(pattern)
+			for _, m := range matches {
+				_ = os.Remove(m)
+			}
+		}
 		if err := os.MkdirAll(p.covDir(), 0o777); err != nil {
 			return err
 		}

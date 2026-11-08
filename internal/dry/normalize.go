@@ -41,7 +41,7 @@ var (
 	typeArgsTypes = set("type_arguments", "type_parameters")
 )
 
-// normalizer carries the source and, for dry --jsx, the JSX state that
+// normalizer carries the source and, for duplicate JSX, the JSX state that
 // takes over JSX element nodes (jsx.go); jsx is nil for dryer's forms.
 type normalizer struct {
 	src []byte

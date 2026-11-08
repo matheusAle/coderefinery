@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
@@ -101,18 +100,18 @@ func setEnv(env []string, key, value string) []string {
 	return append(out, key+"="+value)
 }
 
-// spawnError is Python's str(OSError) for a failed Popen.
+// spawnError is one line for a command that could not start.
 func spawnError(err error, argv0, cwd string) string {
 	if info, serr := os.Stat(cwd); serr != nil || !info.IsDir() {
-		return "[Errno 2] No such file or directory: " + pyfmt.PyRepr(cwd)
+		return "cannot run " + argv0 + ": no directory " + cwd
 	}
 	switch {
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
-		return "[Errno 2] No such file or directory: " + pyfmt.PyRepr(argv0)
+		return "cannot run " + argv0 + ": not found"
 	case errors.Is(err, fs.ErrPermission):
-		return "[Errno 13] Permission denied: " + pyfmt.PyRepr(argv0)
+		return "cannot run " + argv0 + ": permission denied"
 	}
-	return err.Error()
+	return "cannot run " + argv0 + ": " + err.Error()
 }
 
 // Run is CommandRunner.run: merged stdout+stderr captured as text, its own
@@ -173,4 +172,13 @@ func exitCode(err error) int {
 		return ee.ExitCode()
 	}
 	return 1
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

@@ -113,7 +113,7 @@ func (sf *sourceFile) targets(t Target) []*Func {
 }
 
 // locate maps a unit onto the decision and arm crap counts (the
-// `crap --branches` rules, internal/branch): an arc by ArcArm, Go units by
+// internal/branch rules): an arc by ArcArm, Go units by
 // locateGo, an Istanbul arm by IstanbulArm, a JaCoCo probe by locateProbe,
 // llvm units by locateRust. Other kinds are located by the collector waves
 // that produce them.

@@ -2,16 +2,12 @@ package e2e
 
 // End to end: the store-backed mutants engine (internal/mutate Measure, the
 // engine of `measure --mutants`) on the footprints fixtures, per language.
-// `test --footprints` stands in for measure's level 0/1 (results, coverage,
-// footprints are loaded into a store the way measure writes them); the
-// engine then runs once narrowed to covering tests and once with the full
-// suite, and both must store the same outcomes and killers.
+// `measure --per-test` stores level 0/1 (results, coverage, footprints);
+// the engine then runs once narrowed to covering tests and once with the
+// full suite, and both must store the same outcomes and killers.
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,11 +18,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/mutate"
 	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
 // TestMain lets this test binary stand in for coderefinery when the Go
@@ -147,137 +144,65 @@ type mutantsFixture struct {
 	req mutate.Request
 }
 
-func blobOf(data []byte) string {
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d\x00", len(data))
-	h.Write(data)
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-// storeLayers runs `test --footprints` on root and stores its one module's
-// results, coverage (the union of the footprints) and footprints.
+// storeLayers runs `measure --per-test` on root (results, coverage and
+// footprints of its one module, stored as measure stores them) and
+// returns the mutants request over the module's footprint universe.
 func storeLayers(t *testing.T, root, lang, wantSummary string) mutantsFixture {
 	t.Helper()
-	var out, errb bytes.Buffer
-	code := testrun.Main([]string{"--root", root, "--footprints"}, &out, &errb)
-	stderr := errb.String()
-	if code != 0 || !strings.Contains(stderr, wantSummary) {
-		t.Fatalf("test --footprints exit %d, want %q:\n%s", code, wantSummary, stderr)
-	}
-	recs, err := testrun.ReadRuns(root)
-	if err != nil || len(recs) != 1 {
-		t.Fatalf("runs.edn %v %+v", err, recs)
-	}
-	rec := recs[0]
-	results, err := testrun.LoadModuleResults(root, rec.Results, rec.Module, rec.Tool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := footprint.Read(filepath.Join(root, filepath.FromSlash(rec.Footprints)))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
+	root = discover.Resolve(root)
+	var errb strings.Builder
+	rep, err := measure.Run(ctx, measure.Options{Root: root, Config: config.Default(), PerTest: true, KeepRaw: true, Repeat: 1,
+		TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
+	if err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || !strings.Contains(errb.String(), wantSummary) {
+		t.Fatalf("measure --per-test: %v, want %q:\n%s", err, wantSummary, errb.String())
+	}
+	mod := rep.Modules[0]
+	doc, err := footprint.Read(filepath.Join(root, ".coderefinery", "work", "raw", filepath.FromSlash(measure.Slug(lang, mod.Dir)), footprint.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := measure.ReadTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := store.Open(ctx, root, store.Options{Tool: "e2e"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	var tests []store.Test
-	for _, c := range results.Cases {
-		tests = append(tests, store.Test{Key: c.ID, Locator: c.Locator, File: c.File, Suite: c.Suite, Name: c.Name, Base: c.Base,
-			Parent: c.Parent, Status: store.TestStatus(c.Status), Duration: c.Duration, Failure: c.Failure})
+	m, ok, err := s.FindModule(ctx, mod.Dir, mod.Lang)
+	if err != nil || !ok {
+		t.Fatalf("module %s: %v", mod.Dir, err)
 	}
-	var files []mutate.File
-	req := mutate.Request{Root: root, Lang: lang, ModuleDir: filepath.Join(root, filepath.FromSlash(rec.Module)),
+	req := mutate.Request{Root: root, Snapshot: rep.Snapshot.ID, Lang: lang, ModuleDir: filepath.Join(root, filepath.FromSlash(mod.Dir)),
+		Key:  store.RunKey{Module: m.ID, Layer: store.Mutants, InputHash: mod.InputHash, Producer: mutate.Producer},
 		Mode: mutate.ModeAll, MinTimeout: 300, MaxWorkers: 4, Stderr: &strings.Builder{}}
-	err = s.Update(ctx, func(tx *store.Tx) error {
-		snap, err := tx.Snapshot("e2e", "tree", false)
-		if err != nil {
-			return err
+	for _, l := range mod.Layers {
+		switch l.Layer {
+		case store.Results:
+			req.Results = l.Run
+		case store.Coverage:
+			req.Coverage = l.Run
+		case store.Footprints:
+			req.Footprints = l.Run
 		}
-		mod, err := tx.Module(rec.Module, lang, rec.Tool)
-		if err != nil {
-			return err
-		}
-		req.Snapshot, req.Key = snap.ID, store.RunKey{Module: mod.ID, InputHash: "in"}
-		fvs := map[string]int64{}
-		var cov []store.FileCoverage
-		var paths []string
-		for p := range doc.Files {
-			paths = append(paths, p)
-		}
-		sort.Strings(paths)
-		for _, p := range paths {
-			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
-			if err != nil {
-				return err
-			}
-			blob := blobOf(data)
-			fv, err := tx.FileVersion(p, blob, strings.Count(string(data), "\n"))
-			if err != nil {
-				return err
-			}
-			fvs[p] = fv
-			files = append(files, mutate.File{Path: p, Blob: blob})
-			hit := store.Bits{}
-			for _, ft := range doc.Tests {
-				if c := ft.Covered[p]; c != nil {
-					for _, l := range c.Lines {
-						hit.Set(l)
-					}
-				}
-			}
-			cov = append(cov, store.FileCoverage{FileVersion: fv, Exec: store.BitsOf(doc.Files[p].Lines...), Hit: hit})
-		}
-		key := func(l store.Layer) store.RunKey {
-			return store.RunKey{Module: mod.ID, Layer: l, InputHash: "in", Producer: 1}
-		}
-		rw, err := tx.NewRun(snap.ID, key(store.Results))
-		if err == nil {
-			err = rw.Tests(tests)
-		}
-		if err == nil {
-			err = rw.Finish(store.RunOK, "", 1)
-		}
-		if err != nil {
-			return err
-		}
-		req.Results = rw.ID()
-		if rw, err = tx.NewRun(snap.ID, key(store.Coverage)); err == nil {
-			err = rw.Coverage(cov)
-		}
-		if err == nil {
-			err = rw.Finish(store.RunOK, "", 1)
-		}
-		if err != nil {
-			return err
-		}
-		req.Coverage = rw.ID()
-		var fps []store.Footprint
-		for id, ft := range doc.Tests {
-			for p, c := range ft.Covered {
-				if fv, ok := fvs[p]; ok {
-					fps = append(fps, store.Footprint{Test: id, FileVersion: fv, Lines: store.BitsOf(c.Lines...)})
-				}
-			}
-		}
-		if rw, err = tx.NewRun(snap.ID, key(store.Footprints)); err == nil {
-			err = rw.Tests(tests)
-		}
-		if err == nil {
-			err = rw.Footprints(fps)
-		}
-		if err == nil {
-			err = rw.Finish(store.RunOK, "", 1)
-		}
-		req.Footprints = rw.ID()
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	req.Files = files
+	if req.Results == 0 || req.Coverage == 0 || req.Footprints == 0 {
+		t.Fatalf("layers %+v", mod.Layers)
+	}
+	var paths []string
+	for p := range doc.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		blob, err := tree.BlobOf(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Files = append(req.Files, mutate.File{Path: p, Blob: blob})
+	}
 	return mutantsFixture{s: s, req: req}
 }
 

@@ -35,7 +35,7 @@ type PythonFiles struct {
 	Contexts string // the helper's output
 }
 
-// NewPythonFiles lays the files out under out (.metrics/tests/python[/<slug>]).
+// NewPythonFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewPythonFiles(out string) PythonFiles {
 	dir := filepath.Join(out, "footprints")
 	cov := filepath.Join(out, "coverage")
@@ -68,11 +68,6 @@ func (f PythonFiles) Env() []string {
 		path += string(os.PathListSeparator) + old
 	}
 	return []string{"COVERAGE_CORE=ctrace", "CODEREFINERY_TARGETS_DIR=" + f.Targets, "PYTHONPATH=" + path}
-}
-
-// Stale is the collector's previous outputs (globs), removed before a run.
-func (f PythonFiles) Stale() []string {
-	return []string{f.Contexts, filepath.Join(f.Targets, "targets-*.json")}
 }
 
 type coveragePyReport struct {

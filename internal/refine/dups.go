@@ -1,7 +1,6 @@
 package refine
 
-// dups: duplicated test functions (old `dry --tests`, docs/design-tests.md
-// §7): the dry engine over test files only, both sides test functions.
+// dups: duplicated test functions (docs/design-tests.md §7): the dry engine over test files only, both sides test functions.
 // Static: it needs no store. Empty and disabled stubs are left out before
 // pairing (commons-cli: 1830 of 1934 test pairs were empty
 // `@Override @Test @Disabled("…") void testX() {}` overrides paired with

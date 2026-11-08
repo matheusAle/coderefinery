@@ -79,6 +79,16 @@ func trackedSource(path, root string, keep func(string) bool) bool {
 	return keep(path)
 }
 
+// Options select the files dryer reads (dryer's cli.select_files rules).
+type Options struct {
+	ProjectRoot string
+	SourceRoots []string
+	Positionals []string
+	Changed     bool
+	Tests       bool       // test files too
+	JSX         JSXOptions // JSX files too when Enabled
+}
+
 // SelectFiles is cli.select_files: sorted, deduplicated, resolved paths.
 func SelectFiles(opts Options) ([]string, error) {
 	walk, keep := IterSourceFiles, isSource

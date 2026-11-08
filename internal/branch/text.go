@@ -32,25 +32,3 @@ func ArmText(a Arm) string {
 	}
 	return a.Label + " arm never taken"
 }
-
-func blockText(start, end int) string {
-	if start == end {
-		return fmt.Sprintf("block %d never executed", start)
-	}
-	return fmt.Sprintf("block %d-%d never executed", start, end)
-}
-
-func regionText(l, c, el, ec int) string {
-	return fmt.Sprintf("region %d:%d-%d:%d never executed", l, c, el, ec)
-}
-
-func countText(missed, total int) string {
-	if total == 1 {
-		return "1 of 1 branch missed"
-	}
-	return fmt.Sprintf("%d of %d branches missed", missed, total)
-}
-
-func formText(missed, total int) string {
-	return fmt.Sprintf("%d of %d forms not covered", missed, total)
-}

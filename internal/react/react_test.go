@@ -1,7 +1,9 @@
 package react
 
 import (
+	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -30,7 +32,7 @@ func unitNamed(t *testing.T, f File, name string) Unit {
 func entryCC(f File) map[string]string {
 	out := map[string]string{}
 	for _, e := range f.Entries {
-		out[e.Name] = e.Kind + " " + itoa(e.Complexity)
+		out[e.Name] = e.Kind + " " + strconv.Itoa(e.Complexity)
 	}
 	return out
 }
@@ -311,71 +313,13 @@ func TestCheckAppliesLimitsAndTheCrapGate(t *testing.T) {
 	}
 }
 
-func TestParseArgs(t *testing.T) {
-	o := ParseArgs([]string{"--no-coverage", "--max-props", "9", "--max-elements", "40", "--max-nested", "off", "--crap", "8", "src"})
-	if o.Help || !o.NoCoverage || o.Limits.Crap != 8 || o.Limits.Max["props"] != 9 ||
-		o.Limits.Max["elements"] != 40 || o.Limits.Max["nested"] != -1 || !reflect.DeepEqual(o.Positionals, []string{"src"}) {
-		t.Fatalf("opts = %+v", o)
+// violationText is a violation as one line: "props 8 > 7".
+func violationText(v Violation) string {
+	switch v.Metric {
+	case "crap":
+		return fmt.Sprintf("crap %.1f >= %.1f", v.Value, v.Limit)
+	case "complexity":
+		return fmt.Sprintf("complexity %d >= %.1f (no coverage)", int(v.Value), v.Limit)
 	}
-	for args, msg := range map[string]string{
-		"--bogus":                               "Unknown option: --bogus",
-		"--max-props":                           "--max-props requires a value",
-		"--max-props x":                         "--max-props requires a non-negative integer or off",
-		"--crap x":                              "--crap requires a number",
-		"--no-coverage --coverage-command":      "--coverage-command requires a value",
-		"--no-coverage --use-existing-coverage": "--no-coverage cannot be combined with --coverage-command or --use-existing-coverage",
-	} {
-		o := ParseArgs(strings.Fields(args))
-		if !o.Help || o.ExitCode != 1 || !strings.HasPrefix(o.Message, msg+"\n\nUsage: coderefinery react") {
-			t.Errorf("%s: %+v", args, o.Message[:min(80, len(o.Message))])
-		}
-	}
-	if h := ParseArgs([]string{"-h"}); !h.Help || h.ExitCode != 0 || !strings.Contains(h.Message, " pass-through 3,") {
-		t.Fatalf("help = %q", h.Message)
-	}
-}
-
-func TestRenderEDNAndReport(t *testing.T) {
-	entries := []Entry{{Name: "A#useEffect#1", Namespace: "src.A", Kind: KindCallback, Unit: "A", Path: "src/A.tsx",
-		StartLine: 3, EndLine: 4, Complexity: 2, Coverage: f64(50), Crap: f64(2.5)}}
-	units := []Unit{
-		{Name: "A", Namespace: "src.A", Kind: KindComponent, Path: "src/A.tsx", Line: 1, Render: 2, Logic: 1,
-			Props: Props{Count: 2, Callback: 1, PassThrough: []string{"x"}}, Hooks: Hooks{Effects: 1, MaxDeps: 1},
-			Cost: Cost{Depth: 1, Elements: 1}},
-		{Name: "useB", Namespace: "src.A", Kind: KindHook, Path: "src/A.tsx", Line: 9, Render: 1, Logic: 1},
-	}
-	violations := []Violation{{"A", "src.A", "src/A.tsx", 1, "pass-through", 4, 3}}
-	want := `{:entries [
-  {:name "A#useEffect#1", :namespace "src.A", :kind :callback, :unit "A", :path "src/A.tsx", :line 3, :complexity 2, :coverage 50.0, :crap 2.5}
-]
- :components [
-  {:name "A", :namespace "src.A", :kind :component, :path "src/A.tsx", :line 1, :render 2, :logic 1,
-   :props {:count 2, :boolean 0, :optional 0, :callback 1, :rest false, :pass-through ["x"], :open false},
-   :hooks {:state 0, :effects 1, :max-deps 1, :setter-effects 0},
-   :render-cost {:jsx-depth 1, :elements 1, :inline-functions 0, :inline-objects 0, :nested-components 0}}
-  {:name "useB", :namespace "src.A", :kind :hook, :path "src/A.tsx", :line 9, :render 1, :logic 1,
-   :props nil,
-   :hooks {:state 0, :effects 0, :max-deps 0, :setter-effects 0},
-   :render-cost {:jsx-depth 0, :elements 0, :inline-functions 0, :inline-objects 0, :nested-components 0}}
-]
- :violations [
-  {:name "A", :namespace "src.A", :path "src/A.tsx", :line 1, :metric :pass-through, :value 4.0, :limit 3.0}
-]}
-`
-	if got := RenderEDN(entries, units, violations); got != want {
-		t.Fatalf("edn:\n%s\nwant:\n%s", got, want)
-	}
-	if got := RenderEDN(nil, nil, nil); got != "{:entries []\n :components []\n :violations []}\n" {
-		t.Fatalf("empty edn = %q", got)
-	}
-	report := FormatReport(entries, units, violations)
-	for _, line := range []string{
-		"A#useEffect#1                  callback  src.A                                   3    2   50.0%      2.5",
-		"useB                           src.A                                    1     1     -    -   -  -    -    -     0   0    0     0     0     0    0     0    0",
-		"A                              src.A                               pass-through 4 > 3",
-	} {
-		if !strings.Contains(report, "\n"+line+"\n") {
-			t.Errorf("report lacks %q:\n%s", line, report)
-		}
-	}
+	return fmt.Sprintf("%s %d > %d", v.Metric, int(v.Value), int(v.Limit))
 }

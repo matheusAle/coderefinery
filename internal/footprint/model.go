@@ -1,9 +1,9 @@
 // Package footprint is per-test footprints (docs/design-footprints.md): what
 // each test executes (lines and branch arms, blocks, regions or probes) and
 // which functions its body calls directly, crossed with the kill matrix of
-// `mutate --attribute`. Collectors (one per language) write the standard
-// file this package reads; the analysis, the `coderefinery tests` sections
-// and the arm -> tests index are language-agnostic.
+// the stored mutants. Collectors (one per language) build the doc measure
+// stores; the analysis refine runs and the arm -> tests index are
+// language-agnostic.
 package footprint
 
 import (
@@ -17,7 +17,7 @@ import (
 // Format is the version of the standard footprints file.
 const Format = 1
 
-// FileName is the standard file under .metrics/tests/<lang>[/<slug>]/.
+// FileName is the doc measure keeps under .coderefinery/work/raw/<slug>/ with --keep-raw.
 const FileName = "footprints.json"
 
 // Granularities: what a unit is. Only "branch" names an arm of a decision.

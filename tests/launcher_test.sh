@@ -82,32 +82,32 @@ expect() { # expect CASE CODE PATTERN: exit code and an output line matching PAT
 mkdir -p "$T/bins" "$T/pathbin"
 fake "$T/bins/explicit" explicit 3
 fake "$T/pathbin/coderefinery" path 0
-run explicit "CODEREFINERY_BIN=$T/bins/explicit" "PATH=$T/pathbin:$T/sysbin" -- crap --changed
-expect "CODEREFINERY_BIN is used, args and exit status pass through" 3 '^explicit:crap --changed:$'
+run explicit "CODEREFINERY_BIN=$T/bins/explicit" "PATH=$T/pathbin:$T/sysbin" -- assay --changed
+expect "CODEREFINERY_BIN is used, args and exit status pass through" 3 '^explicit:assay --changed:$'
 
-run explicit-missing "CODEREFINERY_BIN=$T/bins/nope" -- dry
+run explicit-missing "CODEREFINERY_BIN=$T/bins/nope" -- assay
 expect "CODEREFINERY_BIN that is not executable fails with 127" 127 "CODEREFINERY_BIN=$T/bins/nope is not an executable file"
 
 # 2. coderefinery on PATH.
-run path "PATH=$T/pathbin:$T/sysbin" -- dry --threshold 0.8
-expect "coderefinery on PATH is used" 0 '^path:dry --threshold 0.8:1$'
+run path "PATH=$T/pathbin:$T/sysbin" -- assay --only dry
+expect "coderefinery on PATH is used" 0 '^path:assay --only dry:1$'
 
 # 3. The cache, under XDG_CACHE_HOME and under HOME/.cache.
 mkdir -p "$T/xdg/coderefinery/$VERSION"
 fake "$T/xdg/coderefinery/$VERSION/coderefinery" xdg-cache 0
-run xdg "XDG_CACHE_HOME=$T/xdg" -- mutate --scan
-expect "cached binary under XDG_CACHE_HOME is used" 0 '^xdg-cache:mutate --scan:$'
+run xdg "XDG_CACHE_HOME=$T/xdg" -- measure --plan
+expect "cached binary under XDG_CACHE_HOME is used" 0 '^xdg-cache:measure --plan:$'
 
 mkdir -p "$T/homecache/home/.cache/coderefinery/$VERSION"
 fake "$T/homecache/home/.cache/coderefinery/$VERSION/coderefinery" home-cache 0
-run homecache -- crap
-expect "cached binary under HOME/.cache is used" 0 '^home-cache:crap:$'
+run homecache -- refine
+expect "cached binary under HOME/.cache is used" 0 '^home-cache:refine:$'
 
 # 4. A launcher installed on PATH as "coderefinery" does not call itself forever.
 mkdir -p "$T/selfbin"
 ln -s "$LAUNCHER" "$T/selfbin/coderefinery"
-run self "PATH=$T/selfbin:$T/sysbin" "XDG_CACHE_HOME=$T/xdg" -- dry
-expect "launcher on PATH falls through to the cache" 0 '^xdg-cache:dry:1$'
+run self "PATH=$T/selfbin:$T/sysbin" "XDG_CACHE_HOME=$T/xdg" -- assay
+expect "launcher on PATH falls through to the cache" 0 '^xdg-cache:assay:1$'
 
 # 5. Download: a local release dir laid out like the R2 bucket and the GitHub
 # release (<version>/<archive>, <version>/SHA256SUMS), with the real binary.
@@ -140,7 +140,7 @@ else
 fi
 # shellcheck disable=SC2086 # NOWHERE is two assignments
 run download-again "XDG_CACHE_HOME=$T/dl-cache" $NOWHERE -- --help
-expect "second run uses the cache without downloading" 0 '^Usage: coderefinery <command>'
+expect "second run uses the cache without downloading" 0 '^Usage: coderefinery \[global flags\] <command>'
 
 # 6. A checksum mismatch installs nothing.
 mkdir -p "$T/bad-release/$VERSION"
@@ -188,17 +188,17 @@ expect "go install runs only after the download failed" 0 'download failed: file
 
 # 8. Nothing works: no release, no go.
 # shellcheck disable=SC2086 # NOWHERE is two assignments
-run nothing "XDG_CACHE_HOME=$T/none-cache" $NOWHERE -- crap
+run nothing "XDG_CACHE_HOME=$T/none-cache" $NOWHERE -- measure
 expect "no binary at all exits 127" 127 'go is not installed'
 expect "and explains the options" 127 "could not install coderefinery $VERSION"
 
 # Smoke: the real launcher end to end, cached binary, a real subcommand.
 mkdir -p "$T/smoke"
 printf 'def f(a):\n    return a + 1\n' >"$T/smoke/m.py"
-(cd "$T/smoke" && env -i HOME="$T/smoke" PATH="$T/sysbin" XDG_CACHE_HOME="$T/dl-cache" "$LAUNCHER" dry --threshold 0.8 >"$T/smoke/out" 2>&1) && code=0 || code=$?
+(cd "$T/smoke" && env -i HOME="$T/smoke" PATH="$T/sysbin" XDG_CACHE_HOME="$T/dl-cache" "$LAUNCHER" assay --only dry >"$T/smoke/out" 2>&1) && code=0 || code=$?
 out=$(cat "$T/smoke/out")
-expect "smoke: dry runs through the launcher" 0 '^No duplicate candidates found\.$'
-if [ "$(cat "$T/smoke/.metrics/dry.edn")" = '{:candidates []}' ]; then pass "smoke: .metrics/dry.edn written"; else fail "smoke: .metrics/dry.edn written"; fi
+expect "smoke: assay runs through the launcher" 0 '^Duplicates: 0 pairs at score'
+if [ -s "$T/smoke/.coderefinery/coderefinery.db" ]; then pass "smoke: the store is written"; else fail "smoke: the store is written"; fi
 
 if [ "$fails" -ne 0 ]; then
 	echo "$fails launcher test(s) failed"

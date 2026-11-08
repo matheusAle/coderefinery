@@ -60,7 +60,7 @@ type JavaFiles struct {
 	Map     string // the probe-map helper's output
 }
 
-// NewJavaFiles lays the files out under out (.metrics/tests/java[/<slug>]).
+// NewJavaFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewJavaFiles(out string) JavaFiles {
 	dir := filepath.Join(out, "footprints")
 	cov := filepath.Join(out, "coverage")

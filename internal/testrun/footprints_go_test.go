@@ -33,9 +33,9 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	exe, _ := os.Executable()
 	script, err := os.ReadFile(files.Exec)
 	if err != nil || !strings.Contains(string(script), "exec '"+exe+"' __go-exec '"+files.Tests+"' '"+root+"' \"$@\"") {
-		t.Errorf("the wrapper is written under .metrics and calls this binary back: %v\n%s", err, script)
+		t.Errorf("the wrapper is written under .coderefinery/work and calls this binary back: %v\n%s", err, script)
 	}
-	if !strings.HasPrefix(files.Exec, filepath.Join(root, ".metrics", "tests", "go")+string(filepath.Separator)) {
+	if !strings.HasPrefix(files.Exec, filepath.Join(root, ".coderefinery", "work", "raw", "go")+string(filepath.Separator)) {
 		t.Errorf("wrapper path %s", files.Exec)
 	}
 	if !reflect.DeepEqual(p.cleanup, append([]string{profile}, files.Stale()...)) {

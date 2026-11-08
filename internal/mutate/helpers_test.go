@@ -1,13 +1,9 @@
 package mutate
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
-	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -73,53 +69,4 @@ func needReader(t *testing.T, language string) {
 	}
 }
 
-// fakeRunner records calls; decide returns the exit code for one run.
-type fakeRunner struct {
-	mu       sync.Mutex
-	calls    int
-	timeouts []time.Duration
-	cwds     []string
-	seconds  float64
-	output   string
-	decide   func(cwd string, timeout time.Duration) int
-}
-
-func (f *fakeRunner) IsVerbose() bool { return false }
-
-func (f *fakeRunner) Run(_ Command, cwd string, timeout time.Duration) CommandResult {
-	f.mu.Lock()
-	f.calls++
-	f.timeouts = append(f.timeouts, timeout)
-	f.cwds = append(f.cwds, cwd)
-	f.mu.Unlock()
-	code := 0
-	if f.decide != nil {
-		code = f.decide(cwd, timeout)
-	}
-	seconds := f.seconds
-	if seconds == 0 {
-		seconds = 0.01
-	}
-	return CommandResult{Code: code, Seconds: seconds, Output: f.output}
-}
-
 const addSource = "def add(a, b):\n    if a > 0:\n        return a + b\n    return a + b\n"
-
-// addTest stands in for upstream's FakeRunner (`add(1, 2) == 3`): with
-// a = 1 only line 3 runs, so only a mutant of its `+` fails the test.
-func addTest(cwd string, _ time.Duration) int {
-	text, err := os.ReadFile(filepath.Join(cwd, "src", "demo.py"))
-	if err != nil {
-		return 1
-	}
-	lines := strings.Split(string(text), "\n")
-	if len(lines) > 2 && strings.Contains(lines[2], "a + b") {
-		return 0
-	}
-	return 1
-}
-
-func baseOptions(r Runner) fileOptions {
-	return fileOptions{runner: r, stderr: &strings.Builder{}, ignoreCoverage: true, mutateAll: true,
-		testCommand: "fake", timeoutFactor: 10, minTimeout: 2, mutationWarning: 50, baselines: map[string]baseline{}}
-}

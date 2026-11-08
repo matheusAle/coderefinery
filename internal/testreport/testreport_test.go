@@ -2,13 +2,9 @@ package testreport
 
 import (
 	"math"
-	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
@@ -122,108 +118,5 @@ func TestShadowedRowsCanBeDeletedWithoutLosingKills(t *testing.T) {
 	}
 	if len(kept) != 4 {
 		t.Fatalf("deleting the offenders lost kills: %v", kept)
-	}
-}
-
-func TestByBaseCollapsesParametrizedCases(t *testing.T) {
-	m := matrix(3, map[string][]int{"t.py::rate[gold]": {0}, "t.py::rate[silver]": {1}, "t.py::other": {1, 2}}, nil)
-	for i := range m.Tests {
-		c := &m.Tests[i]
-		c.File, c.Locator = "t.py", "t.py"
-		c.Name = strings.TrimPrefix(c.ID, "t.py::")
-		c.Base = strings.Split(c.ID, "[")[0]
-		c.Duration = 0.25
-	}
-	g := m.ByBase()
-	if len(g.Tests) != 2 || g.Tests[0].ID != "t.py::other" || g.Tests[1].ID != "t.py::rate" || g.Tests[1].Duration != 0.5 || g.Tests[1].Name != "rate" {
-		t.Fatalf("groups %+v", g.Tests)
-	}
-	rows := byID(Analyze(g, nil))
-	if r := rows["t.py::rate"]; r.Kills != 2 || r.Unique != 1 || r.Cases != 2 || !r.InCover {
-		t.Fatalf("group row %+v", r)
-	}
-}
-
-func TestSynthesizedCasesForKillersWithoutResults(t *testing.T) {
-	c := synthesize("tests/t.py::TestX::test_a[1]")
-	if c.File != "tests/t.py" || c.Name != "test_a[1]" || c.Base != "tests/t.py::TestX::test_a" || !reflect.DeepEqual(c.Suite, []string{"TestX"}) || c.Duration != -1 {
-		t.Fatalf("%+v", c)
-	}
-	g := synthesize("example.com/m/p::TestTier/gold")
-	if g.File != "" || g.Locator != "example.com/m/p" || g.Base != "example.com/m/p::TestTier" {
-		t.Fatalf("%+v", g)
-	}
-}
-
-func snapshotWith(t *testing.T, root, body string) {
-	t.Helper()
-	p := filepath.Join(root, ".metrics", "mutate", "demo.edn")
-	_ = os.MkdirAll(filepath.Dir(p), 0o777)
-	if err := os.WriteFile(p, []byte(body), 0o666); err != nil {
-		t.Fatal(err)
-	}
-}
-
-const mid = `"[\"src/demo.py\",\"demo\",\"defn/add\",%d,%d,\"+\",\"-\"]"`
-
-func id(n int) string {
-	return strings.Replace(strings.Replace(mid, "%d", itoa(n), 1), "%d", itoa(n+1), 1)
-}
-
-func itoa(n int) string { return strings.TrimSpace(strings.Repeat(" ", 0) + string(rune('0'+n))) }
-
-func runTests(t *testing.T, root string, args ...string) (int, string, string) {
-	t.Helper()
-	var out, errb strings.Builder
-	code := Main(append([]string{"--root", root}, args...), &out, &errb)
-	return code, out.String(), errb.String()
-}
-
-func TestExitCodesAndFooters(t *testing.T) {
-	root := discover.Resolve(t.TempDir())
-	snapshotWith(t, root, `{:version 1 :tested-at "x" :source "src/demo.py" :namespace "demo" :outcomes {`+id(1)+` :killed}}`)
-	if code, _, stderr := runTests(t, root); code != 1 || stderr != "no attribution data: run coderefinery mutate --attribute\n" {
-		t.Fatalf("exit %d %q", code, stderr)
-	}
-	snapshotWith(t, root, `{:version 1 :tested-at "x" :source "src/demo.py" :namespace "demo" :outcomes {`+id(1)+` :killed `+id(3)+` :killed `+id(5)+` :killed `+id(7)+` :survived} :forms [] :killed-by {`+
-		id(1)+` ["tests/t.py::test_a"] `+id(3)+` ["<timeout>"] `+id(5)+` ["tests/t.py::test_a" "tests/t.py::test_b"]}}`)
-	code, stdout, stderr := runTests(t, root)
-	if code != 3 {
-		t.Fatalf("test_b is shadowed: exit %d\n%s%s", code, stdout, stderr)
-	}
-	want := "Test relevance: 2 tests, 3 killed mutants (2 attributed)\n" +
-		"Test               Kills Unique  Fns Level         Shadowed by\n" +
-		"--------------------------------------------------------------\n" +
-		"tests/t.py::test_a     2      1    1 unit~         -\n" +
-		"tests/t.py::test_b     1      0    1 unit~         tests/t.py::test_a\n" +
-		"\nUnattributed kills: 1 <timeout>, 0 <build>\n" +
-		"Offenders: 0 tests kill nothing, 1 test is shadowed\n"
-	if stdout != want {
-		t.Fatalf("report:\n%s\nwant\n%s", stdout, want)
-	}
-	if !strings.HasSuffix(stderr, "Wrote "+filepath.Join(root, ".metrics", "tests.edn")+"\n") {
-		t.Fatalf("stderr %q", stderr)
-	}
-	edn, _ := os.ReadFile(filepath.Join(root, ".metrics", "tests.edn"))
-	if !strings.Contains(string(edn), `{:id "tests/t.py::test_b" :file "tests/t.py" :level "unit" :level-inferred true :kills 1 :unique 0 :fns 1 :runs -1 :cases 1 :in-cover false :shadowed-by ["tests/t.py::test_a"] :flaky false :duration nil}`) ||
-		!strings.HasSuffix(string(edn), "] :levels [\n] :unattributed {:timeout 1 :build 0}}\n") {
-		t.Fatalf("tests.edn:\n%s", edn)
-	}
-
-	// results that fail: fix the tests first; killer ids missing from them are stale
-	results := filepath.Join(root, ".metrics", "tests", "python", "results.xml")
-	_ = os.MkdirAll(filepath.Dir(results), 0o777)
-	_ = os.WriteFile(results, []byte(`<testsuites name="pytest tests"><testsuite name="pytest"><testcase classname="tests.t" name="test_a" file="tests/t.py" time="0.1"><failure message="x"/></testcase></testsuite></testsuites>`), 0o666)
-	_ = os.WriteFile(filepath.Join(root, ".metrics", "tests", "runs.edn"), []byte("{:version 1 :tested-at \"x\" :runs [\n  {:language \"python\" :module \".\" :tool \"pytest\" :results \".metrics/tests/python/results.xml\" :flaky []}\n]}\n"), 0o666)
-	if code, _, stderr := runTests(t, root); code != 2 || !strings.Contains(stderr, "the latest test results have failures: tests/t.py::test_a\nfix the tests first\n") {
-		t.Fatalf("exit %d %q", code, stderr)
-	}
-	_ = os.WriteFile(filepath.Join(root, ".metrics", "tests", "runs.edn"), []byte("{:version 1 :tested-at \"x\" :runs [\n  {:language \"python\" :module \".\" :tool \"pytest\" :results \".metrics/tests/python/results.xml\" :flaky [\"tests/t.py::test_a\"]}\n]}\n"), 0o666)
-	code, stdout, stderr = runTests(t, root)
-	if code != 0 || !strings.Contains(stderr, "stale test id tests/t.py::test_b\n") || !strings.Contains(stdout, "Flaky (left out of the math; fix them, do not delete them)\ntests/t.py::test_a\n") {
-		t.Fatalf("flaky failure is not a failure; test_b is stale: exit %d\n%s%s", code, stdout, stderr)
-	}
-	if code, _, stderr := runTests(t, root, "extra"); code != 1 || !strings.HasPrefix(stderr, "Unexpected argument: extra\n\n") {
-		t.Fatalf("usage %d %q", code, stderr)
 	}
 }

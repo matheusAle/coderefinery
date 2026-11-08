@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
@@ -42,8 +43,10 @@ const (
 )
 
 // Producer is the mutants layer's producer version (store.RunKey.Producer):
-// bumped when sites, outcomes or attribution change meaning.
-const Producer = 1
+// bumped when sites, outcomes or attribution change meaning. 2: site ids
+// are encoding/json arrays (non-ASCII kept as UTF-8), no longer Python's
+// json.dumps, so a stored site no longer matches its new id.
+const Producer = 2
 
 // File is one source file of the module.
 type File struct {
@@ -76,7 +79,7 @@ type Request struct {
 	Files     []File       // the module's source files; sites outside them are not judged
 	Mode      Mode         // "" = ModeChanged
 	Lines     map[int]bool // --lines; nil = every line
-	// IncludeUncovered runs sites no test covers (old mutate --no-coverage).
+	// IncludeUncovered runs sites no test covers (measure --include-uncovered).
 	IncludeUncovered bool
 	// Run ids of this snapshot's layers; 0 = not measured. Coverage gates
 	// sites, Footprints narrows each mutant to its covering tests, Results
@@ -847,4 +850,13 @@ func (u *fileUnit) storeFuncs(fv int64, digests map[formKey]string) []store.Func
 			EndLine: fn.EndLine, StartByte: fn.StartByte, EndByte: fn.EndByte, Complexity: fn.Complexity, Digest: digests[k]}
 	}
 	return out
+}
+
+// lastLines is the last n lines of output.
+func lastLines(output string, n int) string {
+	lines := coverage.SplitLines(output)
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

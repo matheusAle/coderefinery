@@ -53,7 +53,7 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
-	cov := filepath.Join(root, ".metrics", "tests", "rust", "shop", "coverage")
+	cov := filepath.Join(root, ".coderefinery", "work", "raw", "rust", "shop", "coverage")
 	if want := []string{"cargo", "nextest", "run", "--no-fail-fast", "--config-file", filepath.Join(cov, "nextest.toml"), "--profile", "coderefinery"}; !reflect.DeepEqual(p.steps[0].argv, want) {
 		t.Errorf("argv %v", p.steps[0].argv)
 	}
@@ -64,8 +64,8 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 		t.Errorf("env %q", p.steps[0].env)
 	}
 	if script, err := os.ReadFile(files.Runner); err != nil || !strings.HasSuffix(string(script), "\nexec \"$@\"\n") ||
-		!strings.HasPrefix(files.Runner, filepath.Join(root, ".metrics", "tests", "rust")+string(filepath.Separator)) {
-		t.Errorf("the runner is written under .metrics: %v\n%s", err, script)
+		!strings.HasPrefix(files.Runner, filepath.Join(root, ".coderefinery", "work", "raw", "rust")+string(filepath.Separator)) {
+		t.Errorf("the runner is written under .coderefinery/work: %v\n%s", err, script)
 	}
 	if p.coverageRep != filepath.Join(cov, "llvm-cov.json") || p.granularity != "region" || p.collect == nil ||
 		!reflect.DeepEqual(p.cleanup, []string{filepath.Join(cov, "llvm-cov.json"), filepath.Join(cov, "lcov.info"), filepath.Join(m.dir, "target", "nextest", "coderefinery", "junit.xml")}) {

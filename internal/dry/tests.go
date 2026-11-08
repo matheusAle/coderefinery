@@ -2,7 +2,7 @@ package dry
 
 import "github.com/matheusAle/coderefinery/internal/discover"
 
-// dry --tests (docs/design-tests.md §7): the selection walk keeps test
+// Test files too (refine --only dups, docs/design-tests.md §7): the selection walk keeps test
 // directories and test files. Pairing, threshold, report and dry.edn are
 // unchanged; test spans just appear as path:start-end.
 

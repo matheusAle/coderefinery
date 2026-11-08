@@ -170,9 +170,9 @@ fi
 # Smoke: the installed binary does real work.
 mkdir -p "$T/smoke"
 printf 'def f(a):\n    return a + 1\n' >"$T/smoke/m.py"
-(cd "$T/smoke" && env -i HOME="$T/smoke" PATH="$T/sysbin" "$T/latest/bin/coderefinery" dry --threshold 0.8 >"$T/smoke/out" 2>&1) && code=0 || code=$?
+(cd "$T/smoke" && env -i HOME="$T/smoke" PATH="$T/sysbin" "$T/latest/bin/coderefinery" assay --only dry >"$T/smoke/out" 2>&1) && code=0 || code=$?
 out=$(cat "$T/smoke/out")
-expect "smoke: the installed coderefinery runs dry" 0 '^No duplicate candidates found\.$'
+expect "smoke: the installed coderefinery runs assay" 0 '^Duplicates: 0 pairs at score'
 
 if [ "$fails" -ne 0 ]; then
 	echo "$fails install test(s) failed"

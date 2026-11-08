@@ -4,19 +4,13 @@
 package coverage
 
 import (
-	"encoding/xml"
-	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
 	"github.com/matheusAle/coderefinery/internal/source"
 )
 
@@ -57,16 +51,6 @@ type Segment struct{ Start, End, Statements, Hits int }
 type GoProfile struct {
 	Keys     []string
 	Segments map[string][]Segment
-}
-
-func (g *GoProfile) add(key string, segs ...Segment) {
-	if g.Segments == nil {
-		g.Segments = map[string][]Segment{}
-	}
-	if _, ok := g.Segments[key]; !ok {
-		g.Keys = append(g.Keys, key)
-	}
-	g.Segments[key] = append(g.Segments[key], segs...)
 }
 
 // JacocoMethod is one method's INSTRUCTION counter.
@@ -327,23 +311,6 @@ func PercentForRange(lines map[int]Hits, start, end int) float64 {
 	return Percent(covered, total)
 }
 
-var formSpan = regexp.MustCompile(`<span[^>]*title="(\d+) out of (\d+) forms covered"[^>]*>\s*(\d+)&nbsp;`)
-
-// ParseFormCoverage is coverage.parse_form_coverage.
-func ParseFormCoverage(html string) FormMap {
-	found := FormMap{}
-	for _, m := range formSpan.FindAllStringSubmatch(html, -1) {
-		total, _ := strconv.Atoi(m[2])
-		if total <= 0 {
-			continue
-		}
-		covered, _ := strconv.Atoi(m[1])
-		line, _ := strconv.Atoi(m[3])
-		found[line] = Hits{covered, total}
-	}
-	return found
-}
-
 var (
 	lcovDA   = regexp.MustCompile(`^DA:([0-9]+),([0-9]+)`)
 	lcovBRDA = regexp.MustCompile(`^BRDA:([0-9]+),([^,]*),([^,]*),(-|[0-9]+)`)
@@ -461,48 +428,6 @@ func BranchPercent(rec *FileCoverage, start, end int) (float64, bool) {
 	return Percent(covered, total), true
 }
 
-// ParseGoProfile is coverage.parse_go_profile; malformed lines are fatal.
-func ParseGoProfile(text string) (*GoProfile, error) {
-	out := &GoProfile{Segments: map[string][]Segment{}}
-	for i, raw := range SplitLines(text) {
-		line := PyStrip(raw)
-		if line == "" || strings.HasPrefix(line, "mode:") {
-			continue
-		}
-		fields := strings.FieldsFunc(line, isPySpace)
-		bad := func() error {
-			return fmt.Errorf("invalid coverage segment on line %d: %s", i+1, pyfmt.PyRepr(raw))
-		}
-		if len(fields) != 3 || !strings.Contains(fields[0], ":") {
-			return nil, bad()
-		}
-		file, rng, _ := strings.Cut(fields[0], ":")
-		a, b, ok := strings.Cut(rng, ",")
-		if !ok {
-			return nil, fmt.Errorf("not enough values to unpack (expected 2, got 1)")
-		}
-		start, err1 := pyInt(strings.SplitN(a, ".", 2)[0])
-		end, err2 := pyInt(strings.SplitN(b, ".", 2)[0])
-		stmts, err3 := pyInt(fields[1])
-		hits, err4 := pyInt(fields[2])
-		for _, err := range []error{err1, err2, err3, err4} {
-			if err != nil {
-				return nil, err
-			}
-		}
-		out.add(file, Segment{start, end, stmts, hits})
-	}
-	return out, nil
-}
-
-func pyInt(s string) (int, error) {
-	v, err := strconv.Atoi(strings.ReplaceAll(PyStrip(s), "_", ""))
-	if err != nil {
-		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyfmt.PyRepr(s))
-	}
-	return v, nil
-}
-
 // GoPercent is coverage.go_percent; ok=false = not in the profile.
 func GoPercent(profile *GoProfile, path string, start, end int, sourceParts [][]string) (float64, bool) {
 	if profile == nil {
@@ -526,94 +451,6 @@ func GoPercent(profile *GoProfile, path string, start, end int, sourceParts [][]
 		return 0.0, true
 	}
 	return Percent(covered, total), true
-}
-
-var doctype = regexp.MustCompile(`(?i)<!DOCTYPE[^>]*>`)
-
-type xmlElem struct {
-	XMLName  xml.Name
-	Attrs    []xml.Attr `xml:",any,attr"`
-	Children []xmlElem  `xml:",any"`
-}
-
-func (e xmlElem) attr(name string) (string, bool) {
-	for _, a := range e.Attrs {
-		if a.Name.Local == name && a.Name.Space == "" {
-			return a.Value, true
-		}
-	}
-	return "", false
-}
-
-// ParseJacocoIndex is coverage.parse_jacoco_index.
-func ParseJacocoIndex(text string) (Jacoco, error) {
-	cleaned := doctype.ReplaceAllString(text, "")
-	dec := xml.NewDecoder(strings.NewReader(cleaned))
-	dec.Strict = true
-	var root xmlElem
-	if err := dec.Decode(&root); err != nil {
-		return nil, err
-	}
-	found := Jacoco{}
-	var visit func(e xmlElem) error
-	visit = func(e xmlElem) error {
-		if e.XMLName.Local == "class" {
-			name, _ := e.attr("name")
-			cname := strings.ReplaceAll(name, "/", ".")
-			for _, m := range e.Children {
-				if m.XMLName.Local != "method" {
-					continue
-				}
-				var counter *xmlElem
-				for i := range m.Children {
-					if c := m.Children[i]; c.XMLName.Local == "counter" {
-						if t, _ := c.attr("type"); t == "INSTRUCTION" {
-							counter = &m.Children[i]
-							break
-						}
-					}
-				}
-				if counter == nil {
-					continue
-				}
-				missed, err := attrInt(*counter, "missed")
-				if err != nil {
-					return err
-				}
-				covered, err := attrInt(*counter, "covered")
-				if err != nil {
-					return err
-				}
-				line := 0
-				if v, ok := m.attr("line"); ok && v != "" {
-					if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-						line = n
-					}
-				}
-				mname, _ := m.attr("name")
-				key := cname + "#" + mname
-				found[key] = append(found[key], JacocoMethod{missed, covered, line})
-			}
-		}
-		for _, c := range e.Children {
-			if err := visit(c); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := visit(root); err != nil {
-		return nil, err
-	}
-	return found, nil
-}
-
-func attrInt(e xmlElem, name string) (int, error) {
-	v, _ := e.attr(name)
-	if v == "" {
-		return 0, nil
-	}
-	return pyInt(v)
 }
 
 func jacocoFromIndex(classes Jacoco, names []string, method string, line int) (float64, bool) {
@@ -705,137 +542,4 @@ func (b *Bundle) PercentFor(fn model.Function) (float64, bool) {
 		return pct, true
 	}
 	return PercentForRange(rec.Lines, fn.StartLine, fn.EndLine), true
-}
-
-func readText(path string) (string, bool) {
-	if !discover.IsFile(path) {
-		return "", false
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	return source.Text(raw), true
-}
-
-// globSorted is pathlib glob with one "*" per path segment, sorted (the
-// Go port sorts each glob; upstream uses filesystem order).
-func globSorted(pattern string) []string {
-	m, _ := filepath.Glob(pattern)
-	sort.Strings(m)
-	return m
-}
-
-// recursiveGlob is root.glob(prefix + "/**/" + name): name at any depth
-// (zero or more directories) below prefix, dot-directories included.
-func recursiveGlob(prefix, name string) []string {
-	var out []string
-	if !discover.IsDir(prefix) {
-		return nil
-	}
-	_ = filepath.WalkDir(prefix, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() && d.Name() == name {
-			out = append(out, path)
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
-}
-
-func mergeTexts(paths []string) []string {
-	var texts []string
-	seen := map[string]bool{}
-	for _, p := range paths {
-		r := discover.Resolve(p)
-		if seen[r] {
-			continue
-		}
-		seen[r] = true
-		if text, ok := readText(p); ok && text != "" {
-			texts = append(texts, text)
-		}
-	}
-	return texts
-}
-
-// LoadBundle is coverage.load_bundle. Malformed Go profiles and JaCoCo XML
-// are errors (upstream crashes with exit 1).
-func LoadBundle(root string) (*Bundle, error) {
-	b := NewBundle()
-	lcovPaths := append(recursiveGlob(filepath.Join(root, "target", "coverage"), "lcov.info"),
-		recursiveGlob(filepath.Join(root, "coverage"), "lcov.info")...)
-	for _, text := range mergeTexts(lcovPaths) {
-		parsed := ParseLcov(text)
-		for _, k := range parsed.Keys {
-			b.Lcov.Set(k, parsed.Records[k])
-		}
-	}
-	goPaths := []string{
-		filepath.Join(root, "target", "coverage", "coverage.out"),
-		filepath.Join(root, "target", "coverage", "go", "coverage.out"),
-		filepath.Join(root, "coverage.out"),
-	}
-	goPaths = append(goPaths, globSorted(filepath.Join(root, "*", "target", "coverage", "go", "coverage.out"))...)
-	goPaths = append(goPaths, globSorted(filepath.Join(root, "*", "*", "target", "coverage", "go", "coverage.out"))...)
-	merged := &GoProfile{}
-	for _, text := range mergeTexts(goPaths) {
-		prof, err := ParseGoProfile(text)
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range prof.Keys {
-			merged.add(k, prof.Segments[k]...)
-		}
-	}
-	if len(merged.Keys) > 0 {
-		b.GoProfile = merged
-	}
-	jacocoPaths := []string{filepath.Join(root, "target", "site", "jacoco", "jacoco.xml")}
-	jacocoPaths = append(jacocoPaths, globSorted(filepath.Join(root, "*", "target", "site", "jacoco", "jacoco.xml"))...)
-	jacocoPaths = append(jacocoPaths, globSorted(filepath.Join(root, "*", "*", "target", "site", "jacoco", "jacoco.xml"))...)
-	jac := Jacoco{}
-	for _, text := range mergeTexts(jacocoPaths) {
-		idx, err := ParseJacocoIndex(text)
-		if err != nil {
-			return nil, err
-		}
-		for k, v := range idx {
-			jac[k] = append(jac[k], v...)
-		}
-	}
-	if len(jac) > 0 {
-		b.Jacoco = jac
-	}
-	covDir := filepath.Join(root, "target", "coverage")
-	if discover.IsDir(covDir) {
-		for _, p := range recursiveGlobSuffix(covDir, ".html") {
-			text, ok := readText(p)
-			if !ok || text == "" || !strings.Contains(text, "forms covered") {
-				continue
-			}
-			rel, _ := filepath.Rel(covDir, p)
-			rel = strings.TrimSuffix(filepath.ToSlash(rel), ".html")
-			if _, dup := b.FormHTML[rel]; !dup {
-				b.FormKeys = append(b.FormKeys, rel)
-			}
-			b.FormHTML[rel] = ParseFormCoverage(text)
-		}
-	}
-	return b, nil
-}
-
-func recursiveGlobSuffix(dir, suffix string) []string {
-	var out []string
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), suffix) {
-			out = append(out, path)
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
 }

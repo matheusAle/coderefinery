@@ -6,7 +6,9 @@ import (
 	"strconv"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/lang"
+	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
 )
 
@@ -454,4 +456,33 @@ func isSetterCall(src []byte, n *syntax.Node, setters map[string]bool) bool {
 	}
 	fn := n.ChildByFieldName("function")
 	return fn != nil && fn.Type == "identifier" && setters[fn.Text(src)]
+}
+
+func sourcePath(file, root string) string {
+	if rel, ok := discover.RelativeTo(file, root); ok {
+		return rel
+	}
+	return file
+}
+
+// Analyze reads every file: its component and hook units and its entries
+// (complexity only; assay adds the stored coverage). Files the parser
+// rejects contribute nothing, as in crap.
+func Analyze(files []string, root string) ([]Unit, []Entry, error) {
+	var units []Unit
+	var entries []Entry
+	types := newResolver(root)
+	for _, f := range files {
+		text, err := source.Read(f)
+		if err != nil {
+			return nil, nil, err
+		}
+		file, err := types.analyzeSource(text, sourcePath(f, root), root)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, file.Entries...)
+		units = append(units, file.Units...)
+	}
+	return units, entries, nil
 }

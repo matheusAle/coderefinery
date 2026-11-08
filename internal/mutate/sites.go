@@ -221,7 +221,7 @@ func visit(root *syntax.Node, each func(*syntax.Node)) {
 
 // discoverRaw is sites.discover_raw: sites in (line, start, end) order.
 // A file the hand parser rejects has no sites (DEVIATIONS.md A2). react adds
-// the React operators' sites (mutate --react, react_sites.go).
+// the React operators' sites (react_sites.go).
 func discoverRaw(source, language, path string, react bool) []RawSite {
 	data := []byte(source)
 	var root *syntax.Node
