@@ -377,6 +377,7 @@ func (t *jsTargets) resolve(tf *jsTestFile, n *syntax.Node) []*Func {
 		if !ok || b.name == "" || b.name == "default" {
 			return nil
 		}
+		b = t.follow(b)
 		return t.named(b.file, t.moduleOf(b.file)+"."+b.name, "constructor")
 	}
 	fn := n.ChildByFieldName("function")
@@ -389,6 +390,7 @@ func (t *jsTargets) resolve(tf *jsTestFile, n *syntax.Node) []*Func {
 		if !ok || b.name == "" || b.name == "default" {
 			return nil
 		}
+		b = t.follow(b)
 		return t.named(b.file, t.moduleOf(b.file), b.name)
 	case "member_expression":
 		obj, prop := fn.ChildByFieldName("object"), fn.ChildByFieldName("property")
@@ -397,13 +399,20 @@ func (t *jsTargets) resolve(tf *jsTestFile, n *syntax.Node) []*Func {
 		}
 		method := prop.Text(tf.src)
 		if obj.Type == "identifier" {
-			if b, ok := tf.bindings[obj.Text(tf.src)]; ok && b.name == "" {
-				return t.named(b.file, t.moduleOf(b.file), method)
+			if b, ok := tf.bindings[obj.Text(tf.src)]; ok {
+				if b.name != "" && b.name != "default" {
+					b = t.follow(b) // a namespace re-exported by a barrel (export { Pattern as P })
+				}
+				if b.name == "" {
+					b = t.follow(jsBinding{b.file, method})
+					return t.named(b.file, t.moduleOf(b.file), b.name)
+				}
 			}
 		}
 		var out []*Func
 		for _, b := range tf.bindings { // x.m(): m of a class the test imports
 			if b.name != "" && b.name != "default" {
+				b = t.follow(b)
 				out = append(out, t.named(b.file, t.moduleOf(b.file)+"."+b.name, method)...)
 			}
 		}
@@ -411,6 +420,92 @@ func (t *jsTargets) resolve(tf *jsTestFile, n *syntax.Node) []*Func {
 		return out
 	}
 	return nil
+}
+
+// follow resolves an imported name through the re-exports of a barrel
+// file (index.ts: `export { f } from "./f"`, `export { X as Y }` of an
+// import, `export * from "./m"`) to the file that defines it, like the Rust
+// reader follows `pub use` (bug 7 of docs/design-cli.md §6). A name the
+// file defines, or cannot follow, stays as it is.
+func (t *jsTargets) follow(b jsBinding) jsBinding {
+	if found, ok := t.followFrom(b, 0); ok {
+		return found
+	}
+	return b
+}
+
+func (t *jsTargets) defines(b jsBinding) bool {
+	sf := t.ix.file(b.file)
+	if sf == nil {
+		return false
+	}
+	module := t.moduleOf(b.file)
+	for _, fn := range sf.funcs {
+		if fn.Namespace == module && fn.Name == b.name || fn.Namespace == module+"."+b.name {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *jsTargets) followFrom(b jsBinding, depth int) (jsBinding, bool) {
+	if depth > 8 || b.name == "" || b.name == "default" {
+		return b, false
+	}
+	if t.defines(b) {
+		return b, true
+	}
+	tf := t.file(b.file)
+	if tf == nil {
+		return b, false
+	}
+	dir := filepath.Dir(filepath.Join(t.root, filepath.FromSlash(b.file)))
+	var stars []string
+	for _, n := range tf.root.Children {
+		if n.Type != "export_statement" {
+			continue
+		}
+		from := ""
+		if spec := n.ChildByFieldName("source"); spec != nil {
+			if from = resolveJSImport(t.root, dir, jsStringValue(spec, tf.src)); from == "" {
+				continue
+			}
+		}
+		if clause := n.ChildOfType("export_clause"); clause != nil {
+			for _, sp := range clause.Children {
+				name, alias := sp.ChildByFieldName("name"), sp.ChildByFieldName("alias")
+				if sp.Type != "export_specifier" || name == nil {
+					continue
+				}
+				exported := name
+				if alias != nil {
+					exported = alias
+				}
+				if exported.Text(tf.src) != b.name {
+					continue
+				}
+				if from != "" {
+					return t.followFrom(jsBinding{from, name.Text(tf.src)}, depth+1)
+				}
+				if local, ok := tf.bindings[name.Text(tf.src)]; ok {
+					if local.name == "" {
+						return local, true // a namespace re-exported: import * as P
+					}
+					return t.followFrom(local, depth+1)
+				}
+			}
+			continue
+		}
+		if from != "" && n.ChildOfType("namespace_export") == nil && n.ChildOfType("*") != nil {
+			stars = append(stars, from)
+		}
+	}
+	for _, from := range stars {
+		if found, ok := t.followFrom(jsBinding{from, b.name}, depth+1); ok {
+			return found, true
+		}
+	}
+	return b, false
 }
 
 func (t *jsTargets) named(rel, namespace, name string) []*Func {

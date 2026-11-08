@@ -440,3 +440,30 @@ func TestJSSourceLeavesOutGeneratedFiles(t *testing.T) {
 		}
 	}
 }
+
+// ts-pattern's tests import from the package's barrel (src/index.ts:
+// `export { match } from './match'`, `export { Pattern as P }` of a
+// namespace import, `export * from ...`): targets follow the re-exports to
+// the defining file, as the Rust reader follows `pub use` (bug 7).
+func TestJSTargetsFollowBarrelReExports(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	for rel, text := range map[string]string{
+		"src/index.ts":    "import * as Pattern from './patterns';\nexport { match } from './match';\nexport * from './util';\nexport { Pattern as P };\n",
+		"src/match.ts":    "export function match(x: number) {\n  return x > 1 ? 'big' : 'small';\n}\n",
+		"src/patterns.ts": "export function string() {\n  return 's';\n}\n",
+		"src/util.ts":     "export function twice(x: number) {\n  return x * 2;\n}\n",
+		"test/m.test.ts":  "import { match, P, twice } from '../src';\nimport * as All from '../src';\n\nit('matches', () => {\n  expect(match(2)).toBe('big');\n  P.string();\n  twice(1);\n  All.match(1);\n});\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(text), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := newJSTargets(root).of(JSTest{File: filepath.Join(root, "test/m.test.ts"), Names: []string{"matches"}})
+	want := []Target{{File: "src/match.ts", Line: 1, Name: "match"}, {File: "src/patterns.ts", Line: 1, Name: "string"}, {File: "src/util.ts", Line: 1, Name: "twice"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("targets\n got %+v\nwant %+v", got, want)
+	}
+}
