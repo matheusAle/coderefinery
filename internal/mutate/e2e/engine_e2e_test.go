@@ -1,4 +1,4 @@
-package main
+package e2e
 
 // End to end: the store-backed mutants engine (internal/mutate Measure, the
 // engine of `measure --mutants`) on the footprints fixtures, per language.
@@ -8,22 +8,139 @@ package main
 // suite, and both must store the same outcomes and killers.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/mutate"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
+
+// TestMain lets this test binary stand in for coderefinery when the Go
+// footprint wrapper calls it back (`<exe> test --go-exec ...`), as
+// cmd/coderefinery's tests do.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "test" {
+		os.Exit(testrun.Main(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// copyFixture copies fixtures/<name> to a temp dir; top-level entries named
+// in linked (node_modules) are symlinked; .metrics, caches and target skipped.
+func copyFixture(t *testing.T, name string, linked ...string) string {
+	t.Helper()
+	src, err := filepath.Abs(filepath.Join("..", "..", "..", "fixtures", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(discover.Resolve(t.TempDir()), name)
+	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		for _, l := range linked {
+			if rel == l {
+				if err := os.Symlink(p, target); err != nil {
+					return err
+				}
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case d.IsDir():
+			if d.Name() == ".metrics" || d.Name() == "__pycache__" || d.Name() == ".pytest_cache" || d.Name() == "target" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(target, 0o777)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+// pinAsdfNode: outside the repo asdf's node shim has no .tool-versions.
+func pinAsdfNode(t *testing.T) {
+	probe := exec.Command("node", "--version")
+	probe.Dir = t.TempDir()
+	if probe.Run() == nil || os.Getenv("ASDF_NODEJS_VERSION") != "" {
+		return
+	}
+	shim, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	versions, _ := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(shim)), "installs", "nodejs", "*"))
+	sort.Strings(versions)
+	if len(versions) > 0 {
+		t.Setenv("ASDF_NODEJS_VERSION", filepath.Base(versions[len(versions)-1]))
+	}
+}
+
+func mavenAvailable(t *testing.T) bool {
+	for _, argv := range [][]string{{"mvn", "-v"}, {"javac", "-version"}} {
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = t.TempDir()
+		if cmd.Run() != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func rustToolchainMissing() string {
+	for _, tool := range []string{"cargo", "cargo-nextest", "cargo-llvm-cov"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return tool
+		}
+	}
+	if _, _, err := footprint.FindRustTools("."); err != nil {
+		return "llvm-tools-preview (" + err.Error() + ")"
+	}
+	return ""
+}
+
+func needPython(t *testing.T, root string) {
+	t.Helper()
+	if err := exec.Command(filepath.Join(root, ".venv", "bin", "python"), "-c", "import pytest, coverage, pytest_cov").Run(); err != nil {
+		t.Skipf("the fixture venv lacks pytest/coverage/pytest-cov (run fixtures/setup-tests.sh): %v", err)
+	}
+}
 
 type mutantsFixture struct {
 	s   *store.Store
@@ -41,7 +158,9 @@ func blobOf(data []byte) string {
 // results, coverage (the union of the footprints) and footprints.
 func storeLayers(t *testing.T, root, lang, wantSummary string) mutantsFixture {
 	t.Helper()
-	code, _, stderr := runCapture([]string{"test", "--root", root, "--footprints"}, "v")
+	var out, errb bytes.Buffer
+	code := testrun.Main([]string{"--root", root, "--footprints"}, &out, &errb)
+	stderr := errb.String()
 	if code != 0 || !strings.Contains(stderr, wantSummary) {
 		t.Fatalf("test --footprints exit %d, want %q:\n%s", code, wantSummary, stderr)
 	}
@@ -248,6 +367,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnPython(t *testing.T) {
 	}
 	t.Parallel()
 	root := copyFixture(t, "python-footprints")
+	needPython(t, root)
 	narrowed, full := storeLayers(t, root, "python", "python .: pytest 8 passed").measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
 		"src/shop/pricing.py:16 >= -> > @405": "killed tests/test_quote.py::test_shipping_is_free_from_100",
@@ -289,7 +409,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJS(t *testing.T) {
 		}},
 	} {
 		t.Run(c.fixture, func(t *testing.T) {
-			if _, err := os.Stat(filepath.Join("..", "..", "fixtures", c.fixture, "node_modules")); err != nil {
+			if _, err := os.Stat(filepath.Join("..", "..", "..", "fixtures", c.fixture, "node_modules")); err != nil {
 				t.Skip("node_modules missing: run fixtures/setup-tests.sh")
 			}
 			pinAsdfNode(t)
@@ -329,10 +449,12 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJava(t *testing.T) {
 		t.Skip("needs mvn and a JDK on PATH (with asdf: ASDF_JAVA_VERSION)")
 	}
 	root := copyFixture(t, "java-footprints")
-	narrowed, full := storeLayers(t, root, "java", "java .: surefire 8 passed").measureBoth(t)
+	f := storeLayers(t, root, "java", "java .: surefire 8 passed")
+	// each Maven run costs seconds: two lines, a cross-class kill and a survivor
+	f.req.Lines = map[int]bool{24: true, 28: true}
+	narrowed, full := f.measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
 		"src/main/java/shop/pricing/PricingService.java:28 >= -> > @723": "killed src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::shippingIsFreeFrom100",
-		"src/main/java/shop/pricing/PricingService.java:17 < -> <= @409": "killed src/test/java/shop/pricing/PricingServiceTest.java::PricingServiceTest::priceOfNothingIsZero",
 		"src/main/java/shop/quote/QuoteService.java:24 + -> - @637":      "survived",
 	})
 }
@@ -347,6 +469,7 @@ func TestMutantsEngineCanaryKeepsAWorkerOnlyFailureFromKilling(t *testing.T) {
 		t.Skip("runs pytest and mutants")
 	}
 	root := copyFixture(t, "python-footprints")
+	needPython(t, root)
 	t.Setenv("CR_E2E_CHECKOUT", root)
 	writeTestFile(t, filepath.Join(root, "tests", "test_where.py"), `import os
 
