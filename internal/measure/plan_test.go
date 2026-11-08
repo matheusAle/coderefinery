@@ -13,7 +13,7 @@ import (
 func TestPythonIsRegisteredWithItsMarkers(t *testing.T) {
 	l, ok := Lookup("python")
 	if !ok {
-		t.Fatalf("python not registered; have %v", Languages())
+		t.Fatal("python not registered")
 	}
 	if got, want := l.Markers(), []string{"pyproject.toml", "pytest.ini", "setup.cfg"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("markers = %v, want %v", got, want)

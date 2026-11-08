@@ -47,7 +47,6 @@ package measure
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
@@ -230,18 +229,6 @@ func Lookup(name string) (Language, bool) {
 	defer registryMu.RUnlock()
 	l, ok := registry[name]
 	return l, ok
-}
-
-// Languages is the registered language names, sorted.
-func Languages() []string {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	out := make([]string, 0, len(registry))
-	for n := range registry {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // Slug is a module's raw-output dir name below .coderefinery/work/raw: the

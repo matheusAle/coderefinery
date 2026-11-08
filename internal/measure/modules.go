@@ -1,0 +1,149 @@
+package measure
+
+// Selecting files and grouping them into modules.
+
+import (
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/matheusAle/coderefinery/internal/crap"
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/testplan"
+)
+
+// Unmeasured is a source file no module measures, and why.
+type Unmeasured struct {
+	File string `json:"file"` // repo-relative
+	Note string `json:"note"`
+}
+
+// langOrder sorts modules: Python, Go, TypeScript, Java, Rust, Clojure.
+var langOrder = map[string]int{"python": 0, "go": 1, "typescript": 2, "java": 3, "rust": 4, "clojure": 5}
+
+// rel is p relative to root ("." for the root itself), POSIX.
+func rel(root, p string) string {
+	r, ok := discover.RelativeTo(discover.Resolve(p), discover.Resolve(root))
+	if !ok || r == "" {
+		return "."
+	}
+	return r
+}
+
+// selectFiles is crap's selection (a path, else a substring filter) minus
+// paths.exclude; paths.include stands in for absent positionals.
+func selectFiles(root string, positionals, include, exclude []string) ([]string, error) {
+	if len(positionals) == 0 {
+		positionals = include
+	}
+	files, err := crap.SelectFiles(crap.Options{ProjectRoot: root, Positionals: positionals})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range files {
+		if !excluded(rel(root, f), exclude) {
+			out = append(out, discover.Resolve(f))
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// excluded is whether rel matches a pattern: a path prefix (dir or file)
+// or a glob (path.Match on the path, or ** for any depth below a prefix).
+func excluded(rel string, patterns []string) bool {
+	for _, p := range patterns {
+		p = strings.TrimSuffix(p, "/")
+		if rel == p || strings.HasPrefix(rel, p+"/") {
+			return true
+		}
+		if prefix, ok := strings.CutSuffix(p, "/**"); ok && strings.HasPrefix(rel, prefix+"/") {
+			return true
+		}
+		if ok, _ := path.Match(p, rel); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// moduleOf is a file's module dir for language l ("" = unmeasured, note says why).
+func moduleOf(root, file string, l Language) (string, string) {
+	if f, ok := l.(ModuleFinder); ok {
+		return f.ModuleOf(root, file)
+	}
+	return testplan.NearestMarker(file, root, l.Markers()...), ""
+}
+
+// group puts files into modules by (language, module dir), sorted by
+// language then dir; files of languages with no plan, or that their plan
+// leaves out, are Unmeasured.
+func group(root string, files []string) ([]Module, []Unmeasured) {
+	byKey := map[string]*Module{}
+	var unmeasured []Unmeasured
+	for _, f := range files {
+		lang := discover.LanguageOf(f)
+		if lang == "" {
+			continue
+		}
+		l, ok := Lookup(lang)
+		if !ok {
+			unmeasured = append(unmeasured, Unmeasured{File: rel(root, f), Note: "no measure plan for " + lang + " yet: pass --test-command"})
+			continue
+		}
+		dir, note := moduleOf(root, f, l)
+		if dir == "" {
+			unmeasured = append(unmeasured, Unmeasured{File: rel(root, f), Note: note})
+			continue
+		}
+		dir = discover.Resolve(dir)
+		k := lang + "\x00" + dir
+		m := byKey[k]
+		if m == nil {
+			m = &Module{Lang: lang, Dir: dir, Rel: rel(root, dir)}
+			byKey[k] = m
+		}
+		m.Files = append(m.Files, f)
+	}
+	out := make([]Module, 0, len(byKey))
+	for _, m := range byKey {
+		sort.Strings(m.Files)
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Lang != out[j].Lang {
+			return langOrder[out[i].Lang] < langOrder[out[j].Lang]
+		}
+		return out[i].Dir < out[j].Dir
+	})
+	return out, unmeasured
+}
+
+// changedModules is the keys (lang + "\x00" + dir) of the modules holding
+// a changed file (git status: added, modified, untracked; test files and
+// non-source files too): the module with the deepest dir containing it.
+func changedModules(root string, modules []Module) (map[string]bool, error) {
+	changed, err := discover.ChangedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, f := range changed {
+		f = discover.Resolve(f)
+		deepest := ""
+		for _, m := range modules {
+			if discover.IsRelativeTo(f, m.Dir) && len(m.Dir) > len(deepest) {
+				deepest = m.Dir
+			}
+		}
+		for _, m := range modules {
+			if m.Dir == deepest {
+				out[moduleKey(m)] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+func moduleKey(m Module) string { return m.Lang + "\x00" + m.Dir }

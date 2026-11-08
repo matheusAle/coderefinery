@@ -1,0 +1,164 @@
+package measure
+
+// measure's output: one progress line per module on stderr, a table (or,
+// with --plan, the plan) on stdout, or the JSON document of §2.7.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+)
+
+// summary is the stderr line after a module.
+func summary(mr ModuleReport) string {
+	line := fmt.Sprintf("%s %s: %s", mr.Lang, mr.Dir, mr.Tool)
+	if mr.Tool == "" {
+		line = fmt.Sprintf("%s %s: tests", mr.Lang, mr.Dir)
+	}
+	line += " " + mr.Tests.String()
+	var layers []string
+	for _, l := range mr.Layers {
+		s := string(l.Layer)
+		if l.Status != "ok" {
+			s += " " + string(l.Status)
+		}
+		if l.Carried {
+			s += " (carried)"
+		}
+		layers = append(layers, s)
+	}
+	if len(layers) > 0 {
+		line += " [" + strings.Join(layers, ", ") + "]"
+	}
+	for _, n := range notes(mr) {
+		line += "\n  " + n
+	}
+	return line
+}
+
+// notes are the module's and its runs' notes, each once.
+func notes(mr ModuleReport) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(prefix, n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, prefix+n)
+		}
+	}
+	add("", mr.Note)
+	for _, l := range mr.Layers {
+		add(string(l.Layer)+": ", l.Note)
+	}
+	return out
+}
+
+func (c Counts) String() string {
+	s := fmt.Sprintf("%d passed, %d failed, %d skipped", c.Pass, c.Fail+c.Error, c.Skip)
+	if c.Flaky > 0 {
+		s += fmt.Sprintf(", %d flaky", c.Flaky)
+	}
+	return s
+}
+
+// WriteText prints the report's table (or plan) on w.
+func (r *Report) WriteText(w io.Writer) {
+	if r.Plan {
+		r.writePlan(w)
+		return
+	}
+	dirty := ""
+	if r.Snapshot.Dirty {
+		dirty = " (dirty)"
+	}
+	fmt.Fprintf(w, "Measured snapshot %d, tree %s%s\n\n", r.Snapshot.ID, short(r.Snapshot.Tree), dirty)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
+	for _, m := range r.Modules {
+		var layers []string
+		for _, l := range m.Layers {
+			s := string(l.Layer)
+			if l.Status != "ok" {
+				s += ":" + string(l.Status)
+			}
+			layers = append(layers, s)
+		}
+		tests := m.Tests.String()
+		if len(m.Layers) == 0 {
+			tests = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Lang, dash(m.Tool), m.Action, tests, dash(strings.Join(layers, " ")))
+	}
+	tw.Flush()
+	r.writeNotes(w)
+}
+
+func (r *Report) writePlan(w io.Writer) {
+	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", short(r.Snapshot.Tree))
+	for _, m := range r.Modules {
+		fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, short(m.InputHash))
+		if m.Action == ActionWouldRun {
+			for _, c := range m.Commands {
+				fmt.Fprintf(w, "  $ %s\n", c)
+			}
+		}
+		if m.Note != "" {
+			fmt.Fprintf(w, "  note: %s\n", m.Note)
+		}
+	}
+	r.writeNotes(w)
+}
+
+func (r *Report) writeNotes(w io.Writer) {
+	var lines []string
+	for _, m := range r.Modules {
+		if r.Plan {
+			break
+		}
+		for _, n := range notes(m) {
+			lines = append(lines, fmt.Sprintf("%s %s: %s", m.Lang, m.Dir, n))
+		}
+	}
+	for _, u := range r.Unmeasured {
+		lines = append(lines, fmt.Sprintf("not measured: %s: %s", u.File, u.Note))
+	}
+	if len(lines) > 0 {
+		fmt.Fprintln(w)
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+	}
+}
+
+func short(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// JSON is the machine document of design-cli §2.7.
+func (r *Report) JSON() ([]byte, error) {
+	command := "measure"
+	if r.Plan {
+		command = "measure --plan"
+	}
+	doc := map[string]any{
+		"schema":     1,
+		"command":    command,
+		"snapshot":   r.Snapshot,
+		"sections":   map[string]any{"modules": r.Modules, "unmeasured": r.Unmeasured},
+		"findings":   []any{},
+		"not_judged": []any{},
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}

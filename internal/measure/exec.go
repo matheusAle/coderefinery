@@ -1,0 +1,217 @@
+package measure
+
+// Running a plan's steps in the real tree, with no store transaction open.
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/testresult"
+)
+
+// outcome is what running a module's plan produced, parsed in memory.
+type outcome struct {
+	results   *testresult.Run // nil: the runner wrote no results
+	resultErr string          // why results is nil
+	flaky     map[string]bool
+	coverage  *Coverage
+	covErr    string
+	exit      int // the last repetition's first failing non-optional step exit code
+	seconds   float64
+}
+
+// execute runs p Repeat times and reads what it wrote.
+func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool) outcome {
+	var o outcome
+	start := time.Now()
+	var runs []*testresult.Run
+	for i := 0; i < repeat; i++ {
+		clearReports(p)
+		o.exit = 0
+		for _, s := range p.Steps {
+			if verbose {
+				fmt.Fprintf(progress, "+ (%s) %s\n", env.Module.Dir, s.Display())
+			}
+			if c := runStep(s, env.Module.Dir, out); c != 0 && !s.Optional && o.exit == 0 {
+				o.exit = c
+			}
+		}
+		if p.Collect != nil {
+			if err := p.Collect(); err != nil && verbose {
+				fmt.Fprintf(progress, "%s %s: collect: %v\n", env.Module.Lang, env.Module.Rel, err)
+			}
+		}
+		run, err := loadResults(env, p)
+		if err != nil {
+			o.resultErr = err.Error()
+		}
+		runs = append(runs, run)
+	}
+	o.seconds = time.Since(start).Seconds()
+	o.results = runs[len(runs)-1]
+	if o.results != nil {
+		o.resultErr = ""
+		dropOwnFiles(o.results)
+	}
+	o.flaky = flaky(runs)
+	if p.Coverage != nil {
+		cov, err := p.Coverage()
+		if err != nil {
+			o.covErr = err.Error()
+		} else {
+			o.coverage = cov
+		}
+	}
+	return o
+}
+
+// clearReports removes the reports a previous repetition left at Results.
+func clearReports(p *Plan) {
+	if p.Results == "" {
+		return
+	}
+	if discover.IsFile(p.Results) {
+		_ = os.Remove(p.Results)
+		return
+	}
+	matches, _ := filepath.Glob(filepath.Join(p.Results, "*.xml"))
+	for _, m := range matches {
+		_ = os.Remove(m)
+	}
+}
+
+// loadResults is the plan's LoadResults, else testresult.Load rebased to
+// the module.
+func loadResults(env Env, p *Plan) (*testresult.Run, error) {
+	if p.LoadResults != nil {
+		return p.LoadResults()
+	}
+	if !discover.Exists(p.Results) {
+		return nil, fmt.Errorf("the runner wrote no results (%s)", filepath.Base(p.Results))
+	}
+	run, err := testresult.Load(p.Results, env.Module.Dir, p.Tool)
+	if err != nil {
+		return nil, err
+	}
+	run.Rebase(env.Module.Rel)
+	return run, nil
+}
+
+// dropOwnFiles drops cases whose file is under .coderefinery/ (a runner
+// that collected a worker copy).
+func dropOwnFiles(r *testresult.Run) {
+	kept := r.Cases[:0]
+	for _, c := range r.Cases {
+		if !strings.HasPrefix(c.File, ".coderefinery/") && !strings.HasPrefix(c.Locator, ".coderefinery/") {
+			kept = append(kept, c)
+		}
+	}
+	r.Cases = kept
+}
+
+// flaky is the ids whose status differs between repetitions.
+func flaky(runs []*testresult.Run) map[string]bool {
+	seen := map[string]map[testresult.Status]bool{}
+	for _, r := range runs {
+		if r == nil {
+			continue
+		}
+		for _, c := range r.Cases {
+			if c.Parent {
+				continue
+			}
+			if seen[c.ID] == nil {
+				seen[c.ID] = map[testresult.Status]bool{}
+			}
+			seen[c.ID][c.Status] = true
+		}
+	}
+	out := map[string]bool{}
+	for id, statuses := range seen {
+		if len(statuses) > 1 {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// failing is the non-flaky failing ids, sorted.
+func failing(r *testresult.Run, flaky map[string]bool) []string {
+	var out []string
+	for _, id := range r.Failing() {
+		if !flaky[id] {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// runStep runs one command; its output goes to out (stderr, or nothing
+// with --quiet). A Stdout step's stdout goes to its file and the test
+// output events are echoed.
+func runStep(s Step, dir string, out io.Writer) int {
+	var cmd *exec.Cmd
+	if s.Argv == nil {
+		cmd = exec.Command("/bin/sh", "-c", s.Shell)
+	} else {
+		cmd = exec.Command(s.Argv[0], s.Argv[1:]...)
+	}
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), s.Env...)
+	cmd.Stderr = out
+	if s.Stdout == "" {
+		cmd.Stdout = out
+		return exitCode(cmd.Run(), out)
+	}
+	sink, err := os.Create(s.Stdout)
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 127
+	}
+	defer sink.Close()
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 127
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(out, "failed to start: %v\n", err)
+		return 127
+	}
+	sc := bufio.NewScanner(pipe)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		_, _ = sink.Write(append(line, '\n'))
+		var ev struct{ Action, Output string }
+		if len(line) > 0 && line[0] == '{' && json.Unmarshal(line, &ev) == nil {
+			if ev.Action == "output" || ev.Action == "build-output" {
+				fmt.Fprint(out, ev.Output)
+			}
+			continue
+		}
+		fmt.Fprintf(out, "%s\n", line)
+	}
+	return exitCode(cmd.Wait(), out)
+}
+
+func exitCode(err error, out io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode()
+	}
+	fmt.Fprintln(out, err)
+	return 127
+}
