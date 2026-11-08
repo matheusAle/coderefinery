@@ -1,0 +1,66 @@
+package main
+
+// The wiring of `measure --mutants` (docs/design-cli.md §2.2 level 2):
+// measure.Options.Mutator calls internal/mutate's store-backed engine.
+// measure does not import mutate; this adapter is the only place the two
+// request shapes meet.
+
+import (
+	"context"
+
+	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/mutate"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+// mutantsOptions are the options that change a mutants run's values: its
+// run key holds them, so a run with other lines or an override is not
+// reused. --mutants=changed|all is not one: both store the same verdicts.
+type mutantsOptions struct {
+	Lines            []int  `json:"lines,omitempty"`
+	IncludeUncovered bool   `json:"include_uncovered,omitempty"`
+	TestCommand      string `json:"test_command,omitempty"`
+}
+
+// mutantsEngine is measure.Mutator. A changed-mode run whose key (module
+// input hash, options, producer) is already stored complete is carried: the
+// inputs did not change, so neither did a mutant. --mutants=all re-runs.
+func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
+	opts, err := store.CanonicalJSON(mutantsOptions{Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand})
+	if err != nil {
+		return measure.MutantsResult{}, err
+	}
+	key := store.RunKey{Module: r.Module.ID, Layer: store.Mutants, InputHash: r.InputHash, Producer: mutate.Producer, Options: opts}
+	if r.Mode != measure.MutantsAll {
+		run, ok, err := s.FindRun(ctx, key)
+		if err != nil {
+			return measure.MutantsResult{}, err
+		}
+		if ok {
+			err := s.Update(ctx, func(tx *store.Tx) error { return tx.CarryRun(r.Snapshot, run.ID) })
+			return measure.MutantsResult{RunID: run.ID, Status: run.Status, Note: run.Note, Carried: true}, err
+		}
+	}
+	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
+		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, Coverage: r.Coverage, Footprints: r.Footprints,
+		Results: r.Results, TestCommand: r.TestCommand, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
+		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr}
+	if len(r.Lines) > 0 {
+		req.Lines = map[int]bool{}
+		for _, l := range r.Lines {
+			req.Lines[l] = true
+		}
+	}
+	for _, f := range r.Files {
+		req.Files = append(req.Files, mutate.File{Path: f.Path, Blob: f.Blob})
+	}
+	if c := r.Command; c != nil && r.TestCommand == "" {
+		req.Command = &mutate.TestCommand{Tool: c.Tool, Command: c.Command, GoJSON: c.GoJSON, ReportFile: c.ReportFile,
+			ReportDir: c.ReportDir, Selects: c.Selects}
+	}
+	rep, err := mutate.Measure(ctx, s, req)
+	if err != nil {
+		return measure.MutantsResult{}, err
+	}
+	return measure.MutantsResult{RunID: rep.Run, Status: rep.Status, Note: rep.Note}, nil
+}

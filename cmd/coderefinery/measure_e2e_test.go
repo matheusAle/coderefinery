@@ -389,9 +389,10 @@ func TestMeasureExitCodes(t *testing.T) {
 			t.Errorf("%v: exit %d stdout %q stderr %q, want exit 1 and %q", u.args, code, stdout, stderr, u.want)
 		}
 	}
-	if code, _, stderr := runCapture([]string{"--root", root, "measure", "--mutants", "--test-command", "true"}, "v1"); code != 1 ||
-		!strings.Contains(stderr, "the mutation engine is not wired") {
-		t.Errorf("--mutants without the engine: exit %d %q", code, stderr)
+	// the engine is wired (cmd/coderefinery/mutator.go): a module with no results is exit 2, not "not wired"
+	if code, _, stderr := runCapture([]string{"--root", root, "measure", "--mutants", "--test-command", "true"}, "v1"); code != 2 ||
+		strings.Contains(stderr, "not wired") || !strings.Contains(stderr, "the runner wrote no results") {
+		t.Errorf("--mutants with no results: exit %d %q", code, stderr)
 	}
 }
 

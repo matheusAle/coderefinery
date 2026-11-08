@@ -622,7 +622,16 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		if err != nil {
 			return fmt.Errorf("%s %s: mutants: %w", j.env.Module.Lang, j.env.Module.Rel, err)
 		}
-		mr.Layers = append(mr.Layers, LayerReport{Layer: store.Mutants, Run: res.RunID, Status: res.Status, Carried: res.Carried, Note: res.Note})
+		layer := LayerReport{Layer: store.Mutants, Run: res.RunID, Status: res.Status, Carried: res.Carried, Note: res.Note}
+		replaced := false
+		for k := range mr.Layers { // a reused module already lists the snapshot's mutants run
+			if mr.Layers[k].Layer == store.Mutants {
+				mr.Layers[k], replaced = layer, true
+			}
+		}
+		if !replaced {
+			mr.Layers = append(mr.Layers, layer)
+		}
 	}
 	return nil
 }

@@ -96,7 +96,7 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		return selfupdate.Main(args[1:], stdout, stderr, selfupdate.Options{Binary: bin})
 	}
 	if cli.Handles(args) {
-		return cli.Main(args, cli.Env{Version: bin.Version}, stdout, stderr)
+		return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine}, stdout, stderr)
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
