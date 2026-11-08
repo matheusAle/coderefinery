@@ -466,6 +466,49 @@ envelope with every entry, the totals and the not-judged sections under
 `sections.ratchet`. Each run appends a `diff` line to the history (totals,
 `regressions`, and the count of each class).
 
+### The ratchet in CI
+
+coderefinery talks to no server: the contract is a file or a URL. Your base
+branch exports its snapshot as a bundle, your CI's own storage (an artifact, a
+cache, a bucket) keeps it under the commit, and a pull request diffs against
+the bundle of its merge base.
+
+On every push to the base branch:
+
+```bash
+coderefinery measure --per-test           # the levels pull requests are judged at
+coderefinery assay --report-only          # the base's debt is the floor, not a failure
+coderefinery refine --report-only
+coderefinery export --bundle store.bundle # or an HTTP PUT URL (e.g. presigned)
+# keep store.bundle under $(git rev-parse HEAD)
+```
+
+On every pull request (checked out with full history):
+
+```bash
+base=$(git merge-base HEAD origin/main)
+# fetch the bundle kept under $base into store.bundle (or pass a GET URL)
+code=0
+coderefinery diff --base "$base" --base-bundle store.bundle > ratchet.txt || code=$?
+cat ratchet.txt >> "$GITHUB_STEP_SUMMARY"
+exit $code                                # 3 new (fails), 4 not judged, 0 pass (worsened is reported)
+```
+
+In GitHub Actions, `actions/cache` is enough: save `store.bundle` on the base
+branch with key `coderefinery-${{ github.sha }}`, restore it in the pull
+request with key `coderefinery-<merge base>` (a pull request can read its base
+branch's caches). The bundle must hold the merge-base commit, else diff stops
+with exit 1. With no bundle for it, drop `--base-bundle`: diff measures the
+base in a temporary checkout (slower, and only results and coverage on a fresh
+runner), or pass `--base` an older base-branch commit that has a bundle and is
+an ancestor of HEAD. A bundle is the gzipped single-snapshot store, ~3 MB for
+this repository at `--per-test`; it holds your measurements, so keep it private.
+
+coderefinery runs this on itself: the `ratchet` job of
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) publishes main's bundle
+to a private R2 prefix and gates every pull request with it
+([docs/release.md](docs/release.md#store-bundles-ci)).
+
 ## History
 
 Every `measure`, `assay` and `refine` run appends one line to
@@ -587,10 +630,13 @@ docs/               design-cli (the CLI and the store), ARCHITECTURE, DEVIATIONS
                     deviations), PARSERS, PARSER-BUGS, design-tests, design-footprints,
                     design-react, benchmarks, product-direction; spec-* (upstream reference)
 site/               coderefinery.dev (Vite, Cloudflare Pages): public/install.sh, functions/dl (R2 downloads)
-tests/              launcher_test.sh (the skill's launcher), install_test.sh (site/public/install.sh)
+tests/              launcher_test.sh (the skill's launcher), install_test.sh (site/public/install.sh),
+                    dl_test.mjs (functions/dl never serves stores/)
 tools/release/      signs SHA256SUMS, writes latest.json, generates the signing key
-.github/workflows/  ci.yml (tests, signing key, Python footprints matrix, value oracle),
+.github/workflows/  ci.yml (tests, signing key, Python footprints matrix, value oracle, ratchet:
+                    coderefinery on itself with store bundles in R2, via .github/stores.sh),
                     release.yml (tag vX.Y.Z → R2 + GitHub release), site.yml (site/ → Cloudflare Pages)
+.coderefinery/      config.json: what the ratchet job measures (the root Go module)
 upstream/           gitignored: upstream checkouts made by harness/fetch-upstream.sh
 ```
 

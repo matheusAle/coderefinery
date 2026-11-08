@@ -38,9 +38,68 @@ vX.Y.Z/SHA256SUMS.sig                         base64 ed25519 signature of SHA256
 
 The function serves only `latest.json` and `vX.Y.Z[-pre]/<file>` (anything
 else is a 404 that never reaches the bucket), GET and HEAD, with ETag / 304.
+Keys under `stores/` (CI's store bundles, below) are refused twice: an explicit
+`stores/` check, then the allowlist; `tests/dl_test.mjs` (run by `site.yml`
+before every build and deploy) checks GET and HEAD of them never read the bucket.
 `latest.json` is cached for 60 s, versioned files are `immutable`.
 R2 is not served through a bucket domain because the wrangler token cannot
 write DNS; the Pages project already owns the site, so a Function was enough.
+
+## Store bundles (CI)
+
+The `ratchet` job of `ci.yml` runs coderefinery on itself (product direction
+§5, design-cli §4.4) and keeps main's measured snapshot in the same bucket,
+private to CI:
+
+```
+stores/<commit>.bundle   export --bundle of main at <commit> (gzipped single-snapshot store, application/gzip)
+stores/main/latest       the newest main commit with a bundle (40 hex + newline); only moves forward
+stores/main/index        the kept commits, newest first, one per line
+stores/_dryrun/…         the same layout, written by manual runs off main and deleted by them
+```
+
+- **Push to main**: `measure --per-test` (`MEASURE_FLAGS`), `assay` and `refine`
+  (`--report-only`), `export --bundle`, size check, upload `stores/<sha>.bundle`
+  and read it back, then `main/index`, then `main/latest`, then delete the
+  bundles that fell out of the index.
+- **Pull request**: the bundle of the merge base, else that of `main/latest` when
+  it is an ancestor of HEAD (the diff's base becomes that commit), else none
+  (diff measures the base in a checkout at level 0); then
+  `coderefinery diff --base <commit> --base-bundle <file>`. The ratchet's text is
+  the job summary and its exit code the job's (3 new, 4 not judged; worsened
+  findings are a warning annotation, `ratchet.worsened` `warn`). Pull requests
+  from forks get no secrets: no bundle, the base is measured.
+- **Manual** (`workflow_dispatch`, input `ratchet: publish|diff`): on main it is
+  the real path; on any other branch every key is under `stores/_dryrun/`. The
+  dry-run publish seeds its index with the parent commit's bundle and keeps 1,
+  checks retention deleted it and that `/dl` answers 404 for its keys, then
+  deletes its keys (input `keep` leaves them for a later `diff` run, which reads
+  `stores/_dryrun/` too; delete them by exact key afterwards).
+
+**Retention**: the last `KEEP_BUNDLES` (30) main bundles. R2 has no wildcard
+delete and the job never lists the bucket: it deletes the exact keys that fell
+out of `stores/main/index`. `.github/stores.sh` (the only R2 writer of the job)
+refuses any key outside `stores/[_dryrun/]{<40 hex>.bundle,main/latest,main/index}`.
+A bundle that is not in the index (e.g. after a manual `keep`) is deleted by hand:
+
+```bash
+npx --yes wrangler@4.158.0 r2 object delete coderefinery-releases/stores/_dryrun/<sha>.bundle --remote
+```
+
+**Size**: a bundle at `--per-test` is ~3 MB (gzip of an ~12 MB store); the job
+fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
+100 MB of R2.
+
+**Levels**: no `--mutants` yet. `--mutants=changed` carries only killed outcomes
+of unchanged functions, so every survivor re-runs on every push, and with no
+earlier mutants run it runs all 14,340 sites of the root module (~35 s each,
+measured locally). The mutants layer goes into `MEASURE_FLAGS` once impact mode
+(`measure --base`) mutates only changed functions; pull requests then follow,
+since diff measures the head at the levels of the base bundle.
+
+**What is measured**: `.coderefinery/config.json` limits the plan to the root Go
+module (`cmd/`, `internal/`, `tools/`, without the embedded Java, JS and Python
+helpers): fixtures are other projects, not coderefinery's code.
 
 ## Who reads what
 
@@ -81,9 +140,9 @@ HTTPS). Say so in the release notes.
 
 | workflow | when | what |
 |---|---|---|
-| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; value oracle `harness/run.sh oracle` against `harness/values` (macOS) |
+| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; value oracle `harness/run.sh oracle` against `harness/values` (macOS); `ratchet`: coderefinery on itself, bundles in `stores/` (above) |
 | `release.yml` | tag `v*` | see below |
-| `site.yml` | push to main touching `site/`, called by `release.yml`, manual on main; pull requests only build | `npm ci && npm run build` in `site/`, then `wrangler pages deploy dist --project-name coderefinery --branch main` |
+| `site.yml` | push to main touching `site/` or `tests/dl_test.mjs`, called by `release.yml`, manual; pull requests and branches only build | `node --test tests/dl_test.mjs` (the `/dl` guard), `npm ci && npm run build` in `site/`, then on main or a tag `wrangler pages deploy dist --project-name coderefinery --branch main` |
 
 `release.yml`, job by job:
 
@@ -113,9 +172,9 @@ merge, push the tag `vX.Y.Z`.
 | name | kind | set? | used by |
 |---|---|---|---|
 | `CODEREFINERY_SIGNING_KEY` | secret | yes (2026-11-05) | `ci.yml` signing-key, `release.yml` |
-| `CLOUDFLARE_ACCOUNT_ID` | secret | yes: `d16dfc846cc4d6600745e57b7cebe94c` | `release.yml`, `site.yml` |
-| `CLOUDFLARE_API_TOKEN` | secret | **no, the owner creates it** (below) | `release.yml`, `site.yml` |
-| `CODEREFINERY_SITE_URL` | variable, optional | no | `release.yml`: base of install.sh and `/dl` for the checks, default `https://coderefinery.dev` |
+| `CLOUDFLARE_ACCOUNT_ID` | secret | yes: `d16dfc846cc4d6600745e57b7cebe94c` | `release.yml`, `site.yml`, `ci.yml` ratchet |
+| `CLOUDFLARE_API_TOKEN` | secret | yes (2026-11-05; created as below) | `release.yml`, `site.yml`, `ci.yml` ratchet (R2 steps only: never a step that runs tests) |
+| `CODEREFINERY_SITE_URL` | variable, optional | no | `release.yml`: base of install.sh and `/dl` for the checks; `ci.yml` ratchet: the `/dl` 404 check of a dry run; default `https://coderefinery.dev` |
 
 ### Cloudflare API token
 
@@ -140,8 +199,9 @@ gh secret set CLOUDFLARE_API_TOKEN --repo matheusAle/coderefinery   # paste the 
 
 The R2 permission of a custom token covers every bucket of the account (the
 account also has `pdfxray-releases`); the form has no per-bucket choice.
-Until the secret exists, `site.yml` deploys and `release.yml` fail at their
-first step with `secret CLOUDFLARE_API_TOKEN is missing`.
+Without the secret, `site.yml` deploys and `release.yml` fail at their
+first step with `secret CLOUDFLARE_API_TOKEN is missing`, and so does the
+`ratchet` job on main (pull requests then measure their base).
 
 ### DNS for coderefinery.dev
 

@@ -400,12 +400,15 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
 6. Exit 3 on any regression, else 4 on a section not judged as above. No separate baseline file: the base snapshot **is** the baseline, so main's
    published snapshot tightens it as improvements merge.
 
-CI (coderefinery's own): main runs `measure --per-test --mutants=changed` + assay + refine and `export --bundle`;
-wrangler (API token) uploads it to `coderefinery-releases` at `stores/<commit>.db.gz`; PRs download the
-merge-base bundle the same way and run `diff --base-bundle <file>`; a weekly `--fresh --mutants=all` bounds drift.
-**Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; its `KEY` allowlist
-(`latest.json`, `vX.Y.Z/<file>`) already 404s `stores/…` without a bucket read. Phase 4 says so in its header
-and adds a test that `GET`/`HEAD /dl/stores/<x>` is 404. Users' CI keeps the plain file/URL contract.
+CI (coderefinery's own, built: `ci.yml` job `ratchet`, docs/release.md "Store bundles"): main runs
+`measure --per-test` + assay + refine and `export --bundle`; wrangler (API token) uploads it to
+`coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`, `stores/main/index`, last 30
+kept); PRs download the merge-base bundle the same way and run `diff --base-bundle <file>`. `--mutants=changed`
+joins once impact mode mutates only changed functions (today it re-runs every survivor; with no earlier
+mutants run, all 14k sites); then a weekly `--fresh --mutants=all` bounds drift.
+**Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; an explicit
+`stores/` check and its `KEY` allowlist (`latest.json`, `vX.Y.Z/<file>`) 404 `stores/…` without a bucket
+read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps the plain file/URL contract.
 
 ## 5. Mapping from the old surface (removed in Phase 2)
 

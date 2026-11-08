@@ -78,6 +78,32 @@ coverage; `--per-test` footprints; `--mutants`), then assayed and refined.
 `--no-measure` runs no test. Assay and refine still judge the working tree,
 and a base that is not already in the store is not judged.
 
+## In CI
+
+Set the ratchet up in CI only when the user asks. The contract is a file or a
+URL: coderefinery talks to no server, so the project's own CI storage
+(artifacts, a cache, a bucket) moves the bundle.
+
+- Base branch, on every push: `measure` (at the levels the pull requests
+  should be judged at, e.g. `--per-test`), `assay --report-only`, `refine
+  --report-only` (the base's debt is the floor, not a failure), then
+  `export --bundle store.bundle` (or an HTTP `PUT` URL, e.g. presigned).
+  Store it under the commit sha.
+- Pull request: check out with full history (`fetch-depth: 0`), take
+  `B=$(git merge-base HEAD origin/main)`, fetch the bundle stored for `B`,
+  and run `coderefinery diff --base "$B" --base-bundle store.bundle`. The
+  exit code is the gate: 3 fails (new), 4 fails (not judged), 0 passes with
+  worsened findings reported. Send the text to the job summary.
+- A bundle of another commit is refused (exit 1: "holds a snapshot of …, but
+  the merge base is …"). With no bundle for `B`, either diff against an older
+  base-branch commit that has one and is an ancestor of HEAD (`--base` that
+  commit), or omit `--base-bundle`: diff then measures `B` in a checkout
+  (slow, results and coverage only).
+- Bundles hold the project's measurements; keep them private.
+
+coderefinery's own CI does exactly this (`.github/workflows/ci.yml`, job
+`ratchet`; bundles in a private R2 prefix).
+
 ## Exit 4: not judged
 
 `ratchet: NOT JUDGED` and a `Not judged` block:
