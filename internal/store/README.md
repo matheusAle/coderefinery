@@ -30,6 +30,9 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   `tx.CarryRun(snapshot, run)` (one row, no copy). `NewRun` with an existing key (`--fresh`)
   replaces that run and re-points every snapshot that referenced it.
 - **Options** in a `RunKey` must be `CanonicalJSON(opts)` so equal options compare equal.
+- **Previous mutants.** `s.LatestRun(module, store.Mutants)` is the newest complete run of a
+  module's layer whatever its key; `s.MutantFuncs(run)` its mutants' functions (with `Path`), so
+  a differential run compares digests and carries outcomes (`internal/mutate`).
 - **Readers** never wait: a separate read-only pool reads the last committed state (WAL), so
   `assay` can open and read while `measure` writes. A read-only `Store` never takes the write lock
   (`Close` runs `PRAGMA optimize` only after a write; `Open` imports text only when it changed).

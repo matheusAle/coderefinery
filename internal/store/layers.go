@@ -59,6 +59,7 @@ type Func struct {
 	StartByte, EndByte int    // -1 when the language does not record them
 	Complexity         int
 	Digest             string // mutate digest: unchanged digest => carried mutants (§3.5)
+	Path               string // the file's path; set by MutantFuncs only
 }
 
 // Funcs stores the functions of their file versions and sets each ID.
@@ -111,6 +112,29 @@ func (s *Store) Funcs(ctx context.Context, fileVersion int64) ([]Func, error) {
 func (s *Store) FuncsAt(ctx context.Context, fileVersion int64, lo, hi int) ([]Func, error) {
 	return scanFuncs(s.r.QueryContext(ctx, funcSelect+` WHERE id IN (SELECT id FROM func_span
 		WHERE fv_lo <= ?1 AND fv_hi >= ?1 AND line_lo <= ?3 AND line_hi >= ?2) ORDER BY start_line, ns, name`, fileVersion, lo, hi))
+}
+
+// MutantFuncs is the functions a run's mutants belong to, by func id, with
+// Path set: what a later mutants run compares digests with to carry
+// outcomes (§3.5).
+func (s *Store) MutantFuncs(ctx context.Context, runID int64) (map[int64]Func, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT u.id, u.fv_id, u.ns, u.name, u.form, u.start_line, u.end_line, u.start_byte,
+		u.end_byte, u.cc, u.digest, f.path FROM func u JOIN file_version v ON v.id = u.fv_id JOIN file f ON f.id = v.file_id
+		WHERE u.id IN (SELECT DISTINCT func_id FROM mutant WHERE run_id = ?)`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]Func{}
+	for rows.Next() {
+		var f Func
+		if err := rows.Scan(&f.ID, &f.FileVersion, &f.Namespace, &f.Name, &f.Form, &f.StartLine, &f.EndLine,
+			&f.StartByte, &f.EndByte, &f.Complexity, &f.Digest, &f.Path); err != nil {
+			return nil, err
+		}
+		out[f.ID] = f
+	}
+	return out, rows.Err()
 }
 
 // Unit is one measurable arm, block, region or probe of a file version

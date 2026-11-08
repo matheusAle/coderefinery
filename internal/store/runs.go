@@ -249,6 +249,18 @@ func (s *Store) FindRun(ctx context.Context, key RunKey) (Run, bool, error) {
 	return r, err == nil, err
 }
 
+// LatestRun is the newest complete run of a module's layer, whatever its
+// input hash, producer or options (ok = false when none): the previous
+// mutants run a differential run compares function digests with.
+func (s *Store) LatestRun(ctx context.Context, module int64, layer Layer) (Run, bool, error) {
+	r, err := scanRun(s.r.QueryRowContext(ctx, runSelect+` WHERE r.complete = 1 AND r.module_id = ? AND r.layer = ?
+		ORDER BY r.id DESC LIMIT 1`, module, layer), false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, false, nil
+	}
+	return r, err == nil, err
+}
+
 // Runs is the complete runs of a snapshot, by module dir, lang and layer.
 func (s *Store) Runs(ctx context.Context, snapshotID int64) ([]Run, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT r.id, r.module_id, r.layer, r.input_hash, r.producer, r.options, r.tool, r.status,

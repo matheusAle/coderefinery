@@ -329,6 +329,17 @@ func TestEveryLayerRoundTrips(t *testing.T) {
 		{Func: fx.funcs[1].ID, Site: "s4", Line: 18, StartByte: 300, EndByte: 301, Op: "arith", Original: "*", Replacement: "/", Outcome: Uncovered, CarriedFrom: 77},
 	})
 
+	owners, err := s.MutantFuncs(ctx, fx.mu)
+	must(t, err)
+	withPath := func(f Func) Func { f.Path = "src/calc.py"; return f }
+	eq(t, "mutant functions with their path", owners, map[int64]Func{fx.funcs[0].ID: withPath(fx.funcs[0]), fx.funcs[1].ID: withPath(fx.funcs[1])})
+	latest, ok, err := s.LatestRun(ctx, fx.mod.ID, Mutants)
+	must(t, err)
+	eq(t, "latest mutants run of the module", []any{ok, latest.ID, latest.Key.Layer}, []any{true, fx.mu, Mutants})
+	_, ok, err = s.LatestRun(ctx, fx.mod.ID+1, Mutants)
+	must(t, err)
+	eq(t, "no run of another module", ok, false)
+
 	renders, err := s.Renders(ctx, fx.re)
 	must(t, err)
 	eq(t, "renders", renders, []Render{{Path: "src/Card.tsx", Namespace: "Card", Component: "Card", Renders: 4, Mounts: 1, Updates: 3, TotalMs: 2.5, MaxMs: 1.25}})
