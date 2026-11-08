@@ -1,0 +1,449 @@
+# design-cli: measure → assay → refine over one store
+
+Status: design, not built. Replaces crap / dry / mutate / test / tests / react. Story and doc-cleanup schedule:
+`docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
+**value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
+
+## 1. Goals and non-goals
+
+Goals: (1) each suite runs **once** per input state and every analysis reads what `measure` stored
+(today up to six commands re-run it); (2) one test plan per language, one coverage model, one finding
+model, one exit-code table, one machine format; (3) incremental: unchanged modules and functions are not
+re-measured, a diff runs only impacted tests and mutates only changed functions; (4) a ratchet gate with
+human-recorded decisions; (5) upstream-exact values (CRAP, similarity, mutant sites and outcomes).
+Non-goals: byte parity with upstream's CLI, output or `.metrics/` files; uml-viewer output (dropped);
+Windows; installing runners (still a one-line hint); a server or hosted store (CI moves a file or URL).
+
+## 2. Command surface
+
+```
+coderefinery measure [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N]
+                     [--changed | --base REF [--base-bundle FILE|URL]] [--fresh] [--plan]
+                     [--test-command CMD] [--no-coverage] [--include-uncovered] [--lines N,...]
+                     [--max-workers N] [--timeout-factor X] [--min-timeout S] [--keep-raw] [path|filter ...]
+coderefinery assay   [--only crap,dry,jsx,react] [--changed | --base REF] [--top N] [--report-only] [path|filter ...]
+coderefinery refine  [--only gaps,kills,footprints,dups,levels] [--group] [--changed | --base REF] [--report-only] [path|filter ...]
+coderefinery diff    [--base REF] [--base-bundle FILE|URL] [--no-measure] [--report-only]
+coderefinery history [--limit N] [--metric NAME] [--since DATE]
+coderefinery decide  accept KEY... --why TEXT [--who NAME] [--expires DATE] | revoke KEY... --why TEXT | list [--stale] | prune
+coderefinery export  --json [FILE|-] | --sqlite FILE | --bundle FILE|URL   [--snapshot ID]
+coderefinery update  [--check]
+coderefinery version
+global: --root PATH  --config FILE  --set KEY=VALUE (repeatable)  --json  --verbose  --quiet  -h/--help
+```
+
+### 2.1 Global flags
+
+| flag | default | meaning |
+|---|---|---|
+| `--root` | cwd | project root; every output goes to `<root>/.coderefinery/` |
+| `--config` | `<root>/.coderefinery/config.json` | config file (§2.8); absent = defaults |
+| `--set k=v` | – | override one config key (`--set thresholds.crap=8`); the only way to tune a threshold on the CLI |
+| `--json` | off | stdout is one JSON document (§2.7) instead of text |
+| `--verbose` / `--quiet` | off | print each command and mutant / print only findings and errors |
+
+Positional `path|filter`: crapper's rule (a path, else a substring filter). `--changed` everywhere means
+`--base HEAD` against the working tree (added, modified, untracked); `--base REF` uses `git merge-base HEAD REF`.
+
+### 2.2 measure (writes the store; the only command that runs tests)
+
+| flag | default | meaning |
+|---|---|---|
+| (none) | – | level 0: per module, run the suite once with a JUnit reporter (`go test -json`) and line + branch coverage |
+| `--per-test` | off | level 1: per-test footprints (lines, units, direct targets) instead of the plain run (Python/pytest-cov, Go, Jest, Vitest, Maven, Rust; others: note, level 0 data) |
+| `--mutants[=MODE]` | off; MODE `changed` | level 2: kill matrix. `changed`: sites in functions whose digest differs from the last snapshot with mutants, plus carried outcomes whose killers changed (§3.5). `all`: every site |
+| `--lines N,...` | all | restrict mutants to these lines (implies `--mutants`) |
+| `--include-uncovered` | off | run sites on lines no test covers (old `mutate --no-coverage`) |
+| `--renders` | off | React render profile: one extra Vitest/Jest run without coverage (design-react §11) |
+| `--repeat N` | 1 | run level 0 N times; status changes mark tests flaky |
+| `--base REF`, `--changed` | off | impact mode (§4.4): reuse the base snapshot, run only impacted tests, mutate only changed functions |
+| `--base-bundle F\|URL` | – | import the base snapshot from a bundle (CI cache / R2) before impact mode |
+| `--fresh` | off | ignore reusable runs (input-hash reuse, carried mutants) |
+| `--plan` | off | print modules, commands, selected tests and mutant sites; run nothing (old `mutate --scan`) |
+| `--test-command CMD` | – | `/bin/sh -c` in the root instead of the plan; must write JUnit or `go test -json` to `$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`; level 0 and `--mutants` only |
+| `--no-coverage` | off | results only (then `--mutants` needs `--include-uncovered`) |
+| `--max-workers N` | cores | parallel mutant workers per file |
+| `--timeout-factor X` / `--min-timeout S` | 10 / 2 | mutant timeout = max(S, X × baseline) |
+| `--keep-raw` | off | keep raw tool reports under `.coderefinery/work/raw/` |
+
+Levels are cumulative data, not modes: a snapshot holds whatever layers were measured; `--per-test`
+and `--mutants` may be combined (mutants then run only the tests whose footprint covers the site,
+survivors are confirmed with the full module suite, so killed/survived equals a full-suite run).
+Attribution (`:killed-by`) is always on; `--fix-overlay`, `--fix-go-coverage`, `--react` behaviour
+is always on (React operators apply to files that import `react`).
+Incremental: a module whose **input hash** (§3.3) equals a stored run of the same layer and producer
+version is reused (`python .: reused 4f1c…`), not re-run.
+
+### 2.3 assay (code quality; static + coverage layer)
+
+`--only` sections, default all: `crap` (CRAP per function; React components/hooks split into
+callback and handler entries, design-react §3), `dry` (function pairs), `jsx` (JSX subtree pairs),
+`react` (unit metrics + renders when measured). `--top N` (0 = all) limits table rows; findings
+are never truncated. `--report-only` exits 0 even with findings. `--changed/--base` lists only
+findings in changed files (math still uses the whole tree).
+
+### 2.4 refine (test relevance; results + footprints + mutants layers)
+
+`--only` sections, default all: `gaps` (survivors, uncovered mutants, untested branch arms with the
+arm text of design-tests §6), `kills` (zero-kill, shadowed, unique, covering set), `footprints`
+(re-tested dependency, only guard, same path, same assertion), `dups` (dryer pairs where both sides
+are test files), `levels` (same function at several levels, keep-lower). `--group` = one row per
+parametrized test. Covering set, unique and shadowing are always computed over the whole matrix.
+
+### 2.5 Degradation: what cannot be judged without a layer
+
+| missing layer | assay | refine |
+|---|---|---|
+| no store at all | CRAP N/A; a function offends at CC ≥ `thresholds.crap` (CC is CRAP's floor); dry, jsx, react static metrics complete | `dups` only; every other section prints `not judged: run coderefinery measure[ --per-test\| --mutants]` |
+| coverage (`--no-coverage`, or a module failed) | as "no store" for that module's files | no untested arms; no uncovered mutants |
+| coverage stale for a file (blob hash differs from the measured one) | CRAP N/A for that file, reason `changed since measure` | that file's arms and footprints left out |
+| footprints | – | no `footprints` section; mutants were not narrowed (slower, same values) |
+| mutants | – | no survivors, zero-kill, shadowed, unique, levels |
+| renders | react table without `Runtime renders` | – |
+
+A section that is not judged is printed with its reason and never counts as clean in `diff`
+(§4.3). `gate.require` (config) turns "not judged" into exit 4.
+
+### 2.6 diff, history, decide, export, update, version
+
+- `diff`: §4. `--base` default `config.diff.base` (`origin/main`, falling back to `main`).
+  Without `--no-measure` it runs `measure --base` at the levels the base snapshot holds, then assay and refine.
+- `history`: one row per snapshot, newest first: commit, date, functions ≥ CRAP, dup pairs, mutation
+  score, survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines.
+- `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key or its
+  8-char short id printed next to every finding. `--why` is required; `--who` defaults to
+  `git config user.email`. `list --stale` shows decisions whose key matches no current finding; `prune` revokes them.
+- `export`: `--json` the snapshot (manifest, layers, findings) as one document; `--sqlite` a compacted copy
+  (`VACUUM INTO`) for ad-hoc SQL; `--bundle` a single-snapshot SQLite file, gzip, to a path or an HTTP
+  `PUT` URL (the users' contract: any file or URL their CI moves). Default snapshot: the working tree's.
+- `update [--check]`: unchanged (selfupdate). `version`/`--version`: tool, Go, SQLite and schema versions.
+
+### 2.7 Exit codes and output
+
+| exit | meaning (every command) |
+|---|---|
+| 0 | ok; no unaccepted finding at or over a threshold |
+| 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
+| 2 | cannot measure: a test or build failed, the runner wrote no results, or a required tool/plugin is missing (one line names what to install). Other modules are still stored |
+| 3 | gate failed: an unaccepted finding at/over threshold (`diff`: a regression) |
+| 4 | not judged: a layer listed in `gate.require` is missing or stale |
+
+Text on stdout (tables, worst first, each finding with its short id); progress and test output on stderr.
+Machine format **JSON** (`--json`: `{"schema":1,"command","snapshot","sections","findings","not_judged"}`), not
+EDN: encoding/json reads and writes it, jq/CI/the site read it, and config, history, decisions share it.
+
+### 2.8 Config: `.coderefinery/config.json` (committed, optional)
+
+JSON, decoded with `DisallowUnknownFields` so a typo is an error (exit 1). Rejected: TOML/YAML (no
+stdlib parser; a hand parser is a second grammar to maintain), EDN (same), INI-like `k = v` (no
+nesting for per-metric React limits). JSON has no comments; `"why"` strings on decisions carry
+rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
+
+| key | default | key | default |
+|---|---|---|---|
+| `thresholds.crap` | 10 (offends at ≥) | `thresholds.dry`, `thresholds.jsx` | 0.8 (≥; upstream's 0.82 only in the oracle) |
+| `dry.min-lines` / `min-nodes` | 4 / 20 | `jsx.min-elements` / `min-nodes` | 4 / 40 |
+| `react.<metric>` | design-react §5 (props 7 … nested 0; elements, inline-* off) | `refine.own-coverage` / `own-score` / `same-path` | 0.8 / 0.8 / 0.9 |
+| `mutants.confirm-survivors` / `mutants.react` | true / true | `react.split` | true (callbacks own CRAP rows) |
+| `measure.inputs` | root lock/build files (§3.3) | `measure.test-command` | `{}` (per module dir) |
+| `impact.ignore` | `["**/*.md","docs/**"]` | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs |
+| `paths.include` / `exclude` | `[]` / crapper's skip list | `diff.base` | `origin/main` |
+| `ratchet.worsened` | `"warn"` (or `"fail"`; §4.4) | `gate.require` | `[]` (e.g. `["coverage","mutants"]`) |
+| `store.keep` | 20 snapshots | `store.max-mb` / `work.max-mb` | 1024 / 4096 |
+
+Gates per kind: CRAP ≥ threshold; dup/jsx score ≥ threshold; react metric > limit; every survivor;
+every zero-kill or shadowed test; every dup-test pair ≥ `thresholds.dry`. Footprint findings, levels and
+untested arms are advice (reported, never gated), as today.
+
+## 3. The store
+
+### 3.1 Decision: SQLite through `modernc.org/sqlite`
+
+The one exception to stdlib-only: `modernc.org/sqlite` (v1.62.0, SQLite 3.54.1, C transpiled to Go,
+runs SQLite's own test suite). Only `internal/store` imports `database/sql` and the driver (a test
+asserts it with `go list -deps`); harness/ and bench/ stay stdlib-only. Probe
+(`.local/scratch/sqlite-probe`, not in the repo): `CGO_ENABLED=0` builds and cross-compiles to
+linux/amd64, linux/arm64, darwin/amd64 (darwin/arm64 native); compiled in and working: WAL, STRICT
+(type errors rejected), expression and partial indexes, generated columns, JSON1 + JSONB, FTS5 (incl.
+trigram tokenizer), R*Tree incl. `rtree_i32`, STAT4 + `ANALYZE` + `PRAGMA optimize`, DBSTAT, math and
+window functions, UPSERT/RETURNING, `VACUUM INTO`, ATTACH (10), Go scalar functions
+(`RegisterDeterministicScalarFunction`). Cost: +3.0 MB stripped (minimal program 3.41 → 6.40 MB; today's
+stripped binary 9.78 MB → ≈12.8 MB), 9 transitive modules (modernc libc/mathutil/memory, x/sys,
+google/uuid, go-humanize, go-isatty, go-strftime, bigfft), pinned by go.sum, `go mod verify` in CI.
+Speed: 1 M rows inserted in one transaction in 0.54 s; an R*Tree + bitset query over 100 k
+(test, file) footprint rows in 10 ms; those rows take 4.8 MB.
+Rejected: mattn/go-sqlite3 (cgo breaks the static cross-compiled releases), ncruces/go-sqlite3 (SQLite in
+a wasm runtime: another VM in the binary), versioned JSON files (no indexes, hand-written overlap queries,
+whole-file rewrites), bbolt/badger (KV, no planner), git notes or a committed store (bloat, conflicts).
+
+### 3.2 Layout and git
+
+Every CLI output lives in `.coderefinery/` (upstream's `.metrics/` name is gone):
+```
+.coderefinery/config.json                       config (§2.8), committed
+.coderefinery/coderefinery.db (+ -wal, -shm)    the store: a rebuildable cache, never committed
+.coderefinery/history/<YYYY-MM>.jsonl           append-only history (§4.1), source of truth, may be versioned
+.coderefinery/decisions/decisions.jsonl         append-only decision events (§4.2), source of truth, may be versioned
+.coderefinery/work/                             collector files, raw reports (--keep-raw), base worktree; cleared per run
+.coderefinery/work/workers/<n>/                 mutation workers (§3.7), removed when the run ends
+```
+`.gitignore` (the skill prescribes exactly this; verified in a scratch repo: a plain `.coderefinery/`
+line cannot be re-included, git never descends into an excluded directory):
+```
+/.coderefinery/*
+!/.coderefinery/config.json
+!/.coderefinery/history/
+!/.coderefinery/decisions/
+```
+plus `.gitattributes`: `/.coderefinery/history/*.jsonl merge=union` and `/.coderefinery/decisions/*.jsonl
+merge=union` (appends from two branches merge without conflict). When `.coderefinery/coderefinery.db` is not
+ignored, every command prints that block once on stderr. Config stays inside the folder: one place for
+everything coderefinery owns; the only cost, a root file being easier to spot, does not outweigh it.
+
+### 3.3 Keys
+
+- **snapshot** = (commit, tree hash): sha256 over sorted `(path, blob sha)` of tracked and untracked-not-ignored
+  files (`git ls-files`, `git hash-object` for modified ones; outside git a sha256 walk); deterministic per clean commit.
+- **run** = one layer measured for one module: (module, layer, input hash, producer version, options hash).
+  Input hash = sha256 over the module dir's files, `measure.inputs` (root `go.work`, lockfiles,
+  `package.json` of a workspace root, parent `pom.xml`), and local path dependencies the manifest
+  names (`go.mod replace ../x`, `file:`/`workspace:` deps, Cargo `path =`), plus the toolchain line
+  (`go version`, python + coverage + pytest-cov versions, node + runner version, JDK, rustc).
+- Producer version: a per-layer integer bumped when a collector's semantics change; the tool version is recorded, not a key.
+
+### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version 1)
+
+```sql
+meta(key TEXT PRIMARY KEY, value TEXT)                                -- tool version that created/migrated
+snapshot(id INTEGER PRIMARY KEY, commit_sha TEXT, tree_hash TEXT NOT NULL, dirty INT, tool TEXT, created TEXT, complete INT, UNIQUE(commit_sha, tree_hash))
+module(id INTEGER PRIMARY KEY, dir TEXT, lang TEXT, tool TEXT, UNIQUE(dir, lang))
+run(id INTEGER PRIMARY KEY, module_id INT REFERENCES module, layer TEXT CHECK(layer IN ('results','coverage','footprints',
+    'mutants','renders')), input_hash TEXT, producer INT, options TEXT /*canonical json*/, status TEXT, seconds REAL,
+    created TEXT, complete INT, UNIQUE(module_id, layer, input_hash, producer, options))
+snapshot_run(snapshot_id INT REFERENCES snapshot ON DELETE CASCADE, run_id INT REFERENCES run, carried INT, PRIMARY KEY(snapshot_id, run_id)) WITHOUT ROWID
+file(id INTEGER PRIMARY KEY, path TEXT UNIQUE)
+file_version(id INTEGER PRIMARY KEY, file_id INT, blob TEXT, lines INT, UNIQUE(file_id, blob))
+func(id INTEGER PRIMARY KEY, fv_id INT, ns TEXT, name TEXT, form TEXT, start_line INT, end_line INT, cc INT, digest TEXT)
+func_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- changed line -> enclosing function
+unit(id INTEGER PRIMARY KEY, fv_id INT, ord INT, kind TEXT, line INT, col INT, end_line INT, end_col INT, to_line INT, arm INT, of INT, type TEXT, UNIQUE(fv_id, ord))
+unit_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- line range -> units
+test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, file TEXT, base TEXT, parent INT, status TEXT, duration REAL, flaky INT, failure TEXT)
+cov(run_id INT, fv_id INT, exec BLOB, hit BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID   -- line bitsets
+cov_unit(run_id INT, fv_id INT, taken BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID      -- unit-ordinal bitset
+cov_method(run_id INT, fv_id INT, name TEXT, line INT, covered INT, missed INT)            -- JaCoCo instr.; Cloverage forms alike
+footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID
+target(test_id INT, func_id INT, PRIMARY KEY(test_id, func_id)) WITHOUT ROWID
+mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, start_byte INT, end_byte INT,
+       op TEXT, original TEXT, replacement TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
+       sentinel TEXT, narrowed INT, carried_from INT)                 -- sentinel '<timeout>'|'<build>'
+kill(mutant_id INT, test_id INT, PRIMARY KEY(mutant_id, test_id)) WITHOUT ROWID
+render(run_id INT, component TEXT, ns TEXT, path TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL)
+finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, file TEXT, line INT, value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
+not_judged(snapshot_id INT, section TEXT, reason TEXT)
+decision(seq INTEGER PRIMARY KEY, key TEXT, verdict TEXT, who TEXT, why TEXT, at TEXT, expires TEXT, src TEXT, line INT)
+history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, event TEXT, totals TEXT /*json*/, src TEXT, line INT)
+text_import(path TEXT PRIMARY KEY, size INT, sha256 TEXT, lines INT)
+search USING fts5(key, text, tokenize='trigram')                      -- test ids, finding keys, decision whys
+```
+Indexes: `test(run_id, key)`, `test(key)`, `kill(test_id)`, `mutant(func_id, site)`, `func(fv_id, ns, name)`,
+`finding(kind, key)`, expression indexes `history(json_extract(totals,'$.crap_over'))` and the other
+history totals `history` prints. Bitsets are little-endian, bit k = line k or unit ordinal k; Go scalar
+functions `bits_any(a,b)`, `bits_count(a)`, `bits_and_count(a,b)`, `bits_has(a,k)` do overlap, Jaccard
+(same path) and own-coverage in SQL. `ANALYZE` after the first measure; `PRAGMA optimize` on every close.
+
+### 3.5 Writes, atomicity, invalidation, size
+
+- Open: `journal_mode=WAL`, `foreign_keys=1`, `busy_timeout=5000`, `auto_vacuum=INCREMENTAL` at creation.
+  Tests run with **no** transaction open; each module's layer is parsed in memory, then written in one
+  `BEGIN IMMEDIATE` transaction with `run.complete=1` last. The snapshot gets `complete=1` when measure
+  ends. Readers use only complete runs, so a crash leaves the previous state; WAL lets assay read during a measure.
+- Carrying = a `snapshot_run` row pointing at an existing run (`carried=1`): zero copy.
+- Mutants carry per site when the function digest is unchanged **and** every killer test's key still
+  exists with an unchanged test-file blob; survivors carry only when no test whose footprint covers the
+  site (no footprints: no test file of the module) changed. Everything else re-runs.
+- Invalidation: different input hash or producer ⇒ new run; schema older ⇒ embedded migrations
+  (`internal/store/migrations/NNN_name.sql`, one transaction, `user_version` bumped); schema newer ⇒ exit 1
+  `store built by a newer coderefinery`; a failed migration renames the DB to `coderefinery.db.broken-<ts>`
+  and rebuilds (it is a cache; history and decisions re-import from text).
+- Size: after measure, drop snapshots beyond `store.keep` (newest kept; the current base kept), delete
+  unreferenced runs, `PRAGMA incremental_vacuum` when freelist > 25 %, `VACUUM` when DBSTAT exceeds `store.max-mb`.
+  Raw reports are never stored (normalized only) unless `--keep-raw`, and then only in `work/`.
+
+### 3.6 DB ↔ text consistency (history, decisions)
+
+Text is the source of truth; the tables are an index. Write: append the JSON line to the file
+(`O_APPEND`, one `write`, fsync), then insert the row and update `text_import` in one transaction.
+Open: for each `history/*.jsonl` and `decisions/*.jsonl`, compare (size, sha256) with `text_import`;
+when only appended (stored prefix hash still matches) import the new lines, otherwise re-import that
+file. A crash between the two steps, a `git checkout`, a union merge or a hand edit all converge on the
+next open. Deleting the DB loses only measured data.
+
+### 3.7 Mutation workers inside the project (`.coderefinery/work/workers/`)
+
+- Shape: a worker mirrors the root (Cargo finds the mirrored workspace root first; `../x` resolves), copies
+  source and test dirs (`cp -c` / `--reflink=auto`, else a copy), links only dependency dirs (`node_modules`,
+  `.venv`, build caches) and never mirrors `.coderefinery/`, so workers do not nest. The canary stays (§6 bug 5).
+- Discovery in the real tree: Go `./...` skips dot dirs; Cargo, Maven, Gradle list members; pytest's default
+  `norecursedirs` has `.*` and measure adds `--ignore=.coderefinery` (a project's own list replaces the
+  default); Vitest `--exclude '.coderefinery/**'` (appends) and the same in the generated configs'
+  `coverage.exclude`; Jest its resolved `testPathIgnorePatterns` (`--showConfig`) plus `/\.coderefinery/`;
+  Mocha `--ignore '.coderefinery/**'`; node:test explicit globs. Every real-tree run (suite, per-test,
+  renders) happens **before** workers exist, and a result whose file is under `.coderefinery/` is dropped
+  with a note. tsc, eslint and IDE watchers are the user's to exclude (README note).
+- Size and cleanup: ≤ `--max-workers` workers, fewer when copies would pass `work.max-mb`; each is deleted when
+  its file is done. Cleanup removes exactly `<root>/.coderefinery/work/workers`, a path built from constants
+  and checked to lie inside the root (never from config or input), at the start and end of every run.
+
+## 4. History, decisions, ratchet, diff
+
+### 4.1 History line (schema 1)
+`{"schema":1,"at":"…","commit":"…","tree":"…","branch":"main","event":"measure|assay|refine|diff",
+"layers":["results","coverage","footprints","mutants"],"totals":{"functions":…,"crap_over":…,"dup_pairs":…,
+"jsx_pairs":…,"react_violations":…,"mutants":…,"killed":…,"survived":…,"score":…,"tests":…,"zero_kill":…,
+"shadowed":…,"suite_s":…,"regressions":…}}`, appended by each command to `<YYYY-MM>.jsonl`.
+`history` folds to the latest line per (commit, tree).
+
+### 4.2 Decisions
+Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict":"accept|revoke","who":"…","why":"…",
+"at":"…","expires":"2027-01-31"|null,"commit":"…"}`; state = last event per key. Accepted findings print
+`accepted (who: why)` and never gate; expired ones gate again. Only `decide` writes; review is the PR diff.
+
+### 4.3 Finding keys (line-number-free, so they survive edits)
+
+| kind | key |
+|---|---|
+| `crap` | `crap:<file>#<ns>/<name>` (React entries: `<unit>#useEffect#1`, `<unit>.onX`) |
+| `dup`, `jsx`, `dup-test` | `<kind>:<a>|<b>`, a/b = `<file>#<ns>/<name>` (jsx: `<file>#<unit>>tag path`), sorted |
+| `react` | `react:<file>#<unit>#<metric>` |
+| `survivor`, `uncovered` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form) |
+| `zero-kill`, `shadowed` | `<kind>:<test key>` |
+| advice kinds | `retested:…`, `only-guard:…`, `same-path:…`, `same-assertion:…`, `arm:…`, `level:…` |
+
+Renames: `git diff -M` maps base paths to head paths before keys are compared.
+
+### 4.4 diff algorithm
+1. B = merge-base(HEAD, base). Base snapshot S_B: local store, else `--base-bundle`, else measure B in
+   a `git worktree` under `.coderefinery/work/base` (slow; printed).
+2. Change set: `git diff -M -U0 B` (plus working tree) → per file the head-side changed lines, the
+   base-side deleted/modified lines and a base→head line map from the hunks.
+3. Impact (Phase 4): run tests that (a) are new or in changed test files, (b) have a base footprint
+   touching a base-side changed line (`unit_span`/`func_span` R*Tree + `bits_any`; a pure insertion
+   uses its enclosing base function), (c) have no footprint in S_B. Run the **whole module** when a
+   changed file matches `impact.full-run-on`, is not a source file and not in `impact.ignore`, or the
+   module's language has no per-test collector. Unselected tests' results and footprints are carried,
+   remapped through the line map. Mutants: sites in functions whose digest changed, plus the carry rules of §3.5.
+4. assay + refine on the head snapshot (whole tree, carried data included).
+5. Classify each head finding over threshold against S_B's findings by key: **new** (absent or under
+   threshold in base) → regression; **worsened** (both over, head worse; also a lower mutation score of a
+   function, a test newly shadowed) → `ratchet.worsened`: `warn` (default) reports it and passes, `fail` exits 3;
+   **fixed** (base over, head not) → improvement; accepted keys are skipped. A section not judged in
+   head but judged in base is a regression (`coverage lost`); not judged in base ⇒ head findings of
+   that kind in changed functions count as new, others are not judged.
+6. Exit 3 on any regression. No separate baseline file: the base snapshot **is** the baseline, so main's
+   published snapshot tightens it as improvements merge.
+
+CI (coderefinery's own): main runs `measure --per-test --mutants=changed` + assay + refine and `export --bundle`;
+wrangler (API token) uploads it to `coderefinery-releases` at `stores/<commit>.db.gz`; PRs download the
+merge-base bundle the same way and run `diff --base-bundle <file>`; a weekly `--fresh --mutants=all` bounds drift.
+**Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; its `KEY` allowlist
+(`latest.json`, `vX.Y.Z/<file>`) already 404s `stores/…` without a bucket read. Phase 4 says so in its header
+and adds a test that `GET`/`HEAD /dl/stores/<x>` is 404. Users' CI keeps the plain file/URL contract.
+
+## 5. Mapping from today's surface
+
+| today | new |
+|---|---|
+| `crap` | `measure` + `assay --only crap` |
+| `crap --no-coverage` | `assay` with no store (CC-only gate) |
+| `crap --use-existing-coverage`, `mutate --use-existing-coverage/--reuse-coverage`, `react --use-existing-coverage` | gone: every analysis reads the store |
+| `crap/mutate/react --coverage-command` | `measure --test-command` |
+| `crap --threshold N` (9.9999 idiom) | `thresholds.crap` (offends at ≥; default 10) |
+| `crap --branches`, `mutate --branches` | `refine --only gaps` (arm reasons always shown) |
+| `-s/--source-root` | `paths.include` or positional paths |
+| `dry`, `dry --min-lines/--min-nodes/--threshold`, `--format/--edn/--text` | `assay --only dry`, config keys, `--json` |
+| `dry --jsx*` | `assay --only jsx` (always on for TSX/JSX), `jsx.*` keys |
+| `dry --tests` | `refine --only dups` |
+| `mutate` / `--mutate-all` / `--since-last-run` / `--lines` | `measure --mutants` / `=all` / default / `--lines` |
+| `mutate --scan` | `measure --mutants --plan` |
+| `mutate --no-coverage` | `measure --mutants --include-uncovered` |
+| `mutate --attribute`, `--fix-overlay`, `--fix-go-coverage`, `--react` | always on |
+| `mutate --test-command/--timeout-factor/--min-timeout/--max-workers/--verbose` | same flags on `measure` / global |
+| `mutate --mutation-warning` | dropped (`--plan` shows the count) |
+| `test`, `--repeat`, `--no-coverage`, `--test-command`, `--changed` | `measure` with the same flags |
+| `test --footprints` / hidden `--go-exec` | `measure --per-test` / hidden `__go-exec` |
+| `tests`, `--group`, `--changed`, `--own-coverage/--own-score/--same-path` | `refine`, same flags, `refine.*` keys |
+| `react`, `--crap`, `--max-*`, `--profile` | `assay --only react`, `thresholds.crap`, `react.*`, `measure --renders` |
+| `.metrics/*.edn`, `.metrics/tests/`, `.metrics/mutate/`, `react-profile/` | `.coderefinery/coderefinery.db`; `export --json` |
+
+**Delete** (dead after the Phase 2 cut; confirm each with `go vet` + an unused-symbol pass):
+`internal/cliutil` (argparse emulation), every `ParseArgs/Main` and help text in crap, dry, mutate
+(`help.go` with its sha256 header), testrun, testreport, react; the upstream-format writers
+`crap.FormatReport/RenderEDN`, `dry.FormatText/RenderEDN/RenderJSXEDN`, `mutate/report.go`,
+`mutate/metrics.go` + `mutate/edn.go` (snapshot EDN), `testrun/runs.go` (runs.edn), `testreport`
+`FormatReport/RenderEDN`, `react` `RenderEDN/WithRenders`, `branch/report.go`, `footprint` arms.edn
+writer, `internal/edn`, `internal/pyjson` (json.dumps ids), the `pyfmt` printing helpers (keep
+`Round`), `coverage.LoadBundle`'s report globbing and `coverage/runners.go` crapper runners (merged
+into the measure plan), the upstream-quirk paths kept only for parity (C1 errno emulation, M1/M8/M9
+default-off branches, `target/mutator-backup` restore), and in harness/ `internal/textdiff`, stdout/stderr
+normalisation and raw-equality.
+**Reuse unchanged**: `syntax`, `lang/*`, `source`, `discover` (selection, `Select`), `model`, crap
+readers + `Complexity/Score/RoundMetric` + `decisions.go`, coverage parsers and key matching
+(`ParseLcov/GoProfile/Jacoco/Istanbul/LlvmCov/CoveragePyJSON`, `SelectKey`; run once at measure time),
+`branch` mapping, dry engine (`Normalize/Fingerprints/FindDuplicates/JSXInFiles`), mutate engine (sites,
+`react_sites`, workers, runner, `functions.go` digests, attribute), `testplan`, `testresult`, testrun plans
+and reporters, all `footprint` collectors + `Analyze` + assertion finders, `testreport.Analyze/Matrix`
+(cover, levels), react analysis/props/types/profile hook, `selfupdate`, `treediff`, `tools/*oracle`.
+
+## 6. The eight tool bugs of the 2026-11-07 benchmark
+
+| # | bug | fixed by |
+|---|---|---|
+| 1 | flask: unfiltered `test` passes `--cov=docs,src`, coverage empty | the single Python plan emits one `--cov=<root>` per source root; regression fixture with two roots |
+| 2 | a stray `.js` without `package.json` fails `test` for the whole repo | a source file with no project marker is recorded as unmeasured (note + `not_judged`), never a module failure; module failures are isolated (exit 2 names the module, others stored) |
+| 3 | the project's own JaCoCo `prepare-agent` doubles the agent | the Java plan detects `jacoco-maven-plugin` `prepare-agent` in the reactor poms and reuses that agent (its `destFile` via `-Djacoco.destFile`), composing the footprint listener into the same `argLine` |
+| 4 | Rust workspace members miss nextest's JUnit file | the Rust module is the workspace (`cargo metadata` → `workspace_root`, `target_directory`); results split per package by test binary id |
+| 5 | mutate's overlay breaks path-resolving tests (flask) and Jest collects worker copies (ts-pattern) | workers copy source and test dirs, link only dependency dirs, and are excluded from every runner's discovery (§3.7); and a **canary**: the baseline runs in an unmutated worker and is diffed against the stored results, any worker-only failure is excluded from attribution and reported, instead of crediting every mutant |
+| 6 | the JS footprint fallback compares mapped with unmapped statics | the hook's statics are source-mapped (one mapping function) before comparison with the rerun's `coverage-final.json` |
+| 7 | the Rust target reader does not follow `pub use` re-exports | targets resolve through the crate's re-export table built from crap's Rust module reader |
+| 8 | `mutate --use-existing-coverage` after `test` finds no coverage | gone by construction: mutants read the coverage layer of the store |
+
+## 7. Testing
+
+- **Value oracle (harness/)**: `cmd/compare` becomes `cmd/oracle`. `record` runs upstream (pinned, as
+  now) and projects its `.metrics` EDN to `golden/<tool>/<fixture>/<variant>/values.json`; `check` runs
+  `measure [--mutants=all] [--include-uncovered]` + `export --json` and projects to the same sets:
+  CRAP `(ns, name) → (cc, coverage, crap)` at 4 dp over non-React-split rows (oracle passes
+  `--set react.split=false`); dryer `{a|b} → score` at the variant's threshold/min-lines/min-nodes;
+  mutator `(file, form, start, end, original, replacement) → outcome`, React operators filtered out;
+  `--plan --json` sites against upstream `--scan`. Exit/stdout/stderr/raw-bytes columns, normalisation and
+  `textdiff` are deleted; `-float-tol`, `-live`, timeouts (`--min-timeout 300` / `--timeout-factor 1000`) stay.
+  Variants shrink to those that change values (coverage on/off, loose dry, mutate full/uncovered) on
+  the four fixtures; the bench parity check (benchmarks §5) uses the same projection.
+- **Store**: crash between run write and snapshot completion, concurrent reader during measure, migration
+  N-1→N, newer-schema refusal, GC, deterministic keys (same tree ⇒ same snapshot), text re-import after
+  append, rewrite, union merge and DB deletion.
+- **e2e per layer** (cmd/coderefinery, existing fixtures): measure on `fixtures/*-tests`,
+  `*-footprints`, `react`, `react-jsx`; assay on `fixtures/react` reusing today's exact rows; refine
+  reusing `tests_e2e` and footprints e2e expectations as JSON assertions; one regression fixture per
+  bug in §6.
+- **Equivalence (the ratchet's safety net)**: on a scripted git repo (`testutil.InitRepo`), `measure
+  --base` (impact + carry) and `measure --fresh` must yield identical findings; diff cases: new CRAP, new
+  dup, new survivor, new shadowed test, improvement, accepted, expired, rename.
+- Tests assert named values (fluent expectations on rows and keys), not counts alone, plus a smoke run of the binary.
+
+## 8. Build plan (package ownership; freeze the interfaces first)
+
+Day 0, one owner freezes `internal/store` schema v1 + types and `internal/findings` (Finding, Key, Kind, Short).
+
+| phase | packages (one owner each) | done when | docs/skill/site |
+|---|---|---|---|
+| 1 store + measure | `internal/store` (DB, migrations, bitsets, text import, GC); `internal/measure` (absorbs testrun run loop, coverage runners, levels, input hashing, `--plan`); per-language plan owners for bugs 1–4, 6, 7 (`internal/measure/plan_<lang>.go`, `internal/footprint/*`); `internal/mutate` reads coverage/footprints from the store, writes the mutants layer, overlay bug 5; `internal/cli` + `internal/config` + `cmd/coderefinery` (new dispatch beside the old commands); harness `cmd/oracle` (mutate values first) | measure writes every layer on all fixtures; oracle mutate values pass | ARCHITECTURE (packages, store), README "Measure" section, design-tests/footprints CLI sections pointing at measure; old commands still documented |
+| 2 assay + refine, **the cut** | `internal/assay` (crap, dry, jsx, react over the store); `internal/refine` (testreport + footprint analysis + gaps + dup tests); `internal/report` (text tables, JSON); harness crap/dry oracle; delete §5 list and old commands | oracle values pass for crap/dry/mutate; e2e green; dead-code pass clean | README usage, DEVIATIONS→oracle deviations, skill SKILL.md + references (gate order measure → assay → refine, the gitignore block), site copy, bench runner; release **v0.2.0** with the launcher pin |
+| 3 history, decide, diff, export | `internal/history`, `internal/decisions` (name clash: crap's branch "decisions" become `branch points` in code), `internal/diff` (git hunks, line map, rename map, classification), `internal/export` (json, sqlite, bundle + HTTP PUT/GET) | diff cases of §7 pass | README ratchet/decide, skill rule: never `decide accept` without the user's say-so |
+| 4 CI impact | `internal/impact` (selection, carry + remap), measure `--base/--base-bundle`, per-test mutant narrowing for every collector, `.github/workflows/ci.yml` dogfooding (R2 `stores/` via wrangler), `/dl` 404 test for `stores/` | equivalence test passes; CI on a PR runs < full suite | CI guide in README, release.md (bucket layout), site "CI" copy |
+
+## 9. Owner answers (2026-11-08; no open questions)
+
+uml-viewer dropped; React split on, oracle with `react.split=false`; dup threshold 0.8; bundles in
+`coderefinery-releases/stores/` behind the `/dl` guard; workers inside `.coderefinery/`; `ratchet.worsened`
+defaults to `warn` (only new findings fail; projects may set `fail`); the new surface ships as v0.2.0.
