@@ -1,7 +1,7 @@
 # Installing and troubleshooting coderefinery
 
 Open this when the launcher exits 127, when `coderefinery --version` is not the
-one you expect, or when a gate finds no files.
+one you expect, or when a command finds no files.
 
 ## Launcher resolution order
 
@@ -84,19 +84,23 @@ Check with `coderefinery --version`.
 A stale or broken cached binary: delete the cache directory of that version
 (`~/.cache/coderefinery/<version>/`, written out as a literal path) and run again.
 
-## A gate finds nothing or ignores paths
+## A command finds nothing or ignores paths
 
-These are upstream behaviours, kept for parity:
+measure and assay select files the way crapper does:
 
 - Test directories are detected on the absolute path. A project that sits
   under a directory named `test`, `tests`, `spec`, `testdata`, ... finds no
   source files. Run it from a copy outside such a path.
 - Naming a test directory explicitly yields nothing. Naming a test file works.
-- `-s <path>` and `--changed` ignore positional paths.
 - A path argument that does not exist is used as a substring filter on the
   absolute path, not reported as an error.
-- `--changed` needs git. It exits with git's own code (128 outside a
-  repository).
+- `--changed` needs git. Outside a repository it exits 1 with git's message
+  (`coderefinery: fatal: not a git repository ...`).
+- A file measure has no plan for is listed as `not measured: <file>: <why>`
+  (every Clojure file; a JS/TS file with no `package.json` above it), and
+  measure exits 0 having run nothing for it.
+- `paths.include` and `paths.exclude` in `.coderefinery/config.json` narrow
+  what measure and assay select (path prefixes or globs).
 - A file the parser cannot read (syntax errors, some rare constructs) contributes
   no functions, candidates or sites, silently. The language reference lists the
   known cases.

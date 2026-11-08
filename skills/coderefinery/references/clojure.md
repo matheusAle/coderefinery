@@ -1,45 +1,54 @@
 # Clojure
 
-Files: `.clj .cljc .cljs .bb` (dry also `.cljd`). Skipped: `*_test.clj`,
-`*_test.cljc`, `*_test.cljs`, `*_test.bb`, `test/`, `spec/` and the other test
-directories. Namespace: the `ns`; the function name is the `defn` name. dry
-compares every top-level form except `ns`.
+Files: `.clj .cljc .cljs .bb` (assay's `Duplicates` also `.cljd`). Skipped:
+`*_test.clj`, `*_test.cljc`, `*_test.cljs`, `*_test.bb`, `test/`, `spec/` and
+the other test directories. Namespace: the `ns`; the function name is the
+`defn` name. Duplicates compare every top-level form except `ns`.
 
-## crap and mutate: coverage
+## assay without measure
 
-- Root only. Needs `deps.edn` or `bb.edn` at the root, else
-  `No deps.edn or bb.edn; skipping Clojure coverage.`
-- `clj -M:cov --lcov` (retried without `--lcov` on failure). The project must
-  define a `:cov` alias running Cloverage.
-- Coverage per function comes from Cloverage's HTML form counts
-  (`C out of T forms covered`), else from LCOV.
-- `Clojure coverage exited <n>. Clojure coverage will score 0%.` means a failed
-  run.
-- mutate test command, from the nearest `deps.edn` (else `bb.edn`):
-  `clj -M:spec --tag ~no-mutate` (speclj), `clj -M:spec`, `clj -M:test`,
-  `bb spec --tag ~no-mutate` or `bb test`. The speclj and `bb spec` forms skip
-  tests tagged `no-mutate`.
-- Mutations swap head symbols (`+`/`-`, `<`/`<=`, `if`/`if-not`, `when`/`when-not`,
-  `and`/`or`, `first`/`second`, `filter`/`remove`, ...) and flip `true`/`false`
-  and `0`/`1` literals.
+- CC and duplicates are static: `coderefinery assay` works with no store.
+  Without coverage, CRAP is N/A and a function offends at CC ≥
+  `thresholds.crap`:
+  ```
+  CRAP: 1 of 1 functions at CC (no coverage) ≥ 3.0
+    not judged: missing results+coverage: run coderefinery measure
+  ID        CRAP  CC  Cov%  Function  Location
+  fae7eece   N/A   5   N/A  grade     src/demo/core.clj:3
+  ```
 
-## coderefinery test
+## measure needs --test-command
 
-- Kaocha through the `:test` alias:
-  `clj -M:test --plugin kaocha.plugin/junit-xml --junit-xml-file <results> --plugin cloverage --cov-output <dir> --lcov`.
-- Needs kaocha-junit-xml and kaocha-cloverage in that alias:
-  `add lambdaisland/kaocha-junit-xml (and lambdaisland/kaocha-cloverage) to the :test alias`;
-  and `clj is not installed: install the Clojure CLI or pass --test-command`.
-- speclj, bb and `clj -M:spec` are not supported: pass `--test-command`. lein
-  test2junit output is parsed, but lein is not run.
-- Test ids: the namespace resolved to its file under the test paths, then the
-  var name.
-- Status: sample-only.
-
-## Branches
-
-- Granularity `form`, from Cloverage: `2 of 5 forms not covered`. It names code
-  inside an executed form that never ran, not an arm.
+- measure has no Clojure plan yet. Plain `coderefinery measure` lists each file
+  as `not measured: src/demo/core.clj: no measure plan for clojure yet: pass --test-command`
+  and exits 0 having run nothing.
+- Pass your own command. It runs with `/bin/sh -c` in the root, as one module
+  for every selected file (it replaces the other languages' plans too). It must
+  write JUnit XML to `$CODEREFINERY_RESULTS` and may write LCOV as
+  `lcov.info` to `$CODEREFINERY_COVERAGE_DIR`. With Kaocha
+  (kaocha-junit-xml and kaocha-cloverage in the `:test` alias):
+  ```
+  coderefinery measure --test-command 'clj -M:test --plugin kaocha.plugin/junit-xml --junit-xml-file "$CODEREFINERY_RESULTS" --plugin cloverage --cov-output "$CODEREFINERY_COVERAGE_DIR" --lcov'
+  ```
+  Missing plugins: add `lambdaisland/kaocha-junit-xml` and
+  `lambdaisland/kaocha-cloverage` to the `:test` alias. speclj, `bb` and
+  `clj -M:spec` have no JUnit reporter; lein test2junit output is parsed when
+  your command writes it.
+- Without coverage written: `coverage: no coverage: the test command wrote no
+  coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR`
+  (exit 2); the results are still stored.
+- Coverage from LCOV is lines (plus branch counts per line): CRAP uses line
+  coverage, refine's untested arms are counts, not named arms.
+- `--per-test` with `--test-command` is a usage error (exit 1): there is no
+  Clojure footprint collector.
+- `--mutants` runs the same command for every mutant (the full suite) in a
+  worker copy, with `$CODEREFINERY_RESULTS` pointing inside the worker. Your
+  command decides which tests run; tag-based skips are yours to add.
+- Mutations swap head symbols (`+`/`-`, `<`/`<=`, `if`/`if-not`,
+  `when`/`when-not`, `and`/`or`, `first`/`second`, `filter`/`remove`, ...) and
+  flip `true`/`false` and `0`/`1` literals.
+- Status: no measure plan; the static analyses and the mutation operators are
+  tested, the command path is generic.
 
 ## Approximate or different
 

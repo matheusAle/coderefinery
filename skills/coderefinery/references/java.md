@@ -3,82 +3,81 @@
 Files: `.java`. Skipped: test directories (`test/`, `target/`, `build/`, ...).
 Namespace: `package.Class`, the function name is the method name.
 
-## crap and mutate: coverage (Maven only)
+## measure
 
-- Per nearest `pom.xml`:
-  `mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report`.
-  Maven resolves the plugin; nothing to install besides Maven.
-- Coverage per method is JaCoCo **instruction** coverage, matched by class and
-  method name, then by the nearest line (JaCoCo's line is the first body line).
-- `target/site/jacoco/jacoco.xml` is read only at the root and one or two
-  directories below. Deeper modules are measured but not read.
-- A malformed JaCoCo XML stops the run (exit 1).
-- mutate runs `mvn -q test -DexcludeTags=no-mutate`: tests tagged `no-mutate`
-  never run against mutants.
-- Gradle: crap and mutate have no Gradle plan (upstream). Pass
-  `--coverage-command` (it must leave `target/site/jacoco/jacoco.xml`) and, for
-  mutate, `--test-command`.
-- A package directory named `build`, `coverage`, `out`, `dist` or `target`
-  (`com.acme.build`) is left out of the worker copy (upstream), so mutants that
-  need it are false KILLED (`· by <build>` with `--attribute`). Add
-  `--fix-overlay` (on with `--attribute`): it links such a directory when it
-  holds `.java` files. `target/` at the project root is never linked.
-- stderr `Java coverage exited <n> in <module>. Java coverage will score 0%.`
-  means a failed build or tests.
-
-## coderefinery test
-
-- Maven: the same JaCoCo goals plus `-Dmaven.test.failure.ignore=true
-  -Dsurefire.skipAfterFailureCount=0`; results from `target/surefire-reports/TEST-*.xml`.
-  When the effective POM already binds JaCoCo's `prepare-agent` (e.g. Apache
+- Module: the nearest `pom.xml` (walked up to the root first), else the
+  nearest `build.gradle` or `build.gradle.kts`.
+- Maven:
+  `mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0`.
+  Maven resolves the plugin; nothing to install besides Maven
+  (`mvn is not installed: install Maven or pass --test-command`, exit 2).
+  Results come from `target/surefire-reports/TEST-*.xml`, coverage from
+  `target/site/jacoco/jacoco.xml`.
+- When the effective POM already binds JaCoCo's `prepare-agent` (e.g. Apache
   Commons' `jacoco` profile), that agent is reused: no second agent, the report
-  goal at the project's JaCoCo version, no `-P!jacoco` needed.
-- Gradle: `./gradlew test jacocoTestReport --continue`, results from
-  `build/test-results/test/`. Without the jacoco plugin:
-  `apply the jacoco plugin to get coverage, or pass --no-coverage`.
-- Missing tools: `mvn is not installed: install Maven or pass --test-command`,
-  `gradle is not installed: install Gradle or pass --test-command`.
-- Test ids: the test file path when it resolves (`src/test/java/<pkg>/<Outer>.java`),
-  then `Outer::Inner::method`.
-- `mutate --attribute` runs the full module suite. Gradle attribution needs
-  `--test-command`.
-- Status: sample-only (parsers tested on recorded reports; the runner is not
-  run in CI).
+  goal at the project's JaCoCo version (note: `the project binds JaCoCo's
+  prepare-agent: its agent is reused`).
+- Gradle: `./gradlew test jacocoTestReport --continue` (or `gradle`), results
+  from `build/test-results/test/`. Without the jacoco plugin:
+  `apply the jacoco plugin to get coverage, or pass --no-coverage`; without
+  Gradle: `gradle is not installed: install Gradle or pass --test-command`.
+- CRAP uses JaCoCo **instruction** coverage per method, matched by class and
+  method name, then by the nearest line (JaCoCo's line is the first body line).
+- Parent POMs between the module and the root are part of the module's inputs.
+- Test ids: the test file path when it resolves
+  (`src/test/java/<pkg>/<Outer>.java`), then `Outer::Inner::method`.
+- Status: Maven run end to end on `fixtures/java-footprints`; Gradle sample-only.
 
-## Test footprints (`test --footprints`)
+## measure --per-test (Maven only)
 
 - Maven with the JUnit Platform (JUnit 5, JUnit 4 through Vintage). Needs a
-  JDK `javac` (`JAVA_HOME` or `PATH`; else exit 1 naming it). The pom is not
-  edited: a JUnit listener is compiled into `.metrics/tests/java/footprints/`
-  and put on the test classpath; it cuts one JaCoCo session per test into
-  `.metrics/tests/java/coverage/jacoco.exec`, which the normal report also reads
-  (same `jacoco.xml` as a plain run).
-- No sessions (`java .: no footprints: no per-test sessions ...`): the pom sets
-  `<argLine>` without `@{argLine}`, sets `additionalClasspathElements`, or runs
-  JUnit 4 on the classic provider or TestNG. Fix the pom (`<argLine>@{argLine} ...</argLine>`)
-  or use the JUnit Platform. Gradle: `no footprints: Gradle footprints not supported yet (Maven only)`.
-- Units are JaCoCo probes (`<class id>:<probe>`); the header says `(java probe)`.
-  `arms.edn` names the decision and arm for if/else, switch cases and loops; a
-  compound condition (`a && b`) lands on the `if`'s arms, never on an operand,
-  and an arm without a probe of its own shows its tests on the next decision.
+  JDK `javac` (`JAVA_HOME` or `PATH`); without it the module is not run:
+  `per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH`
+  (exit 2). The pom is not edited: a JUnit listener is compiled under
+  `.coderefinery/work/raw/java/` and put on the test classpath; it cuts one
+  JaCoCo session per test, which the normal report also reads.
+- No sessions (`footprints: no footprints: no per-test sessions: the JaCoCo
+  agent or the listener did not run ...`): the pom sets `<argLine>` without
+  `@{argLine}`, sets `additionalClasspathElements`, or runs JUnit 4 on the
+  classic provider or TestNG. Fix the pom (`<argLine>@{argLine} ...</argLine>`)
+  or use the JUnit Platform.
+- Gradle: `Gradle has no per-test collector yet (Maven has one): level 0 data only`.
+- Units are JaCoCo probes; refine's footprints section says `java probe`. Arms
+  are named for if/else, switch cases and loops; a compound condition
+  (`a && b`) lands on the `if`'s arms, never on an operand, and an arm without
+  a probe of its own shows its tests on the next decision.
 - Targets are the calls of the `@Test` method (lambdas, helper methods of the
   test class); `x.foo()` names every `foo` of the module classes the test file
   sees. Constructors are never targets.
-- `mutate --attribute` needs nothing extra: kills come from the Surefire
-  reports of the whole module, so cross-package findings work.
 - Cost: about the plain run; the first run adds ~2 s compiling the listener
-  and the probe-map helper. Tests run serially (Jupiter parallelism is turned off).
+  and the probe-map helper. Tests run serially (Jupiter parallelism is turned
+  off).
 
-## Branches
+## measure --mutants
 
-- Granularity `branch-count`, from JaCoCo `mb`/`cb` per line:
-  `1 of 4 branches missed`. It gives the line and the count, not the arm: read
-  the line and find the arm yourself.
+- Maven: each mutant runs
+  `mvn -q test -Dsurefire.skipAfterFailureCount=0 -Djacoco.skip=true` in a
+  worker copy: the full module suite, never narrowed. Kills come from the
+  Surefire reports of the whole module, so cross-package findings work.
+- Gradle: each mutant runs `./gradlew cleanTest test --continue` (or
+  `gradle`; `cleanTest` makes the test task run even when Gradle thinks it is
+  up to date) and reads `build/test-results/test/`: the full module suite,
+  never narrowed.
+- A package directory named `build`, `coverage`, `out`, `dist` or `target`
+  (`com.acme.build`) that holds `.java` files is copied into the workers like
+  any other package. `target/` at the project root never is.
+
+## Untested arms
+
+- Granularity `branch-count`, from JaCoCo `mb`/`cb` per line. refine prints
+  one row per decision with the count, e.g.
+  `if (items.size() == 0) · 1 of 2 branches never taken`: JaCoCo does not say
+  which arm, so read the line and find it yourself.
 
 ## Approximate or different
 
 - Methods of anonymous classes in field initializers are entries.
-- Constructors have no mutation sites (no owner in crap's function list).
+- Constructors have no mutation sites (no owner in the function list).
 - `(Foo) -y` with a reference type is mutated as a binary `-`; tree-sitter
   cannot tell it from a cast.
 - Files the parser rejects contribute nothing: invalid code, `0_7`/`0x_1`

@@ -1,77 +1,77 @@
 # Python
 
 Files: `.py`. Skipped: `test_*.py`, `*_test.py`, `conftest.py` and test
-directories (unless `dry --tests`). Namespace: the dotted module path with a
-leading `src/` removed; methods are `module.Class`.
+directories (a pair of test functions is refine's `Duplicated tests`).
+Namespace: the dotted module path with a leading `src/` removed; methods are
+`module.Class` (refine prints `shop.quote.QuoteService/quote`).
 
-## crap and mutate: coverage
+## measure
 
-- Projects: for each file, the nearest directory holding `pyproject.toml`, then
-  `setup.cfg`, `setup.py`, `pytest.ini`, `tox.ini` (each marker walked all the
-  way up before the next is tried), else the root.
-- Interpreter: `<project>/.venv/bin/python`, else `<project>/venv/bin/python`,
-  else `python3` from `PATH`.
-- Runner: pytest when `pytest.ini` or `conftest.py` exists or `pytest` appears in
-  `pyproject.toml`/`setup.cfg`/`tox.ini`; otherwise `unittest discover`.
-- Command: `<py> -m coverage run --source=<packages> -m pytest`, then
-  `coverage lcov` into `target/coverage/python[/<module>]/lcov.info`.
-- crap and mutate install `coverage` (and `pytest`) into that interpreter with
-  pip when they are missing, and say so on stderr (upstream behaviour). Prefer a
-  project venv that already has them.
-- The LCOV has no branch data, so Python CRAP uses line coverage.
-- mutate runs `<py> -m pytest` or `<py> -m unittest discover` in the nearest
-  `pyproject.toml`/`pytest.ini`/`setup.cfg` directory, once per mutant.
-- A package directory named `build`, `coverage`, `out`, `dist` or `target` is
-  left out of the worker copy (upstream), so mutants in modules that import it
-  are false KILLED (`· by <build>` with `--attribute`). Add `--fix-overlay`
-  (on with `--attribute`): it links such a directory when it holds `.py` files.
-- stderr `Python tests exited <n> in <pkg>. Coverage was still recorded.` means
-  tests failed: fix them before trusting CRAP. `coverage is missing in <pkg>`
-  means every function scores 0%.
-
-## coderefinery test
-
-- `<py> -m coverage run --branch ... -m pytest --junitxml=<results> -o junit_family=xunit1 --maxfail=0`,
-  then coverage JSON (with contexts) and LCOV. With pytest-cov installed it runs
-  `pytest --cov --cov-branch --cov-context=test` instead.
-- coderefinery never installs anything here. Hints (exit 1):
-  `coverage is not installed for <py>: run <py> -m pip install coverage`,
+- Module: for each file, the nearest directory holding `pyproject.toml`, then
+  `pytest.ini`, then `setup.cfg` (each marker walked up to the root before the
+  next is tried), else the root.
+- Interpreter: `<module>/.venv/bin/python`, else `<module>/venv/bin/python`,
+  else `python3` from `PATH`. `cannot run <py>: install Python 3 or create the
+  project's .venv` means none of them runs.
+- pytest runs every suite (unittest ones too). With pytest-cov installed:
+  `<py> -m pytest --cov=<pkg> ... --cov-branch --cov-context=test --cov-report= --junitxml=<results> -o junit_family=xunit1 --maxfail=0 --ignore=<root>/.coderefinery`,
+  one `--cov` per top-level package of the module's source files. Without
+  pytest-cov: `<py> -m coverage run --branch --source=<pkgs> -m pytest <same reporter flags>`.
+  Then `<py> -m coverage json --show-contexts -o <file>`. `--maxfail=0`
+  cancels a fail-fast `-x` in `addopts`.
+- coderefinery never installs anything. Hints (exit 2, the module is not run):
   `pytest is not installed for <py>: run <py> -m pip install pytest`,
+  `coverage is not installed for <py>: run <py> -m pip install coverage`,
   `unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command`.
-- Test ids are pytest node ids (`tests/test_x.py::TestA::test_b[case]`).
-- pytest-cov's per-test contexts narrow `mutate --attribute`: each mutant runs
-  only the tests that cover its line (at most 200), and a survivor is re-run
-  with the full suite. Without pytest-cov every mutant runs the full suite.
-- `--cov-context=test` is passed only with coverage.py 5.0+ and pytest-cov
-  2.8+ (older ones reject it). Before coverage.py 6.3 the coverage commands
-  get `COVERAGE_FILE` instead of `--data-file`.
+- coverage.py older than 5.0 has no `coverage json`: the results are stored
+  without coverage and measure exits 2 with
+  `python .: coverage: no coverage: open .../coverage.json: no such file or directory`.
+  Upgrade: `<py> -m pip install -U coverage`.
+- coverage.py older than 6.5 reports no branch arcs in JSON: the coverage
+  layer is lines only (`line coverage only: coverage.py <v> reported no branch
+  arcs (6.5+ with --branch does)`), so refine lists no untested arms.
+  Before 6.3 the coverage commands get `COVERAGE_FILE` instead of `--data-file`.
+- `--cov-context=test` is passed only with coverage.py 5.0+ and pytest-cov 2.8+
+  (older ones reject it).
+- Test ids are pytest node ids, relative to the repository root
+  (`tests/test_quote.py::test_vip_quote_total`).
+- CRAP uses line coverage per function, as crapper does.
 - Status: live-tested.
 
-## test --footprints
+## measure --per-test
 
-- Needs pytest-cov's per-test contexts. Branch footprints: coverage.py 6.5+
-  with pytest-cov (verified 6.5.0, 7.0.0, 7.17.1, 7.17.2 on Python 3.12).
-- coverage.py 5.x (5.2.1+ with pytest-cov 2.12): line footprints only. The
-  JSON report has no branch arcs. stderr says `line footprints only, no branch
-  arms: ...` and names `<py> -m pip install -U coverage pytest-cov`.
-- Per-test arcs that cannot be read (an unknown data schema and a failing
-  CoverageData API): line footprints from `coverage json --show-contexts`, with
-  one `line footprints only` line on stderr.
-- No contexts (no pytest-cov, coverage.py < 5, pytest-cov < 2.8): the tests run,
-  there are no footprints, and stderr prints `no footprints: no per-test
-  contexts ...: run <py> -m pip install -U coverage pytest-cov`.
-- Line footprints claim no branch arm. `arms.edn` lists none of their lines,
-  and `tests` shows `Test footprints (python line)` and compares over lines.
+- Needs pytest-cov's per-test contexts (coverage.py 5.0+, pytest-cov 2.8+).
+  Branch footprints need coverage.py 6.5+ (verified 6.5.0, 7.0.0, 7.17.1,
+  7.17.2 on Python 3.12). The run is the same pytest run, with a small plugin
+  that records each test's direct targets.
+- coverage.py 5.x (5.2.1+ with pytest-cov 2.12): line footprints only. The note
+  says `line footprints only, no branch arms: ...` and names
+  `<py> -m pip install -U coverage pytest-cov`.
+- No contexts (no pytest-cov, coverage.py < 5, pytest-cov < 2.8): the tests
+  run, the footprints layer is `error` with
+  `footprints: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run <py> -m pip install -U coverage pytest-cov`.
+  The exit status does not change; mutants are not narrowed.
+- Line footprints claim no branch arm: refine's footprints section says
+  `python line` and compares tests over lines.
 - `CODEREFINERY_FOOTPRINT_READER=sqlite|api|json` forces how the per-test data
   is read. It is for debugging only.
+- Code a test's pytest fixtures ran in setup is not a dependency the test
+  re-tests.
 
-## Branches
+## measure --mutants
+
+- Each mutant runs `<py> -m pytest` with the same JUnit reporter in a worker
+  copy of the project. With footprints it is narrowed to the node ids of the
+  tests that execute the mutated line (at most 200); a survivor is re-run with
+  the full module suite. Without footprints every mutant runs the full suite.
+- A package directory named `build`, `coverage`, `out`, `dist` or `target`
+  that holds `.py` files is copied into the workers like any other package.
+
+## Untested arms
 
 - Granularity `branch`, from coverage.py arcs: statement-level `if`, `elif`,
-  `for`, `while`, `match`, `try`. Short-circuit `and`/`or` and ternaries are not
-  branches here.
-- `crap --branches` always needs `coderefinery test` first, because the crap
-  LCOV has no branch data: `No branch data: python (run coderefinery test)`.
+  `for`, `while`, `match`, `try`. Short-circuit `and`/`or`, ternaries and
+  comprehension `if`s are not arms here; mutation still covers them.
 
 ## Approximate or different
 
