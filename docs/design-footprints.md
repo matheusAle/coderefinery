@@ -239,7 +239,10 @@ failed); `coverage run/json` get `--data-file` from coverage.py 6.3, `COVERAGE_F
 had no such option and lost its coverage report). Versions are probed with the project's
 interpreter (`import coverage` / `import pytest_cov` plus the version; an unknown version counts as
 recent) and are part of the module's input hash. coverage.py < 5.0 has no `coverage json`: the
-results are stored, the coverage run is an error (exit 2).
+plan runs plain pytest, the results are stored, and coverage (and with `--per-test` footprints) is
+missing (`Plan.Missing`: an error run whose note is ``coverage.py <v> has no `coverage json` (5.0+
+does): run <py> -m pip install -U coverage pytest-cov``; assay's CRAP is not judged with that
+line). A missing layer does not fail the module: exit 0 (before: exit 2).
 
 **Version matrix** (`TestPythonFootprintsVersionMatrix`: the fixture under each venv in
 `PY_FOOTPRINTS_VENVS`; CI job `python-footprints`, ubuntu, Python 3.12.3, pytest 9.2.0; local
@@ -249,7 +252,7 @@ tests, on a quiet machine; under load the same runs took 10-20 s; the test now r
 
 | coverage.py / pytest-cov | reader | granularity | identical to 7.17.1? | time |
 |---|---|---|---|---|
-| 4.5.4 / 2.10.1 | — (no contexts) | none: tests run, install line; no coverage layer (no `coverage json`) | — | 1.49 s |
+| 4.5.4 / 2.10.1 | — (no contexts) | none: tests run, install line; coverage missing with the upgrade line (no `coverage json`), exit 0 | — | 1.49 s |
 | 5.2.1 / 2.12.0 (oldest pair with contexts) | sqlite; api identical | line (report has no branch arcs) | lines plus each called function's `def` line (5.x's Python tracer on 3.12; the analysis never counts a function's first line); same findings | 1.66 s |
 | 5.5 / 2.12.1 | sqlite; api identical | line | as 5.2.1 | 1.28 s |
 | 6.5.0 / 4.0.0 | sqlite; api identical | branch | tests and units identical; the universe adds line 1 (module docstring) | 1.47 s |

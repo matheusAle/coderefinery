@@ -8,6 +8,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -224,9 +225,40 @@ func TestPythonPerTestAddsThePluginAndTheHelper(t *testing.T) {
 	}
 }
 
+// coverage.py 4.x has no `coverage json` and no contexts: the plain pytest
+// run, coverage and footprints Missing with the upgrade line (not a Hint:
+// the results are still measured).
+func TestCoveragePyBefore5RunsPytestWithCoverageMissing(t *testing.T) {
+	root, env := fakePython(t, "4.5.4", "2.10.1")
+	p, err := python{}.Plan(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	py := filepath.Join(root, ".venv", "bin", "python")
+	want := map[store.Layer]string{
+		store.Coverage:   "coverage.py 4.5.4 has no `coverage json` (5.0+ does): run " + py + " -m pip install -U coverage pytest-cov",
+		store.Footprints: "no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run " + py + " -m pip install -U coverage pytest-cov",
+	}
+	if p.Hint != "" || p.Coverage != nil || p.Footprints != nil || !reflect.DeepEqual(p.Missing, want) || len(p.Steps) != 1 {
+		t.Fatalf("plan: hint %q, missing %v, steps %+v", p.Hint, p.Missing, p.Steps)
+	}
+	if got := p.Steps[0].Display(); !strings.HasPrefix(got, py+" -m pytest --junitxml=") || strings.Contains(got, "--cov") {
+		t.Errorf("run %s", got)
+	}
+	env.Level.PerTest = false
+	if p, _ = (python{}).Plan(env); !reflect.DeepEqual(p.missingLayers(), []store.Layer{store.Coverage}) {
+		t.Errorf("level 0 missing %v", p.Missing)
+	}
+	// smoke: 5.0 has `coverage json`: nothing is missing
+	_, env = fakePython(t, "5.0", "2.10.1")
+	if p, _ = (python{}).Plan(env); p.Missing != nil || p.Coverage == nil {
+		t.Errorf("5.0 plan: missing %v", p.Missing)
+	}
+}
+
 func TestOldCoveragePyGetsNoContextsAndCOVERAGE_FILE(t *testing.T) {
-	// coverage.py 4.5 with pytest-cov 2.10: pytest-cov rejects --cov-context, coverage has no --data-file
-	root, env := fakePython(t, "4.5", "2.10.1")
+	// coverage.py 5.0 with pytest-cov 2.7: pytest-cov rejects --cov-context, coverage has no --data-file
+	root, env := fakePython(t, "5.0", "2.7.1")
 	p, _ := python{}.Plan(env)
 	data := filepath.Join(env.Out, "coverage", ".coverage")
 	if run := strings.Join(p.Steps[0].Argv, " "); p.Hint != "" || strings.Contains(run, "--cov-context") || !strings.Contains(run, "--cov-branch --cov-report=") {

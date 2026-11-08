@@ -18,6 +18,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
@@ -163,6 +164,10 @@ func (python) Plan(env Env) (*Plan, error) {
 		p.Hint = fmt.Sprintf("coverage is not installed for %s: run %s -m pip install coverage", py, py)
 		return p, nil
 	}
+	if !versionAtLeast(covVersion, 5, 0) {
+		pythonWithoutJSON(p, env, py, covVersion, reporter)
+		return p, nil
+	}
 	covDir := filepath.Join(env.Out, "coverage")
 	data := filepath.Join(covDir, ".coverage")
 	jsonRep := filepath.Join(covDir, "coverage.json")
@@ -202,6 +207,19 @@ func (python) Plan(env Env) (*Plan, error) {
 		pythonFootprints(p, env, py, data, jsonRep, contexts)
 	}
 	return p, nil
+}
+
+// pythonWithoutJSON is the plan under coverage.py < 5.0, which has no
+// `coverage json` (and no per-test contexts): the plain pytest run, its
+// results stored, coverage (and at --per-test footprints) Missing with
+// the upgrade line. The Python tiers of docs/design-footprints.md §6:
+// degrade, never fail the module.
+func pythonWithoutJSON(p *Plan, env Env, py, version string, reporter []string) {
+	p.Steps = []Step{{Argv: append([]string{py, "-m", "pytest"}, reporter...)}}
+	p.missing(store.Coverage, fmt.Sprintf("coverage.py %s has no `coverage json` (5.0+ does): run %s -m pip install -U coverage pytest-cov", version, py))
+	if env.Level.PerTest {
+		p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(py).Error())
+	}
 }
 
 // pytestReporter makes pytest write xunit1 JUnit (node ids) to results and

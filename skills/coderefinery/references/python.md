@@ -23,10 +23,11 @@ Namespace: the dotted module path with a leading `src/` removed; methods are
   `pytest is not installed for <py>: run <py> -m pip install pytest`,
   `coverage is not installed for <py>: run <py> -m pip install coverage`,
   `unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command`.
-- coverage.py older than 5.0 has no `coverage json`: the results are stored
-  without coverage and measure exits 2 with
-  `python .: coverage: no coverage: open .../coverage.json: no such file or directory`.
-  Upgrade: `<py> -m pip install -U coverage`.
+- coverage.py older than 5.0 has no `coverage json`: measure runs plain pytest,
+  stores the results and exits 0; the coverage layer is `error` with
+  ``coverage: coverage.py <v> has no `coverage json` (5.0+ does): run <py> -m pip install -U coverage pytest-cov``,
+  and assay prints the same line as `not judged: missing coverage: python .: ...`
+  (CRAP is N/A until you upgrade).
 - coverage.py older than 6.5 reports no branch arcs in JSON: the coverage
   layer is lines only (`line coverage only: coverage.py <v> reported no branch
   arcs (6.5+ with --branch does)`), so refine lists no untested arms.

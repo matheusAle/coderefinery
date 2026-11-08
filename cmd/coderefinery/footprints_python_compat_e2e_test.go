@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/report"
 )
 
 // pythonGolden is fixtures/python-footprints' footprints.json under the
@@ -274,15 +275,24 @@ func TestPythonFootprintsVersionMatrix(t *testing.T) {
 			if !atLeastPy(cov, 5, 0) || !atLeastPy(pcov, 2, 8) {
 				interp := filepath.Join(auto.root, ".venv", "bin", "python")
 				// coverage.py before 5.0 has no `coverage json`: the results are
-				// stored, coverage is not (exit 2, the layer says why)
+				// stored, coverage is missing with the upgrade line (exit 0)
 				wantCode, layers := 0, []string{"results:ok", "coverage:ok", "footprints:error"}
 				if !atLeastPy(cov, 5, 0) {
-					wantCode, layers = 2, []string{"results:ok", "coverage:error", "footprints:error"}
+					layers = []string{"results:ok", "coverage:error", "footprints:error"}
 				}
 				if auto.code != wantCode || auto.raw != nil || !reflect.DeepEqual(auto.m.layers("."), layers) ||
 					auto.footprints() != "error: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+
 						interp+" -m pip install -U coverage pytest-cov" {
 					t.Fatalf("coverage %s, pytest-cov %s: exit %d, layers %v:\n%s", cov, pcov, auto.code, auto.m.layers("."), auto.stderr)
+				}
+				if !atLeastPy(cov, 5, 0) {
+					a := assayRun(t, auto.root, "--only", "crap")
+					why := "not judged: missing coverage: python .: coverage.py " + cov + " has no `coverage json` (5.0+ does): run " +
+						interp + " -m pip install -U coverage pytest-cov\n"
+					// --only crap requires its layers: exit 4 (not judged), the reason the upgrade line
+					if a.code != report.ExitNotJudged || !strings.Contains(a.stdout, why) || strings.Contains(auto.stderr, "no per-test footprints for python yet") {
+						t.Fatalf("assay exit %d:\n%s\nmeasure:\n%s", a.code, a.stdout, auto.stderr)
+					}
 				}
 				t.Logf("coverage %s, pytest-cov %s: no contexts, no footprints, tests ran, layers %v (%.2fs)", cov, pcov, layers, auto.elapsed.Seconds())
 				return

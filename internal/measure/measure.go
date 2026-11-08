@@ -497,7 +497,7 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
-	if j.env.Level.PerTest && j.plan.Footprints == nil {
+	if j.env.Level.PerTest && j.plan.Footprints == nil && j.plan.Missing[store.Footprints] == "" {
 		mr.Note = joinNotes(mr.Note, "no per-test footprints for "+j.env.Module.Lang+" yet: level 0 data only")
 	}
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
