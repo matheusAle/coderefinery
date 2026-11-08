@@ -85,7 +85,7 @@ func (typescript) Plan(env Env) (*Plan, error) {
 		run.Argv = append(run.Argv, "--exclude="+jsIgnore)
 		p.Mutate = nodeMutate(p.Tool, nil)
 	case "mocha":
-		run.Argv = append(run.Argv, "--ignore", jsIgnore)
+		run.Argv = append(run.Argv, "--ignore="+jsIgnore)
 		p.Mutate = nodeMutate(p.Tool, nil)
 	}
 	if env.Level.Coverage && mp.Coverage != "" {
@@ -137,7 +137,8 @@ func jestIgnorePatterns(dir, root string) ([]string, error) {
 	if err := json.Unmarshal(show, &sc); err != nil || len(sc.Configs) == 0 {
 		return nil, fmt.Errorf("cannot read jest --showConfig in %s", dir)
 	}
-	return append(sc.Configs[0].TestPathIgnorePatterns, `/\.coderefinery/`), nil
+	// anchored: Jest matches absolute paths, and a mutation worker lives under .coderefinery
+	return append(sc.Configs[0].TestPathIgnorePatterns, `<rootDir>/\.coderefinery/`), nil
 }
 
 // nodeMutate is `npm test` with the runner's JUnit reporter writing to the
