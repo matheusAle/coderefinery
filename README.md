@@ -110,6 +110,7 @@ Run from the project root (or pass `--root`). Each command takes `--help`.
 coderefinery measure --per-test --mutants   # once per change: results, coverage, footprints, kill matrix
 coderefinery assay                          # code quality; exit 3 when a finding is over its threshold
 coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test
+coderefinery diff                           # the ratchet: fail only on what this change made worse than its base
 coderefinery history                        # how the totals evolved, one row per snapshot
 coderefinery decide accept <id> --why "..." # accept a finding on the record: it no longer gates
 ```
@@ -123,6 +124,7 @@ store and never run anything; a section whose data was not measured says so
 | `measure` | runs each module's tests once (plus per-test, mutants, React renders on request) | the store's layers |
 | `assay` | CRAP per function, duplicate functions, duplicate JSX, React component and hook metrics | findings |
 | `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels | findings |
+| `diff` | the ratchet: compares the working tree's findings with the base snapshot's, finding by finding (`--base REF`, `--base-bundle FILE\|URL`, `--no-measure`) | a history line |
 | `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`) | – |
 | `decide` | `accept` / `revoke` a finding with who and why (and `--expires`), `list [--stale]`, `prune` | `.coderefinery/decisions/decisions.jsonl` |
 | `export` | the snapshot as JSON (`--json [FILE\|-]`), a SQLite copy (`--sqlite FILE`), a single-snapshot bundle (`--bundle FILE\|URL`) | the export |
@@ -138,15 +140,15 @@ Global flags: `--root PATH`, `--config FILE`, `--set key=value` (repeatable),
 | 0 | ok; no unaccepted finding at or over a threshold |
 | 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
 | 2 | cannot measure: a test or build failed, the runner wrote no results, or a tool is missing (one line names what to install); other modules are still stored |
-| 3 | gate failed: an unaccepted finding at or over its threshold |
-| 4 | not judged: a section named in `--only`, or a layer `gate.require` lists, is missing |
+| 3 | gate failed: an unaccepted finding at or over its threshold (`diff`: a regression against the base) |
+| 4 | not judged: a section named in `--only`, or a layer `gate.require` lists, is missing (`diff`: a section judged on one side only) |
 
-`--report-only` (assay, refine) exits 0 even with findings.
+`--report-only` (assay, refine, diff) exits 0 even with findings.
 
 Everything coderefinery writes lives in `.coderefinery/` at the root:
 `coderefinery.db` (the store: SQLite, a rebuildable cache, never committed),
-`work/` (raw reports, generated collector files, mutation workers; cleared per
-run), the optional, committed `config.json`, and the committed text record:
+`work/` (raw reports, generated collector files, mutation workers, cleared per
+run; diff's base checkout and the base snapshot it keeps), the optional, committed `config.json`, and the committed text record:
 `history/<YYYY-MM>.jsonl` and `decisions/decisions.jsonl` (one JSON line per
 event; the store indexes them and re-imports a file whenever it changed, after
 a checkout, a merge or a hand edit). Ignore the store in git with exactly this
@@ -174,7 +176,8 @@ keys (`--set thresholds.crap=8`, `--set react.props=null`). Defaults:
 `thresholds.jsx` 0.8, `dry.min-lines`/`min-nodes` 4/20, `jsx.min-elements`/`min-nodes`
 4/40, `react.<metric>` (below), `refine.own-coverage`/`own-score`/`same-path`
 0.8/0.8/0.9, `gate.require` `[]` (e.g. `["coverage","mutants"]` turns "not
-judged" into exit 4). Every key: `docs/design-cli.md` §2.8.
+judged" into exit 4), `diff.base` `origin/main`, `ratchet.worsened` `"warn"`
+(or `"fail"`). Every key: `docs/design-cli.md` §2.8.
 
 Supported languages: Python, TypeScript/TSX/JavaScript, Go, Java, Rust, and
 Clojure for the static sections (assay's complexity, duplicates; measure has
@@ -390,6 +393,79 @@ hooks). They run in the same workers, with the same attribution, as every
 other site. Details:
 [docs/design-react.md §13](docs/design-react.md).
 
+## Diff and the ratchet
+
+A ratchet turns one way. `coderefinery diff` does not ask "is this codebase
+good enough?", an absolute target a legacy codebase fails on day one. It asks
+"does this change make it worse than its base branch?":
+
+- existing debt never blocks adoption: turn the gate on today, on any codebase;
+- new debt fails: a change cannot add a risky function, a copy, an unnoticed
+  bug or a useless test;
+- every improvement becomes the new floor: once a fix merges, the base is
+  better, and the next change is held to that.
+
+| the change… | count on main → in the change | result |
+|---|---|---|
+| adds a function at CRAP 14, or pushes one from 8 to 11 | 290 → 291 | **fail** (exit 3): a new offender |
+| splits two offenders and tests a third | 290 → 288 | **pass**, and 288 is the floor once it merges |
+| touches nothing risky | 290 → 290 | **pass**: old debt is not this change's fault |
+
+The same holds for every gate kind: a new duplicate pair, a new surviving
+mutant, a new test that kills nothing or is shadowed. A change that makes an
+existing finding worse without adding one (`parse()` from CRAP 12 to 30, a
+function's mutation score from 90% to 60%, a test the base had now shadowed by
+a new one) is **worsened**: reported and passing by default
+(`ratchet.worsened` `"warn"`). With `--set ratchet.worsened=fail` (or in the
+config) it fails like a new offender. Accepted findings (`decide accept`) never
+fail and are listed with who and why.
+
+```
+$ coderefinery diff --base main
+diff · base main (merge base 19725ec8ed, from store) → head tree b16a131c574f (dirty)
+ratchet: FAIL · 1 new · 1 worsened · 2 fixed · 1 unchanged
+
+Totals (base → head)
+  CRAP ≥ 10 functions     3 → 3
+  duplicate pairs ≥ 0.80  1 → 0  (-1)
+
+New: fails the ratchet (1)
+ID        Where       Finding                               Before  After  Note
+58068d81  calc.go:66  crap:calc.go#example.com/proj/Parse2       -  182.0
+
+Worsened: reported, passes (ratchet.worsened=warn) (1)
+ID        Where      Finding                              Before  After  Note
+4751cf80  calc.go:6  crap:calc.go#example.com/proj/Parse   110.0  156.0
+
+Fixed: the floor moves when this merges (2)
+…
+Unchanged: old debt, not this change's (1)
+  --verbose lists them
+```
+
+How it compares: the base is `git merge-base HEAD <ref>` (`--base REF`, default
+`diff.base`, `origin/main`, falling back to `main`). Finding keys hold no line
+numbers, so edits around a finding keep it. Renamed files keep their findings
+(`git diff -M` maps base paths onto head paths), and so does a function moved to
+another file when it is the only candidate. The working tree is measured at the
+levels the base holds (`--no-measure` runs no test), then assayed and refined.
+
+The base snapshot is the baseline: there is no baseline file. It comes from
+the first of these:
+1. the store, when it holds a judged snapshot of the base commit;
+2. `--base-bundle FILE|URL`, a snapshot CI exported with `export --bundle`;
+3. the last diff's measurement of the same base;
+4. a temporary `git worktree` of the base commit under
+   `.coderefinery/work/base`, measured there and removed afterwards (slow).
+
+A gate section judged on one side only (e.g. the base has mutants, the working
+tree was not measured with `--mutants`) cannot be compared: exit 4 with the
+command that adds the layer. When it is the base that lacks the section,
+findings in the lines the change wrote still count as new. `--json` gives the
+envelope with every entry, the totals and the not-judged sections under
+`sections.ratchet`. Each run appends a `diff` line to the history (totals,
+`regressions`, and the count of each class).
+
 ## History
 
 Every `measure`, `assay` and `refine` run appends one line to
@@ -498,6 +574,8 @@ internal/history    history lines (totals per run) and their fold; internal/deci
                     decision state (accept, revoke, expiry, stale) every gate reads
 internal/assay      assay; internal/refine refine; internal/report text tables and JSON;
                     internal/findings finding kinds and keys; internal/export export
+internal/diff       diff: the change set from git (hunks, line map, renames), the base
+                    snapshot (store, bundle, checkout) and the ratchet's classification
 internal/...        crap (complexity, CRAP), dry (duplicates), mutate (sites, workers,
                     attribution), footprint (per-test collectors), react, lang/* (parsers)
 tools/, testdata/   parser-parity tools (treediff, oracles) and their corpus

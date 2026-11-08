@@ -117,7 +117,7 @@ Every time you are asked to make a change follow:
 
 * Run the gates with the bundled launcher `scripts/coderefinery`. In Claude Code that is `"${CLAUDE_SKILL_DIR}/scripts/coderefinery"`; in other agents, `scripts/coderefinery` inside this skill's directory. Below, `coderefinery` means that launcher.
 * The launcher uses `$CODEREFINERY_BIN`, else `coderefinery` on `PATH`, else a cached download. The first run may fetch the pinned release (SHA256-checked) or fall back to `go install`. Exit 127 means no binary could be found or installed; its message says what to do, and `references/install.md` explains each message.
-* Run from the project root, in this order: measure, then assay, then refine. `measure` is the only command that runs tests; it stores what they do in `.coderefinery/coderefinery.db`. `assay` judges the code and `refine` judges the tests from that store. After every fix, re-run all three until assay and refine are clean.
+* Run from the project root, in this order: measure, then assay, then refine; before a pull request, `diff` (see Diff). `measure` is the only command that runs tests; it stores what they do in `.coderefinery/coderefinery.db`. `assay` judges the code and `refine` judges the tests from that store. After every fix, re-run all three until assay and refine are clean.
 * In Claude Code the first step is `"${CLAUDE_SKILL_DIR}/scripts/coderefinery" measure --per-test --mutants`. For the code alone, plain `measure` then `assay` is enough.
 * Once per project, add this block to `.gitignore`:
   ```
@@ -146,6 +146,7 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * `references/python.md`, `references/typescript-javascript.md`, `references/go.md`, `references/java.md`, `references/rust.md`, `references/clojure.md`: the first time you run measure in a project, for each language it contains; and whenever measure exits 2, a layer shows `error` or `failed`, a file is `not measured`, or a result looks wrong. Each covers the commands measure runs, coverage and per-test tools with install hints, the mutant test command, arm granularity, and what is approximate.
 * `references/testing.md`: before `measure --per-test` or `--mutants`, before acting on refine output, before deleting or merging a test, and when mutants time out or are killed by `<build>` for no visible reason.
 * `references/react.md`: before acting on assay's `React` or `Duplicate JSX` sections, `Runtime renders` (`measure --renders`), or React operators in refine's gaps (`drop render`, `noop onClick`, `drop dep`, ...).
+* `references/diff.md`: before acting on `coderefinery diff` output, when it exits 4, and when a base is measured in a temporary checkout or read from a bundle.
 * `references/install.md`: the launcher exits 127, the version is not the expected one, or a command finds no files.
 
 ## Measure
@@ -205,6 +206,18 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * Deleting every shadowed test keeps every killed mutant killed. Prove it: after deleting, re-run `coderefinery measure --per-test --mutants=all`, then `refine`; no mutant that was killed may now survive.
 * `--group` gives one row per parametrized test instead of one per case.
 * Exit 0: no gate finding. Exit 3: a survivor, a test that kills nothing or is shadowed, or a duplicated test pair. Exit 4: a section named with `--only` was not judged (`refine --only kills` before `measure --mutants`).
+
+## Diff
+
+* Before you open or update a pull request, run `coderefinery diff` (base: config `diff.base`, `origin/main`, else `main`; `--base <ref>` names another). It measures the working tree at the levels the base snapshot holds, assays and refines it, and compares it with the base snapshot, finding by finding. It fails only on what this change made worse: old debt never blocks, and every fix becomes the floor.
+* Read: `ratchet: FAIL · 1 new · 1 worsened · 2 fixed · 1 unchanged`, then `Totals (base → head)` (`CRAP ≥ 10 functions  290 → 291  (+1)`), then one table per class with the ID, the key, the value before and after.
+* `New` (exit 3): a finding over its threshold that the base did not have. Fix every one before you push; the actions per kind are in Assay and Refine.
+* `Worsened`: over on both sides, worse here (CRAP up, a function's mutation score down, a test the base had now shadowed). It passes by default; `ratchet.worsened=fail` makes it fail. Fix it when the change touched that code; otherwise report it to the user.
+* `Fixed` and `Improved`: the change paid down debt. Report them; once merged, the base holds the floor.
+* `Unchanged`: old debt, not this change's. Do not fix it inside an unrelated change unless the user asks.
+* `Accepted`: a decision covers it (see Decisions). It never fails.
+* Exit 4 (`ratchet: NOT JUDGED`): a section was judged on one side only, or no judged base was found. Run the command the `Not judged` line names, then `diff` again; never read it as a pass. `references/diff.md` covers where the base comes from.
+* Renamed files and moved functions keep their findings: a rename is never new + fixed. `--json` gives every entry under `sections.ratchet`.
 
 ## Decisions
 

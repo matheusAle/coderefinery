@@ -53,8 +53,8 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   `s.BundleSnapshot(snap, path)` a single-snapshot store (other snapshots, what only they reach,
   and the history/decision index removed, then `VACUUM`; `export --bundle` gzips it).
   `s.SnapshotByID` and `s.FilePaths(fvIDs)` serve `export --json`.
-- **Scratch.** `store.ClearWork(root, store.Workers|store.Raw|store.Work)` is the only file
-  removal: `<root>/.coderefinery/` + a constant relative name (the `WorkDir` type has no exported
+- **Scratch.** `store.ClearWork(root, store.Workers|store.Raw|store.Work|store.Base|store.BaseStore)`
+  is the only file removal: `<root>/.coderefinery/` + a constant relative name (the `WorkDir` type has no exported
   field, so no caller can pass another path), `root` absolute, the result strictly inside
   `.coderefinery`, and no component (`.coderefinery` included) may be a symlink.
 - **Schema changes** after Day 0: add `migrations/NNN_name.sql` (never edit 001) and bump

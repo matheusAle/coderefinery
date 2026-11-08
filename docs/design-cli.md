@@ -1,6 +1,6 @@
 # design-cli: measure → assay → refine over one store
 
-Status: Phases 1 and 2 built (store, `measure`, `assay`, `refine`, `export`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phases 3 and 4 are designs. Story and doc-cleanup schedule:
+Status: Phases 1–3 built (store, `measure`, `assay`, `refine`, `export`, `history`, `decide`, `diff`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phase 4 (CI impact) is a design. Story and doc-cleanup schedule:
 `docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
 **value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
 
@@ -194,7 +194,9 @@ Every CLI output lives in `.coderefinery/` (upstream's `.metrics/` name is gone)
 .coderefinery/coderefinery.db (+ -wal, -shm)    the store: a rebuildable cache, never committed
 .coderefinery/history/<YYYY-MM>.jsonl           append-only history (§4.1), source of truth, may be versioned
 .coderefinery/decisions/decisions.jsonl         append-only decision events (§4.2), source of truth, may be versioned
-.coderefinery/work/                             collector files, raw reports (--keep-raw), base worktree; cleared per run
+.coderefinery/work/                             collector files, raw reports (--keep-raw); cleared per run
+.coderefinery/work/base/                        diff's checkout of the base commit (git worktree), removed when diff ends
+.coderefinery/work/basestore/                   the base snapshot diff compared with (bundle or checkout), kept for the next diff
 .coderefinery/work/workers/<n>/                 mutation workers (§3.7), removed when the run ends
 ```
 `.gitignore` (the skill prescribes exactly this; verified in a scratch repo: a plain `.coderefinery/`
@@ -363,8 +365,11 @@ Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict
 Renames: `git diff -M` maps base paths to head paths before keys are compared.
 
 ### 4.4 diff algorithm
-1. B = merge-base(HEAD, base). Base snapshot S_B: local store, else `--base-bundle`, else measure B in
-   a `git worktree` under `.coderefinery/work/base` (slow; printed).
+1. B = merge-base(HEAD, base). Base snapshot S_B: a clean snapshot of B in the local store that assay
+   and refine judged (their history lines, or stored rows), else `--base-bundle`, else the last diff's
+   `work/basestore` for the same B, tool and config, else measure B in a `git worktree` under
+   `.coderefinery/work/base` (slow; printed), seeded with the store's unjudged snapshot of B so
+   measure carries its runs, assayed and refined with the head's config, kept in `work/basestore`.
 2. Change set: `git diff -M -U0 B` (plus working tree) → per file the head-side changed lines, the
    base-side deleted/modified lines and a base→head line map from the hunks.
 3. Impact (Phase 4): run tests that (a) are new or in changed test files, (b) have a base footprint
@@ -377,10 +382,15 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
 5. Classify each head finding over threshold against S_B's findings by key: **new** (absent or under
    threshold in base) → regression; **worsened** (both over, head worse; also a lower mutation score of a
    function, a test newly shadowed) → `ratchet.worsened`: `warn` (default) reports it and passes, `fail` exits 3;
-   **fixed** (base over, head not) → improvement; accepted keys are skipped. A section not judged in
-   head but judged in base is a regression (`coverage lost`); not judged in base ⇒ head findings of
-   that kind in changed functions count as new, others are not judged.
-6. Exit 3 on any regression. No separate baseline file: the base snapshot **is** the baseline, so main's
+   **fixed** (base over, head not) → improvement; **improved** (both over, head better) and
+   **unchanged** are listed; accepted keys (the head key or its base key before a rename) never gate
+   and are listed. A function moved to another file keeps its finding when it is the only candidate
+   (same kind and subject). A gate section not judged in head but judged in base is not judged
+   (exit 4, with the measure command; built so: the head is measured at the base's levels, so a
+   missing head layer means `--no-measure` or a failed collector, and the hint is the fix); not
+   judged in base ⇒ head findings of that kind in changed code count as new, the others are not
+   judged (exit 4); not judged on both sides blocks only through `gate.require`.
+6. Exit 3 on any regression, else 4 on a section not judged as above. No separate baseline file: the base snapshot **is** the baseline, so main's
    published snapshot tightens it as improvements merge.
 
 CI (coderefinery's own): main runs `measure --per-test --mutants=changed` + assay + refine and `export --bundle`;
@@ -515,8 +525,9 @@ Day 0, one owner freezes `internal/store` schema v1 + types and `internal/findin
 
 Status (2026-11-08): Phases 1 and 2 are built and the cut is done: the old commands, their help texts,
 EDN writers and stdout formats, and the byte-parity harness are deleted (§5 delete list). The oracle
-(`harness/run.sh`) gives 92 cases: 82 PASS, 10 listed DEVIATION, 0 FAIL. `export` (Phase 3) is built
-ahead; history, decide and diff are not. v0.2.0 is not released yet.
+(`harness/run.sh`) gives 92 cases: 82 PASS, 10 listed DEVIATION, 0 FAIL. Phase 3 is built: `export`
+(bundle write and read), `history`, `decide` and `diff` (its §7 cases are `cmd/coderefinery/diff_e2e_test.go`
+and `internal/diff`'s tests). v0.2.0 is not released yet.
 
 ## 9. Owner answers (2026-11-08; no open questions)
 
