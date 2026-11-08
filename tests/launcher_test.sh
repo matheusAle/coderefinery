@@ -175,9 +175,13 @@ done)
 cp "$ROOT/go.mod" "$proxy/$VERSION.mod"
 printf '{"Version":"%s"}\n' "$VERSION" >"$proxy/$VERSION.info"
 printf '%s\n' "$VERSION" >"$proxy/list"
+# The root module's dependencies (modernc.org/sqlite and its modules, which
+# the store pulls into the binary) come from the local module cache, which
+# is laid out as a module proxy: offline, as pinned by go.sum.
+deps=$("$GOROOT_BIN/go" env GOMODCACHE)/cache/download
 # shellcheck disable=SC2086 # NOWHERE is two assignments
 run goinstall "PATH=$T/sysbin:$GOROOT_BIN" "XDG_CACHE_HOME=$T/go-cache" $NOWHERE \
-	"GOPROXY=file://$T/proxy" GOSUMDB=off GOTOOLCHAIN=local GOFLAGS=-modcacherw \
+	"GOPROXY=file://$T/proxy,file://$deps" GOSUMDB=off GOTOOLCHAIN=local GOFLAGS=-modcacherw \
 	"GOPATH=$T/gopath" "GOCACHE=$T/gocache" -- --version
 expect "go install fallback builds the pinned version" 0 "^coderefinery $VERSION\$"
 expect "go install runs only after the download failed" 0 'download failed: file://'

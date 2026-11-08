@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/matheusAle/coderefinery/internal/cli"
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/dry"
 	"github.com/matheusAle/coderefinery/internal/mutate"
@@ -22,6 +23,10 @@ import (
 const usage = `Usage: coderefinery <command> [options] [path-or-filter ...]
 
 Commands:
+  measure  run each module's tests once: results, coverage, footprints -> .coderefinery/coderefinery.db
+           (global flags: --root --config --set --json --verbose --quiet)
+
+Commands of the current surface (replaced by measure, assay and refine in v0.2.0):
   crap     CRAP metric (crapper): complexity x coverage, .metrics/crap.edn
   dry      structural duplicates (dryer), .metrics/dry.edn
   mutate   mutation testing (mutator), .metrics/mutate/
@@ -89,6 +94,9 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		return 0
 	case "update":
 		return selfupdate.Main(args[1:], stdout, stderr, selfupdate.Options{Binary: bin})
+	}
+	if cli.Handles(args) {
+		return cli.Main(args, cli.Env{Version: bin.Version}, stdout, stderr)
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
