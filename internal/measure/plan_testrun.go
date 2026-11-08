@@ -15,7 +15,7 @@ import (
 // fromTestrun is the Plan of testrun's module plan for env: steps, results,
 // setup writes, collection and the footprint collector (PerTest only).
 func fromTestrun(env Env, mp *testrun.ModulePlan) *Plan {
-	p := &Plan{Tool: mp.Tool, Hint: mp.Hint, Results: mp.Results, Prepare: mp.Prepare, Collect: mp.Collect}
+	p := &Plan{Tool: mp.Tool, Hint: mp.Hint, Results: mp.Results, Prepare: mp.Prepare, Collect: mp.Collect, Note: mp.Note}
 	if p.Hint != "" {
 		return p
 	}

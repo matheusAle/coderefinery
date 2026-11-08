@@ -149,7 +149,17 @@ func (f JavaFiles) compile(javac, name string, args ...string) error {
 // project's packages (includes), the listener's dir and Jupiter's
 // parallelism off; the agent file is ours, and the report reads it.
 func (f JavaFiles) MavenArgs(includes string) []string {
-	agent := "@{coderefineryAgent}"
+	return f.MavenArgsFor(includes, "")
+}
+
+// MavenArgsFor is MavenArgs when the project's own prepare-agent execution
+// writes the agent line to property (its explicit propertyName; "" when it
+// takes ours from -Djacoco.propertyName).
+func (f JavaFiles) MavenArgsFor(includes, property string) []string {
+	if property == "" {
+		property = "coderefineryAgent"
+	}
+	agent := "@{" + property + "}"
 	if includes != "" {
 		agent += ",includes=" + includes
 	}

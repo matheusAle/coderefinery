@@ -85,3 +85,68 @@ func TestGradleFootprintsAreOneLine(t *testing.T) {
 		t.Error("smoke: a plain Gradle plan has no collector")
 	}
 }
+
+// effectivePOM is what `mvn help:effective-pom` prints for a project whose
+// parent binds JaCoCo's prepare-agent (commons-cli through commons-parent's
+// jacoco profile).
+const effectivePOM = `<?xml version="1.0" encoding="UTF-8"?>
+<project><build><plugins>
+  <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.6.0</version></plugin>
+  <plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+    <executions>
+      <execution><id>prepare-agent</id><phase>process-test-classes</phase><goals><goal>prepare-agent</goal></goals>
+        <configuration><exclClassLoaders>x</exclClassLoaders>%s</configuration></execution>
+      <execution><id>report</id><phase>site</phase><goals><goal>report</goal></goals></execution>
+    </executions></plugin>
+</plugins><pluginManagement><plugins><plugin><artifactId>jacoco-maven-plugin</artifactId><version>9</version></plugin></plugins></pluginManagement></build></project>
+`
+
+// Bug 3 of docs/design-cli.md §6: with the project's own prepare-agent the
+// test JVM got two agents of different versions (no results) unless
+// MAVEN_ARGS='-P!jacoco'. The plan now reuses the project's agent: no
+// prepare-agent goal of ours, the report at the agent's version, the
+// footprint listener composed into the same argLine.
+func TestJavaPlanReusesTheProjectsOwnJacocoAgent(t *testing.T) {
+	root, m := mavenModule(t, false)
+	repo := filepath.Join(root, "m2")
+	t.Setenv("MAVEN_OPTS", "-Xmx1g -Dmaven.repo.local="+repo)
+	t.Setenv("MAVEN_ARGS", "")
+	write(t, filepath.Join(root, "pom.xml"), "<project><parent><groupId>org.apache.commons</groupId><artifactId>commons-parent</artifactId><version>107</version></parent></project>\n", 0o666)
+	write(t, filepath.Join(repo, "org", "apache", "commons", "commons-parent", "107", "commons-parent-107.pom"),
+		"<project><profiles><profile><id>jacoco</id><build><plugins><plugin><artifactId>jacoco-maven-plugin</artifactId></plugin></plugins></build></profile></profiles></project>\n", 0o666)
+	effective := func(config string) {
+		write(t, filepath.Join(root, "effective.xml"), strings.Replace(effectivePOM, "%s", config, 1), 0o666)
+		write(t, filepath.Join(root, "bin", "mvn"), "#!/bin/sh\ncase \"$*\" in *help:effective-pom*) /bin/cat "+filepath.Join(root, "effective.xml")+";; esac\nexit 0\n", 0o755)
+	}
+	effective("")
+	p := preparedPlan(t, root, m, Options{Footprints: true})
+	files := footprint.NewJavaFiles(p.out)
+	want := append([]string{"mvn", "-q", "test", "org.jacoco:jacoco-maven-plugin:0.8.16:report", "-Dmaven.test.failure.ignore=true",
+		"-Dsurefire.skipAfterFailureCount=0"}, files.MavenArgs("shop.*")...)
+	if p.hint != "" || !reflect.DeepEqual(p.steps[0].argv, want) {
+		t.Fatalf("argv:\n got %q\nwant %q", p.steps[0].argv, want)
+	}
+	if p.note != "the project binds JaCoCo's prepare-agent: its agent is reused" {
+		t.Errorf("note %q", p.note)
+	}
+	// an execution that names its own property: the argLine reads that one
+	effective("<propertyName>jacocoArgLine</propertyName>")
+	p = preparedPlan(t, root, m, Options{Footprints: true})
+	if got := strings.Join(p.steps[0].argv, " "); !strings.Contains(got, "-DargLine=@{jacocoArgLine},includes=shop.*") {
+		t.Errorf("explicit propertyName: %s", got)
+	}
+	// a skipped execution, or a POM chain without the plugin: ours, as before
+	effective("<skip>true</skip>")
+	if p := preparedPlan(t, root, m, Options{}); !reflect.DeepEqual(p.steps[0].argv, mavenRun) || p.note != "" {
+		t.Errorf("skipped own agent: %q", p.steps[0].argv)
+	}
+	write(t, filepath.Join(root, "pom.xml"), "<project/>\n", 0o666)
+	effective("")
+	if p := preparedPlan(t, root, m, Options{}); !reflect.DeepEqual(p.steps[0].argv, mavenRun) {
+		t.Errorf("no jacoco in the POM chain: %q (the probe is skipped)", p.steps[0].argv)
+	}
+	// smoke: a reactor's <projects> output is read too
+	if a, ok := ownAgentIn([]byte("<projects>" + strings.Replace(strings.Replace(effectivePOM, "%s", "", 1), `<?xml version="1.0" encoding="UTF-8"?>`, "", 1) + "</projects>")); !ok || a.Version != "0.8.16" {
+		t.Errorf("reactor: %+v %v", a, ok)
+	}
+}

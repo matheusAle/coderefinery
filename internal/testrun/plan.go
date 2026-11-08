@@ -117,6 +117,7 @@ type plan struct {
 	cleanup     []string                       // files under out removed before the run (globs)
 	footprints  func() (*footprint.Doc, error) // --footprints: the standard file, nil when the language has no collector
 	prepare     []func() error                 // setup writes (collectors, generated configs), run before the steps
+	note        string                         // how the plan adapted to the project (one line)
 }
 
 // setup defers a setup write to before the steps: building a plan only
@@ -454,19 +455,29 @@ func javaPlan(p *plan, root string, noCov, footprints bool) {
 		}
 		reports := filepath.Join(p.dir, "target", "surefire-reports")
 		p.cleanup = append(p.cleanup, filepath.Join(reports, "TEST-*.xml"))
-		args := []string{"mvn", "-q"}
+		var own jacocoAgent
+		hasOwn := false
 		if !noCov {
+			own, hasOwn = javaOwnAgent(p.dir)
+		}
+		args := []string{"mvn", "-q"}
+		if !noCov && !hasOwn {
 			args = append(args, "org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent")
 		}
 		args = append(args, "test")
 		if !noCov {
-			args = append(args, "org.jacoco:jacoco-maven-plugin:0.8.12:report")
+			report := "org.jacoco:jacoco-maven-plugin:0.8.12:report"
+			if hasOwn {
+				report = own.reportGoal()
+				p.note = "the project binds JaCoCo's prepare-agent: its agent is reused"
+			}
+			args = append(args, report)
 			p.coverageRep, p.granularity = filepath.Join(p.covDir(), "jacoco.xml"), "branch-count"
 			p.cleanup = append(p.cleanup, p.coverageRep)
 		}
 		args = append(args, "-Dmaven.test.failure.ignore=true", "-Dsurefire.skipAfterFailureCount=0")
 		if footprints && !noCov {
-			args = javaFootprints(p, root, args)
+			args = javaFootprints(p, root, args, own.PropertyName)
 		}
 		p.steps = []step{{argv: args}}
 		p.collect = func() error {
@@ -517,7 +528,7 @@ func javaPlan(p *plan, root string, noCov, footprints bool) {
 // listener, compiled under .metrics, on the test classpath; the JaCoCo
 // agent, extended through a composed argLine, writes into our exec file,
 // which the report goal reads.
-func javaFootprints(p *plan, root string, args []string) []string {
+func javaFootprints(p *plan, root string, args []string, property string) []string {
 	javac := footprint.JavaCompiler()
 	if !onPath(javac) {
 		p.hint = "per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH"
@@ -532,7 +543,7 @@ func javaFootprints(p *plan, root string, args []string) []string {
 	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildJava(root, p.dir, files) }
-	return append(args, files.MavenArgs(footprint.JavaIncludes(p.dir))...)
+	return append(args, files.MavenArgsFor(footprint.JavaIncludes(p.dir), property)...)
 }
 
 // NextestConfig is the generated nextest profile (§2.1).

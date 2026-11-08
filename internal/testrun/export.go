@@ -20,6 +20,7 @@ type ModulePlan struct {
 	Prepare     func() error                   // setup writes (collector files, generated configs)
 	Collect     func() error                   // copies reports written elsewhere into the output dir; nil when none
 	Footprints  func() (*footprint.Doc, error) // per-test footprints; nil when the language has no collector
+	Note        string                         // how the plan adapted to the project (one line)
 }
 
 // Step is one command of a ModulePlan, run in the module dir.
@@ -35,7 +36,7 @@ type Step struct {
 func PlanModule(root, language, dir string, files []string, out string, coverage, footprints bool) *ModulePlan {
 	p := buildPlanAt(root, module{language: language, dir: dir, files: files}, Options{NoCoverage: !coverage, Footprints: footprints}, out)
 	mp := &ModulePlan{Tool: p.tool, Hint: p.hint, Results: p.results, Coverage: p.coverageRep, Granularity: p.granularity,
-		Collect: p.collect, Footprints: p.footprints}
+		Collect: p.collect, Footprints: p.footprints, Note: p.note}
 	for _, s := range p.steps {
 		mp.Steps = append(mp.Steps, Step{Argv: s.argv, Env: s.env, Stdout: s.goJSON, Optional: s.optional})
 	}
