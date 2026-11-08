@@ -82,7 +82,9 @@ func GoExec(args []string, stdout, stderr io.Writer) int {
 		switch {
 		case strings.HasPrefix(a, "-test.coverprofile="):
 			r.merged = strings.TrimPrefix(a, "-test.coverprofile=")
-		case strings.HasPrefix(a, "-test.gocoverdir="), strings.HasPrefix(a, "-test.run="):
+		case strings.HasPrefix(a, "-test.run="): // go test -run (an impact selection): list only those
+			r.only, _, _ = strings.Cut(strings.TrimPrefix(a, "-test.run="), "/")
+		case strings.HasPrefix(a, "-test.gocoverdir="):
 		default:
 			r.flags = append(r.flags, a)
 		}
@@ -120,6 +122,7 @@ func GoExec(args []string, stdout, stderr io.Writer) int {
 
 type goRunner struct {
 	tests, bin, merged string
+	only               string // the top-level part of go test's -run pattern ("" = every test)
 	flags              []string
 	stderr             io.Writer
 	prof               io.Writer
@@ -130,7 +133,11 @@ type goRunner struct {
 
 // list is the binary's top-level tests, in its order.
 func (r *goRunner) list() ([]string, error) {
-	raw, err := exec.Command(r.bin, "-test.list", ".*").Output()
+	pattern := ".*"
+	if r.only != "" {
+		pattern = r.only
+	}
+	raw, err := exec.Command(r.bin, "-test.list", pattern).Output()
 	if err != nil {
 		return nil, err
 	}
