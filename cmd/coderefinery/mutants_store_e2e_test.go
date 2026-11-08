@@ -246,6 +246,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnPython(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs pytest and mutants")
 	}
+	t.Parallel()
 	root := copyFixture(t, "python-footprints")
 	narrowed, full := storeLayers(t, root, "python", "python .: pytest 8 passed").measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
@@ -259,6 +260,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnGo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go test and mutants")
 	}
+	t.Parallel()
 	root := copyFixture(t, "go-footprints")
 	narrowed, full := storeLayers(t, root, "go", "go .: go 8 passed").measureBoth(t)
 	// the built-in Go plan runs the mutated package: quote's tests cannot kill a pricing mutant
@@ -322,6 +324,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJava(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs Maven and mutants")
 	}
+	t.Parallel()
 	if !mavenAvailable(t) {
 		t.Skip("needs mvn and a JDK on PATH (with asdf: ASDF_JAVA_VERSION)")
 	}
@@ -329,6 +332,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJava(t *testing.T) {
 	narrowed, full := storeLayers(t, root, "java", "java .: surefire 8 passed").measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
 		"src/main/java/shop/pricing/PricingService.java:28 >= -> > @723": "killed src/test/java/shop/quote/QuoteServiceTest.java::QuoteServiceTest::shippingIsFreeFrom100",
+		"src/main/java/shop/pricing/PricingService.java:17 < -> <= @409": "killed src/test/java/shop/pricing/PricingServiceTest.java::PricingServiceTest::priceOfNothingIsZero",
 		"src/main/java/shop/quote/QuoteService.java:24 + -> - @637":      "survived",
 	})
 }
