@@ -69,6 +69,7 @@ func runMain(args []string) error {
 		pre      = fs.String("pre", "", "shell command run (untimed, in bench's own cwd, not -dir) before every run, e.g. 'rm -f DIR/.metrics/crap.edn'")
 		fresh    = fs.String("fresh", "", "clone this directory before every run into "+freshRoot+"/<batch>/run-<n>/<basename> and run there (replaces -dir; nothing is deleted)")
 		dirOut   = fs.String("dir-out", "", "write the last run's working directory to this file")
+		exitOut  = fs.String("exit-out", "", "write the last run's exit status to this file")
 		out      = fs.String("out", "", "append JSON lines here (default stdout)")
 		stdout   = fs.String("stdout", "", "save the last run's stdout here (default: discarded)")
 		stderr   = fs.String("stderr", "", "save the last run's stderr here (default: discarded)")
@@ -145,10 +146,15 @@ func runMain(args []string) error {
 				return err
 			}
 			report(*quiet, r)
-			break
+			return writeExit(*exitOut, r.Exit)
 		}
 		if last && *stdout != "" {
 			r.StdoutPath = *stdout
+		}
+		if last {
+			if err := writeExit(*exitOut, r.Exit); err != nil {
+				return err
+			}
 		}
 		if err := enc.Encode(r); err != nil {
 			return err
@@ -156,6 +162,16 @@ func runMain(args []string) error {
 		report(*quiet, r)
 	}
 	return nil
+}
+
+// writeExit records an exit status for the steps after the run (the
+// parity phase reads upstream's: dryer writes no dry.edn on a clean exit
+// when no file is of its languages).
+func writeExit(path string, code int) error {
+	if path == "" {
+		return nil
+	}
+	return os.WriteFile(path, []byte(strconv.Itoa(code)+"\n"), 0o644)
 }
 
 // freshRoot is where -fresh clones go, relative to bench's cwd (run.sh runs

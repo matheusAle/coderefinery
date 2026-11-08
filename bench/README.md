@@ -1,62 +1,82 @@
 # coderefinery benchmarks
 
-Times `coderefinery` against Uncle Bob's Python originals (crapper, dryer, mutator)
-on pinned open-source repos: wall time, CPU time (user+sys), peak memory (max
-RSS), and whether the outputs still match. Results and analysis:
-[RESULTS.md](RESULTS.md).
+Times `coderefinery` (`measure` → `assay` → `refine` over the store in
+`.coderefinery/`) against Uncle Bob's Python originals (crapper, dryer,
+mutator) on pinned open-source repos: wall time, CPU time (user+sys), peak
+memory (max RSS), and whether both sides still compute the same **values**
+(CRAP rows, duplicate pairs, mutant outcomes). It also runs the
+test-elimination workflow (`measure --per-test --mutants`, `refine`) on the
+`#tests` repos. Results and analysis: [RESULTS.md](RESULTS.md) (written with
+the old command surface; see docs/benchmarks.md, History).
 
-Everything stays inside `/Users/matheusale/workspaces/ub-mode`: repos are
-cloned under `.local/bench/repos`, work copies live in `.local/bench/work`,
-results in `.local/bench/results/<name>` (all gitignored), and every script
-sources `harness/env.sh`.
+Everything stays inside `/Users/matheusale/workspaces/ub-mode` (or the
+`REPO_ROOT` you export): repos are cloned under `.local/bench/repos`, work
+copies live in `.local/bench/work`, results in `.local/bench/results/<name>`,
+the `#tests` clones in `.local/bench-tests/repos` (all gitignored), and every
+script sources `harness/env.sh`.
 
 ```
 bench/
   repos.txt        corpus: name, URL, pinned SHA, language, size class, sparse subtree
-  fetch.sh         shallow, pinned clones (partial + sparse for giant repos)
+                   (+ the commented #tests lines: sample and scope columns)
+  fetch.sh         shallow, pinned clones (partial + sparse for giant repos); --tests for the #tests lines
   run.sh           matrix driver (phases below)
-  cmd/bench/       stdlib-only Go runner: run / report / parity / count
-  RESULTS.md       the write-up of the last full run
+  cmd/bench/       stdlib-only Go runner: run / report / tests / count
+  RESULTS.md       the write-up of the last full run (old command surface)
 ```
 
 ## Rerun
 
 Prerequisites: the upstream tools and their venvs (`harness/fetch-upstream.sh`
-if `upstream/` is missing) and `fixtures/setup.sh` (for the mutate-full phase).
+if `upstream/` is missing) and `fixtures/setup.sh` (for measure-mutants).
 
 ```bash
 cd /Users/matheusale/workspaces/ub-mode
-OUT=.local/bench/results/$(date +%Y%m%d) bench/run.sh          # everything (about 1.5 h on an M4, dominated by dry)
-bench/run.sh build crap report                                  # one workload into .local/bench/results/latest
-REPOS="flask fzf" RUNS=5 bench/run.sh crap dry parity report    # a subset
-PROFILE_CASE="dry typescript" bench/run.sh profile              # CPU + heap profile of coderefinery
+OUT=.local/bench/results/$(date +%Y%m%d) bench/run.sh                 # the comparison matrix
+bench/run.sh build assay-crap parity report                            # one workload into .local/bench/results/latest
+REPOS="flask fzf" RUNS=5 bench/run.sh assay-crap assay-dry parity report
+CODEREFINERY_SRC=worktree bench/run.sh build assay-dry parity report  # uncommitted changes
+PROFILE_CASE="assay-dry typescript" bench/run.sh profile              # CPU + heap profile of coderefinery
+bench/run.sh build tests-fetch tests-deps tests                        # test elimination on the #tests repos
 ```
 
-Phases, in default order: `fetch build env help crap dry mutate-scan
-mutate-full cover parity report` (plus `profile`, not in the default set).
-Each timing phase appends to `$OUT/results.jsonl`; rerunning a case appends a
-new batch and the report keeps the latest batch per case.
+Phases, in default order: `fetch build env help assay-crap assay-dry
+measure-mutants assay-cover parity report`. Not in the default set:
+`measure-plan`, `profile`, `tests-fetch`, `tests-deps`, `tests`. Each timing
+phase appends to `$OUT/results.jsonl`; rerunning a case appends a new batch
+and the report keeps the latest batch per case.
 
-| phase | what is timed |
-|---|---|
-| `help` | `--help` of each tool (startup cost), 2 warm-up + 10 runs |
-| `crap` | `crap --no-coverage`: discovery, parsing, complexity, report. No test suite |
-| `dry` | `dry` with default flags |
-| `mutate-scan` | `mutate --scan`: site discovery and naming, no test runs |
-| `mutate-full` | full `mutate --no-coverage` on `fixtures/python` and `fixtures/go`: the tool's overhead around the fixtures' own tests |
-| `cover` | `crap --use-existing-coverage` on fzf with a Go profile produced once, untimed |
+| phase (workload label) | coderefinery | upstream | what is timed |
+|---|---|---|---|
+| `help` (`help`) | `assay --help`, `measure --help` | `crapper`/`dryer`/`mutator --help` | startup cost, 2 warm-ups + 10 runs |
+| `assay-crap` | `assay --only crap --report-only --set thresholds.crap=1 --set react.split=false`, no store | `crapper --no-coverage` | discovery, parsing, complexity, report; no test suite (assay without a store scores CC only, as crapper without coverage) |
+| `assay-dry` | `assay --only dry --report-only --set thresholds.dry=0.8` | `dryer --threshold 0.8` | the duplicate pipeline at coderefinery's default threshold (dryer's own default is 0.82) |
+| `measure-mutants` | `measure --no-coverage --mutants=all --include-uncovered` | `mutator --no-coverage` | a full mutation run on `fixtures/python` and `fixtures/go`: the tool's overhead around the fixtures' own tests |
+| `assay-cover` | `measure --test-command <copy a Go profile and its go test -json>` + `assay --only crap` (one `/bin/sh` script) | `crapper --use-existing-coverage` | the coverage-reading path on fzf; the profile and results are produced once, untimed |
+| `measure-plan` | `measure --mutants=all --plan` | `mutator --scan` | **not equivalent yet**: `--plan` prints modules and commands but does not enumerate mutant sites, so it is out of the default set and has no value parity |
+
+`--set thresholds.crap=1` makes every function a CRAP finding, so the store
+holds every row, as crapper prints every row; `react.split=false` keeps one row
+per function, as crapper. Both are what the value oracle passes too.
 
 Knobs (environment variables): `RUNS=3`, `WARMUP=1`, `TIMEOUT=30m`,
 `SLOW=120s` (a warm-up slower than this becomes the single measured run),
 `MAX_LOAD=4` / `LOAD_WAIT=3m` (wait for the 1-minute load average before
-each run, then run anyway and record it), `REPOS`, `IMPLS`, `OUT`,
-`CODEREFINERY_SRC=worktree` (benchmark the working tree instead of a `git archive`
-of `HEAD`).
+each case, then run anyway and record it), `REPOS`, `IMPLS`, `OUT`,
+`CODEREFINERY_SRC=worktree` (benchmark the working tree instead of a `git
+archive` of `HEAD`), `PROFILE_CASE` (`<workload> <repo>`), and for the tests
+phases `TESTS_REPOS`, `TESTS_SAMPLE`, `TESTS_SCOPE`, `TESTS_PATHS`,
+`TESTS_MUTANT_ARGS`, `TESTS_MUTANTS_TIMEOUT`, `TESTS_MUTANTS` (see below).
 
 Outputs in `$OUT`: `results.jsonl` (one line per run), `parity.jsonl`,
 `summary.md`, `summary.csv`, `env.txt`, `counts.jsonl`, and
-`out/<workload>/<repo>/{upstream,coderefinery}.{stdout,stderr,root,metricsdir,metrics.<stamp>/}`
-from the last run of each case.
+`out/<workload>/<repo>/{upstream,coderefinery}.{stdout,stderr,root,exit}`
+from the last run of each case, plus for cases with value parity
+`upstream.metrics.<stamp>/` (a copy of the last run's `.metrics/`,
+`upstream.metricsdir` points at it) and `coderefinery.export.<stamp>.json`
+(`export --json` of the last run's store, `coderefinery.exportfile` points
+at it). The tests phase adds `tests/<repo>/{refine,refine-group,refine-dups}.json`,
+`tests-summary.json` and `summary-tests.md`.
 
 ## How a run is measured
 
@@ -65,15 +85,16 @@ from the last run of each case.
 
 * **wall**: `time.Now` around start/wait.
 * **CPU**: `ru_utime + ru_stime` from the child's rusage. On macOS and Linux
-  this includes every descendant the child waited for (pytest, `go test` in
-  mutate-full), so it is the CPU of the whole process tree. Orphaned
-  grandchildren that are never waited for are not counted. The runner's own
-  `RUSAGE_CHILDREN` delta is recorded as `children_cpu_s` as a cross-check.
+  this includes every descendant the child waited for (pytest, `go test`,
+  the `/bin/sh` of assay-cover and both coderefinery commands it runs), so
+  it is the CPU of the whole process tree. Orphaned grandchildren that are
+  never waited for are not counted. The runner's own `RUSAGE_CHILDREN` delta
+  is recorded as `children_cpu_s` as a cross-check.
 * **max RSS**: `ru_maxrss`, bytes on macOS and KiB on Linux, normalised to
   bytes. This is the peak of the **single largest process** in the tree, not
-  a sum: rusage merges children with `max`, not `+`. For single-process
-  workloads (everything except mutate-full) that is exactly the tool's peak.
-  For mutate-full it is the largest of mutator/coderefinery and the test processes.
+  a sum: rusage merges children with `max`, not `+`. For assay and dry that
+  is exactly the tool's peak; for measure it is the largest of coderefinery
+  and the test processes.
 * **load**: 1- and 5-minute load average just before the run.
 
 Each case gets a warm-up run that is recorded but excluded from the stats
@@ -81,93 +102,135 @@ Each case gets a warm-up run that is recorded but excluded from the stats
 measured runs; the report shows the median and min–max. Inputs are restored
 before every run (untimed), and nothing is deleted by a variable path:
 
-* crap, dry, mutate-scan run in a persistent per-implementation APFS clone
-  (`.local/bench/work/<impl>/<repo>`). The `-pre` step removes exactly the
-  files those tools write, `.metrics/crap.edn` and `.metrics/dry.edn`, with a
-  non-recursive `rm -f` (mutate `--scan` writes nothing), so snapshots never
-  carry over.
-* mutate-full uses `bench run -fresh fixtures/<fx>`: the runner clones the
-  pristine fixture into `.local/bench/runs/<batch>/run-<n>/<fx>` before every
-  run. The runner never deletes anything. `run.sh` clears
-  `.local/bench/runs` with one literal `rm -rf` at the start of the phase.
-* The last run's `.metrics` is copied to a new
-  `out/<workload>/<repo>/<impl>.metrics.<stamp>/` per batch, and
-  `<impl>.metricsdir` points at it.
+* **Every coderefinery run starts without a store.** `measure` reuses a
+  stored run whose inputs are unchanged and `assay` stores its findings, so a
+  second run would time a reuse. The untimed `-pre` step `cd`s into the
+  project and removes `.coderefinery/coderefinery.db{,-wal,-shm}` (`rm -f`)
+  and `.coderefinery/work`, `.coderefinery/history` (`rm -rf` of those
+  literal relative paths), plus upstream's `.metrics/crap.edn` and
+  `.metrics/dry.edn` (`rm -f`); `mutator --scan` writes nothing. What is
+  measured is therefore a cold store (the OS page cache is warm), never
+  `measure --fresh` on an existing store.
+* assay-crap, assay-dry, assay-cover, measure-plan run in a persistent
+  per-implementation APFS clone (`.local/bench/work/<impl>/<repo>`).
+* measure-mutants uses `bench run -fresh fixtures/<fx>`: the runner clones
+  the pristine fixture into `.local/bench/runs/<batch>/run-<n>/<fx>` before
+  every run, so neither mutator's snapshots nor a store carry over. The
+  runner never deletes anything; `run.sh` clears `.local/bench/runs` with one
+  literal `rm -rf` at the start of the phase.
+* After the runs of a case with value parity, the last run's values are
+  kept, untimed: upstream's `.metrics/` copied, coderefinery's store exported
+  with `coderefinery --root <last run> export --json <file>`. A new file or
+  directory per batch; nothing is overwritten.
 * The only recursive deletes in `bench/` are literal paths under
   `.local/bench/` (`work`, `src`, `runs`, `cover/fzf`, `profile/src`,
-  `profile/work`), run after `cd` to the repo root. `fetch.sh` updates
-  existing checkouts in place.
+  `profile/work`), run after `cd` to the repo root, and the store's
+  `.coderefinery/work` / `.coderefinery/history` after `cd` into a project.
+  `fetch.sh` updates existing checkouts in place.
 
-Each implementation runs on its own copy, upstream first, then coderefinery, never
-at the same time. The load wait happens once per case (`-wait-each` makes it
-wait before every run).
+Each implementation runs on its own copy, upstream first, then coderefinery,
+never at the same time. The load wait happens once per case (`-wait-each`
+makes it wait before every run).
 
-## Parity
+## Parity (values, not bytes)
 
-`bench parity` compares upstream and coderefinery output of the last run of each
-case: stdout and every file under `.metrics/`, byte for byte after masking
-each side's root path as `<ROOT>`. A mismatch also reports a line-level
-match rate (multiset intersection / longer side) and the first differing
-lines. mutator's `:tested-at` timestamp is masked (as the harness does;
-`-keep-tested-at` turns that off). The fixture parity gate with structural EDN
-comparison remains `harness/run.sh`.
+The command surfaces no longer share an output format (EDN files vs one
+SQLite store), so the parity phase compares **values** with the value
+oracle's projection (`harness/cmd/oracle`, docs/design-cli.md §7):
+`oracle -pair -tool crap|dry|mutate -metrics <upstream .metrics copy>
+-export <coderefinery export --json>` projects both sides onto the same rows
+and judges them exactly as the fixture oracle does:
 
-## Test elimination (test gates on real repos)
+* **CRAP** (assay-crap, assay-cover): `(namespace, name) → (CC, coverage,
+  CRAP)` at upstream's 4 decimals; crap findings of the export (every
+  function, `thresholds.crap=1`) against `crap.edn`.
+* **duplicates** (assay-dry): `{span a | span b} → score` at 12 decimals; dup
+  findings against `dry.edn`.
+* **mutants** (measure-mutants): `(file, namespace, form, byte span,
+  original, replacement) → killed | survived`, React operators left out;
+  the export's mutants layer against `.metrics/mutate/**.edn`. A kill by
+  `<timeout>` on one side vs a survivor on the other is excused and counted
+  as a flake (`-timeout-flakes`): a timeout under load is not a value.
 
-A separate, manual benchmark of `coderefinery test --footprints`,
-`mutate --attribute`, `tests` and `dry --tests`. Write-up: docs/benchmarks.md,
-History "2026-11-07: Test elimination"; numbers for the website:
-`bench/results/tests-elimination.json`. Repos are the `#tests` lines of
-`repos.txt` (commented, so `fetch.sh`/`run.sh` ignore them). Everything lives
-in `.local/bench-tests/` (gitignored): `repos/` (clones), `runs/<repo>/`
-(stdout/stderr of every step, `test-timing.txt`, `mutate.timing`,
-`summary.json`), `bin/` (the binary measured), `scripts/`.
+Each verdict (PASS, FAIL with the number of differing rows and the first
+diffs, ERROR when a side could not be read) is one line of
+`parity.jsonl`; the report's parity column shows it. The fixture parity gate
+remains `harness/run.sh oracle`.
 
-```bash
-cd /Users/matheusale/workspaces/ub-mode && make build
-# env: harness/env.sh plus Java 21, Maven repo, Rust 1.99.1 with CARGO_HOME in .local
-cat > .local/bench-tests/env.sh <<'ENV'
-source /Users/matheusale/workspaces/ub-mode/harness/env.sh
-BT="$REPO_LOCAL/bench-tests"; export BT; CR="$BT/bin/coderefinery"; export CR
-export ASDF_JAVA_VERSION=temurin-21.0.13+9.0.LTS JAVA_HOME="$HOME/.asdf/installs/java/temurin-21.0.13+9.0.LTS"
-export MAVEN_OPTS="-Dmaven.repo.local=$REPO_LOCAL/m2"
-export ASDF_RUST_VERSION=1.99.1 RUSTUP_HOME="$HOME/.asdf/installs/rust/1.99.1" CARGO_HOME="$REPO_LOCAL/cargo-home"
-PATH="$JAVA_HOME/bin:$REPO_LOCAL/tools/maven/bin:$HOME/.asdf/installs/rust/1.99.1/bin:$PATH"; export PATH
-ENV
-source .local/bench-tests/env.sh && mkdir -p "$BT/bin" && cp bin/coderefinery "$BT/bin/"
-# clone: same shallow pinned fetch as fetch.sh
-grep '^#tests ' bench/repos.txt | while read -r _ name url sha _; do
-  mkdir -p "$BT/repos/$name" && git -C "$BT/repos/$name" init -q
-  git -C "$BT/repos/$name" remote add origin "$url" 2>/dev/null
-  git -C "$BT/repos/$name" fetch -q --depth 1 origin "$sha" && git -C "$BT/repos/$name" checkout -q -f FETCH_HEAD
-done
-# dependencies (inside each clone)
-(cd "$BT/repos/flask" && python3.12 -m venv .venv && .venv/bin/pip install -e . asgiref pytest python-dotenv pytest-cov coverage)
-(cd "$BT/repos/ts-pattern" && npm ci --ignore-scripts && npm install --no-save --ignore-scripts jest-junit)
-(cd "$BT/repos/fzf" && go mod download)
-(cd "$BT/repos/bytes" && cargo fetch)
-```
+## Test elimination (`#tests` repos)
 
-Per repo, from its clone (`cd "$BT/repos/<name>"`); `<filter>` is `src` for
-flask and ts-pattern, `src/main` for commons-cli (two `.js` files under
-`src/site` otherwise make `test` exit 1), nothing for fzf and bytes;
-commons-cli also needs `export MAVEN_ARGS='-P!jacoco'` (commons-parent's own
-JaCoCo agent clashes with coderefinery's):
+The `#tests` lines of `repos.txt` (commented, so `fetch.sh` and the timing
+phases skip them) drive a scripted workflow of the test gates on real repos:
 
 ```bash
-$CR test --root . <filter>; $CR test --footprints --root . <filter>   # time both, back to back, note the load
-$CR dry --tests --threshold 0.8 --root .
-$CR mutate --attribute --mutate-all --min-timeout 300 --max-workers 3 --root . <sample files>   # Go: add --fix-go-coverage
-$CR tests --root . ; $CR tests --group --root .
+cd /Users/matheusale/workspaces/ub-mode
+bench/run.sh build tests-fetch tests-deps                      # clone + install, once
+OUT=.local/bench/results/$(date +%Y%m%d)-tests bench/run.sh tests
+TESTS_REPOS=flask TESTS_SAMPLE=src/flask/json/tag.py TESTS_SCOPE=json_tag RUNS=1 bench/run.sh tests   # a quick one
 ```
 
-The sample files are the last column of the `#tests` lines. Time-box mutate
-(30–45 min a repo on a quiet machine); if you stop it, only the files it
-finished count (each file's `.metrics/mutate/**.edn` is written when the file
-is done). Do not pass `--use-existing-coverage` after `test`: mutate reads
-crap's coverage paths, not `.metrics/tests/`. On a loaded machine lower
-`--min-timeout` (fzf: 30 s, 6 workers) or looping mutants hold workers for
-minutes. Then `python3 .local/bench-tests/scripts/summarize.py <name>...` and
-`python3 .local/bench-tests/scripts/assemble.py <UTC timestamp>` rebuild the
-JSON (the scripts are not tracked; `summarize.py` documents the scope rules
-and the flask adjustment, and checks its covering set against the tool's).
+* `tests-fetch`: `fetch.sh --tests` clones each repo whole, pinned, into
+  `.local/bench-tests/repos/<name>`.
+* `tests-deps`: per repo, inside its clone: flask a `.venv` with `pip
+  install -e . asgiref pytest python-dotenv pytest-cov coverage`;
+  ts-pattern `npm ci --ignore-scripts` + `jest-junit`; fzf `go mod download`;
+  bytes `cargo fetch`; commons-cli `mvn dependency:resolve`. Toolchains:
+  Python 3.12 (asdf), Temurin 21 + `.local/tools/maven`, Rust 1.99.1 with
+  `CARGO_HOME=.local/cargo-home` (cargo-nextest and cargo-llvm-cov installed
+  there), Node from the PATH; an environment that already sets
+  `JAVA_HOME`/`CARGO_HOME`/`MAVEN_OPTS` wins.
+* `tests`, per repo, in its clone, coderefinery only:
+  1. `tests-measure`: `measure [paths]` (results + coverage), `RUNS` times,
+     each from an empty store. `paths` (`TESTS_PATHS`) is `src` for flask,
+     whose `examples/` are separate pytest projects measure would treat as
+     modules (they need their own installs; exit 2), and the whole repo
+     otherwise;
+  2. `tests-per-test`: `measure --per-test` (footprints), likewise. The
+     footprint overhead is median(per-test) / median(plain) − 1 (the old
+     method paired the runs back to back; now each case's runs are
+     consecutive, with the load recorded);
+  3. `tests-mutants`: `measure --per-test --mutants=all $TESTS_MUTANT_ARGS
+     <sample files>`, once, from an empty store, time-boxed by
+     `TESTS_MUTANTS_TIMEOUT` (default 60m). Its wall includes the per-test
+     run. Attribution is always on. A run killed by the time box stores no
+     mutants: shrink the sample instead;
+  4. `tests-refine`, `tests-refine-group`, `tests-refine-dups`: `refine
+     --json --report-only`, `refine --group …`, `refine --only dups …` over
+     that store (timed; the JSON is kept as `tests/<repo>/*.json`);
+  5. `bench tests` reads those documents and the timings and writes
+     `tests-summary.json` and `summary-tests.md`: tests, mutants (killed /
+     attributed / survived / uncovered / `<timeout>` / `<build>`), zero-kill,
+     shadowed and offenders over the **tests in scope**, the unique-kill
+     distribution, the covering set, the `--group` view, the footprint
+     findings (re-tested, only guard, same path, same assertion, with
+     distinct tests and functions), untested arms, levels, duplicated test
+     pairs, suite and offender seconds, and the per-step wall times.
+* **Sample and scope.** Mutation is sampled (the `sample` column: files or
+  directories passed to `measure` as positionals). A test whose file is
+  about an unsampled module kills nothing by construction, so zero-kill and
+  shadowed are counted over the tests in scope: the `scope` column (test-file
+  stems: `test_x.py`, `x_test.go`, `XTest.java`, `x.rs` → `x`), by default
+  all tests when the sample holds a directory, else the sample files' stems.
+  refine's own counts over every row are kept as `whole_suite`.
+  `TESTS_SAMPLE` / `TESTS_SCOPE` replace both columns for a run (written to
+  `tests/<repo>/sample.txt` / `scope.txt`).
+
+What changed from the 2026-11-07 manual recipe: no `--fix-go-coverage`,
+`--attribute`, `MAVEN_ARGS='-P!jacoco'` or `src/main` filter (all fixed in the
+new surface: docs/design-cli.md §6; flask keeps `src` for its examples); the worker-only failures
+summarize.py excluded by hand (flask `test_run_cert_path`) are now refine's
+"left out" rows (the canary); skipped and failing tests are left out by
+refine too. Still manual: choosing the sample (a whole `src/` of a large repo
+runs for hours), reading the tests for false positives, and the website
+numbers (`bench/results/tests-elimination.json`), which are assembled by hand
+from `tests-summary.json`.
+
+## Profile
+
+`bench/run.sh profile` (`PROFILE_CASE="<workload> <repo>"`, default
+`"assay-dry typescript"`) extracts the root Go module (`git archive HEAD`) to
+`.local/bench/profile/src`, wraps `main` in a pprof harness
+(`CODEREFINERY_CPUPROFILE`, `CODEREFINERY_MEMPROFILE`,
+`CODEREFINERY_HEAPPROFILE`) and runs the workload's coderefinery command on a
+fresh copy of the repo; `go tool pprof -top` output lands in
+`.local/bench/profile/<workload>-<repo>/`.

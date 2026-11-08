@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Clone (shallow, pinned) every repo in bench/repos.txt into .local/bench/repos/<name>.
-# Usage: bench/fetch.sh [name...]      (default: all)
+# Usage: bench/fetch.sh [name...]           (default: all)
+#        bench/fetch.sh --tests [name...]   the commented "#tests" lines, into .local/bench-tests/repos/<name>
 # Repos with sha "-" are fetched at the default branch HEAD; the resolved SHA is printed so it
 # can be pinned in repos.txt. Existing checkouts at the right SHA are left alone.
 set -euo pipefail
@@ -9,10 +10,16 @@ REPO_ROOT="${REPO_ROOT:-/Users/matheusale/workspaces/ub-mode}"
 source "$REPO_ROOT/harness/env.sh"
 REPOS_TXT="$REPO_ROOT/bench/repos.txt"
 DEST="$REPO_LOCAL/bench/repos"
+lines() { grep -v '^\s*#' "$REPOS_TXT" | grep -v '^\s*$'; }
+if [ "${1:-}" = --tests ]; then
+  shift
+  DEST="$REPO_LOCAL/bench-tests/repos"
+  lines() { sed -n 's/^#tests[[:space:]]*//p' "$REPOS_TXT"; }
+fi
 mkdir -p "$DEST"
 
 want=" $* "
-grep -v '^\s*#' "$REPOS_TXT" | grep -v '^\s*$' | while read -r name url sha lang size sparse; do
+lines | while read -r name url sha lang size sparse _; do
   if [ $# -gt 0 ] && [[ "$want" != *" $name "* ]]; then continue; fi
   dir="$DEST/$name"
   if [ -d "$dir/.git" ] && [ "$sha" != "-" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ]; then

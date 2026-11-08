@@ -7,6 +7,9 @@
 //	oracle                   run ours, compare with the recorded values (golden mode)
 //	oracle -live [-serial]   run upstream and ours on separate fixture copies and compare
 //	oracle -ours upstream    self-test: "ours" is upstream itself
+//	oracle -pair -tool T -metrics DIR -export FILE
+//	                         compare one upstream .metrics with one coderefinery
+//	                         export made elsewhere (bench/run.sh parity; pair.go)
 //
 // -adapter picks how ours is read: store (the default: coderefinery's
 // measure/assay and `export --json`) or metrics (a -ours template of a
@@ -67,6 +70,9 @@ type config struct {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if isPair(args) {
+		return runPair(args, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("oracle", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repoRoot := fs.String("repo-root", envOr("REPO_ROOT", "/Users/matheusale/workspaces/ub-mode"), "repository root (scratch copies go to <root>/"+scratchDir+")")

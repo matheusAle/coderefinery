@@ -35,10 +35,12 @@ least as good on real, large codebases, not just on the parity fixtures:
 2. **CPU**: total work done (user+sys), which matters on shared machines and
    in CI.
 3. **Memory**: peak resident set size (max RSS).
-4. **Output parity at scale**: do both tools produce byte-identical stdout and
-   `.metrics/*` on large real repos? The fixture harness (`harness/run.sh`)
-   already gates parity on small, curated inputs. This benchmark checks it on
-   real ones.
+4. **Value parity at scale**: do both tools produce the same values (CRAP
+   rows, duplicate scores, mutant outcomes) on large real repos? The value
+   oracle (`harness/run.sh`) gates them on small, curated fixtures; this
+   benchmark checks them on real ones with the oracle's projection
+   (`oracle -pair`). Dated entries below that report byte parity measured the
+   old CLI.
 5. **Where the time goes** in coderefinery (profiling), so optimisation targets come
    from measurements rather than guesses.
 
@@ -71,23 +73,35 @@ least as good on real, large codebases, not just on the parity fixtures:
 
 ### 2.2 Workloads, and why
 
-| phase | command | why |
-|---|---|---|
-| `help` | `--help` for each tool | Startup cost: interpreter, imports, binary load. 2 warm-ups + 10 runs. |
-| `crap` | `crap --no-coverage` | Discovery + parse + complexity + report, with no test suite involved. |
-| `cover` | `crap --use-existing-coverage` on fzf | Exercises the coverage-reading path. The Go profile is made once, untimed (`go test ./... -coverprofile`). |
-| `dry` | `dry` (default flags) | The full duplicate-detection pipeline, including the pair loop. |
-| `mutate-scan` | `mutate --scan` | Mutation-site discovery and naming without running any tests. Writes nothing. |
-| `mutate-full` | `mutate --no-coverage` on `fixtures/python` and `fixtures/go` | One end-to-end mutation run to show the tool's overhead around the test runs. |
+Since the Phase 2 cut (2026-11-08) the product is `measure` → `assay` →
+`refine` over one SQLite store; the old commands (`crap`, `dry`, `mutate`,
+`test`, `tests`, `react`) are gone, and the workloads map onto the new
+surface (docs/design-cli.md §5). Every History entry before that date used
+the old surface and keeps its old phase names.
+
+| phase | coderefinery | upstream | why |
+|---|---|---|---|
+| `help` | `assay --help`, `measure --help` | `crapper`/`dryer`/`mutator --help` | Startup cost: interpreter, imports, binary load. 2 warm-ups + 10 runs. |
+| `assay-crap` | `assay --only crap --report-only --set thresholds.crap=1 --set react.split=false`, no store | `crapper --no-coverage` | Discovery + parse + complexity + report, with no test suite involved. assay without a store scores CC only, as crapper without coverage. |
+| `assay-cover` | `measure --test-command <copy a Go profile + go test -json>` then `assay --only crap` (one `/bin/sh` script) | `crapper --use-existing-coverage` | The coverage-reading path on fzf. The profile and results are made once, untimed (`go test -json -covermode=count -coverprofile`); measure ingests them without running a test. |
+| `assay-dry` | `assay --only dry --report-only --set thresholds.dry=0.8` | `dryer --threshold 0.8` | The full duplicate pipeline, including the pair loop, at coderefinery's default threshold (dryer's default is 0.82). |
+| `measure-mutants` | `measure --no-coverage --mutants=all --include-uncovered` | `mutator --no-coverage` on `fixtures/python` and `fixtures/go` | One end-to-end mutation run to show the tool's overhead around the test runs. |
+| `measure-plan` (not default) | `measure --mutants=all --plan` | `mutator --scan` | Meant to replace `mutate --scan`, but `--plan` does not enumerate mutant sites yet, so the two do different work; kept out of the default set until it does. |
+| `tests` (coderefinery only) | `measure`, `measure --per-test`, `measure --per-test --mutants=all <sample>`, `refine` (`--group`, `--only dups`) | – | The test gates on real repos (§2.8). |
+
+`thresholds.crap=1` makes every function a CRAP finding (crapper prints every
+row) and `react.split=false` keeps one row per function, as crapper; both are
+what the value oracle passes too.
 
 **Excluded on purpose:**
 
-* Coverage generation (`crap` without `--no-coverage`) and full mutation on
-  the big repos. Both run the project's own test suite (once per mutant for
-  mutate), so they would time pytest / `go test` / cargo / Maven rather than
-  the tool. Full mutation only runs on the small fixtures, where it confirms
-  that the tool adds no overhead.
-* `--changed` (needs a git history setup per repo).
+* Coverage generation (`measure` on the big repos) and full mutation on the
+  big repos in the comparison matrix. Both run the project's own test suite
+  (once per mutant for mutation), so they would time pytest / `go test` /
+  cargo / Maven rather than the tool. Full mutation only runs on the small
+  fixtures, where it confirms that the tool adds no overhead; the `#tests`
+  workflow times the suite runs on purpose, coderefinery only.
+* `--changed` / `--base` (needs a git history setup per repo).
 
 ### 2.3 Runner design (`bench/cmd/bench`, stdlib-only Go)
 
@@ -95,22 +109,25 @@ least as good on real, large codebases, not just on the parity fixtures:
   and waits for it with `wait4` (Go's `ProcessState.SysUsage()`).
 * **wall** = monotonic clock around start/wait.
 * **CPU** = `ru_utime + ru_stime` from the child's rusage. This includes every
-  descendant the child waited for (pytest / `go test` in mutate-full). The
+  descendant the child waited for (pytest / `go test` in measure-mutants and
+  the `#tests` workflow, the two coderefinery commands of assay-cover). The
   runner's own `RUSAGE_CHILDREN` delta is recorded as `children_cpu_s` for
   cross-checking, and it matched exactly in every run of the baseline.
   Orphaned grandchildren that are never waited for would not be counted.
 * **max RSS** = `ru_maxrss`, normalised to bytes. macOS reports **bytes** and
   Linux reports **KiB**. This is the peak of the **single largest process** in
-  the tree, not a sum, because rusage merges children with `max`. For every
-  workload except mutate-full that is the tool's own peak. For mutate-full it
+  the tree, not a sum, because rusage merges children with `max`. For the
+  assay workloads that is the tool's own peak. For workloads that run tests
+  (measure-mutants, the `#tests` workflow; mutate-full before 2026-11-08) it
   is the largest of the tool and its test processes, which in practice is the
   test process.
 * **Warm-up + N runs.** Each case gets `WARMUP=1` run that is recorded but
   excluded (it warms the OS page cache and the upstream `__pycache__`),
   followed by `RUNS=3` measured runs. The report gives the **median** and the
-  min–max. Startup uses 2 warm-ups + 10 runs. coderefinery keeps no persistent
-  cache, so "warm" only refers to the OS page cache. A truly cold cache
-  (`sudo purge`) was not tested.
+  min–max. Startup uses 2 warm-ups + 10 runs. coderefinery's only persistent
+  cache is its store, which is removed before every run (§2.4), so "warm"
+  only refers to the OS page cache. A truly cold cache (`sudo purge`) was
+  not tested.
 * **Speedup** = upstream median wall / coderefinery median wall. **CPU ratio** and
   **mem ratio** are upstream / coderefinery, so values > 1 favour coderefinery. The
   per-workload summary is the **geometric mean** of the per-repo speedups,
@@ -127,26 +144,39 @@ least as good on real, large codebases, not just on the parity fixtures:
   records `load1` / `load5` / `load_waited_s` for every run. (The baseline
   used a 20 s wait, and the load never fell below 4.)
 * **coderefinery build.** `git archive HEAD` of the root Go module (`go.mod`,
-  `cmd/`, `internal/`, `tools/`, `testdata/`) is extracted under
-  `.local/bench/src` and built with `go build -trimpath`, so concurrent edits
-  in the working tree do not leak in. `CODEREFINERY_SRC=worktree` benchmarks the
-  working tree instead and records the dirty-file count.
+  `go.sum`, `cmd/`, `internal/`, `tools/`, `testdata/`) is extracted under
+  `.local/bench/src` and built with `CGO_ENABLED=0 go build -trimpath` (as
+  the release: the SQLite driver is pure Go), so concurrent edits in the
+  working tree do not leak in. `CODEREFINERY_SRC=worktree` benchmarks the
+  working tree instead and records the dirty-file count. The oracle used for
+  parity (`harness/cmd/oracle`) is built from the working tree; it is a
+  yardstick, not a measured binary.
 
 ### 2.4 Fresh inputs between runs
 
 * Each implementation has its own APFS clone of every repo
   (`.local/bench/work/<impl>/<repo>`), recreated by the `fetch` phase.
-* An untimed `-pre` step before **every** run removes exactly the files the
-  tools write (`.metrics/crap.edn`, `.metrics/dry.edn`, then `rmdir .metrics`)
-  with a non-recursive `rm -f`. Snapshots and history therefore never carry
-  over between runs. `mutate --scan` writes nothing (verified: no `.metrics/`
-  after a scan).
-* mutate-full uses `bench run -fresh`: before each run the runner clones the
-  pristine fixture into `.local/bench/runs/<batch>/run-<n>/`, so mutator's
-  snapshots and differential selection start from zero every time.
-* The `.metrics/` of the last run of each case is copied to
-  `out/<workload>/<repo>/<impl>.metrics.<stamp>/` for the parity check.
-* The only recursive deletes are of literal paths under `.local/bench/`.
+* **No store carries over.** `measure` reuses a stored run whose input hash
+  is unchanged, and `assay`/`refine` store their findings, so a second run in
+  the same directory would time a reuse. An untimed `-pre` step before
+  **every** run `cd`s into the project and removes
+  `.coderefinery/coderefinery.db` with its `-wal`/`-shm` (`rm -f`), and
+  `.coderefinery/work` and `.coderefinery/history` (`rm -rf` of those literal
+  relative paths), plus upstream's `.metrics/crap.edn` and `.metrics/dry.edn`
+  (`rm -f`, then `rmdir .metrics`). Every timed coderefinery run therefore
+  starts with no store at all (the OS page cache is warm); `measure --fresh`
+  on an existing store is not what is measured. `mutator --scan` writes
+  nothing.
+* measure-mutants uses `bench run -fresh`: before each run the runner clones
+  the pristine fixture into `.local/bench/runs/<batch>/run-<n>/`, so neither
+  mutator's snapshots and differential selection nor a store carry over.
+* After the runs of a case, the last run's values are kept for the parity
+  check, untimed: upstream's `.metrics/` is copied to
+  `out/<workload>/<repo>/upstream.metrics.<stamp>/`, coderefinery's store is
+  exported with `coderefinery --root <run dir> export --json
+  out/<workload>/<repo>/coderefinery.export.<stamp>.json`.
+* The only recursive deletes are of literal paths under `.local/bench/`, and
+  of the store's `work`/`history` directories after `cd` into a project.
 
 ### 2.5 Shared-machine noise
 
@@ -170,20 +200,34 @@ and testing, and OrbStack, Chrome, Spotify and `mediaanalysisd` were active.
 
 ### 2.6 Parity check
 
-`bench parity` compares the last run of each case on both sides: stdout and
-every file under `.metrics/`, **byte for byte**. Before comparing, it masks
-each side's root path as `<ROOT>` (including `/private` and symlink-resolved
-forms) and masks mutator's `:tested-at "…"` timestamp. On a mismatch it
-reports a line-level match rate (multiset intersection / longer side) and the
-first differing lines. Each mismatch was then minimised to a small repro and
-checked against tree-sitter with `go run ./tools/treediff FILE`. This is
-stricter than the fixture gate in `harness/run.sh`, which compares EDN
-structurally.
+The two surfaces no longer share an output format (upstream writes EDN under
+`.metrics/`, coderefinery one SQLite store), so parity is **value parity**
+with the value oracle's projection (docs/design-cli.md §7), not byte parity
+of stdout and `.metrics/`. `bench/run.sh parity` calls
+`oracle -pair -tool crap|dry|mutate -metrics <upstream .metrics copy>
+-export <coderefinery export --json>` for every case; the oracle projects both
+sides onto the same rows and judges them like a fixture case:
+
+* CRAP (assay-crap, assay-cover): `(namespace, name) → (CC, coverage, CRAP)`,
+  exact at upstream's 4 decimals;
+* duplicates (assay-dry): `{span a | span b} → score`, exact at 12 decimals;
+* mutants (measure-mutants): `(file, namespace, form, byte span, original,
+  replacement) → killed | survived`, React operators left out; a
+  `<timeout>` kill against a survivor is excused as a flake
+  (`-timeout-flakes`), since a timeout under load is not a value.
+
+The verdict (PASS; FAIL with the differing rows and the first diffs; ERROR
+when a side cannot be read, never an empty set) is a line of `parity.jsonl`
+and the report's parity column. Mismatches are minimised to a small repro
+and checked against tree-sitter with `go run ./tools/treediff FILE`, as
+before. The fixture gate remains `harness/run.sh oracle`. Entries before
+2026-11-08 used byte parity (masked root paths and `:tested-at`, a
+line-level match rate on mismatch).
 
 ### 2.7 Profiling method
 
-`bench/run.sh profile` (case chosen with `PROFILE_CASE`, default
-`"dry typescript"`) extracts the root Go module (`git archive HEAD`) to
+`bench/run.sh profile` (case chosen with `PROFILE_CASE="<workload> <repo>"`,
+default `"assay-dry typescript"`; before 2026-11-08 `"dry typescript"`) extracts the root Go module (`git archive HEAD`) to
 `.local/bench/profile/src` and adds a throwaway `zz_pprof.go` wrapper to its
 `cmd/coderefinery`. The repo itself is not modified.
 The wrapper is driven by `CODEREFINERY_CPUPROFILE`, `CODEREFINERY_MEMPROFILE` and
@@ -197,8 +241,48 @@ The wrapper is driven by `CODEREFINERY_CPUPROFILE`, `CODEREFINERY_MEMPROFILE` an
 
 `go tool pprof -top` / `-top -cum` / `-sample_index=alloc_space` /
 `-sample_index=inuse_space` output and the raw profiles go to
-`.local/bench/profile/<tool>-<repo>/`. The baseline profiled `dry-typescript`,
+`.local/bench/profile/<workload>-<repo>/`. The baseline profiled `dry-typescript`,
 `dry-django`, `mutate-django`, `crap-typescript` and `crap-ripgrep`.
+
+### 2.8 Test elimination workflow (`#tests` repos)
+
+`bench/run.sh tests-fetch tests-deps tests` scripts what the 2026-11-07 entry
+did by hand. The repos are the commented `#tests` lines of `bench/repos.txt`
+(cloned whole into `.local/bench-tests/repos/<name>`, dependencies installed
+inside each clone), with two more columns: `sample`, the files or
+directories to mutate (passed to `measure` as positionals), and an optional
+`scope`. Per repo, in its clone, coderefinery only:
+
+1. `measure` and `measure --per-test`, `RUNS` times each after a warm-up,
+   every run from an empty store (§2.4), on the whole repo except flask
+   (`src`: its `examples/` are separate pytest projects; `TESTS_PATHS`). Footprint overhead = median(per-test)
+   / median(plain) − 1. (The old method paired a plain and a footprints run
+   back to back; the runs of one case are now consecutive, each with its load
+   recorded.)
+2. `measure --per-test --mutants=all --min-timeout 300 --max-workers 3
+   <sample>` (`TESTS_MUTANT_ARGS`), once, from an empty store, time-boxed by
+   `TESTS_MUTANTS_TIMEOUT`. Its wall time includes the per-test run.
+   Attribution, the Go coverage fix and the overlay fix are always on; a
+   killed run stores no mutants, so the sample is chosen to fit the box.
+3. `refine --json`, `refine --group --json`, `refine --only dups --json`
+   (with `--report-only`), timed, over that store.
+4. `bench tests` reads the three documents: the kill matrix (killed,
+   attributed, `<timeout>`/`<build>`), survivors and uncovered (gaps),
+   zero-kill and shadowed counted over the **tests in scope**, the unique-kill
+   distribution, the covering set, the `--group` view, the footprint findings
+   with distinct tests and functions, untested arms, levels, duplicated test
+   pairs, suite and offender seconds (JUnit durations), and the step timings
+   → `tests-summary.json`, `summary-tests.md`.
+
+**Scope.** Mutation is sampled, so a test about an unsampled module kills
+nothing by construction. Zero-kill and shadowed are counted over the tests
+whose file stem (`test_x.py`, `x_test.go`, `XTest.java`, `x.rs` → `x`) is in
+the scope column; without one, every test when the sample holds a directory,
+else the sample files' stems. refine's counts over every row are kept beside
+them (`whole_suite`). Worker-only failures (the canary), skipped and failing
+tests are refine's "left out" rows, no longer a hand adjustment. Still
+manual: choosing samples, reading tests for false positives, and the
+website's `bench/results/tests-elimination.json`.
 
 ## 3. Environment (baseline run, 2026-11-03)
 
@@ -471,32 +555,49 @@ judged against the optimised Go, not against this baseline.
 ## 7. How to reproduce
 
 Prerequisites: the upstream tools and their venvs (`harness/fetch-upstream.sh`
-if `upstream/` is missing), `fixtures/setup.sh` (for mutate-full), Go and git.
-Everything stays inside the repo root, under `.local/bench/` (gitignored).
+if `upstream/` is missing), `fixtures/setup.sh` (for measure-mutants), Go and
+git; for the `#tests` workflow also Python 3.12, Temurin 21 + Maven
+(`.local/tools/maven`), Node, Rust 1.99.1 with cargo-nextest and
+cargo-llvm-cov under `CARGO_HOME=.local/cargo-home`. Everything stays inside
+the repo root, under `.local/` (gitignored). The runner commands below are
+the post-2026-11-08 surface; History entries before that date were made with
+the old phases (`crap dry mutate-scan mutate-full cover`) and the old
+commands.
 
 ```bash
 cd /Users/matheusale/workspaces/ub-mode
 
-# Full matrix (about 1.5 h on an M4, dominated by dry):
-# fetch build env help crap dry mutate-scan mutate-full cover parity report
+# Comparison matrix (default phases):
+# fetch build env help assay-crap assay-dry measure-mutants assay-cover parity report
 OUT=.local/bench/results/$(date +%Y%m%d) bench/run.sh
 
-# The baseline used a 20 s load wait on a shared machine:
+# A shared machine: shorter load wait (the 2026-11-03 baseline used 20 s):
 OUT=.local/bench/results/$(date +%Y%m%d) LOAD_WAIT=20s bench/run.sh
 
 # Rerun cases hit by a load burst (appends a new batch; the report keeps the latest batch per case):
-OUT=.local/bench/results/<YYYYMMDD> REPOS="axios hugo fzf guava gson tokio ripgrep" bench/run.sh mutate-scan parity report
+OUT=.local/bench/results/<YYYYMMDD> REPOS="axios hugo fzf" bench/run.sh assay-dry parity report
 
 # One workload, or a subset:
-bench/run.sh build crap report                                   # into .local/bench/results/latest
-REPOS="flask fzf" RUNS=5 bench/run.sh crap dry parity report
+bench/run.sh build assay-crap parity report                          # into .local/bench/results/latest
+REPOS="flask fzf" RUNS=5 bench/run.sh assay-crap assay-dry parity report
 
 # Benchmark uncommitted coderefinery changes (records the dirty-file count):
-CODEREFINERY_SRC=worktree OUT=.local/bench/results/$(date +%Y%m%d)-wip bench/run.sh build dry parity report
+CODEREFINERY_SRC=worktree OUT=.local/bench/results/$(date +%Y%m%d)-wip bench/run.sh build assay-dry parity report
+
+# Value parity of one case by hand (what the parity phase runs):
+.local/bench/bin/oracle -pair -tool crap -case assay-crap/flask \
+  -metrics .local/bench/results/latest/out/assay-crap/flask/upstream.metrics.<stamp> \
+  -export .local/bench/results/latest/out/assay-crap/flask/coderefinery.export.<stamp>.json
+
+# Test elimination on the #tests repos (clone + dependencies once, then the workflow):
+bench/run.sh build tests-fetch tests-deps
+OUT=.local/bench/results/$(date +%Y%m%d)-tests bench/run.sh tests
+# one repo, a small sample (scope: the test files counted for zero-kill / shadowed):
+TESTS_REPOS=flask TESTS_SAMPLE=src/flask/json/tag.py TESTS_SCOPE=json_tag RUNS=1 bench/run.sh tests
 
 # Profile one coderefinery case (CPU, allocs, peak inuse heap):
-PROFILE_CASE="dry typescript" bench/run.sh profile
-go tool pprof -top .local/bench/profile/coderefinery-pprof .local/bench/profile/dry-typescript/cpu.pprof
+PROFILE_CASE="assay-dry typescript" bench/run.sh profile
+go tool pprof -top .local/bench/profile/coderefinery-pprof .local/bench/profile/assay-dry-typescript/cpu.pprof
 
 # Check a parity mismatch against tree-sitter:
 go run ./tools/treediff FILE
@@ -504,12 +605,17 @@ go run ./tools/treediff FILE
 
 Knobs: `RUNS=3`, `WARMUP=1`, `TIMEOUT=30m`, `SLOW=120s`, `MAX_LOAD=4`,
 `LOAD_WAIT=3m` (default), `REPOS`, `IMPLS="upstream coderefinery"`, `OUT`,
-`CODEREFINERY_SRC=worktree`, `PROFILE_CASE`.
+`CODEREFINERY_SRC=worktree`, `PROFILE_CASE`; for `tests`: `TESTS_REPOS`,
+`TESTS_SAMPLE`, `TESTS_SCOPE`, `TESTS_PATHS`, `TESTS_MUTANT_ARGS` (default `--min-timeout
+300 --max-workers 3`), `TESTS_MUTANTS_TIMEOUT=60m`, `TESTS_MUTANTS=1`.
 
-To compare against this baseline, keep the corpus pins and workloads
+To compare against a previous entry, keep the corpus pins and workloads
 unchanged, run on the same machine class, and report both the absolute
-numbers and the coderefinery-vs-baseline-coderefinery ratios. Because the machine is
-shared, record the load range in the entry.
+numbers and the coderefinery-vs-previous-coderefinery ratios. Entries before
+2026-11-08 timed the old commands (`crap --no-coverage`, `dry` at 0.82,
+`mutate --scan`, `mutate --no-coverage`): compare those workloads with care
+(assay-dry runs at 0.8 on both sides; assay and measure also open and write
+the store). Because the machine is shared, record the load range in the entry.
 
 ## 8. History
 

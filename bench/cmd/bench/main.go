@@ -3,8 +3,10 @@
 //
 //	bench run    [flags] -- cmd args...   time a command N times, append JSON lines
 //	bench report [flags]                  results.jsonl (+ parity.jsonl) -> markdown + CSV
-//	bench parity [flags]                  compare two output files after path masking
+//	bench tests  [flags]                  test-elimination numbers from refine --json -> JSON + markdown
 //	bench count  -root DIR                files/LOC of the set the tools analyse
+//
+// Value parity (parity.jsonl) is written by harness/cmd/oracle -pair.
 //
 // See bench/README.md.
 package main
@@ -25,8 +27,8 @@ func main() {
 		err = runMain(os.Args[2:])
 	case "report":
 		err = reportMain(os.Args[2:])
-	case "parity":
-		err = parityMain(os.Args[2:])
+	case "tests":
+		err = testsMain(os.Args[2:])
 	case "count":
 		err = countMain(os.Args[2:])
 	case "-h", "--help", "help":
@@ -46,7 +48,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `usage:
   bench run    [flags] -- cmd args...   time a command (see bench run -h)
   bench report [flags]                  summarise results (see bench report -h)
-  bench parity [flags]                  compare two outputs (see bench parity -h)
+  bench tests  [flags]                  test-elimination summary (see bench tests -h)
   bench count  -root DIR                count files/LOC the tools analyse
 `)
 }

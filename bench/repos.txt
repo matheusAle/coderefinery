@@ -18,11 +18,15 @@ gson       https://github.com/google/gson.git                57731049da3e415be3d
 tokio      https://github.com/tokio-rs/tokio.git             f67444986f673811950c1c3cdb0761eedc8a88ff  rust        large   .
 ripgrep    https://github.com/BurntSushi/ripgrep.git         91f5d22ef48bde459d90a8c7dbeab416e97d0f2b  rust        medium  .
 
-# Test-elimination benchmark (docs/benchmarks.md, "2026-11-07: Test elimination"; bench/README.md, "Test elimination").
-# Commented so bench/fetch.sh and bench/run.sh skip them. Same columns, cloned whole (sparse ".") into
-# .local/bench-tests/repos/<name>; the last column is the mutation sample (files relative to the repo root).
+# Test-elimination benchmark: `bench/run.sh tests-fetch tests-deps tests` (bench/README.md, "Test elimination";
+# docs/benchmarks.md, History "2026-11-07: Test elimination"). Commented so fetch.sh and the timing phases skip
+# them; `fetch.sh --tests` clones them whole (sparse ".") into .local/bench-tests/repos/<name>. Two more columns:
+#   sample : comma list of files or directories to mutate (measure positionals), relative to the repo root
+#   scope  : optional; the test files counted for zero-kill / shadowed, as comma-separated stems
+#            (test_x.py, x_test.go, XTest.java, x.rs -> x) or "all". Default: "all" when the sample holds a
+#            directory, else the sample files' stems.
 #tests flask       https://github.com/pallets/flask.git          49943b5a94413a530761350f04e896f76e8d620e  python      medium  .  src
-#tests commons-cli https://github.com/apache/commons-cli.git     e3db284d6441fb04166dc021691afbd16541c352  java        small   .  src/main/java/org/apache/commons/cli/{CommandLine,DefaultParser}.java
-#tests fzf         https://github.com/junegunn/fzf.git           99bfd5aa0f66133d7dcfbf18f8044eb765f04649  go          medium  .  src/algo/algo.go,src/{pattern,tokenizer,merger,history,cache}.go
-#tests bytes       https://github.com/tokio-rs/bytes.git         62207901b65e4fc51459b2d558fad8aa882f5d33  rust        small   .  src/buf/buf_impl.rs,src/bytes.rs
+#tests commons-cli https://github.com/apache/commons-cli.git     e3db284d6441fb04166dc021691afbd16541c352  java        small   .  src/main/java/org/apache/commons/cli/CommandLine.java,src/main/java/org/apache/commons/cli/DefaultParser.java
+#tests fzf         https://github.com/junegunn/fzf.git           99bfd5aa0f66133d7dcfbf18f8044eb765f04649  go          medium  .  src/algo/algo.go,src/pattern.go,src/tokenizer.go,src/merger.go,src/history.go,src/cache.go  algo,runeprefilter,fastpath_equiv,pattern,tokenizer,merger,history,cache
+#tests bytes       https://github.com/tokio-rs/bytes.git         62207901b65e4fc51459b2d558fad8aa882f5d33  rust        small   .  src/buf/buf_impl.rs,src/bytes.rs  buf,bytes,bytes_odd_alloc,bytes_vec_alloc
 #tests ts-pattern  https://github.com/gvergnaud/ts-pattern.git   f11be73acb18e1d653d4f252e7d75981d873a2e6  typescript  small   .  src

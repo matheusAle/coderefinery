@@ -77,10 +77,10 @@ func reportMain(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	var (
 		in      = fs.String("in", "", "results.jsonl (repeatable via comma list)")
-		parityF = fs.String("parity", "", "parity.jsonl (optional)")
+		parityF = fs.String("parity", "", "parity.jsonl from oracle -pair (optional)")
 		md      = fs.String("md", "", "write markdown summary here (default stdout)")
 		csvOut  = fs.String("csv", "", "write per-case CSV here")
-		order   = fs.String("order", "help,crap,dry,mutate-scan,mutate-full", "workload order")
+		order   = fs.String("order", "help,assay-crap,assay-cover,assay-dry,measure-plan,measure-mutants", "workload order")
 		base    = fs.String("base", "upstream", "baseline implementation")
 		cand    = fs.String("cand", "coderefinery", "candidate implementation")
 	)
@@ -102,51 +102,7 @@ func reportMain(args []string) error {
 		parities = ps
 	}
 
-	// Later results for the same (key, impl) replace earlier ones, so a rerun
-	// of one case appended to the same file wins.
-	type ik struct {
-		k    key
-		impl string
-	}
-	batches := map[ik][]Result{}
-	var keys []key
-	seen := map[key]bool{}
-	for _, r := range results {
-		k := key{r.Workload, r.Repo, r.Variant}
-		if !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
-		}
-		id := ik{k, r.Impl}
-		if cur := batches[id]; len(cur) > 0 && cur[0].Batch != r.Batch {
-			batches[id] = nil // a later invocation replaces the earlier one
-		}
-		batches[id] = append(batches[id], r)
-	}
-	agg := func(rs []Result) *stats {
-		if len(rs) == 0 {
-			return nil
-		}
-		s := &stats{Load1Min: math.Inf(1), Load1Max: math.Inf(-1), First: rs[0].WallSec}
-		for _, r := range rs {
-			s.Load1Min, s.Load1Max = math.Min(s.Load1Min, r.Load1), math.Max(s.Load1Max, r.Load1)
-			if r.Warmup {
-				continue
-			}
-			s.N++
-			s.Wall = append(s.Wall, r.WallSec)
-			s.CPU = append(s.CPU, r.CPUSec)
-			s.RSS = append(s.RSS, float64(r.MaxRSS))
-			s.ChildCPU = append(s.ChildCPU, r.ChildCPUSec)
-			s.TimedOut = s.TimedOut || r.TimedOut
-			s.Single = s.Single || r.Single
-			s.Timeout = r.Timeout
-			if r.Exit != 0 {
-				s.Exit = r.Exit
-			}
-		}
-		return s
-	}
+	keys, batches := latestBatches(results)
 
 	rank := map[string]int{}
 	for i, w := range strings.Split(*order, ",") {
@@ -165,7 +121,8 @@ func reportMain(args []string) error {
 
 	parityOf := map[key][]Parity{}
 	for _, p := range parities {
-		k := key{p.Workload, p.Repo, ""}
+		workload, repo, _ := strings.Cut(p.Case, "/")
+		k := key{workload, repo, ""}
 		parityOf[k] = append(parityOf[k], p)
 	}
 
@@ -259,6 +216,62 @@ func reportMain(args []string) error {
 	return nil
 }
 
+// ik is one implementation's runs of a case.
+type ik struct {
+	k    key
+	impl string
+}
+
+// latestBatches groups results by case and implementation, keeping only the
+// latest batch of each: later results for the same (case, impl) replace
+// earlier ones, so a rerun of one case appended to the same file wins. keys
+// is the cases in first-seen order.
+func latestBatches(results []Result) ([]key, map[ik][]Result) {
+	batches := map[ik][]Result{}
+	var keys []key
+	seen := map[key]bool{}
+	for _, r := range results {
+		k := key{r.Workload, r.Repo, r.Variant}
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+		id := ik{k, r.Impl}
+		if cur := batches[id]; len(cur) > 0 && cur[0].Batch != r.Batch {
+			batches[id] = nil // a later invocation replaces the earlier one
+		}
+		batches[id] = append(batches[id], r)
+	}
+	return keys, batches
+}
+
+// agg summarises one batch: the measured runs (warm-ups only count for the
+// load range and First).
+func agg(rs []Result) *stats {
+	if len(rs) == 0 {
+		return nil
+	}
+	s := &stats{Load1Min: math.Inf(1), Load1Max: math.Inf(-1), First: rs[0].WallSec}
+	for _, r := range rs {
+		s.Load1Min, s.Load1Max = math.Min(s.Load1Min, r.Load1), math.Max(s.Load1Max, r.Load1)
+		if r.Warmup {
+			continue
+		}
+		s.N++
+		s.Wall = append(s.Wall, r.WallSec)
+		s.CPU = append(s.CPU, r.CPUSec)
+		s.RSS = append(s.RSS, float64(r.MaxRSS))
+		s.ChildCPU = append(s.ChildCPU, r.ChildCPUSec)
+		s.TimedOut = s.TimedOut || r.TimedOut
+		s.Single = s.Single || r.Single
+		s.Timeout = r.Timeout
+		if r.Exit != 0 {
+			s.Exit = r.Exit
+		}
+	}
+	return s
+}
+
 func geomean(xs []float64) float64 {
 	s := 0.0
 	for _, x := range xs {
@@ -348,40 +361,36 @@ func ratio(x float64, lowerBound bool) string {
 	return fmt.Sprintf("%s%.2f×", p, x)
 }
 
+// Parity is one value-parity verdict: a line of parity.jsonl, written by
+// harness/cmd/oracle -pair (its pairLine). Case is "<workload>/<repo>".
+type Parity struct {
+	Case     string   `json:"case"`
+	Tool     string   `json:"tool"`
+	Verdict  string   `json:"verdict"` // PASS, FAIL or ERROR
+	WantRows int      `json:"want_rows"`
+	GotRows  int      `json:"got_rows"`
+	Diffs    int      `json:"diffs"`
+	Flakes   int      `json:"flakes"`
+	First    []string `json:"first,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// parityCell renders the last verdict of a case: the oracle's projection of
+// both sides (CRAP rows, duplicate pairs, mutant outcomes), not their bytes.
 func parityCell(ps []Parity) string {
 	if len(ps) == 0 {
 		return "–"
 	}
-	// keep the last comparison per artifact
-	last := map[string]Parity{}
-	var order []string
-	for _, p := range ps {
-		if _, ok := last[p.Artifact]; !ok {
-			order = append(order, p.Artifact)
-		}
-		last[p.Artifact] = p
+	p := ps[len(ps)-1]
+	flakes := ""
+	if p.Flakes > 0 {
+		flakes = fmt.Sprintf(", %d timeout flakes excused", p.Flakes)
 	}
-	ok := 0
-	var bad []string
-	for _, a := range order {
-		p := last[a]
-		if p.Identical {
-			ok++
-			continue
-		}
-		if p.Missing != "" {
-			bad = append(bad, fmt.Sprintf("%s missing in %s", short(a), p.Missing))
-		} else {
-			bad = append(bad, fmt.Sprintf("%s %.1f%%", short(a), 100*p.MatchRate))
-		}
+	switch p.Verdict {
+	case "PASS":
+		return fmt.Sprintf("values equal (%d %s rows%s)", p.WantRows, p.Tool, flakes)
+	case "FAIL":
+		return fmt.Sprintf("%d of %d/%d %s rows differ%s", p.Diffs, p.WantRows, p.GotRows, p.Tool, flakes)
 	}
-	if len(bad) == 0 {
-		return fmt.Sprintf("identical (%d/%d)", ok, len(order))
-	}
-	return fmt.Sprintf("%d/%d identical; %s", ok, len(order), strings.Join(bad, ", "))
-}
-
-func short(a string) string {
-	a = strings.TrimPrefix(a, ".metrics/")
-	return a
+	return "error: " + p.Error
 }
