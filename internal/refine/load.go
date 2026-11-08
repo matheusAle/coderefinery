@@ -41,12 +41,38 @@ type data struct {
 	mutants   []mutant
 	docs      []*footprint.Doc
 	coverage  []fileCov
-	has       map[store.Layer]bool     // some module has a usable run of the layer
-	partial   map[store.Layer][]string // layer -> modules without it
-	stale     map[string]bool          // files whose stored version is not the working tree's
+	has       map[store.Layer]bool              // some module has a usable run of the layer
+	partial   map[store.Layer][]string          // layer -> modules without it
+	failed    map[store.Layer]map[string]string // layer -> module -> the note of its error run (why measure could not)
+	stale     map[string]bool                   // files whose stored version is not the working tree's
 	modules   []string
 	notes     []string
 	runsOfMod map[string]map[store.Layer]store.Run
+}
+
+// why is, per layer, why measure could not store it, from the error
+// runs' notes ("python .: <note>"; modules joined by "; "); a layer is
+// left out unless every module without it stored why.
+func (d *data) why(layers []store.Layer) map[store.Layer]string {
+	if d == nil {
+		return nil
+	}
+	out := map[store.Layer]string{}
+	for _, l := range layers {
+		var parts []string
+		for _, mod := range d.partial[l] {
+			note := d.failed[l][mod]
+			if note == "" {
+				parts = nil
+				break
+			}
+			parts = append(parts, mod+": "+note)
+		}
+		if len(parts) > 0 {
+			out[l] = strings.Join(parts, "; ")
+		}
+	}
+	return out
 }
 
 // usable is whether a run can be read: complete (Runs lists only those)
@@ -57,7 +83,7 @@ func usable(r store.Run) bool { return r.Status != store.RunError }
 // path (nil: no staleness check).
 func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[string]string) (*data, error) {
 	d := &data{snap: snap, unstable: map[string]store.Test{}, has: map[store.Layer]bool{}, partial: map[store.Layer][]string{},
-		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}}
+		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}, failed: map[store.Layer]map[string]string{}}
 	runs, err := s.Runs(ctx, snap.ID)
 	if err != nil {
 		return nil, err
@@ -70,6 +96,11 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 		}
 		if usable(r) {
 			d.runsOfMod[mod][r.Key.Layer] = r
+		} else if r.Note != "" {
+			if d.failed[r.Key.Layer] == nil {
+				d.failed[r.Key.Layer] = map[string]string{}
+			}
+			d.failed[r.Key.Layer][mod] = r.Note
 		}
 	}
 	sort.Strings(d.modules)

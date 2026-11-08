@@ -31,6 +31,7 @@ const (
 type covModule struct {
 	dir, lang string
 	ok        bool                          // the run stored coverage (status not error)
+	note      string                        // the run's note: why it is an error run
 	files     map[string]store.FileCoverage // by path
 	run       int64
 }
@@ -62,7 +63,7 @@ func loadCoverage(ctx context.Context, s *store.Store, tree *measure.Tree) (*cov
 		for _, r := range runs {
 			c.results = c.results || r.Key.Layer == store.Results
 			if r.Key.Layer == store.Coverage {
-				mods = append(mods, covModule{dir: r.Module.Dir, lang: r.Module.Lang, ok: r.Status != store.RunError, run: r.ID})
+				mods = append(mods, covModule{dir: r.Module.Dir, lang: r.Module.Lang, ok: r.Status != store.RunError, note: r.Note, run: r.ID})
 			}
 		}
 		if len(mods) == 0 {
@@ -130,10 +131,12 @@ func (c *covSource) module(rel, lang string) *covModule {
 
 // file is the coverage of one source file (rel repo-relative, lang its
 // crapper language): the state, and the stored row when the report names it.
+// A file of a module whose coverage run is an error is covNone with that
+// module (its note says why).
 func (c *covSource) file(ctx context.Context, rel, lang string) (covState, *store.FileCoverage, *covModule, error) {
 	m := c.module(rel, lang)
 	if m == nil || !m.ok {
-		return covNone, nil, nil, nil
+		return covNone, nil, m, nil
 	}
 	row, ok := m.files[rel]
 	if !ok {

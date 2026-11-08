@@ -56,6 +56,36 @@ func Missing(layer findings.Layer, section string, missing ...store.Layer) NotJu
 	return newNotJudged(layer, section, false, "", missing)
 }
 
+// MissingWhy is Missing when measure stored why some layers could not be
+// measured (its error runs' notes, keyed by layer): the reason names each
+// such layer's why, then the measure command for the layers without one,
+// "missing footprints+mutants: java .: per-test footprints need javac …;
+// run coderefinery measure --mutants". With no why it is Missing.
+func MissingWhy(layer findings.Layer, section string, why map[store.Layer]string, missing ...store.Layer) NotJudged {
+	nj := newNotJudged(layer, section, false, "", missing)
+	var parts []string
+	var rest []store.Layer
+	names := make([]string, len(nj.Missing))
+	for i, l := range nj.Missing {
+		names[i] = string(l)
+		if w := why[l]; w != "" {
+			if !slices.Contains(parts, w) {
+				parts = append(parts, w)
+			}
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	if len(parts) == 0 {
+		return nj
+	}
+	if len(rest) > 0 {
+		parts = append(parts, "run "+measureFor(rest))
+	}
+	nj.Reason = "missing " + strings.Join(names, "+") + ": " + strings.Join(parts, "; ")
+	return nj
+}
+
 // Stale is a section not judged because the given layers no longer match
 // the files (a blob changed since measure); detail says how
 // ("3 files changed since measure"): "stale coverage (3 files changed

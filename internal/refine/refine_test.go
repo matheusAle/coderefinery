@@ -60,6 +60,7 @@ type measured struct {
 	tests    []store.Test
 	mutants  []store.Mutant
 	unstable []store.Test
+	failed   map[store.Layer]string // layers stored as error runs with this note (measure's Missing)
 }
 
 // store writes one complete snapshot of the world's tree with the given
@@ -118,6 +119,15 @@ func (w *world) store(t *testing.T, m measured) {
 				return err
 			}
 			if err := rw.Finish(store.RunOK, "", 1); err != nil {
+				return err
+			}
+		}
+		for l, note := range m.failed {
+			rw, err := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: l, InputHash: "h", Producer: 1, Options: "{}"})
+			if err != nil {
+				return err
+			}
+			if err := rw.Finish(store.RunError, note, 0); err != nil {
 				return err
 			}
 		}
@@ -293,6 +303,42 @@ func TestWithoutMutantsKillsAreNotJudged(t *testing.T) {
 	}
 	if ro := run(t, w, func(o *Options) { o.Only = map[string]bool{Kills: true}; o.ReportOnly = true }); ro.Exit != report.ExitOK {
 		t.Errorf("--report-only: exit %d", ro.Exit)
+	}
+}
+
+// A layer measure could not store says why (its error run's note, e.g. a
+// per-test collector that could not be set up) instead of a measure
+// command that would not help.
+func TestAMissingLayerSaysWhyMeasureCouldNotStoreIt(t *testing.T) {
+	why := "per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH (level 0 data only)"
+	w := newWorld(t)
+	m := algoMeasured()
+	m.failed = map[store.Layer]string{store.Footprints: why}
+	w.store(t, m)
+	res := run(t, w, nil)
+	reasons := map[string]string{}
+	for _, nj := range res.NotJudged {
+		reasons[nj.Section] = nj.Reason
+	}
+	want := map[string]string{Footprints: "missing footprints: go .: " + why, Gaps: "missing coverage: run coderefinery measure"}
+	if !reflect.DeepEqual(reasons, want) {
+		t.Fatalf("not judged:\n got %v\nwant %v", reasons, want)
+	}
+	if back := report.FromStore(res.NotJudged[0].ToStore()); len(back.Missing) == 0 {
+		t.Errorf("the reason must still parse back to its layers: %+v", back)
+	}
+	var out bytes.Buffer
+	report.Text{Sections: res.Text, NotJudged: res.NotJudged}.Write(&out)
+	if !strings.Contains(out.String(), "  not judged: missing footprints: go .: per-test footprints need javac") {
+		t.Errorf("text:\n%s", out.String())
+	}
+	// footprints needs mutants too: the reason adds the command for the layer without a why
+	m.mutants = nil
+	w = newWorld(t)
+	w.store(t, m)
+	if nj := run(t, w, func(o *Options) { o.Only = map[string]bool{Footprints: true} }).NotJudged; len(nj) != 1 ||
+		nj[0].Reason != "missing footprints+mutants: go .: "+why+"; run coderefinery measure --mutants" {
+		t.Errorf("footprints without mutants: %+v", nj)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -136,6 +137,9 @@ type LayerReport struct {
 	Carried bool            `json:"carried"`
 	Seconds float64         `json:"seconds"`
 	Note    string          `json:"note,omitempty"`
+	// Missing: the module cannot have this layer (Plan.Missing); its error
+	// run carries the reason and does not fail the module.
+	Missing bool `json:"missing,omitempty"`
 }
 
 // Counts are the module's test outcomes.
@@ -303,7 +307,7 @@ func planJobs(opts Options, rep *Report) ([]*job, error) {
 			}
 		} else {
 			l, _ := Lookup(m.Lang)
-			if j.plan, err = l.Plan(env); err != nil {
+			if j.plan, j.env, err = planModule(l, env); err != nil {
 				return nil, fmt.Errorf("%s %s: %v", m.Lang, m.Rel, err)
 			}
 		}
@@ -315,7 +319,37 @@ func planJobs(opts Options, rep *Report) ([]*job, error) {
 	return jobs, nil
 }
 
-// needed is the layers a module must have for the asked level.
+// planModule is the module's plan at env's level. A per-test collector
+// that cannot be set up (a Hint only the --per-test plan has) falls back
+// to the plain run with footprints Missing; the returned env is the
+// level the plan runs at.
+func planModule(l Language, env Env) (*Plan, Env, error) {
+	p, err := l.Plan(env)
+	if err != nil || p.Hint == "" || !env.Level.PerTest {
+		return p, env, err
+	}
+	plain, plainEnv, ok, err := withoutPerTest(l, env, p.Hint)
+	if err != nil || !ok {
+		return p, env, err
+	}
+	return plain, plainEnv, nil
+}
+
+// withoutPerTest is the level-0 plan of a module whose per-test collector
+// cannot be set up (why): the plain run, footprints Missing with why.
+// ok is false when the plain plan cannot run either.
+func withoutPerTest(l Language, env Env, why string) (*Plan, Env, bool, error) {
+	env.Level.PerTest = false
+	p, err := l.Plan(env)
+	if err != nil || p.Hint != "" {
+		return nil, env, false, err
+	}
+	p.missing(store.Footprints, strings.Join(strings.Fields(why), " ")+" (level 0 data only)") // one line
+	return p, env, true, nil
+}
+
+// needed is the layers a module must have for the asked level (a Missing
+// layer's error run included: it is reused like the others).
 func needed(j *job) []store.Layer {
 	layers := []store.Layer{store.Results}
 	if j.plan.Coverage != nil {
@@ -324,23 +358,28 @@ func needed(j *job) []store.Layer {
 	if j.env.Level.PerTest && j.plan.Footprints != nil {
 		layers = append(layers, store.Footprints)
 	}
-	return layers
+	return append(layers, j.plan.missingLayers()...)
+}
+
+// of is the options of a layer's run key.
+func (r runOptions) of(l store.Layer) string {
+	switch l {
+	case store.Coverage:
+		return r.coverage
+	case store.Footprints:
+		return r.footprints
+	}
+	return r.results
 }
 
 func (j *job) key(module int64, l store.Layer) store.RunKey {
-	opt := j.opts.results
-	switch l {
-	case store.Coverage:
-		opt = j.opts.coverage
-	case store.Footprints:
-		opt = j.opts.footprints
-	}
-	return store.RunKey{Module: module, Layer: l, InputHash: j.hash, Producer: producer(l), Options: opt}
+	return store.RunKey{Module: module, Layer: l, InputHash: j.hash, Producer: producer(l), Options: j.opts.of(l)}
 }
 
 // reusable is the stored runs that cover every needed layer (nil when one
 // is missing, or when results or coverage could not be measured: a missing
-// tool must be retried).
+// tool must be retried; a Missing layer's error run is what the plan
+// expects, its reason is in the input hash).
 func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) {
 	if s == nil {
 		return nil, nil
@@ -355,7 +394,7 @@ func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) 
 		if err != nil {
 			return nil, err
 		}
-		if !ok || r.Status == store.RunError && l != store.Footprints {
+		if !ok || r.Status == store.RunError && l != store.Footprints && j.plan.Missing[l] == "" {
 			return nil, nil
 		}
 		runs = append(runs, r)
@@ -436,10 +475,8 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 	if err := os.MkdirAll(j.env.Out, 0o777); err != nil {
 		return err
 	}
-	if j.plan.Prepare != nil {
-		if err := j.plan.Prepare(); err != nil {
-			return fmt.Errorf("%s %s: preparing the run: %v", j.env.Module.Lang, j.env.Module.Rel, err)
-		}
+	if err := prepare(tree, opts, j, mr); err != nil {
+		return err
 	}
 	out := stderr
 	if opts.Quiet {
@@ -450,6 +487,41 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		mr.Note = joinNotes(mr.Note, "no per-test footprints for "+j.env.Module.Lang+" yet: level 0 data only")
 	}
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+}
+
+// prepare runs the plan's setup writes. A per-test collector that cannot
+// be set up falls back to the plain run (withoutPerTest): the module is
+// still measured at level 0, its footprints stored as Missing.
+func prepare(tree *Tree, opts Options, j *job, mr *ModuleReport) error {
+	if j.plan.Prepare == nil {
+		return nil
+	}
+	err := j.plan.Prepare()
+	if err == nil {
+		return nil
+	}
+	m := j.env.Module
+	failed := fmt.Errorf("%s %s: preparing the run: %v", m.Lang, m.Rel, err)
+	l, known := Lookup(m.Lang)
+	if !known || j.command != "" || !j.env.Level.PerTest || j.plan.Footprints == nil {
+		return failed
+	}
+	p, env, ok, perr := withoutPerTest(l, j.env, err.Error())
+	if perr != nil || !ok {
+		return failed
+	}
+	j.plan, j.env = p, env
+	j.hash = tree.InputHash(m, p, opts.Config.Measure.Inputs)
+	mr.InputHash, mr.Commands = j.hash, []string{}
+	for _, st := range p.Steps {
+		mr.Commands = append(mr.Commands, st.Display())
+	}
+	if p.Prepare != nil {
+		if err := p.Prepare(); err != nil {
+			return fmt.Errorf("%s %s: preparing the run: %v", m.Lang, m.Rel, err)
+		}
+	}
+	return nil
 }
 
 // store1 writes a module's runs in one transaction.
@@ -511,7 +583,7 @@ func describe(ctx context.Context, s *store.Store, tree *Tree, j *job, mr *Modul
 			continue
 		}
 		mr.Layers = append(mr.Layers, LayerReport{Layer: r.Key.Layer, Run: r.ID, Status: r.Status, Carried: r.Carried,
-			Seconds: r.Seconds, Note: r.Note})
+			Seconds: r.Seconds, Note: r.Note, Missing: j.plan.Missing[r.Key.Layer] != ""})
 		if r.Key.Layer != store.Results {
 			continue
 		}
@@ -644,7 +716,8 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 	return nil
 }
 
-// exitOf is 2 when a module could not be measured or its tests failed.
+// exitOf is 2 when a module could not be measured or its tests failed (a
+// Missing layer is not a failure).
 func exitOf(rep *Report, opts Options) int {
 	if opts.PlanOnly {
 		return 0
@@ -654,7 +727,7 @@ func exitOf(rep *Report, opts Options) int {
 			return 2
 		}
 		for _, l := range m.Layers {
-			if l.Layer != store.Footprints && l.Status != store.RunOK {
+			if l.Layer != store.Footprints && !l.Missing && l.Status != store.RunOK {
 				return 2
 			}
 		}

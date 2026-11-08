@@ -188,8 +188,15 @@ func readSnapshot(ctx context.Context, s *store.Store, tree *measure.Tree, res *
 	}
 	for _, l := range []store.Layer{store.Footprints, store.Mutants} {
 		if d.has[l] && len(d.partial[l]) > 0 {
+			mods := make([]string, len(d.partial[l]))
+			for i, mod := range d.partial[l] {
+				mods[i] = mod
+				if note := d.failed[l][mod]; note != "" {
+					mods[i] += " (" + note + ")"
+				}
+			}
 			res.Notes = append(res.Notes, fmt.Sprintf("refine: no %s layer for %s: their tests and functions are judged without it",
-				l, strings.Join(d.partial[l], ", ")))
+				l, strings.Join(mods, ", ")))
 		}
 	}
 	res.Notes = append(res.Notes, d.notes...)
@@ -253,7 +260,7 @@ func (j *judge) narrow(keep func(files []string) bool) {
 }
 
 func (j *judge) missing(section string, layers ...store.Layer) {
-	j.res.NotJudged = append(j.res.NotJudged, report.Missing(findings.Refine, section, layers...))
+	j.res.NotJudged = append(j.res.NotJudged, report.MissingWhy(findings.Refine, section, j.d.why(layers), layers...))
 }
 
 // lacks is the layers of section the snapshot has no run of.

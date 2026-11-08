@@ -319,6 +319,9 @@ func layerWrites(env Env, p *Plan, o outcome, fs *files, opts runOptions) []laye
 		}
 		out = append(out, fp)
 	}
+	for _, l := range p.missingLayers() {
+		out = append(out, layerWrite{layer: l, status: store.RunError, options: opts.of(l), note: p.Missing[l], write: noWrite})
+	}
 	return out
 }
 

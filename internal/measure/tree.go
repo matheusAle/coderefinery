@@ -236,6 +236,9 @@ func (t *Tree) Under(dir string) []string {
 func (t *Tree) InputHash(m Module, p *Plan, rootInputs []string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "coderefinery-input 1\n%s\n%s\n%s\n%s\n", m.Lang, m.Rel, p.Tool, p.Toolchain)
+	for _, l := range p.missingLayers() { // only when a layer is missing: other hashes are unchanged
+		fmt.Fprintf(h, "missing %s: %s\n", l, p.Missing[l])
+	}
 	for _, path := range t.Under(m.Rel) {
 		fmt.Fprintf(h, "%s\x00%s\n", path, t.Blobs[path])
 	}

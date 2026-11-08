@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -137,6 +139,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 	threshold := w.opts.Config.Thresholds.Crap
 	sum := CrapSummary{Threshold: threshold, Split: split}
 	missing, stale := 0, 0
+	var why []string // per file without coverage: why its module has none
 	for i, path := range abs {
 		language := discover.LanguageOf(path)
 		text, err := source.Read(path)
@@ -171,6 +174,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			stale++
 		default:
 			missing++
+			why = append(why, whyNone(m))
 		}
 		names := map[string]int{}
 		for j, r := range rows {
@@ -208,13 +212,37 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 	}
 	switch {
 	case missing > 0:
-		out.notJudged = append(out.notJudged, report.Missing(findings.Assay, SectionCrap, layers...))
+		out.notJudged = append(out.notJudged, report.MissingWhy(findings.Assay, SectionCrap, map[store.Layer]string{store.Coverage: joinWhy(why)}, layers...))
 	case stale > 0:
 		out.notJudged = append(out.notJudged, report.Stale(findings.Assay, SectionCrap,
 			fmt.Sprintf("%d %s changed since measure", stale, plural(stale, "file", "files")), store.Coverage))
 	}
 	res.Crap = sum
 	return out, nil
+}
+
+// whyNone is why a module has no coverage ("python .: <its error run's
+// note>"), "" when unknown (no coverage run, or one without a note).
+func whyNone(m *covModule) string {
+	if m == nil || m.note == "" {
+		return ""
+	}
+	return m.lang + " " + m.dir + ": " + m.note
+}
+
+// joinWhy is the distinct reasons joined by "; ", "" when one is unknown
+// (the reason then names the measure command instead).
+func joinWhy(why []string) string {
+	var out []string
+	for _, w := range why {
+		if w == "" {
+			return ""
+		}
+		if !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 func plural(n int, one, many string) string {

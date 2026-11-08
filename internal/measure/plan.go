@@ -47,10 +47,12 @@ package measure
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
@@ -141,9 +143,34 @@ type Plan struct {
 	Toolchain string
 	// Note is how the plan degraded (one line), stored on its runs.
 	Note string
+	// Missing are the layers of the asked level this module cannot have,
+	// each with its one-line reason (what to install or upgrade): the rest
+	// is measured, each missing layer is stored as an error run carrying
+	// the reason (assay and refine print it where they cannot judge), and
+	// a missing layer never fails the module. The reasons are folded into
+	// the input hash, so fixing the cause re-measures the module.
+	Missing map[store.Layer]string
 	// Mutate is the mutant test command; nil when the language cannot run
 	// attributed mutant tests.
 	Mutate *MutateCommand
+}
+
+// missing records a layer the module cannot have (Plan.Missing).
+func (p *Plan) missing(l store.Layer, why string) {
+	if p.Missing == nil {
+		p.Missing = map[store.Layer]string{}
+	}
+	p.Missing[l] = why
+}
+
+// missingLayers is Plan.Missing's layers, shallowest first.
+func (p *Plan) missingLayers() []store.Layer {
+	out := make([]store.Layer, 0, len(p.Missing))
+	for l := range p.Missing {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(a, b int) bool { return layerRank[out[a]] < layerRank[out[b]] })
+	return out
 }
 
 // Step is one command of a plan.

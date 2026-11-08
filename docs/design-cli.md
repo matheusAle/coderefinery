@@ -69,6 +69,10 @@ Positional `path|filter`: crapper's rule (a path, else a substring filter). `--c
 Levels are cumulative data, not modes: a snapshot holds whatever layers were measured; `--per-test`
 and `--mutants` may be combined (mutants then run only the tests whose footprint covers the site,
 survivors are confirmed with the full module suite, so killed/survived equals a full-suite run).
+A module whose per-test collector cannot be set up (a missing JDK, llvm-tools or Jest config the
+collector needs, or its setup failing) is measured with the plain run instead, with one note; its
+footprints run is stored as an error carrying that reason (`Plan.Missing`), refine prints the reason
+where it cannot judge, and the module does not fail (exit 0).
 Attribution (`:killed-by`) is always on; `--fix-overlay`, `--fix-go-coverage`, `--react` behaviour
 is always on (React operators apply to files that import `react`).
 Incremental: a module whose **input hash** (§3.3) equals a stored run of the same layer and producer
@@ -108,6 +112,9 @@ parametrized test. Covering set, unique and shadowing are always computed over t
 | mutants | – | no survivors, zero-kill, shadowed, unique, levels |
 | renders | react table without `Runtime renders` | – |
 
+When measure stored why a layer is missing (an error run's note: a collector that could not be set
+up, coverage.py too old for `coverage json`), the reason names it instead of a measure command:
+`missing footprints: java .: per-test footprints need javac (a JDK): … (level 0 data only)`.
 A section that is not judged is printed with its reason and never counts as clean in `diff`
 (§4.3). `gate.require` (config) turns "not judged" into exit 4; so does naming the section in
 `--only` (its layers join `gate.require`: `refine --only kills` on a store without mutants exits
