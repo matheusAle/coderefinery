@@ -187,8 +187,11 @@ func (d *data) loadCoverage(ctx context.Context, s *store.Store, r store.Run, bl
 }
 
 // loadFootprints rebuilds the module's footprint doc: the universe of each
-// file (its units, and the executable lines of the coverage layer), each
-// test's lines, units and setup-only parts, and its direct targets.
+// file (its units of the kinds the footprints use: the unit table of a
+// file version also holds the coverage layer's units, JaCoCo line counts
+// beside the footprint's probes; and the executable lines of the coverage
+// layer), each test's lines, units and setup-only parts, and its direct
+// targets. The doc's granularity follows its unit kinds.
 func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, cov map[int64]fileCov, blobs map[string]string) error {
 	fps, err := s.Footprints(ctx, r.ID)
 	if err != nil {
@@ -198,52 +201,70 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 	if err != nil {
 		return err
 	}
-	doc := &footprint.Doc{Format: footprint.Format, Language: r.Module.Lang, Module: r.Module.Dir, Files: map[string]*footprint.File{},
-		Tests: map[string]*footprint.Test{}, Targets: footprint.TargetFunction}
-	units := map[int64]map[int]store.Unit{}
+	units := map[int64]map[int]store.Unit{} // current file versions only
 	paths := map[int64]string{}
-	ok := map[int64]bool{}
-	file := func(fv int64, path string) (bool, error) {
-		if seen, done := ok[fv]; done {
-			return seen, nil
+	visit := func(fv int64, path string) error {
+		if _, done := paths[fv]; done {
+			return nil
 		}
+		paths[fv] = path
 		cur, err := current(ctx, s, blobs, path, fv)
 		if err != nil || !cur {
-			if !cur {
+			if err == nil {
 				d.stale[path] = true
 			}
-			ok[fv] = false
-			return false, err
+			return err
 		}
 		us, err := s.Units(ctx, fv)
 		if err != nil {
-			return false, err
+			return err
 		}
-		f := &footprint.File{Lines: []int{}, Units: []footprint.Unit{}}
 		units[fv] = map[int]store.Unit{}
 		for _, u := range us {
 			units[fv][u.Ord] = u
-			f.Units = append(f.Units, footprint.Unit{ID: u.UID, Kind: u.Kind, Line: u.Line, Column: u.Column, EndLine: u.EndLine,
-				EndColumn: u.EndColumn, To: u.To, Arm: u.Arm, Of: u.Of, Type: u.Type})
 		}
-		if c, has := cov[fv]; has {
-			f.Lines = c.exec.Ints()
-			if c.gran != "" {
-				f.Granularity = c.gran
-				if doc.Granularity == "" {
-					doc.Granularity = c.gran
-				}
+		return nil
+	}
+	kinds := map[string]bool{}
+	for _, fp := range fps {
+		if err := visit(fp.FileVersion, fp.Path); err != nil {
+			return err
+		}
+		for _, o := range fp.Units.Ints() {
+			if u, ok := units[fp.FileVersion][o]; ok {
+				kinds[u.Kind] = true
 			}
 		}
-		doc.Files[path] = f
-		paths[fv] = path
-		ok[fv] = true
-		return true, nil
+	}
+	for _, g := range targets {
+		if err := visit(g.FileVersion, g.Path); err != nil {
+			return err
+		}
+	}
+	doc := &footprint.Doc{Format: footprint.Format, Language: r.Module.Lang, Module: r.Module.Dir, Files: map[string]*footprint.File{},
+		Tests: map[string]*footprint.Test{}, Targets: footprint.TargetFunction, Granularity: granularityOf(kinds)}
+	for fv, byOrd := range units {
+		f := &footprint.File{Lines: []int{}, Units: []footprint.Unit{}}
+		ords := make([]int, 0, len(byOrd))
+		for o := range byOrd {
+			ords = append(ords, o)
+		}
+		sort.Ints(ords)
+		for _, o := range ords {
+			if u := byOrd[o]; kinds[u.Kind] {
+				f.Units = append(f.Units, footprint.Unit{ID: u.UID, Kind: u.Kind, Line: u.Line, Column: u.Column, EndLine: u.EndLine,
+					EndColumn: u.EndColumn, To: u.To, Arm: u.Arm, Of: u.Of, Type: u.Type})
+			}
+		}
+		if c, ok := cov[fv]; ok {
+			f.Lines = c.exec.Ints()
+		}
+		doc.Files[paths[fv]] = f
 	}
 	uids := func(fv int64, b store.Bits) []string {
 		out := []string{}
 		for _, o := range b.Ints() {
-			if u, has := units[fv][o]; has {
+			if u, ok := units[fv][o]; ok && kinds[u.Kind] {
 				out = append(out, u.UID)
 			}
 		}
@@ -258,13 +279,9 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 		return t
 	}
 	for _, fp := range fps {
-		keep, err := file(fp.FileVersion, fp.Path)
-		if err != nil {
-			return err
-		}
 		t := test(fp.Test)
-		if !keep {
-			continue
+		if units[fp.FileVersion] == nil {
+			continue // changed since measure
 		}
 		c := &footprint.Covered{Lines: fp.Lines.Ints(), Units: uids(fp.FileVersion, fp.Units)}
 		if len(fp.SetupLines) > 0 {
@@ -276,17 +293,10 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 		t.Covered[fp.Path] = c
 	}
 	for _, g := range targets {
-		keep, err := file(g.FileVersion, g.Path)
-		if err != nil {
-			return err
-		}
 		t := test(g.Test)
-		if keep {
+		if units[g.FileVersion] != nil {
 			t.Targets = append(t.Targets, footprint.Target{File: g.Path, Line: g.Line, Name: g.Name})
 		}
-	}
-	if doc.Granularity == "" {
-		doc.Granularity = footprint.GranLine
 	}
 	if len(doc.Tests) == 0 {
 		d.notes = append(d.notes, fmt.Sprintf("%s %s: the footprints run holds no test", r.Module.Lang, r.Module.Dir))
@@ -294,4 +304,21 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 	}
 	d.docs = append(d.docs, doc)
 	return nil
+}
+
+// granularityOf is a footprint's granularity from its unit kinds: llvm
+// regions (Rust; its branch records ride along), JaCoCo probes, Go blocks,
+// branch arms (coverage.py arcs, Istanbul arms), else lines.
+func granularityOf(kinds map[string]bool) string {
+	switch {
+	case kinds[footprint.KindRegion]:
+		return footprint.GranRegion
+	case kinds[footprint.KindProbe]:
+		return footprint.GranProbe
+	case kinds[footprint.KindBlock], kinds[footprint.KindElse]:
+		return footprint.GranBlock
+	case len(kinds) > 0:
+		return footprint.GranBranch
+	}
+	return footprint.GranLine
 }

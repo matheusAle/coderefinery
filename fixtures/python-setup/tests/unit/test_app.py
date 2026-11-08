@@ -11,8 +11,8 @@ def test_debug_is_off_without_it():
     assert debug_flag({}) is False
 
 
-def test_a_path_routes_once():
+def test_an_empty_path_is_refused():
     app = App({})
     app.route("/a", None)
     with pytest.raises(ValueError):
-        app.route("/a", None)
+        app.route("", None)

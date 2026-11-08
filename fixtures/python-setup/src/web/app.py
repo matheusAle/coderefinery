@@ -10,8 +10,8 @@ class App:
         self.routes = {}
 
     def route(self, path, handler):
-        if path in self.routes:
-            raise ValueError(path)
+        if path == "":
+            raise ValueError("empty path")
         self.routes[path] = handler
 
     def get(self, path):
