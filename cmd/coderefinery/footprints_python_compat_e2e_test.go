@@ -2,7 +2,9 @@ package main
 
 // End to end: the Python collector's readers, its line tier, its no-context
 // path and the coverage.py version matrix (docs/design-footprints.md §6),
-// on scratch copies of fixtures/python-footprints.
+// through `measure --per-test --keep-raw` on scratch copies of
+// fixtures/python-footprints (the doc measure stored is kept as
+// .coderefinery/work/raw/python/footprints.json).
 
 import (
 	"bytes"
@@ -26,10 +28,11 @@ const pythonGolden = "testdata/python-footprints.json"
 // readerKnob forces the helper's reader (a test and debug knob).
 const readerKnob = "CODEREFINERY_FOOTPRINT_READER"
 
-// pythonRun is one `test --footprints` on a copy of the fixture.
+// pythonRun is one `measure --per-test` on a copy of the fixture.
 type pythonRun struct {
 	root, stderr string
 	code         int
+	m            measured
 	raw          []byte // footprints.json, nil when none was written
 	doc          *footprint.Doc
 	contexts     map[string]any // the helper's contexts.json
@@ -38,7 +41,17 @@ type pythonRun struct {
 
 func (r pythonRun) reader() string { s, _ := r.contexts["reader"].(string); return s }
 
-// runPythonFootprints runs `test --footprints` on a copy of the fixture whose
+// footprints is the root module's footprints layer: "status: note".
+func (r pythonRun) footprints() string {
+	for _, l := range r.m.doc.Sections.Modules[0].Layers {
+		if l.Layer == "footprints" {
+			return l.Status + ": " + l.Note
+		}
+	}
+	return "none"
+}
+
+// runPythonFootprints runs `measure --per-test` on a copy of the fixture whose
 // .venv links to venv ("" keeps the fixture's), the helper's reader forced
 // to reader ("" = its own choice).
 func runPythonFootprints(t *testing.T, venv, reader string) pythonRun {
@@ -53,9 +66,9 @@ func runPythonFootprints(t *testing.T, venv, reader string) pythonRun {
 	}
 	t.Setenv(readerKnob, reader)
 	start := time.Now()
-	code, _, stderr := runCapture([]string{"test", "--root", root, "--footprints"}, "v")
-	run := pythonRun{root: root, stderr: stderr, code: code, elapsed: time.Since(start)}
-	out := filepath.Join(root, ".metrics", "tests", "python")
+	m := measureRun(t, root, "--per-test", "--keep-raw")
+	run := pythonRun{root: root, stderr: m.stderr, code: m.code, m: m, elapsed: time.Since(start)}
+	out := filepath.Join(root, ".coderefinery", "work", "raw", "python")
 	if raw, err := os.ReadFile(filepath.Join(out, footprint.FileName)); err == nil {
 		run.raw = raw
 		if run.doc, err = footprint.Read(filepath.Join(out, footprint.FileName)); err != nil {
@@ -105,11 +118,13 @@ func coveredLines(doc *footprint.Doc) map[string]map[string][]int {
 	return out
 }
 
+const pythonMeasured = "python .: pytest 8 passed, 0 failed, 0 skipped [results, coverage, footprints]\n"
+
 func TestPythonFootprintReadersAgree(t *testing.T) {
 	fixturePython(t)
 	auto, sqlite, api := runPythonFootprints(t, "", ""), runPythonFootprints(t, "", "sqlite"), runPythonFootprints(t, "", "api")
 	for name, r := range map[string]pythonRun{"auto": auto, "sqlite": sqlite, "api": api} {
-		if r.code != 0 || r.raw == nil || !strings.Contains(r.stderr, "python .: pytest 8 passed, 0 failed, 0 skipped (branch coverage, contexts, footprints)\n") {
+		if r.code != 0 || r.raw == nil || r.footprints() != "ok: " || !strings.HasSuffix(r.stderr, pythonMeasured) {
 			t.Fatalf("%s: exit %d:\n%s", name, r.code, r.stderr)
 		}
 	}
@@ -140,8 +155,9 @@ func TestPythonFootprintReadersAgree(t *testing.T) {
 func TestPythonLineFootprintsWhenArcsAreUnreadable(t *testing.T) {
 	fixturePython(t)
 	r := runPythonFootprints(t, "", "json")
-	if r.code != 0 || !strings.Contains(r.stderr, "python .: line footprints only, no branch arms: the per-test arcs are unreadable (CODEREFINERY_FOOTPRINT_READER=json), "+
-		"the lines come from coverage json --show-contexts\npython .: pytest 8 passed, 0 failed, 0 skipped (branch coverage, contexts, footprints)\n") {
+	const note = "line footprints only, no branch arms: the per-test arcs are unreadable (CODEREFINERY_FOOTPRINT_READER=json), " +
+		"the lines come from coverage json --show-contexts"
+	if r.code != 0 || r.footprints() != "ok: "+note || !strings.HasSuffix(r.stderr, pythonMeasured+"  footprints: "+note+"\n") {
 		t.Fatalf("exit %d:\n%s", r.code, r.stderr)
 	}
 	if r.reader() != "none" || r.doc.Granularity != footprint.GranLine || r.doc.Tool != "coverage.py 7.17.1 (pytest-cov contexts)" {
@@ -161,27 +177,31 @@ func TestPythonLineFootprintsWhenArcsAreUnreadable(t *testing.T) {
 			t.Errorf("%s: targets do not depend on the tier: %+v", id, test.Targets)
 		}
 	}
-	arms, _ := os.ReadFile(filepath.Join(r.root, ".metrics", "tests", "arms.edn"))
-	if !strings.HasSuffix(string(arms), " :arms [\n]}\n") {
-		t.Errorf("arms.edn lists no arm it does not have:\n%s", arms)
+	// the mutants run and refine work on line footprints (old mutate --attribute, tests)
+	if m := measureRun(t, r.root, "--per-test", "--mutants", "--min-timeout", "300"); m.code != 0 || mutantsNote(m) != "6 killed, 1 survived, 0 uncovered (7 run, 0 carried)" {
+		t.Fatalf("measure --mutants exit %d, note %q:\n%s", m.code, mutantsNote(m), m.stderr)
 	}
-	if code, stdout, stderr := runCapture([]string{"mutate", "--root", r.root, "--attribute", "--min-timeout", "300"}, "v"); code != 3 {
-		t.Fatalf("mutate --attribute exit %d:\n%s\n%s", code, stdout, stderr)
-	}
-	code, stdout, _ := runCapture([]string{"tests", "--root", r.root}, "v")
-	edn, _ := os.ReadFile(filepath.Join(r.root, ".metrics", "tests.edn"))
-	if code != 3 || !strings.Contains(stdout, "\nTest footprints (python line): 8 tests, ") || strings.Contains(stdout, "python branch") ||
-		!strings.Contains(string(edn), ` :footprints {:granularity {"python" "line"} :tests 8 `) {
-		t.Errorf("tests exit %d:\n%s\n%s", code, stdout, edn)
+	ref := refineRun(t, r.root)
+	fp := ref.doc.Sections.Footprints
+	if ref.code != 3 || !reflect.DeepEqual(fp.Granularity, map[string]string{"python": "line"}) || fp.Tests != 8 {
+		t.Errorf("refine exit %d, footprints %+v:\n%s", ref.code, fp, ref.text)
 	}
 }
 
 func TestPythonFootprintsWithoutContextsRunTheTestsAndNameTheInstall(t *testing.T) {
 	py := fixturePython(t)
-	// the fixture's interpreter behind a wrapper whose pytest-cov probe fails:
-	// the run goes through `coverage run`, which records no per-test context
+	// the fixture's interpreter behind a wrapper that hides pytest-cov (an
+	// import that fails, no plugin autoload): the run goes through
+	// `coverage run`, which records no per-test context
 	venv := filepath.Join(t.TempDir(), "venv")
-	wrapper := "#!/bin/sh\ncase \"$2\" in *pytest_cov*) exit 1;; esac\nexec " + py + " \"$@\"\n"
+	shadow := filepath.Join(venv, "shadow", "pytest_cov")
+	if err := os.MkdirAll(shadow, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shadow, "__init__.py"), []byte("raise ImportError(\"hidden by the test\")\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := "#!/bin/sh\nPYTHONPATH=" + filepath.Dir(shadow) + " PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 exec " + py + " \"$@\"\n"
 	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -190,16 +210,15 @@ func TestPythonFootprintsWithoutContextsRunTheTestsAndNameTheInstall(t *testing.
 	}
 	r := runPythonFootprints(t, venv, "")
 	interp := filepath.Join(r.root, ".venv", "bin", "python")
-	want := "python .: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run " + interp + " -m pip install -U coverage pytest-cov\n" +
-		"python .: pytest 8 passed, 0 failed, 0 skipped (branch coverage)\n"
-	if r.code != 0 || !strings.Contains(r.stderr, want) || strings.Contains(r.stderr, "arms.edn") {
-		t.Fatalf("exit %d, want the tests run and one install line:\n%s", r.code, r.stderr)
+	want := "error: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run " + interp + " -m pip install -U coverage pytest-cov"
+	if r.code != 0 || r.footprints() != want || strings.Count(r.stderr, "no footprints") != 1 {
+		t.Fatalf("exit %d, footprints %q, want the tests run and one install line:\n%s", r.code, r.footprints(), r.stderr)
 	}
-	if r.raw != nil || r.contexts != nil || strings.Count(r.stderr, "no footprints") != 1 {
+	if r.raw != nil || r.contexts != nil {
 		t.Errorf("no footprints.json and no helper output: %s %v", r.raw, r.contexts)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, ".metrics", "tests", "python", "coverage", "coverage.json")); err != nil {
-		t.Errorf("branch coverage is still reported: %v", err)
+	if got := r.m.layers("."); !reflect.DeepEqual(got, []string{"results:ok", "coverage:ok", "footprints:error"}) {
+		t.Errorf("results and branch coverage are still stored: %v", got)
 	}
 }
 
@@ -254,14 +273,21 @@ func TestPythonFootprintsVersionMatrix(t *testing.T) {
 			auto := runPythonFootprints(t, venv, "")
 			if !atLeastPy(cov, 5, 0) || !atLeastPy(pcov, 2, 8) {
 				interp := filepath.Join(auto.root, ".venv", "bin", "python")
-				if auto.code != 0 || auto.raw != nil || !strings.Contains(auto.stderr, "python .: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+
-					interp+" -m pip install -U coverage pytest-cov\npython .: pytest 8 passed, 0 failed, 0 skipped (") {
-					t.Fatalf("coverage %s, pytest-cov %s: exit %d:\n%s", cov, pcov, auto.code, auto.stderr)
+				// coverage.py before 5.0 has no `coverage json`: the results are
+				// stored, coverage is not (exit 2, the layer says why)
+				wantCode, layers := 0, []string{"results:ok", "coverage:ok", "footprints:error"}
+				if !atLeastPy(cov, 5, 0) {
+					wantCode, layers = 2, []string{"results:ok", "coverage:error", "footprints:error"}
 				}
-				t.Logf("coverage %s, pytest-cov %s: no contexts, no footprints, tests ran (%.2fs)", cov, pcov, auto.elapsed.Seconds())
+				if auto.code != wantCode || auto.raw != nil || !reflect.DeepEqual(auto.m.layers("."), layers) ||
+					auto.footprints() != "error: no footprints: no per-test contexts (they need coverage.py 5+ and pytest-cov 2.8+): run "+
+						interp+" -m pip install -U coverage pytest-cov" {
+					t.Fatalf("coverage %s, pytest-cov %s: exit %d, layers %v:\n%s", cov, pcov, auto.code, auto.m.layers("."), auto.stderr)
+				}
+				t.Logf("coverage %s, pytest-cov %s: no contexts, no footprints, tests ran, layers %v (%.2fs)", cov, pcov, layers, auto.elapsed.Seconds())
 				return
 			}
-			if auto.code != 0 || auto.raw == nil || !strings.Contains(auto.stderr, "python .: pytest 8 passed, 0 failed, 0 skipped (branch coverage, contexts, footprints)\n") {
+			if auto.code != 0 || auto.raw == nil || !strings.Contains(auto.stderr, pythonMeasured) {
 				t.Fatalf("exit %d:\n%s", auto.code, auto.stderr)
 			}
 			api := runPythonFootprints(t, venv, "api")
@@ -290,7 +316,7 @@ func TestPythonFootprintsVersionMatrix(t *testing.T) {
 						t.Errorf("%s differs: %+v", id, test)
 					}
 				}
-			} else if auto.doc.Granularity != footprint.GranLine || !strings.Contains(auto.stderr, "python .: line footprints only, no branch arms: coverage.py "+
+			} else if auto.doc.Granularity != footprint.GranLine || !strings.HasPrefix(auto.footprints(), "ok: line footprints only, no branch arms: coverage.py "+
 				cov+"'s JSON report lists no branch arcs (6.5+ does): run ") {
 				t.Errorf("before 6.5 the footprints are lines: %q\n%s", auto.doc.Granularity, auto.stderr)
 			}

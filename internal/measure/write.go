@@ -308,7 +308,11 @@ func layerWrites(env Env, p *Plan, o outcome, fs *files, opts runOptions) []laye
 			fp.status, fp.note = store.RunError, "no footprints: "+err.Error()
 			fp.write = noWrite
 		} else {
-			fp.note = doc.Note
+			// beside the raw reports: kept with --keep-raw, else cleared with them
+			if err := footprint.Write(filepath.Join(env.Out, footprint.FileName), doc); err != nil {
+				fp.note = joinNotes(fp.note, "footprints.json not written: "+err.Error())
+			}
+			fp.note = joinNotes(fp.note, doc.Note)
 			fp.write = func(tx *store.Tx, rw *store.RunWriter) (string, error) {
 				return "", writeFootprints(tx, rw, fs, doc, append([]store.Test(nil), tests...))
 			}

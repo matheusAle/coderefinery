@@ -7,7 +7,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -103,4 +106,68 @@ func mutantsNote(m measured) string {
 		}
 	}
 	return ""
+}
+
+// reactMutants are the sites of lines 23 and 31-33 of fixtures/react's
+// Dashboard.tsx (Sidebar's props, its avatar, the notification badge and
+// the button) under the fixture's Testing Library dashboard test: React
+// operators by label, the others as "original -> replacement".
+var reactMutants = []string{
+	"src/Dashboard.tsx:23 Layout drop prop locale from <Sidebar/>: survived",
+	"src/Dashboard.tsx:23 Layout drop prop notifications from <Sidebar/>: killed",
+	"src/Dashboard.tsx:23 Layout drop prop user from <Sidebar/>: killed",
+	"src/Dashboard.tsx:23 Layout noop onLogout: killed",
+	"src/Dashboard.tsx:31 Sidebar drop prop alt from <img/>: survived",
+	"src/Dashboard.tsx:31 Sidebar drop prop src from <img/>: survived",
+	"src/Dashboard.tsx:32 Sidebar && -> ||: killed",
+	"src/Dashboard.tsx:32 Sidebar 0 -> 1: survived",
+	"src/Dashboard.tsx:32 Sidebar > -> >=: survived",
+	"src/Dashboard.tsx:32 Sidebar always render <span>: survived",
+	"src/Dashboard.tsx:32 Sidebar drop render <span>: killed",
+	"src/Dashboard.tsx:33 Sidebar noop onClick: killed",
+}
+
+// React operators (drop prop, noop handler, drop/always render) run with
+// the plain ones on files that import react, and every kill is credited
+// to the dashboard test (old `mutate --react --attribute`).
+func TestMeasureMutantsRunReactOperatorsOnTheReactFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest and mutants")
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "fixtures", "react", "node_modules")); err != nil {
+		t.Skip("fixtures/react/node_modules missing: run fixtures/setup-tests.sh")
+	}
+	pinAsdfNode(t)
+	root := copyFixture(t, "react", "node_modules")
+	m := measureRun(t, root, "--no-coverage", "--include-uncovered", "--mutants=all", "--lines", "23,31,32,33",
+		"--max-workers", "4", "--min-timeout", "300", "src/Dashboard.tsx")
+	if m.code != 0 {
+		t.Fatalf("exit %d\n%s", m.code, m.stderr)
+	}
+	s := openStore(t, root)
+	run := runOf(t, s, m.doc.Snapshot.ID, ".", store.Mutants)
+	ms, err := s.Mutants(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs, err := s.MutantFuncs(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, mu := range ms {
+		what := mu.Label
+		if what == "" {
+			what = mu.Original + " -> " + mu.Replacement
+		}
+		f := funcs[mu.Func]
+		got = append(got, fmt.Sprintf("%s:%d %s %s: %s", f.Path, mu.Line, f.Name, what, mu.Outcome))
+		if mu.Outcome == store.Killed && (len(mu.KilledBy) == 0 || !strings.HasPrefix(mu.KilledBy[0], "tests/Dashboard.test.tsx::")) {
+			t.Errorf("%s: kill not credited to the dashboard test: %v", what, mu.KilledBy)
+		}
+	}
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, reactMutants) {
+		t.Fatalf("mutants:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(reactMutants, "\n"))
+	}
 }

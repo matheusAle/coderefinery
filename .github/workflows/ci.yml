@@ -37,7 +37,7 @@ jobs:
         run: tests/install_test.sh
 
   python-footprints:
-    # `test --footprints` on fixtures/python-footprints under pinned
+    # `measure --per-test` on fixtures/python-footprints under pinned
     # coverage.py / pytest-cov pairs, one venv each (docs/design-footprints.md
     # §6, version matrix): no contexts (4.5), the oldest with contexts (5.2.1),
     # 6.5 (first with branch arcs in the JSON report), 7.0 and the latest. The
