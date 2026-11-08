@@ -49,6 +49,10 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   (newest and protected kept), unreferenced runs (cascade), file versions nothing references
   (cascade funcs, units, spans), stale search entries; `incremental_vacuum` when the freelist is over
   25 %, `VACUUM` over `MaxBytes`. GC deletes rows only.
+- **Export.** `s.VacuumInto(path)` writes a compacted copy of the whole store (`export --sqlite`);
+  `s.BundleSnapshot(snap, path)` a single-snapshot store (other snapshots, what only they reach,
+  and the history/decision index removed, then `VACUUM`; `export --bundle` gzips it).
+  `s.SnapshotByID` and `s.FilePaths(fvIDs)` serve `export --json`.
 - **Scratch.** `store.ClearWork(root, store.Workers|store.Raw|store.Work)` is the only file
   removal: `<root>/.coderefinery/` + a constant relative name (the `WorkDir` type has no exported
   field, so no caller can pass another path), `root` absolute, the result strictly inside

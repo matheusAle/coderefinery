@@ -55,33 +55,15 @@ func (s *Store) GC(ctx context.Context, opt GCOptions) (GCReport, error) {
 			}
 			rep.Snapshots++
 		}
-		steps := []struct {
-			count *int
-			q     string
-		}{
-			{&rep.Runs, "DELETE FROM run WHERE NOT EXISTS (SELECT 1 FROM snapshot_run WHERE run_id = run.id)"},
-			{&rep.FileVersions, `DELETE FROM file_version WHERE
-				NOT EXISTS (SELECT 1 FROM cov WHERE fv_id = file_version.id) AND
-				NOT EXISTS (SELECT 1 FROM cov_method WHERE fv_id = file_version.id) AND
-				NOT EXISTS (SELECT 1 FROM footprint WHERE fv_id = file_version.id) AND
-				NOT EXISTS (SELECT 1 FROM target WHERE fv_id = file_version.id) AND
-				NOT EXISTS (SELECT 1 FROM mutant m JOIN func f ON f.id = m.func_id WHERE f.fv_id = file_version.id) AND
-				NOT EXISTS (SELECT 1 FROM target t JOIN func f ON f.id = t.func_id WHERE f.fv_id = file_version.id)`},
-			{nil, "DELETE FROM file WHERE NOT EXISTS (SELECT 1 FROM file_version WHERE file_id = file.id)"},
-			{nil, "DELETE FROM module WHERE NOT EXISTS (SELECT 1 FROM run WHERE module_id = module.id)"},
-			{nil, `DELETE FROM search_doc WHERE
-				(kind = 'test' AND NOT EXISTS (SELECT 1 FROM test WHERE test.key = search_doc.key)) OR
-				(kind = 'finding' AND NOT EXISTS (SELECT 1 FROM finding WHERE finding.key = search_doc.key)) OR
-				(kind = 'decision' AND NOT EXISTS (SELECT 1 FROM decision WHERE decision.key = search_doc.key))`},
-		}
-		for _, st := range steps {
-			res, err := tx.exec(st.q)
+		counts := []*int{&rep.Runs, &rep.FileVersions, nil, nil, nil}
+		for i, q := range pruneQueries {
+			res, err := tx.exec(q)
 			if err != nil {
 				return err
 			}
-			if st.count != nil {
+			if counts[i] != nil {
 				n, _ := res.RowsAffected()
-				*st.count = int(n)
+				*counts[i] = int(n)
 			}
 		}
 		return nil
@@ -165,4 +147,26 @@ func ClearWork(root string, d WorkDir) error {
 		}
 	}
 	return os.RemoveAll(target)
+}
+
+// pruneQueries delete, in order, what no snapshot reaches any more: runs no
+// snapshot references, file versions nothing references (cascading their
+// functions and units), files without versions, modules without runs, and
+// search entries for keys no row holds. GC and BundleSnapshot run them
+// after dropping snapshots; GC reports the first two counts.
+var pruneQueries = []string{
+	"DELETE FROM run WHERE NOT EXISTS (SELECT 1 FROM snapshot_run WHERE run_id = run.id)",
+	`DELETE FROM file_version WHERE
+		NOT EXISTS (SELECT 1 FROM cov WHERE fv_id = file_version.id) AND
+		NOT EXISTS (SELECT 1 FROM cov_method WHERE fv_id = file_version.id) AND
+		NOT EXISTS (SELECT 1 FROM footprint WHERE fv_id = file_version.id) AND
+		NOT EXISTS (SELECT 1 FROM target WHERE fv_id = file_version.id) AND
+		NOT EXISTS (SELECT 1 FROM mutant m JOIN func f ON f.id = m.func_id WHERE f.fv_id = file_version.id) AND
+		NOT EXISTS (SELECT 1 FROM target t JOIN func f ON f.id = t.func_id WHERE f.fv_id = file_version.id)`,
+	"DELETE FROM file WHERE NOT EXISTS (SELECT 1 FROM file_version WHERE file_id = file.id)",
+	"DELETE FROM module WHERE NOT EXISTS (SELECT 1 FROM run WHERE module_id = module.id)",
+	`DELETE FROM search_doc WHERE
+		(kind = 'test' AND NOT EXISTS (SELECT 1 FROM test WHERE test.key = search_doc.key)) OR
+		(kind = 'finding' AND NOT EXISTS (SELECT 1 FROM finding WHERE finding.key = search_doc.key)) OR
+		(kind = 'decision' AND NOT EXISTS (SELECT 1 FROM decision WHERE decision.key = search_doc.key))`,
 }
