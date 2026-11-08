@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"coderefinery/harness/internal/edn"
+	"coderefinery/harness/internal/fixture"
+	"coderefinery/harness/internal/matrix"
 )
 
 const upstreamTemplate = "{upstream}/{upstream_tool}/{upstream_tool} {args}"
@@ -31,7 +33,7 @@ func main() {
 func run() int {
 	repoRoot := envOr("REPO_ROOT", "/Users/matheusale/workspaces/ub-mode")
 	var (
-		matrix    = flag.String("matrix", filepath.Join(repoRoot, "harness/matrix.txt"), "matrix file")
+		matrixF   = flag.String("matrix", filepath.Join(repoRoot, "harness/matrix.txt"), "matrix file")
 		golden    = flag.String("golden", filepath.Join(repoRoot, "harness/golden"), "golden directory")
 		fixtures  = flag.String("fixtures", filepath.Join(repoRoot, "fixtures"), "pristine fixture projects")
 		scratch   = flag.String("scratch", envOr("SCRATCH_ROOT", filepath.Join(repoRoot, ".local/scratch")), "where fixture copies are made")
@@ -75,19 +77,19 @@ func run() int {
 	// mutate cases stable under heavy CPU load (README "Mutant timeouts").
 	extra := map[string][]string{}
 	for side, words := range map[string]string{"ours": *oursMut, "upstream": *upMut, "golden": *upMut} {
-		w, err := splitWords(words)
+		w, err := matrix.SplitWords(words)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "compare: -%s-mutate-args: %v\n", side, err)
 			return 2
 		}
 		extra[side] = w
 	}
-	all, err := loadMatrix(*matrix)
+	all, err := matrix.Load(*matrixF)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "compare:", err)
 		return 2
 	}
-	cases := filterCases(all, *tools, *fixtureF, *variants)
+	cases := matrix.Filter(all, *tools, *fixtureF, *variants)
 	if len(cases) == 0 {
 		fmt.Fprintln(os.Stderr, "compare: no cases selected")
 		return 2
@@ -104,12 +106,12 @@ func run() int {
 		defer os.RemoveAll(runDir)
 	}
 	exec1 := func(side string, tmpl string, c Case) Run {
-		argv, err := expandTemplate(tmpl, c.withMutateArgs(extra[side]), repoRoot)
+		argv, err := matrix.ExpandTemplate(tmpl, c.WithMutateArgs(extra[side]), repoRoot)
 		if err != nil {
 			return Run{Err: err.Error(), Exit: -1}
 		}
 		root := filepath.Join(runDir, side, c.Tool+"__"+c.Fixture+"__"+c.Variant, c.Fixture)
-		r := execute(argv, filepath.Join(*fixtures, c.Fixture), root, *timeout, *verbose)
+		r := fixture.Execute(argv, filepath.Join(*fixtures, c.Fixture), root, *timeout, *verbose)
 		if !*keep {
 			os.RemoveAll(filepath.Dir(root))
 		}
@@ -187,7 +189,7 @@ func doRecord(cases []Case, golden, tmpl string, exec1 func(string, string, Case
 			failed++
 			continue
 		}
-		fmt.Printf("%-34s %5d %9s %s\n", c.Name(), r.Exit, r.Duration.Round(time.Millisecond), strings.Join(sortedNames(r.Metrics), " "))
+		fmt.Printf("%-34s %5d %9s %s\n", c.Name(), r.Exit, r.Duration.Round(time.Millisecond), strings.Join(fixture.SortedNames(r.Metrics), " "))
 	}
 	fmt.Printf("SUMMARY recorded=%d errors=%d golden=%s\n", len(cases)-failed, failed, golden)
 	if failed > 0 {

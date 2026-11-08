@@ -1,0 +1,5 @@
+# a "*" row, an explicit comma list and one fixture
+fixtures python go
+crap   *                 default
+dry    rust,java         loose    --min-lines 3 "--min-nodes" '5'
+mutate go                full

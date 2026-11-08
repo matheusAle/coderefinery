@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"coderefinery/harness/internal/edn"
+	"coderefinery/harness/internal/fixture"
 	"coderefinery/harness/internal/textdiff"
 )
 
@@ -129,7 +130,7 @@ func sortedSet(m map[string]bool) []string {
 	for k := range m {
 		b[k] = nil
 	}
-	return sortedNames(b)
+	return fixture.SortedNames(b)
 }
 
 func (fr FileResult) describe() string {

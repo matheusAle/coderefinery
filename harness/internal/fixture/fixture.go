@@ -1,4 +1,6 @@
-package main
+// Package fixture copies a pristine fixture project to a scratch directory
+// and runs a command there, collecting what it printed and wrote.
+package fixture
 
 import (
 	"bytes"
@@ -28,9 +30,9 @@ type Run struct {
 	Duration time.Duration
 }
 
-// copyFixture copies src to dst (dst must not exist), preserving symlinks.
+// Copy copies src to dst (dst must not exist), preserving symlinks.
 // On macOS it uses APFS clones (cp -c), which is instant for node_modules.
-func copyFixture(src, dst string) error {
+func Copy(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -83,13 +85,21 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 	return out.Close()
 }
 
-// execute copies the fixture to root and runs argv there.
-func execute(argv []string, fixtureDir, root string, timeout time.Duration, verbose bool) Run {
-	r := Run{Argv: argv, Root: root, Exit: -1}
-	if err := copyFixture(fixtureDir, root); err != nil {
-		r.Err = "copy fixture: " + err.Error()
-		return r
+// Execute copies the fixture to root, runs argv there and collects the
+// .metrics files the command left.
+func Execute(argv []string, fixtureDir, root string, timeout time.Duration, verbose bool) Run {
+	if err := Copy(fixtureDir, root); err != nil {
+		return Run{Argv: argv, Root: root, Exit: -1, Err: "copy fixture: " + err.Error()}
 	}
+	r := Exec(argv, root, timeout, verbose)
+	r.Metrics = ReadMetrics(root)
+	return r
+}
+
+// Exec runs argv in root (an existing directory) in its own process group,
+// killed with the group after timeout. Metrics is left nil.
+func Exec(argv []string, root string, timeout time.Duration, verbose bool) Run {
+	r := Run{Argv: argv, Root: root, Exit: -1}
 	if verbose {
 		fmt.Fprintf(os.Stderr, "+ (%s) %q\n", root, argv)
 	}
@@ -122,12 +132,11 @@ func execute(argv []string, fixtureDir, root string, timeout time.Duration, verb
 	case r.Exit < 0:
 		r.Err = "terminated by signal: " + err.Error()
 	}
-	r.Metrics = readMetrics(root)
 	return r
 }
 
-// readMetrics collects every regular file under root/.metrics.
-func readMetrics(root string) map[string][]byte {
+// ReadMetrics collects every regular file under root/.metrics.
+func ReadMetrics(root string) map[string][]byte {
 	files := map[string][]byte{}
 	base := filepath.Join(root, ".metrics")
 	filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
@@ -145,7 +154,8 @@ func readMetrics(root string) map[string][]byte {
 	return files
 }
 
-func sortedNames(m map[string][]byte) []string {
+// SortedNames is m's keys, sorted.
+func SortedNames(m map[string][]byte) []string {
 	names := make([]string, 0, len(m))
 	for k := range m {
 		names = append(names, k)

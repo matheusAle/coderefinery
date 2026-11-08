@@ -1,4 +1,7 @@
-package main
+// Package matrix reads the harness's case matrices (harness/matrix.txt for
+// cmd/compare, harness/oracle.txt for cmd/oracle) and expands the command
+// templates both programs run.
+package matrix
 
 import (
 	"bufio"
@@ -7,7 +10,7 @@ import (
 	"strings"
 )
 
-// Case is one (tool, fixture, variant) row of the matrix.
+// Case is one (tool, fixture, variant) row of a matrix.
 type Case struct {
 	Tool    string // coderefinery subcommand: crap, dry, mutate
 	Fixture string
@@ -15,10 +18,11 @@ type Case struct {
 	Args    []string
 }
 
+// Name is "<tool>/<fixture>/<variant>".
 func (c Case) Name() string { return c.Tool + "/" + c.Fixture + "/" + c.Variant }
 
-// withMutateArgs appends extra to a mutate case's args (other tools unchanged).
-func (c Case) withMutateArgs(extra []string) Case {
+// WithMutateArgs appends extra to a mutate case's args (other tools unchanged).
+func (c Case) WithMutateArgs(extra []string) Case {
 	if c.Tool != "mutate" || len(extra) == 0 {
 		return c
 	}
@@ -28,13 +32,17 @@ func (c Case) withMutateArgs(extra []string) Case {
 
 var upstreamNames = map[string]string{"crap": "crapper", "dry": "dryer", "mutate": "mutator"}
 
-// loadMatrix reads the matrix file. Syntax, one entry per line:
+// UpstreamTool is the upstream program behind a coderefinery tool name
+// (crap → crapper, dry → dryer, mutate → mutator); "" for an unknown tool.
+func UpstreamTool(tool string) string { return upstreamNames[tool] }
+
+// Load reads a matrix file. Syntax, one entry per line:
 //
-//	fixtures <name> <name> ...        names that "*" expands to
-//	<tool> <fixture|*> <variant> [args...]   args are shell-quoted words
+//	fixtures <name> <name> ...               names that "*" expands to
+//	<tool> <fixture|a,b,...|*> <variant> [args...]   args are shell-quoted words
 //
 // Blank lines and lines starting with '#' are ignored.
-func loadMatrix(path string) ([]Case, error) {
+func Load(path string) ([]Case, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -50,7 +58,7 @@ func loadMatrix(path string) ([]Case, error) {
 		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
-		words, err := splitWords(text)
+		words, err := SplitWords(text)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: %v", path, line, err)
 		}
@@ -64,7 +72,7 @@ func loadMatrix(path string) ([]Case, error) {
 		if _, ok := upstreamNames[words[0]]; !ok {
 			return nil, fmt.Errorf("%s:%d: unknown tool %q (want crap, dry or mutate)", path, line, words[0])
 		}
-		targets := []string{words[1]}
+		targets := strings.Split(words[1], ",")
 		if words[1] == "*" {
 			if len(fixtures) == 0 {
 				return nil, fmt.Errorf("%s:%d: '*' used before a fixtures line", path, line)
@@ -72,15 +80,18 @@ func loadMatrix(path string) ([]Case, error) {
 			targets = fixtures
 		}
 		for _, fx := range targets {
+			if fx == "" {
+				return nil, fmt.Errorf("%s:%d: empty fixture name in %q", path, line, words[1])
+			}
 			cases = append(cases, Case{Tool: words[0], Fixture: fx, Variant: words[2], Args: words[3:]})
 		}
 	}
 	return cases, sc.Err()
 }
 
-// splitWords splits a line into shell-like words: whitespace separated,
+// SplitWords splits a line into shell-like words: whitespace separated,
 // with '...' and "..." quoting and backslash escapes outside single quotes.
-func splitWords(s string) ([]string, error) {
+func SplitWords(s string) ([]string, error) {
 	var words []string
 	var cur strings.Builder
 	inWord := false
@@ -131,11 +142,11 @@ func splitWords(s string) ([]string, error) {
 	return words, nil
 }
 
-// expandTemplate turns a command template into argv. A word that is exactly
+// ExpandTemplate turns a command template into argv. A word that is exactly
 // {args} becomes the case's arguments; {tool}, {upstream_tool}, {upstream},
 // {repo_root}, {fixture} and {variant} are substituted inside any word.
-func expandTemplate(tmpl string, c Case, repoRoot string) ([]string, error) {
-	words, err := splitWords(tmpl)
+func ExpandTemplate(tmpl string, c Case, repoRoot string) ([]string, error) {
+	words, err := SplitWords(tmpl)
 	if err != nil {
 		return nil, err
 	}
@@ -164,23 +175,27 @@ func expandTemplate(tmpl string, c Case, repoRoot string) ([]string, error) {
 	return argv, nil
 }
 
-func filterCases(cases []Case, tools, fixtures, variants string) []Case {
-	match := func(list, v string) bool {
-		if list == "" || list == "all" {
-			return true
-		}
-		for _, item := range strings.Split(list, ",") {
-			if strings.TrimSpace(item) == v {
-				return true
-			}
-		}
-		return false
-	}
+// Filter keeps the cases whose tool, fixture and variant are in the comma
+// lists ("" or "all" matches everything).
+func Filter(cases []Case, tools, fixtures, variants string) []Case {
 	var out []Case
 	for _, c := range cases {
-		if match(tools, c.Tool) && match(fixtures, c.Fixture) && match(variants, c.Variant) {
+		if InList(tools, c.Tool) && InList(fixtures, c.Fixture) && InList(variants, c.Variant) {
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// InList reports whether v is in the comma list ("" or "all" matches anything).
+func InList(list, v string) bool {
+	if list == "" || list == "all" {
+		return true
+	}
+	for _, item := range strings.Split(list, ",") {
+		if strings.TrimSpace(item) == v {
+			return true
+		}
+	}
+	return false
 }
