@@ -82,6 +82,8 @@ type Result struct {
 	React     ReactSummary
 	Scoped    string // "" or what --changed/--base listed ("changed files", "changed since main")
 	Exit      int
+
+	decisions *decisions.Set // who accepted which finding and why, for the text notes
 }
 
 // Run assays the tree at opts.Root and stores the findings.
@@ -135,9 +137,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if res.Snapshot, err = w.write(ctx, sections, fs, njs, analyzed); err != nil {
 		return nil, err
 	}
-	if err := accept(ctx, s, fs, opts.Now()); err != nil {
+	if res.decisions, err = decisions.Load(ctx, s, opts.Now()); err != nil {
 		return nil, err
 	}
+	res.decisions.Apply(fs)
 	if err := record(ctx, s, res, sections, fs, njs, opts.Tool); err != nil {
 		return nil, err
 	}
@@ -302,16 +305,6 @@ func touches(f findings.Finding, set map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// accept marks the findings an active decision accepts.
-func accept(ctx context.Context, s *store.Store, fs []findings.Finding, now time.Time) error {
-	set, err := decisions.Load(ctx, s, now)
-	if err != nil {
-		return err
-	}
-	set.Apply(fs)
-	return nil
 }
 
 // record appends assay's history line: per judged section its kind's

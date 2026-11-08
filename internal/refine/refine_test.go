@@ -349,6 +349,11 @@ func TestFindingsAreStoredAndDecisionsAccept(t *testing.T) {
 			t.Errorf("%s: status %q", f.Key, f.Status)
 		}
 	}
+	var text bytes.Buffer
+	report.Text{Sections: again.Text}.Write(&text)
+	if n := strings.Count(text.String(), "accepted (a@x: test)"); n != 3 {
+		t.Errorf("text notes %d accepted rows, want 3 (a survivor, a zero-kill and a shadowed test):\n%s", n, text.String())
+	}
 	var doc bytes.Buffer
 	d := report.NewDoc("refine", again.Snapshot)
 	d.Findings = again.Shown

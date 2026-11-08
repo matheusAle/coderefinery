@@ -220,15 +220,18 @@ type judge struct {
 }
 
 // rowRef is what a table row is about: a finding, or files (a kept test).
+// finding is the finding the row shows ("" for a kept test), whose
+// acceptance the row notes.
 type rowRef struct {
-	key   findings.Key
-	files []string
+	key     findings.Key
+	files   []string
+	finding findings.Key
 }
 
 // row adds a table row about the finding key (or, without one, the files).
 func (j *judge) row(tb *report.Table, key findings.Key, files []string, cells ...string) {
 	tb.Add(cells...)
-	j.tableRows[tb] = append(j.tableRows[tb], rowRef{key, files})
+	j.tableRows[tb] = append(j.tableRows[tb], rowRef{key: key, files: files, finding: key})
 }
 
 // narrow drops the rows whose subject keep refuses.
@@ -488,7 +491,26 @@ func (j *judge) decide(ctx context.Context, s *store.Store) error {
 		return err
 	}
 	set.Apply(j.res.Findings)
+	j.noteAccepted(set)
 	return nil
+}
+
+// noteAccepted ends the last cell of every row an accepted finding shows
+// with "accepted (who: why)".
+func (j *judge) noteAccepted(set *decisions.Set) {
+	for tb, refs := range j.tableRows {
+		for i, r := range refs {
+			note := set.Lookup(r.finding).Note()
+			if r.finding == "" || note == "" {
+				continue
+			}
+			last := len(tb.Rows[i]) - 1
+			if tb.Rows[i][last] != "" {
+				note = tb.Rows[i][last] + " · " + note
+			}
+			tb.Rows[i][last] = note
+		}
+	}
 }
 
 // shown is the findings listed: --changed keeps those in changed files (a

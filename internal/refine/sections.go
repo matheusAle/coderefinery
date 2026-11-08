@@ -93,7 +93,7 @@ func (j *judge) kills() error {
 		return nil
 	}
 	rows := append([]testreport.Row(nil), j.rows...)
-	short := map[string]findings.Short{}
+	keys := map[string]findings.Key{}
 	zero, shadowed := 0, 0
 	data := []killRow{}
 	for _, r := range rows {
@@ -120,7 +120,7 @@ func (j *judge) kills() error {
 		if err := j.add(f); err != nil {
 			return err
 		}
-		short[r.ID] = f.Key.Short()
+		keys[r.ID] = f.Key
 	}
 	// offenders first (by id), then the tests the suite keeps: most unique kills first
 	sort.SliceStable(rows, func(a, b int) bool {
@@ -148,7 +148,12 @@ func (j *judge) kills() error {
 		for _, k := range r.KillIndices() {
 			files = append(files, j.view.Mutants[k].File)
 		}
-		j.row(tb, "", files, string(short[r.ID]), r.ID, strconv.Itoa(r.Kills), strconv.Itoa(r.Unique), strconv.Itoa(r.Fns), levelText(r), shadowText(r))
+		id := ""
+		if k, ok := keys[r.ID]; ok {
+			id = string(k.Short())
+		}
+		j.row(tb, "", files, id, r.ID, strconv.Itoa(r.Kills), strconv.Itoa(r.Unique), strconv.Itoa(r.Fns), levelText(r), shadowText(r))
+		j.tableRows[tb][len(j.tableRows[tb])-1].finding = keys[r.ID] // narrowed by files, noted by key
 	}
 	killed, attributed := 0, 0
 	for _, mu := range j.view.Mutants {

@@ -54,9 +54,9 @@ func (r *Result) WriteText(w io.Writer, top int, quiet bool) {
 		case SectionCrap:
 			s = r.crapSection(byKind[findings.Crap])
 		case SectionDry:
-			s = pairSection(sec, "Duplicates", "pairs", r.Dry.Threshold, byKind[findings.Dup])
+			s = r.pairSection(sec, "Duplicates", "pairs", r.Dry.Threshold, byKind[findings.Dup])
 		case SectionJSX:
-			s = pairSection(sec, "Duplicate JSX", "subtree pairs", r.JSX.Threshold, byKind[findings.JSX])
+			s = r.pairSection(sec, "Duplicate JSX", "subtree pairs", r.JSX.Threshold, byKind[findings.JSX])
 		case SectionReact:
 			s = r.reactSection(byKind[findings.React])
 		}
@@ -71,12 +71,12 @@ func (r *Result) WriteText(w io.Writer, top int, quiet bool) {
 	t.Write(w)
 }
 
-// note is the last cell: accepted findings say so.
-func note(f findings.Finding) string {
-	if f.Status == findings.Accepted {
-		return "accepted"
+// note is the last cell: an accepted finding says who accepted it and why.
+func (r *Result) note(f findings.Finding) string {
+	if f.Status != findings.Accepted || r.decisions == nil {
+		return ""
 	}
-	return ""
+	return r.decisions.Lookup(f.Key).Note()
 }
 
 func (r *Result) crapSection(fs []findings.Finding) report.Section {
@@ -99,20 +99,20 @@ func (r *Result) crapSection(fs []findings.Finding) report.Section {
 		if d.Kind != "" {
 			name += " (" + d.Kind + ")"
 		}
-		tb.Add(string(f.Short), report.Opt(d.Crap, 1), fmt.Sprint(d.CC), report.Opt(d.Coverage, 1), name, report.Loc(f.File, f.Line), note(f))
+		tb.Add(string(f.Short), report.Opt(d.Crap, 1), fmt.Sprint(d.CC), report.Opt(d.Coverage, 1), name, report.Loc(f.File, f.Line), r.note(f))
 	}
 	s.Table = tb
 	return s
 }
 
-func pairSection(sec, title, what string, threshold float64, fs []findings.Finding) report.Section {
+func (r *Result) pairSection(sec, title, what string, threshold float64, fs []findings.Finding) report.Section {
 	s := report.Section{Name: sec, Title: title, Summary: fmt.Sprintf("%d %s at score ≥ %s", len(fs), what, report.Fixed(threshold, 2))}
 	tb := report.NewTable("ID", "Score", "A", "B", "")
 	tb.Columns[1].Right = true
 	for _, f := range fs {
 		var d PairDetail
 		_ = decode(f.Detail, &d)
-		tb.Add(string(f.Short), report.Fixed(f.Value, 2), sideText(d.A), sideText(d.B), note(f))
+		tb.Add(string(f.Short), report.Fixed(f.Value, 2), sideText(d.A), sideText(d.B), r.note(f))
 	}
 	s.Table = tb
 	return s
@@ -146,7 +146,7 @@ func (r *Result) reactSection(fs []findings.Finding) report.Section {
 	for _, f := range fs {
 		var d ReactDetail
 		_ = decode(f.Detail, &d)
-		tb.Add(string(f.Short), d.Metric, report.Fixed(d.Value, 0), report.Fixed(d.Limit, 0), d.Unit, report.Loc(f.File, f.Line), note(f))
+		tb.Add(string(f.Short), d.Metric, report.Fixed(d.Value, 0), report.Fixed(d.Limit, 0), d.Unit, report.Loc(f.File, f.Line), r.note(f))
 	}
 	s.Table = tb
 	return s
