@@ -221,6 +221,17 @@ func newFileUnit(source, path, root, key string) *fileUnit {
 	return u
 }
 
+// formSpan is the lines of the functions of a site's form.
+func (f *fileSites) formSpan(s Site) (lo, hi int) {
+	lo, hi = s.Line, s.Line
+	for i, fn := range f.unit.functions {
+		if f.unit.formKey(i) == (formKey{s.Namespace, s.FormID}) {
+			lo, hi = min(lo, fn.StartLine), max(hi, fn.EndLine)
+		}
+	}
+	return lo, hi
+}
+
 func (u *fileUnit) formKey(i int) formKey {
 	fn := u.functions[i]
 	return formKey{fn.Namespace, formID(fn.Name, u.private[i])}

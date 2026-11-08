@@ -99,6 +99,21 @@ type Request struct {
 	Runner                        Runner       // nil = CommandRunner
 	Stderr                        io.Writer    // nil = io.Discard
 	Verbose                       bool         // print each command and mutant
+	// Impact mode (measure --base; Changed is set): only functions the
+	// change touches are mutated (Changed reports whether head lines lo..hi
+	// of a file changed since the base). Every other site carries its
+	// outcome from the base's mutants run of the module (BaseMutants in
+	// BaseStore, another store for a bundle; Renames maps its base paths
+	// onto the head): a kill when every killer still exists and none is a
+	// changed test (Changes: in a new or changed test file), a survivor
+	// when no changed test covers it (§3.5). A site of an unchanged
+	// function the base never judged is left out (not judged), so a base
+	// without mutants mutates the changed functions only.
+	Changed     func(path string, lo, hi int) bool
+	BaseStore   *store.Store
+	BaseMutants int64
+	Renames     map[string]string
+	Changes     map[string]bool
 }
 
 // Mutant is one stored mutant with the names a report prints.
@@ -170,7 +185,8 @@ type siteOutcome struct {
 	sentinel string
 	by       []string
 	narrowed bool
-	carried  int64
+	carried  int64 // the base mutant's id (0 when it lives in another store)
+	reused   bool  // carried from a previous run
 	set      bool
 }
 
@@ -296,17 +312,37 @@ func identity(path, ns, form, op, original, replacement string, n int) string {
 
 // loadPrevious reads the module's previous mutants run (any key).
 func (e *engine) loadPrevious() error {
-	run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, store.Mutants)
-	if err != nil || !ok {
-		return err
+	src, runID := e.s, e.req.BaseMutants
+	switch {
+	case e.req.Changed != nil && runID == 0:
+		return nil // impact mode, the base has no mutants: nothing carries
+	case e.req.Changed != nil:
+		src = e.req.BaseStore
+	default:
+		run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, store.Mutants)
+		if err != nil || !ok {
+			return err
+		}
+		runID = run.ID
 	}
-	ms, err := e.s.Mutants(e.ctx, run.ID)
+	ms, err := src.Mutants(e.ctx, runID)
 	if err != nil {
 		return err
 	}
-	funcs, err := e.s.MutantFuncs(e.ctx, run.ID)
+	if src != e.s { // ids of another store mean nothing here
+		for i := range ms {
+			ms[i].ID = 0
+		}
+	}
+	funcs, err := src.MutantFuncs(e.ctx, runID)
 	if err != nil {
 		return err
+	}
+	for id, f := range funcs {
+		if head, ok := e.req.Renames[f.Path]; ok {
+			f.Path = head
+			funcs[id] = f
+		}
 	}
 	sort.SliceStable(ms, func(i, j int) bool {
 		a, b := funcs[ms[i].Func], funcs[ms[j].Func]
@@ -430,6 +466,10 @@ func (e *engine) carryAndSelect() error {
 			}
 			prev, had := e.prev[f.ident[si]]
 			same := had && e.prevForm[f.ident[si]] == f.digests[formKey{s.Namespace, s.FormID}]
+			if e.req.Changed != nil {
+				e.impactSite(ref, f, s, prev, had, same)
+				continue
+			}
 			if e.req.Lines != nil && !e.req.Lines[s.Line] {
 				if same && prev.Outcome != store.Uncovered {
 					e.out[ref] = carriedOutcome(prev)
@@ -447,7 +487,50 @@ func (e *engine) carryAndSelect() error {
 }
 
 func carriedOutcome(m store.Mutant) *siteOutcome {
-	return &siteOutcome{status: m.Outcome, sentinel: m.Sentinel, by: m.KilledBy, narrowed: m.Narrowed, carried: m.ID, set: true}
+	return &siteOutcome{status: m.Outcome, sentinel: m.Sentinel, by: m.KilledBy, narrowed: m.Narrowed, carried: m.ID, reused: true, set: true}
+}
+
+// impactSite decides a covered site in impact mode: a changed function's
+// site runs; an unchanged one carries the base's outcome when the rules of
+// §3.5 allow, runs when they do not (or the base judged it uncovered), and
+// is left out when the base never judged it.
+func (e *engine) impactSite(ref siteRef, f *fileSites, s Site, prev store.Mutant, had, same bool) {
+	lo, hi := f.formSpan(s)
+	switch {
+	case e.req.Changed(f.Path, lo, hi) || had && !same:
+		e.toRun = append(e.toRun, ref)
+	case !had:
+		// not judged: the base has no outcome and the function did not change
+	case prev.Outcome == store.Killed && e.killersExist(prev) && !e.changedAny(prev.KilledBy),
+		prev.Outcome == store.Survived && e.survivorCarries(f, s):
+		e.out[ref] = carriedOutcome(prev)
+	default:
+		e.toRun = append(e.toRun, ref)
+	}
+}
+
+// changedAny reports whether one of the tests is new or in a changed test file.
+func (e *engine) changedAny(tests []string) bool {
+	for _, t := range tests {
+		if e.req.Changes[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// survivorCarries: a survivor carries when footprints say which tests
+// cover it and none of them is new or changed (§3.5).
+func (e *engine) survivorCarries(f *fileSites, s Site) bool {
+	if e.req.Footprints == 0 {
+		return false
+	}
+	for _, fp := range e.fps[f.Path] {
+		if (fp.Lines.Has(s.Line) || fp.Lines.Has(s.AnchorLine)) && e.req.Changes[fp.Test] {
+			return false
+		}
+	}
+	return true
 }
 
 // killersExist: a carried kill needs every killing test to still exist
@@ -778,7 +861,7 @@ func (e *engine) report(seconds float64) Report {
 			}}
 			rep.Mutants = append(rep.Mutants, m)
 			switch {
-			case o.carried != 0:
+			case o.reused:
 				rep.Carried++
 			case o.status != store.Uncovered:
 				rep.Ran++
