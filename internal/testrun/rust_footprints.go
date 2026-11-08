@@ -48,18 +48,20 @@ func rustFootprints(p *plan, root, config string) {
 	run := &footprint.RustRun{Files: files, Tools: tools, Dir: p.dir, Env: env}
 	runStep := step{argv: append([]string{"cargo", "nextest", "run"}, NextestArgs(config)...)}
 	chain, cfg := footprint.RustRunner(p.dir, host, os.Getenv)
+	install := func() error { return files.Install(chain) }
 	if cfg != "" {
 		run.PerBinary = "the cargo config sets a runner in " + cfg
-		err = files.Reset()
+		install = files.Reset
 		runStep.env = append(append([]string{}, env...), "LLVM_PROFILE_FILE="+files.PerBinaryProfile())
 	} else {
-		err = files.Install(chain)
 		runStep.env = append(append([]string{}, env...), footprint.RustRunnerEnv(host)+"="+files.Runner)
 	}
-	if err != nil {
-		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
-		return
-	}
+	p.setup(func() error {
+		if err := install(); err != nil {
+			return fmt.Errorf("cannot write the footprint collector: %v", err)
+		}
+		return nil
+	})
 	p.steps = []step{runStep}
 	copyJUnit := p.collect
 	p.collect = func() error {

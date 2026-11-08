@@ -70,9 +70,7 @@ func (c *jsCollector) jest() error {
 		return err
 	}
 	setup := filepath.Join(c.files.Dir, "setup.jest.cjs")
-	if err := c.files.Install(map[string]string{setup: c.files.JestSetup()}); err != nil {
-		return err
-	}
+	c.p.setup(func() error { return c.files.Install(map[string]string{setup: c.files.JestSetup()}) })
 	hook := []string{"--coverageProvider=babel"}
 	for _, f := range append(after, setup) {
 		hook = append(hook, "--setupFilesAfterEnv", f)
@@ -98,10 +96,10 @@ func (c *jsCollector) vitest() error {
 		return fmt.Errorf("Vitest %s has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@%s", version, version)
 	}
 	setup, config := filepath.Join(c.files.Dir, "setup.vitest.mjs"), filepath.Join(c.files.Dir, "vitest.config.mjs")
-	if err := c.files.Install(map[string]string{setup: c.files.VitestSetup(c.p.dir, c.v8),
-		config: react.ExtendVitestConfig("test --footprints", react.VitestUserConfig(c.p.dir), setup)}); err != nil {
-		return err
-	}
+	c.p.setup(func() error {
+		return c.files.Install(map[string]string{setup: c.files.VitestSetup(c.p.dir, c.v8),
+			config: react.ExtendVitestConfig("test --footprints", react.VitestUserConfig(c.p.dir), setup)})
+	})
 	bin := append(react.NodeBin(c.p.dir, c.root, "vitest"), "run", "--config", config, "--root", c.p.dir)
 	if c.v8 {
 		c.tool = "vitest " + version + " (v8 + ast-v8-to-istanbul, per-test hook)"

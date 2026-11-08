@@ -48,7 +48,7 @@ func pythonModuleAt(t *testing.T, coverage, pytestCov string, missing ...string)
 
 func TestPythonFootprintsAddThePluginTheTracerAndTheHelper(t *testing.T) {
 	root, m := pythonModule(t)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 4 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -69,7 +69,7 @@ func TestPythonFootprintsAddThePluginTheTracerAndTheHelper(t *testing.T) {
 		t.Error("the collector is written under .metrics, never into the project")
 	}
 	// smoke: without the flag the plan is today's
-	plain := buildPlan(root, m, Options{})
+	plain := preparedPlan(t, root, m, Options{})
 	if len(plain.steps) != 3 || plain.footprints != nil || strings.Contains(strings.Join(plain.steps[0].argv, " "), "coderefinery_targets") {
 		t.Errorf("plain plan changed: %+v", plain.steps)
 	}
@@ -77,7 +77,7 @@ func TestPythonFootprintsAddThePluginTheTracerAndTheHelper(t *testing.T) {
 
 func TestPythonFootprintsWithoutPytestCovRunTheTestsAndNameTheInstall(t *testing.T) {
 	root, m := pythonModule(t, "pytest_cov")
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	py := filepath.Join(root, ".venv", "bin", "python")
 	if p.hint != "" || p.contexts || len(p.steps) != 3 || strings.Join(p.steps[0].argv[:4], " ") != py+" -m coverage run" {
 		t.Fatalf("the run goes on without contexts: hint %q, steps %+v", p.hint, p.steps)
@@ -94,7 +94,7 @@ func TestPythonFootprintsWithoutPytestCovRunTheTestsAndNameTheInstall(t *testing
 func TestOldCoverageGetsNoContextFlagAndCOVERAGE_FILE(t *testing.T) {
 	// coverage.py 4.5 with pytest-cov 2.10: pytest-cov rejects --cov-context, coverage has no --data-file
 	root, m := pythonModuleAt(t, "4.5", "2.10.1")
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	data := filepath.Join(p.covDir(), ".coverage")
 	run := strings.Join(p.steps[0].argv, " ")
 	if p.hint != "" || p.contexts || strings.Contains(run, "--cov-context") || !strings.Contains(run, "--cov-branch --cov-report=") {
@@ -109,25 +109,25 @@ func TestOldCoverageGetsNoContextFlagAndCOVERAGE_FILE(t *testing.T) {
 	}
 	// coverage.py 5.5 with pytest-cov 2.12: contexts and the collector, still COVERAGE_FILE for the reports
 	root, m = pythonModuleAt(t, "5.5", "2.12.1")
-	p = buildPlan(root, m, Options{Footprints: true})
+	p = preparedPlan(t, root, m, Options{Footprints: true})
 	if !p.contexts || len(p.steps) != 4 || !strings.Contains(strings.Join(p.steps[0].argv, " "), "--cov-context=test") ||
 		p.steps[1].env == nil || strings.Contains(strings.Join(p.steps[2].argv, " "), "--data-file") {
 		t.Errorf("5.5 plan: %+v", p.steps)
 	}
 	// pytest-cov 2.7 predates --cov-context even with coverage.py 7
 	root, m = pythonModuleAt(t, "7.17", "2.7.1")
-	if p = buildPlan(root, m, Options{}); p.contexts || strings.Contains(strings.Join(p.steps[0].argv, " "), "--cov-context") {
+	if p = preparedPlan(t, root, m, Options{}); p.contexts || strings.Contains(strings.Join(p.steps[0].argv, " "), "--cov-context") {
 		t.Errorf("pytest-cov 2.7 plan: %+v", p.steps[0])
 	}
 	// coverage.py 6.2 without pytest-cov: `coverage run` reads COVERAGE_FILE too
 	root, m = pythonModuleAt(t, "6.2", "", "pytest_cov")
-	p = buildPlan(root, m, Options{})
+	p = preparedPlan(t, root, m, Options{})
 	if strings.Contains(strings.Join(p.steps[0].argv, " "), "--data-file") || len(p.steps[0].env) != 1 {
 		t.Errorf("6.2 coverage run: %+v", p.steps[0])
 	}
 	// smoke: 6.3 and later keep --data-file and no extra env
 	root, m = pythonModuleAt(t, "6.3", "4.0.0")
-	p = buildPlan(root, m, Options{})
+	p = preparedPlan(t, root, m, Options{})
 	if got := p.steps[1].argv; got[len(got)-3] != "--data-file="+filepath.Join(p.covDir(), ".coverage") || p.steps[1].env != nil {
 		t.Errorf("6.3 report: %+v", p.steps[1])
 	}
@@ -177,5 +177,35 @@ func TestNoCollectorIsOneLineAndNoFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.out, footprint.FileName)); !os.IsNotExist(err) {
 		t.Error("no footprints.json")
+	}
+}
+
+// preparedPlan is buildPlan followed by its setup writes, as execute runs
+// them before the steps.
+func preparedPlan(t *testing.T, root string, m module, opts Options) *plan {
+	t.Helper()
+	p := buildPlan(root, m, opts)
+	for _, fn := range p.prepare {
+		if err := fn(); err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+	}
+	return p
+}
+
+// Building a plan only probes: measure --plan prints it without writing.
+func TestBuildPlanWritesNothingUntilPrepare(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "calc.go")
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/calc\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	p := buildPlan(root, module{language: "go", dir: root, files: []string{src}}, Options{Footprints: true})
+	if _, err := os.Stat(filepath.Join(root, ".metrics")); !os.IsNotExist(err) || len(p.prepare) == 0 {
+		t.Fatalf("buildPlan wrote %v (prepare %d)", err, len(p.prepare))
+	}
+	preparedPlan(t, root, module{language: "go", dir: root, files: []string{src}}, Options{Footprints: true})
+	if _, err := os.Stat(filepath.Join(root, ".metrics", "tests", "go", "footprints", "go-exec.sh")); err != nil {
+		t.Fatalf("prepare writes the wrapper: %v", err)
 	}
 }

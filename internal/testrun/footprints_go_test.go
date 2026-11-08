@@ -20,7 +20,7 @@ func goModuleDir(t *testing.T) (string, module) {
 
 func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	root, m := goModuleDir(t)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -42,7 +42,7 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 		t.Errorf("cleanup: %v", p.cleanup)
 	}
 	// smoke: without the flag the plan is today's
-	plain := buildPlan(root, m, Options{})
+	plain := preparedPlan(t, root, m, Options{})
 	if !reflect.DeepEqual(plain.steps[0].argv, []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverprofile=" + profile, "./..."}) ||
 		plain.footprints != nil || !reflect.DeepEqual(plain.cleanup, []string{profile}) {
 		t.Errorf("plain plan changed: %+v", plain.steps)

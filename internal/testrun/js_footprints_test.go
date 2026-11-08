@@ -31,7 +31,7 @@ echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js
 `
 	root, m := nodeModuleProject(t, "jest --ci", map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"},
 		map[string]string{"node_modules/.bin/jest": show})
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	setup := filepath.Join(p.out, "footprints", "setup.jest.cjs")
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
@@ -45,7 +45,7 @@ echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js
 		t.Error("the hook is written under .metrics, the project is untouched")
 	}
 	// smoke: without the flag the plan is today's
-	plain := buildPlan(root, m, Options{})
+	plain := preparedPlan(t, root, m, Options{})
 	if plain.footprints != nil || strings.Contains(strings.Join(plain.steps[0].argv, " "), "setupFilesAfterEnv") {
 		t.Errorf("plain plan changed: %v", plain.steps[0].argv)
 	}
@@ -54,7 +54,7 @@ echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js
 func TestJestFootprintsNeedOneJestConfig(t *testing.T) {
 	root, m := nodeModuleProject(t, "jest", map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"},
 		map[string]string{"node_modules/.bin/jest": "#!/bin/sh\necho '{\"configs\":[{},{}]}'\n"})
-	if p := buildPlan(root, m, Options{Footprints: true}); p.hint != "cannot set up per-test footprints: Jest projects (2 configs) are not supported" {
+	if p := preparedPlan(t, root, m, Options{Footprints: true}); p.hint != "cannot set up per-test footprints: Jest projects (2 configs) are not supported" {
 		t.Errorf("hint %q", p.hint)
 	}
 }
@@ -62,7 +62,7 @@ func TestJestFootprintsNeedOneJestConfig(t *testing.T) {
 func TestVitestWithCoverageV8RunsTheHookInASecondRunAndConverts(t *testing.T) {
 	root, m := nodeModuleProject(t, "vitest run", map[string]string{"vitest": "3.2.7", "@vitest/coverage-v8": "3.2.7", "ast-v8-to-istanbul": "0.3.12"},
 		map[string]string{"vitest.config.ts": "export default {};\n"})
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 3 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -89,7 +89,7 @@ func TestVitestWithCoverageV8RunsTheHookInASecondRunAndConverts(t *testing.T) {
 
 func TestVitestWithCoverageIstanbulHooksTheRunItself(t *testing.T) {
 	root, m := nodeModuleProject(t, "vitest run", map[string]string{"vitest": "3.2.7", "@vitest/coverage-istanbul": "3.2.7"}, nil)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -106,7 +106,7 @@ func TestVitestWithCoverageIstanbulHooksTheRunItself(t *testing.T) {
 
 func TestOldVitestWithoutIstanbulGetsAnInstallHint(t *testing.T) {
 	root, m := nodeModuleProject(t, "vitest run", map[string]string{"vitest": "3.1.0", "@vitest/coverage-v8": "3.1.0"}, nil)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "cannot set up per-test footprints: Vitest 3.1.0 has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@3.1.0" {
 		t.Errorf("hint %q", p.hint)
 	}
@@ -114,7 +114,7 @@ func TestOldVitestWithoutIstanbulGetsAnInstallHint(t *testing.T) {
 
 func TestMochaRunsWithoutFootprints(t *testing.T) {
 	root, m := nodeModuleProject(t, "mocha", map[string]string{"mocha-junit-reporter": "2.2.1", "c8": "10.1.3"}, nil)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil {
 		t.Fatalf("plan: hint %q", p.hint)
 	}

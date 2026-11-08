@@ -116,7 +116,12 @@ type plan struct {
 	hint        string                         // a missing tool/plugin: print and exit 1
 	cleanup     []string                       // files under out removed before the run (globs)
 	footprints  func() (*footprint.Doc, error) // --footprints: the standard file, nil when the language has no collector
+	prepare     []func() error                 // setup writes (collectors, generated configs), run before the steps
 }
+
+// setup defers a setup write to before the steps: building a plan only
+// probes, it never writes.
+func (p *plan) setup(fn func() error) { p.prepare = append(p.prepare, fn) }
 
 func (p *plan) covDir() string { return filepath.Join(p.out, "coverage") }
 
@@ -202,7 +207,12 @@ func testScript(dir string) (string, bool) {
 
 // buildPlan decides the commands for one module (§2.1).
 func buildPlan(root string, m module, opts Options) *plan {
-	p := &plan{module: m, out: Dir(root, m.language, m.dir)}
+	return buildPlanAt(root, m, opts, Dir(root, m.language, m.dir))
+}
+
+// buildPlanAt is buildPlan with every output under out.
+func buildPlanAt(root string, m module, opts Options, out string) *plan {
+	p := &plan{module: m, out: out}
 	noCov := opts.NoCoverage
 	switch m.language {
 	case "python":
@@ -306,10 +316,12 @@ func pythonFootprints(p *plan, root, py, data, jsonRep string, contexts bool) {
 		return
 	}
 	files := footprint.NewPythonFiles(p.out)
-	if err := files.Install(); err != nil {
-		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
-		return
-	}
+	p.setup(func() error {
+		if err := files.Install(); err != nil {
+			return fmt.Errorf("cannot write the footprint collector: %v", err)
+		}
+		return nil
+	})
 	run := &p.steps[0]
 	run.argv = append(run.argv, "-p", footprint.PythonPlugin)
 	run.env = append(run.env, files.Env()...)
@@ -343,14 +355,17 @@ func goPlan(p *plan, root string, noCov, footprints bool) {
 // through the generated wrapper, which runs one process per test.
 func goFootprints(p *plan, root, profile string, args []string) []string {
 	exe, err := os.Executable()
-	files := footprint.NewGoFiles(p.out)
-	if err == nil {
-		err = files.Install(exe, p.dir)
-	}
 	if err != nil {
 		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
 		return args
 	}
+	files := footprint.NewGoFiles(p.out)
+	p.setup(func() error {
+		if err := files.Install(exe, p.dir); err != nil {
+			return fmt.Errorf("cannot write the footprint collector: %v", err)
+		}
+		return nil
+	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildGo(root, p.dir, profile, files) }
 	return append(args, "-coverpkg=./...", "-exec", files.Exec)
@@ -509,10 +524,12 @@ func javaFootprints(p *plan, root string, args []string) []string {
 		return args
 	}
 	files := footprint.NewJavaFiles(p.out)
-	if err := files.Install(javac); err != nil {
-		p.hint = fmt.Sprintf("cannot set up per-test footprints: %v", err)
-		return args
-	}
+	p.setup(func() error {
+		if err := files.Install(javac); err != nil {
+			return fmt.Errorf("cannot set up per-test footprints: %v", err)
+		}
+		return nil
+	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildJava(root, p.dir, files) }
 	return append(args, files.MavenArgs(footprint.JavaIncludes(p.dir))...)
@@ -546,9 +563,12 @@ func rustPlan(p *plan, root string, noCov, footprints bool) {
 			{argv: []string{"cargo", "llvm-cov", "report", "--lcov", "--output-path", lcov}, optional: true},
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(config), 0o777); err == nil {
-		_ = os.WriteFile(config, []byte(NextestConfig), 0o666)
-	}
+	p.setup(func() error {
+		if err := os.MkdirAll(filepath.Dir(config), 0o777); err != nil {
+			return err
+		}
+		return os.WriteFile(config, []byte(NextestConfig), 0o666)
+	})
 	// nextest's store dir is target/nextest below the workspace, whatever CARGO_TARGET_DIR says
 	junit := filepath.Join(p.dir, "target", "nextest", "coderefinery", "junit.xml")
 	p.cleanup = append(p.cleanup, junit)

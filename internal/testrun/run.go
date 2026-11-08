@@ -219,6 +219,12 @@ func execute(root string, p *plan, opts Options, stdout, stderr io.Writer) (RunR
 	if err := os.MkdirAll(p.out, 0o777); err != nil {
 		return rec, 1, err
 	}
+	for _, fn := range p.prepare {
+		if err := fn(); err != nil {
+			fmt.Fprintf(stderr, "%s %s: %v\n", p.language, rec.Module, err)
+			return rec, 1, nil
+		}
+	}
 	if p.coverageRep != "" || p.contexts {
 		_ = os.MkdirAll(p.covDir(), 0o777)
 	}

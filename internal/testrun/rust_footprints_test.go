@@ -49,7 +49,7 @@ const fakeShowEnv = `[ "$*" = "llvm-cov show-env --branch" ] && echo "RUSTC_WRAP
 
 func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 	root, m := rustToolchain(t, fakeShowEnv)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -72,14 +72,14 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 		t.Errorf("report %s %s cleanup %v", p.coverageRep, p.granularity, p.cleanup)
 	}
 	t.Setenv("CARGO_TARGET_DIR", "/shared/target")
-	shared := buildPlan(root, m, Options{Footprints: true})
+	shared := preparedPlan(t, root, m, Options{Footprints: true})
 	if env := strings.Join(shared.steps[0].env, "\n"); !strings.Contains(env, "\nCARGO_TARGET_DIR=/shared/target/"+RustFootprintTarget+"/") ||
 		strings.Contains(env, "CARGO_TARGET_DIR="+build) {
 		t.Errorf("a shared target dir gets one build per crate dir: %q", shared.steps[0].env)
 	}
 	t.Setenv("CARGO_TARGET_DIR", "")
 	// smoke: without the flag the plan is today's
-	plain := buildPlan(root, m, Options{})
+	plain := preparedPlan(t, root, m, Options{})
 	if len(plain.steps) != 3 || plain.footprints != nil || strings.Join(plain.steps[0].argv[:3], " ") != "cargo llvm-cov nextest" || plain.steps[0].env != nil {
 		t.Errorf("plain plan changed: %+v", plain.steps)
 	}
@@ -88,14 +88,14 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 func TestRustFootprintsFallBackPerBinaryUnderACfgRunner(t *testing.T) {
 	root, m := rustToolchain(t, fakeShowEnv)
 	write(t, filepath.Join(m.dir, ".cargo", "config.toml"), "[target.'cfg(unix)']\nrunner = \"sudo -E\"\n", 0o666)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	files := footprint.NewRustFiles(p.out)
 	env := strings.Join(p.steps[0].env, "\n")
 	if p.hint != "" || !strings.HasSuffix(env, "\nLLVM_PROFILE_FILE="+files.PerBinaryProfile()) || strings.Contains(env, "_RUNNER=") || discover.Exists(files.Runner) {
 		t.Errorf("per binary: no runner, one %%m profile per binary: %q", p.steps[0].env)
 	}
 	t.Setenv("CARGO_TARGET_X86_64_UNKNOWN_FAKE_RUNNER", "valgrind -q")
-	p = buildPlan(root, m, Options{Footprints: true})
+	p = preparedPlan(t, root, m, Options{Footprints: true})
 	if script, _ := os.ReadFile(files.Runner); !strings.HasSuffix(string(script), "\nexec 'valgrind' '-q' \"$@\"\n") {
 		t.Errorf("the host's own runner is chained instead:\n%s", script)
 	}
@@ -103,7 +103,7 @@ func TestRustFootprintsFallBackPerBinaryUnderACfgRunner(t *testing.T) {
 
 func TestRustFootprintsNeedShowEnv(t *testing.T) {
 	root, m := rustToolchain(t, `echo "no such command: llvm-cov" >&2; exit 101`)
-	if p := buildPlan(root, m, Options{Footprints: true}); p.hint != "cannot set up per-test footprints: cargo llvm-cov show-env: exit status 101 no such command: llvm-cov" {
+	if p := preparedPlan(t, root, m, Options{Footprints: true}); p.hint != "cannot set up per-test footprints: cargo llvm-cov show-env: exit status 101 no such command: llvm-cov" {
 		t.Errorf("hint %q", p.hint)
 	}
 }

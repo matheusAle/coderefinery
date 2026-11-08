@@ -32,7 +32,7 @@ var mavenRun = []string{"mvn", "-q", "org.jacoco:jacoco-maven-plugin:0.8.12:prep
 
 func TestJavaFootprintsExtendTheMavenRunWithTheListener(t *testing.T) {
 	root, m := mavenModule(t, false)
-	p := buildPlan(root, m, Options{Footprints: true})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
@@ -49,7 +49,7 @@ func TestJavaFootprintsExtendTheMavenRunWithTheListener(t *testing.T) {
 		t.Errorf("cleanup %v granularity %s", p.cleanup, p.granularity)
 	}
 	// smoke: without the flag the plan is today's
-	plain := buildPlan(root, m, Options{})
+	plain := preparedPlan(t, root, m, Options{})
 	if !reflect.DeepEqual(plain.steps[0].argv, mavenRun) || plain.footprints != nil || len(plain.cleanup) != 3 {
 		t.Errorf("plain plan changed: %q %v", plain.steps[0].argv, plain.cleanup)
 	}
@@ -71,7 +71,7 @@ func TestGradleFootprintsAreOneLine(t *testing.T) {
 	write(t, filepath.Join(root, "gradlew"), "#!/bin/sh\n", 0o755)
 	write(t, filepath.Join(root, "build.gradle"), "plugins { id 'jacoco' }\n", 0o666)
 	src := write(t, filepath.Join(root, "src", "main", "java", "A.java"), "class A {}\n", 0o666)
-	p := buildPlan(root, module{language: "java", dir: root, files: []string{src}}, Options{Footprints: true})
+	p := preparedPlan(t, root, module{language: "java", dir: root, files: []string{src}}, Options{Footprints: true})
 	if p.hint != "" || p.tool != "gradle" || p.footprints == nil {
 		t.Fatalf("plan: %+v", p)
 	}
@@ -81,7 +81,7 @@ func TestGradleFootprintsAreOneLine(t *testing.T) {
 		stderr.String() != "java .: no footprints: Gradle footprints not supported yet (Maven only)\n" {
 		t.Errorf("doc %v stderr %q", doc, stderr.String())
 	}
-	if plain := buildPlan(root, module{language: "java", dir: root, files: []string{src}}, Options{}); plain.footprints != nil {
+	if plain := preparedPlan(t, root, module{language: "java", dir: root, files: []string{src}}, Options{}); plain.footprints != nil {
 		t.Error("smoke: a plain Gradle plan has no collector")
 	}
 }
