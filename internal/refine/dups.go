@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/crap"
+	"github.com/matheusAle/coderefinery/internal/assay"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/dry"
 	"github.com/matheusAle/coderefinery/internal/findings"
@@ -50,14 +50,14 @@ func (j *judge) dups() error {
 		kept = append(kept, e)
 	}
 	pairs := dry.FindDuplicates(kept, cfg.Thresholds.Dry)
-	names := newNamer(j.root)
-	for _, e := range kept { // file and source order: "#2" suffixes follow the source
-		names.ref(e.Language, e.Span)
+	refs, err := assay.DupRefs(j.root, pairs) // the sides' names, as assay keys dup pairs
+	if err != nil {
+		return err
 	}
 	tb := report.NewTable("ID", "Score", "Test function", "Same structure as")
 	tb.Columns[1].Right = true
 	for _, p := range pairs {
-		a, b := names.ref(p.Language, p.Left), names.ref(p.Language, p.Right)
+		a, b := refs[p.Left], refs[p.Right]
 		f := findings.Finding{Key: findings.PairKey(findings.DupTest, a, b), File: p.Left.File, Line: p.Left.StartLine, Value: round4(p.Score),
 			Threshold: cfg.Thresholds.Dry, Over: p.Score >= cfg.Thresholds.Dry,
 			Detail: detail(map[string]any{"a": span(p.Left), "b": span(p.Right), "language": p.Language})}
@@ -203,76 +203,4 @@ func stripHash(l string) string {
 		return l[:i]
 	}
 	return l
-}
-
-// namer resolves a span to the function it is, as assay keys dup pairs:
-// the function starting on the span's first line, else the innermost one
-// containing the span, else "<anon>" in the file's namespace; a second
-// span resolving to the same name gets "#2", "#3" in source order.
-type namer struct {
-	root  string
-	funcs map[string][]fnSpan
-	seen  map[string]map[string]int // file -> span -> ordinal suffix
-	used  map[string]int
-}
-
-type fnSpan struct {
-	ns, name   string
-	start, end int
-}
-
-func newNamer(root string) *namer {
-	return &namer{root: root, funcs: map[string][]fnSpan{}, seen: map[string]map[string]int{}, used: map[string]int{}}
-}
-
-func (n *namer) load(language, file string) []fnSpan {
-	if fs, ok := n.funcs[file]; ok {
-		return fs
-	}
-	var out []fnSpan
-	path := abs(n.root, file)
-	if text, err := source.Read(path); err == nil {
-		fns, _ := crap.FunctionsInFile(language, text, path, n.root)
-		for _, f := range fns {
-			out = append(out, fnSpan{f.Namespace, f.Name, f.StartLine, f.EndLine})
-		}
-	}
-	n.funcs[file] = out
-	return out
-}
-
-func (n *namer) ref(language string, s dry.Span) string {
-	fns := n.load(language, s.File)
-	var best *fnSpan
-	for i := range fns {
-		f := &fns[i]
-		if f.start == s.StartLine {
-			best = f
-			break
-		}
-		if f.start <= s.StartLine && f.end >= s.EndLine && (best == nil || f.end-f.start < best.end-best.start) {
-			best = f
-		}
-	}
-	ns, name := "", "<anon>"
-	if best != nil {
-		ns, name = best.ns, best.name
-	} else if len(fns) > 0 {
-		ns = fns[0].ns
-	}
-	ref := findings.Ref(s.File, ns, name)
-	key := span(s)
-	if n.seen[ref] == nil {
-		n.seen[ref] = map[string]int{}
-	}
-	ord, ok := n.seen[ref][key]
-	if !ok {
-		n.used[ref]++
-		ord = n.used[ref]
-		n.seen[ref][key] = ord
-	}
-	if ord > 1 {
-		ref += "#" + strconv.Itoa(ord)
-	}
-	return ref
 }

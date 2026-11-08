@@ -151,3 +151,40 @@ func TestIsStubShapes(t *testing.T) {
 		}
 	}
 }
+
+// A test helper pasted twice under one name: both sides start on a
+// function's first line, so assay's SpanRefs names the first after the
+// function and the second as a nested span of its own definition
+// ("helper#1"); the old local namer said "helper" and "helper#2".
+const pastedHelperTest = `from shop.cart import Cart
+
+
+def helper():
+    cart = Cart()
+    cart.add("a", 2)
+    cart.add("b", 3)
+    assert cart.total() == 5
+    assert cart.count() == 2
+
+
+def helper():
+    cart = Cart()
+    cart.add("c", 2)
+    cart.add("d", 3)
+    assert cart.total() == 5
+    assert cart.count() == 2
+`
+
+func TestDupTestSidesAreNamedAsAssayNamesDupSides(t *testing.T) {
+	w := newWorld(t)
+	write(t, w.root, "tests/test_cart.py", pastedHelperTest)
+	res := run(t, w, func(o *Options) { o.Only = map[string]bool{Dups: true} })
+	want := []string{string(findings.PairKey(findings.DupTest, "tests/test_cart.py#tests.test_cart/helper",
+		"tests/test_cart.py#tests.test_cart/helper#1"))}
+	if got := keys(res.Findings); !reflect.DeepEqual(got, want) {
+		t.Fatalf("dup-test findings:\n got %v\nwant %v", got, want)
+	}
+	if f := res.Findings[0]; f.Line != 4 || f.Value != 1 || !f.Over {
+		t.Errorf("finding %+v", f)
+	}
+}

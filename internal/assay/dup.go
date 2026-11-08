@@ -55,7 +55,7 @@ func (w *work) dry(res *Result) (sectionOut, error) {
 		return out, err
 	}
 	dups := dry.FindDuplicates(entries, cfg.Thresholds.Dry)
-	refs, err := w.dupRefs(dups)
+	refs, err := DupRefs(w.root, dups)
 	if err != nil {
 		return out, err
 	}
@@ -84,16 +84,17 @@ func (w *work) dry(res *Result) (sectionOut, error) {
 	return out, nil
 }
 
-// dupRefs names every side of dups: per file, SpanRefs over all of the
-// file's dryer candidates and crapper's functions.
-func (w *work) dupRefs(dups []dry.Duplicate) (map[dry.Span]string, error) {
+// DupRefs names every side of dups (dryer pairs under root, repo-relative
+// files): per file, SpanRefs over all of the file's dryer candidates and
+// crapper's functions. assay's dup and refine's dup-test keys use it.
+func DupRefs(root string, dups []dry.Duplicate) (map[dry.Span]string, error) {
 	byFile := map[string]bool{}
 	for _, d := range dups {
 		byFile[d.Left.File], byFile[d.Right.File] = true, true
 	}
 	out := map[dry.Span]string{}
 	for file := range byFile {
-		path := discover.JoinRoot(w.root, file)
+		path := discover.JoinRoot(root, file)
 		text, err := source.Read(path)
 		if err != nil {
 			return nil, err
@@ -104,7 +105,7 @@ func (w *work) dupRefs(dups []dry.Duplicate) (map[dry.Span]string, error) {
 		for i, c := range cands {
 			spans[i] = Span{c.StartLine, c.EndLine}
 		}
-		fns, _ := crap.FunctionsInFile(discover.LanguageOf(path), text, file, w.root)
+		fns, _ := crap.FunctionsInFile(discover.LanguageOf(path), text, file, root)
 		for span, ref := range SpanRefs(file, fns, spans) {
 			out[dry.Span{File: file, StartLine: span.Start, EndLine: span.End}] = ref
 		}
