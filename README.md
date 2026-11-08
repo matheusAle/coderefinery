@@ -101,8 +101,8 @@ Other ways:
 ## Measure
 
 `coderefinery measure` is the first command of the new surface
-(measure → assay → refine over one store, `docs/design-cli.md`; assay and
-refine land in v0.2.0, when the commands below retire). It runs each
+(measure → assay → refine over one store, `docs/design-cli.md`; the
+commands below retire in v0.2.0). It runs each
 module's tests once and stores what they do in `.coderefinery/coderefinery.db`
 (SQLite, a rebuildable cache):
 
@@ -147,6 +147,40 @@ an error), for example `{"thresholds": {"crap": 8}, "measure": {"test-command":
 Plans per language live in `internal/measure/plan_<lang>.go` (Python today;
 the other languages are being ported from `coderefinery test`, which keeps
 working meanwhile, as do every command below).
+
+## Assay
+
+`coderefinery assay` judges the code from its source and what `measure`
+stored; it never runs tests. It replaces `crap`, `dry`, `dry --jsx` and
+`react` (they keep working until the v0.2.0 cut):
+
+```bash
+coderefinery measure && coderefinery assay   # CRAP, duplicates, duplicate JSX, React metrics
+coderefinery assay --only crap,dry           # some sections: crap, dry, jsx, react
+coderefinery assay --changed                 # list only findings in changed files (--base REF: since the merge base)
+coderefinery assay --set thresholds.crap=8 --top 20
+coderefinery --json assay                    # {"schema":1,"command":"assay","snapshot","sections","findings","not_judged"}
+```
+
+| section | finding | offends at | key |
+|---|---|---|---|
+| `crap` | CRAP = CC² × (1 − cov)³ + CC per function; React components and hooks split into their callbacks and handlers (`react.split`, default true) | `thresholds.crap` (10) | `crap:<file>#<ns>/<name>` |
+| `dry` | two functions with the same structure (source files; test pairs are refine's) | score ≥ `thresholds.dry` (0.8) | `dup:<file>#<ns>/<name>\|<…>` |
+| `jsx` | two JSX subtrees with the same structure | score ≥ `thresholds.jsx` (0.8) | `jsx:<file>#<unit>><tag path>\|<…>` |
+| `react` | a component or hook metric over its `react.<metric>` limit (`null` = off) | > the limit | `react:<file>#<unit>#<metric>` |
+
+Coverage comes from the store's coverage layer of the working tree's
+snapshot (else the newest measured one) and is read the way crapper reads
+its reports, so CRAP values are upstream's for the same coverage. What
+cannot be judged is printed with its reason and the measure command that
+adds it: without coverage (no `measure`, `--no-coverage`, an unmeasured
+module) CRAP is N/A and a function offends at CC ≥ `thresholds.crap`; a file
+changed since measure is N/A until it is measured again. Findings carry an
+8-character id and a line-free key (they survive edits) and are written to
+the store; `--changed`/`--base` only narrow what is listed (the math uses the
+whole tree). Exit status: 0 nothing over a threshold, 3 a finding over (an
+accepted decision never gates), 4 a section not judged whose layer
+`gate.require` lists or that `--only` names; `--report-only` exits 0.
 
 ## Refine
 

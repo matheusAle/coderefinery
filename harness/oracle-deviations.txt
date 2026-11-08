@@ -28,7 +28,6 @@ store  mutate/go-footprints/include-uncovered  want-survived  upstream runs the 
 store  crap/typescript/coverage     coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/typescript/upstream-coverage
 store  crap/ts-footprints/coverage  coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/ts-footprints/upstream-coverage
 store  crap/react/coverage          coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/react/upstream-coverage
-store  crap/javascript/coverage     coverage-values  coverage collection differs by design (node --test lcov vs crapper's c8); formula proven by crap/javascript/upstream-coverage
 store  crap/js-footprints/coverage  coverage-values  coverage collection differs by design (Jest babel-istanbul vs crapper's c8); formula proven by crap/js-footprints/upstream-coverage
 store  crap/js-jest-tests/coverage  coverage-values  coverage collection differs by design (Jest babel-istanbul vs crapper's c8); formula proven by crap/js-jest-tests/upstream-coverage
 

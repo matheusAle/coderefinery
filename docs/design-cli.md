@@ -84,7 +84,10 @@ otherwise skipped with a note (Phase 1, `internal/measure`).
 callback and handler entries, design-react §3), `dry` (function pairs), `jsx` (JSX subtree pairs),
 `react` (unit metrics + renders when measured). `--top N` (0 = all) limits table rows; findings
 are never truncated. `--report-only` exits 0 even with findings. `--changed/--base` lists only
-findings in changed files (math still uses the whole tree).
+findings in changed files (math still uses the whole tree). A section named with `--only` requires
+its layers: missing, it exits 4 like `gate.require` (as refine). JS/TS coverage is measure's own
+instrumentation, not crapper's runner, so those CRAP values are oracle deviations ("coverage
+collection differs by design"); the formula is proven on crapper's own report (§7).
 
 ### 2.4 refine (test relevance; results + footprints + mutants layers)
 
