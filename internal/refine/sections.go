@@ -226,7 +226,7 @@ func (j *judge) levels() error {
 		}
 	}
 	tb := report.NewTable("ID", "Function", "Levels", "Advice")
-	var data []map[string]any
+	data := []map[string]any{}
 	for _, g := range groups {
 		file := fileOf[g.Namespace+"\x00"+g.Form]
 		var parts []string
@@ -267,7 +267,7 @@ func (j *judge) levels() error {
 	if len(groups) > 0 {
 		summary = fmt.Sprintf("%d %s tested at several levels", len(groups), plural(len(groups), "function", "functions"))
 	}
-	j.res.Sections[Levels] = map[string]any{"functions": len(groups)}
+	j.res.Sections[Levels] = map[string]any{"functions": len(groups), "groups": data}
 	j.res.Text = append(j.res.Text, report.Section{Name: Levels, Title: "Same function, different levels", Summary: summary, Table: tb})
 	return nil
 }
