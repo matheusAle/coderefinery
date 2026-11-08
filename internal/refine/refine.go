@@ -67,6 +67,7 @@ type Options struct {
 	Only        map[string]bool // nil = every section; named sections are required (report.Exit)
 	Group       bool            // one row per parametrized test (cases fold onto their base)
 	Changed     bool            // list only findings in changed files (math over everything)
+	Base        string          // --base REF: list only findings in files changed since merge-base(HEAD, REF)
 	ReportOnly  bool
 	Tool        string
 	Stderr      io.Writer
@@ -525,8 +526,11 @@ func (j *judge) noteAccepted(set *decisions.Set) {
 // or substring filters keep those whose file matches.
 func (j *judge) shown() ([]findings.Finding, error) {
 	var changed map[string]bool
-	if j.opts.Changed {
+	if j.opts.Changed || j.opts.Base != "" {
 		files, err := discover.ChangedFiles(j.root)
+		if j.opts.Base != "" {
+			files, err = discover.ChangedSince(j.root, j.opts.Base)
+		}
 		if err != nil {
 			return nil, err
 		}

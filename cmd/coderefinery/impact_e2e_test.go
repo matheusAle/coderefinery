@@ -408,3 +408,36 @@ func TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact(t *tes
 		t.Errorf("the checkout is removed after the diff: %v", err)
 	}
 }
+
+// TestRefineBaseListsOnlyFindingsOfFilesChangedSinceTheBase: refine --base
+// scopes the listing to the change (the math covers every test), like
+// --changed for the working tree.
+func TestRefineBaseListsOnlyFindingsOfFilesChangedSinceTheBase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs pytest")
+	}
+	needsDir("fixtures/python-footprints/.venv")(t)
+	root := copyFixture(t, "python-footprints")
+	gitRoot(t, root)
+	base := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
+	measureOK(t, root, "--per-test")
+	edit("tests/test_quote.py", "def test_two_items_are_counted", "# counted\ndef test_two_items_are_counted")(t, root)
+	testutil.Git(t, root, "commit", "-qam", "comment")
+	measureOK(t, root, "--base", base)
+	all := refineRun(t, root, "--report-only")
+	scoped := refineRun(t, root, "--report-only", "--base", base)
+	var keys []string
+	for _, f := range scoped.doc.Findings {
+		keys = append(keys, f.Key)
+		if strings.HasPrefix(f.Key, "arm:src/shop/") || strings.Contains(f.Key, "tests/unit/") {
+			t.Errorf("--base listed %s, which concerns no changed file", f.Key)
+		}
+	}
+	if len(keys) == 0 || len(all.doc.Findings) <= len(keys) {
+		t.Fatalf("--base listed %v of %d findings", keys, len(all.doc.Findings))
+	}
+	if code, _, stderr := runCapture([]string{"refine", "--root", root, "--changed", "--base", base}, "v1"); code != 1 ||
+		!strings.Contains(stderr, "--changed and --base exclude each other") {
+		t.Fatalf("both: exit %d %s", code, stderr)
+	}
+}

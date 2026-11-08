@@ -39,6 +39,7 @@ Flags:
   --group           one row per parametrized test (cases fold onto their base)
   --changed         list only findings in added, modified or untracked files (a test
                     also when it kills a mutant in one); the math covers every test
+  --base REF        the same for the files changed since the merge base with REF
   --report-only     exit 0 even with findings
 
 Exit status: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed test,
@@ -49,8 +50,14 @@ gate.require layer was not judged.
 func runRefine(ctx context.Context, c *Context) int {
 	opts := refine.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, Group: c.Flags["group"] == "true",
 		Changed: c.Flags["changed"] == "true", ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Stderr: c.Stderr}
-	if _, ok := c.Flags["base"]; ok {
-		return fail(c.Stderr, &usageError{"--base is not available yet (design-cli §8: Phase 3 diff)"}, registry["refine"])
+	if v, ok := c.Flags["base"]; ok {
+		if v == "" {
+			return fail(c.Stderr, &usageError{"--base needs a ref"}, registry["refine"])
+		}
+		if opts.Changed {
+			return fail(c.Stderr, &usageError{"--changed and --base exclude each other"}, registry["refine"])
+		}
+		opts.Base = v
 	}
 	if v, ok := c.Flags["only"]; ok {
 		opts.Only = map[string]bool{}
