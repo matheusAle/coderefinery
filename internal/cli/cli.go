@@ -19,15 +19,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/measure"
-)
-
-// Exit codes (§2.7), the same for every command.
-const (
-	ExitOK        = 0 // ok; no unaccepted finding at or over a threshold
-	ExitError     = 1 // usage, config, git or internal error
-	ExitCannot    = 2 // cannot measure: a test or build failed, no results, a tool missing
-	ExitGate      = 3 // gate failed (diff: a regression)
-	ExitNotJudged = 4 // a layer listed in gate.require is missing or stale
+	"github.com/matheusAle/coderefinery/internal/report"
 )
 
 // Env is what the binary passes in.
@@ -212,7 +204,7 @@ func Main(args []string, env Env, stdout, stderr io.Writer) int {
 	}
 	if help {
 		fmt.Fprint(stdout, cmd.usage+globalUsage)
-		return ExitOK
+		return report.ExitOK
 	}
 	getwd := env.Getwd
 	if getwd == nil {
@@ -249,7 +241,7 @@ func fail(stderr io.Writer, err error, cmd *command) int {
 	if errors.As(err, &ue) && cmd != nil {
 		fmt.Fprintf(stderr, "Run \"coderefinery %s --help\" for its flags.\n", cmd.name)
 	}
-	return ExitError
+	return report.ExitError
 }
 
 const globalUsage = `

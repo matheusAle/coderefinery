@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -66,17 +67,17 @@ func TestMainExitCodesAndHelp(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	code, stdout, _ := run("measure", "--help")
-	if code != ExitOK || !strings.HasPrefix(stdout, "Usage: coderefinery measure") || !strings.Contains(stdout, "Global flags:") ||
+	if code != report.ExitOK || !strings.HasPrefix(stdout, "Usage: coderefinery measure") || !strings.Contains(stdout, "Global flags:") ||
 		!strings.Contains(stdout, "4 a layer gate.require lists is missing") {
 		t.Fatalf("help: %d %q", code, stdout)
 	}
 	code, stdout, stderr := run("--root", filepath.Join(root, "absent"), "measure")
-	if code != ExitError || stdout != "" || !strings.Contains(stderr, "is not a directory") {
+	if code != report.ExitError || stdout != "" || !strings.Contains(stderr, "is not a directory") {
 		t.Fatalf("bad root: %d %q", code, stderr)
 	}
 	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"), `{"thresholds":{"crap":"x"}}`)
 	code, _, stderr = run("measure", "--plan")
-	if code != ExitError || !strings.HasSuffix(stderr, "config.json: thresholds.crap: want a number, got string\n") {
+	if code != report.ExitError || !strings.HasSuffix(stderr, "config.json: thresholds.crap: want a number, got string\n") {
 		t.Fatalf("bad config: %d %q", code, stderr)
 	}
 	if err := os.Remove(filepath.Join(root, ".coderefinery", "config.json")); err != nil {
@@ -84,7 +85,7 @@ func TestMainExitCodesAndHelp(t *testing.T) {
 	}
 	testutil.WriteFile(t, filepath.Join(root, "x.py"), "X = 1\n")
 	code, stdout, stderr = run("measure", "--plan", "--json", "--test-command", "true")
-	if code != ExitOK || !strings.Contains(stdout, `"command": "measure --plan"`) || !strings.Contains(stdout, `"action": "would run"`) {
+	if code != report.ExitOK || !strings.Contains(stdout, `"command": "measure --plan"`) || !strings.Contains(stdout, `"action": "would run"`) {
 		t.Fatalf("plan json: %d %q %q", code, stdout, stderr)
 	}
 }
