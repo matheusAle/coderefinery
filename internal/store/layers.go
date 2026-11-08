@@ -383,6 +383,10 @@ type Footprint struct {
 	Path        string // set by reads
 	Lines       Bits
 	Units       Bits // unit ordinals (Units)
+	// SetupLines and SetupUnits are the subsets of Lines and Units the test
+	// executed only in its setup or teardown (fixtures), never in its own
+	// body; empty when the collector has no phases (schema 2).
+	SetupLines, SetupUnits Bits
 }
 
 func (w *RunWriter) testID(key string) (int64, error) {
@@ -400,8 +404,8 @@ func (w *RunWriter) Footprints(fps []Footprint) error {
 		if err != nil {
 			return err
 		}
-		if err := w.tx.execP(`INSERT INTO footprint(test_id, fv_id, lines, units) VALUES (?, ?, ?, ?)`,
-			id, fp.FileVersion, fp.Lines.canon(), fp.Units.canon()); err != nil {
+		if err := w.tx.execP(`INSERT INTO footprint(test_id, fv_id, lines, units, setup_lines, setup_units) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, fp.FileVersion, fp.Lines.canon(), fp.Units.canon(), fp.SetupLines.canon(), fp.SetupUnits.canon()); err != nil {
 			return err
 		}
 	}
@@ -410,7 +414,7 @@ func (w *RunWriter) Footprints(fps []Footprint) error {
 
 // Footprints is a run's footprints, by test key and path.
 func (s *Store) Footprints(ctx context.Context, runID int64) ([]Footprint, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT t.key, p.fv_id, f.path, p.lines, p.units FROM footprint p
+	rows, err := s.r.QueryContext(ctx, `SELECT t.key, p.fv_id, f.path, p.lines, p.units, p.setup_lines, p.setup_units FROM footprint p
 		JOIN test t ON t.id = p.test_id JOIN file_version v ON v.id = p.fv_id JOIN file f ON f.id = v.file_id
 		WHERE t.run_id = ? ORDER BY t.key, f.path`, runID)
 	if err != nil {
@@ -420,7 +424,8 @@ func (s *Store) Footprints(ctx context.Context, runID int64) ([]Footprint, error
 	var out []Footprint
 	for rows.Next() {
 		var fp Footprint
-		if err := rows.Scan(&fp.Test, &fp.FileVersion, &fp.Path, (*[]byte)(&fp.Lines), (*[]byte)(&fp.Units)); err != nil {
+		if err := rows.Scan(&fp.Test, &fp.FileVersion, &fp.Path, (*[]byte)(&fp.Lines), (*[]byte)(&fp.Units),
+			(*[]byte)(&fp.SetupLines), (*[]byte)(&fp.SetupUnits)); err != nil {
 			return nil, err
 		}
 		out = append(out, fp)

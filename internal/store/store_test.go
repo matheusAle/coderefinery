@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func strs(t testing.TB, s *Store, q string, args ...any) []string {
 	return out
 }
 
-func TestOpenCreatesSchemaV1(t *testing.T) {
+func TestOpenCreatesTheCurrentSchema(t *testing.T) {
 	s := openTest(t, "")
 	ctx := context.Background()
 	if !strings.HasSuffix(s.Path(), "/.coderefinery/coderefinery.db") {
@@ -80,11 +81,11 @@ func TestOpenCreatesSchemaV1(t *testing.T) {
 	eq(t, "virtual tables", strs(t, s, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name"),
 		[]string{"func_span", "search", "unit_span"})
 	eq(t, "meta", strs(t, s, "SELECT key || '=' || value FROM meta ORDER BY key"),
-		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "schema=1"})
+		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "migrated_by=v9.9.9-test 2026-11-08T12:00:00Z", "schema=" + strconv.Itoa(SchemaVersion)})
 
 	v, err := s.Versions(ctx)
 	must(t, err)
-	if v.Schema != 1 || !strings.HasPrefix(v.SQLite, "3.") {
+	if v.Schema != SchemaVersion || !strings.HasPrefix(v.SQLite, "3.") {
 		t.Fatalf("versions %+v", v)
 	}
 
@@ -104,7 +105,7 @@ func TestOpenCreatesSchemaV1(t *testing.T) {
 	s2 := openTest(t, root)
 	eq(t, "rebuilt on reopen", s2.Rebuilt(), "")
 	eq(t, "meta after reopen", strs(t, s2, "SELECT key || '=' || value FROM meta ORDER BY key"),
-		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "schema=1"})
+		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "migrated_by=v9.9.9-test 2026-11-08T12:00:00Z", "schema=" + strconv.Itoa(SchemaVersion)})
 }
 
 // fixture writes one snapshot with one run of every layer and returns the ids.

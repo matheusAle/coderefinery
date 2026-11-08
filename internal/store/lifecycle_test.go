@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -45,23 +47,71 @@ func TestMigrationUpgradeKeepsData(t *testing.T) {
 	var uv, x int
 	must(t, up.r.QueryRow("PRAGMA user_version").Scan(&uv))
 	must(t, up.r.QueryRow("SELECT x FROM extra").Scan(&x))
-	eq(t, "upgraded to 2 with the new table", []int{uv, x}, []int{2, 7})
+	eq(t, "upgraded one past SchemaVersion with the new table", []int{uv, x}, []int{SchemaVersion + 1, 7})
 	eq(t, "rebuilt", up.Rebuilt(), "")
 	snaps, err := up.Snapshots(context.Background())
 	must(t, err)
 	eq(t, "measured data survived", len(snaps), 1)
 	eq(t, "meta records the migration", strs(t, up, "SELECT key || '=' || value FROM meta ORDER BY key"),
-		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "migrated_by=vtest 2026-11-08T12:00:00Z", "schema=2"})
+		[]string{"created_by=v9.9.9-test 2026-11-08T12:00:00Z", "migrated_by=vtest 2026-11-08T12:00:00Z", "schema=" + strconv.Itoa(SchemaVersion+1)})
 	must(t, up.Close())
 
-	// This build only knows schema 1: refuse, never downgrade.
+	// This build only knows SchemaVersion: refuse, never downgrade.
 	_, err = openWith(t, root, embedded)
-	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), "schema 2, this build reads 1") {
+	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), fmt.Sprintf("schema %d, this build reads %d", SchemaVersion+1, SchemaVersion)) {
 		t.Fatalf("newer schema: %v", err)
 	}
 	if _, err := os.Stat(DBPath(root)); err != nil {
 		t.Fatalf("a newer store must be left alone: %v", err)
 	}
+}
+
+// Schema 1 -> 2 (002_footprint_setup.sql): footprints measured before the
+// setup bitsets existed keep their lines and units and read back with no
+// setup-only part; new rows store and read it.
+func TestMigrationTwoAddsFootprintSetupBitsets(t *testing.T) {
+	root := t.TempDir()
+	v1 := func() ([]migration, error) { list, err := embedded(); return list[:1], err }
+	old, err := openWith(t, root, v1)
+	must(t, err)
+	_, err = old.w.Exec(`INSERT INTO module(dir, lang, tool) VALUES ('.', 'python', 'pytest');
+		INSERT INTO run(module_id, layer, input_hash, producer, options, tool, status, created, complete)
+			VALUES (1, 'footprints', 'h', 1, '{}', 'v', 'ok', '2026-11-08T12:00:00Z', 1);
+		INSERT INTO test(run_id, key, locator, file, suite, name, base, status) VALUES (1, 't::a', 't', 't', '[]', 'a', 't::a', 'pass');
+		INSERT INTO file(path) VALUES ('src/a.py');
+		INSERT INTO file_version(file_id, blob, lines) VALUES (1, 'b', 9);
+		INSERT INTO footprint(test_id, fv_id, lines, units) VALUES (1, 1, x'06', x'01');`)
+	must(t, err)
+	must(t, old.Close())
+
+	s, err := openWith(t, root, embedded)
+	must(t, err)
+	eq(t, "rebuilt", s.Rebuilt(), "")
+	fps, err := s.Footprints(context.Background(), 1)
+	must(t, err)
+	eq(t, "old row: lines 1,2, unit 0, nothing setup-only", []any{len(fps), fps[0].Lines.Ints(), fps[0].Units.Ints(), fps[0].SetupLines, fps[0].SetupUnits},
+		[]any{1, []int{1, 2}, []int{0}, Bits(nil), Bits(nil)})
+	must(t, s.Update(context.Background(), func(tx *Tx) error {
+		snap, err := tx.Snapshot("c1", "tree2", false)
+		if err != nil {
+			return err
+		}
+		rw, err := tx.NewRun(snap.ID, RunKey{Module: 1, Layer: Footprints, InputHash: "h2", Producer: 2, Options: "{}"})
+		if err != nil {
+			return err
+		}
+		if err := rw.Tests([]Test{{Key: "t::b", Status: TestPass}}); err != nil {
+			return err
+		}
+		if err := rw.Footprints([]Footprint{{Test: "t::b", FileVersion: 1, Lines: BitsOf(3, 4, 5), SetupLines: BitsOf(5), SetupUnits: BitsOf(1)}}); err != nil {
+			return err
+		}
+		return rw.Finish(RunOK, "", 0)
+	}))
+	fps, err = s.Footprints(context.Background(), 2)
+	must(t, err)
+	eq(t, "new row keeps its setup-only lines and units", []any{fps[0].Lines.Ints(), fps[0].SetupLines.Ints(), fps[0].SetupUnits.Ints()},
+		[]any{[]int{3, 4, 5}, []int{5}, []int{1}})
 }
 
 func TestFailedMigrationRebuilds(t *testing.T) {
@@ -106,7 +156,7 @@ func TestCorruptStoreRebuilds(t *testing.T) {
 	}
 	v, err := s.Versions(context.Background())
 	must(t, err)
-	eq(t, "fresh schema", v.Schema, 1)
+	eq(t, "fresh schema", v.Schema, SchemaVersion)
 }
 
 func TestLoadMigrations(t *testing.T) {

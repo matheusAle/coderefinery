@@ -1,4 +1,4 @@
-# internal/store — schema v1 (frozen on Day 0)
+# internal/store — schema v2 (v1 frozen on Day 0)
 
 The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db`, SQLite through
 `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`). It is a cache: delete it and the next `measure`
@@ -62,7 +62,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   store is refused (`ErrNewerSchema`); a corrupt file or a script failing on old data moves the DB
   to `coderefinery.db.broken-<ts>` and rebuilds (`Store.Rebuilt()`); busy or I/O errors never do.
 
-## Tables (`migrations/001_schema.sql`; all STRICT, times RFC 3339 UTC)
+## Tables (`migrations/001_schema.sql` + `002_footprint_setup.sql`; all STRICT, times RFC 3339 UTC)
 
 | table | one row per | key columns |
 |---|---|---|
@@ -77,7 +77,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 | `test` | (run, key) | testresult.Case fields + `flaky` |
 | `cov` | (run, fv) | `granularity`, bitsets `exec`, `hit` (lines), `units`, `taken` (unit ordinals) |
 | `cov_method` | method counter | JaCoCo / Cloverage `covered`, `missed` |
-| `footprint` | (test, fv) | bitsets `lines`, `units` |
+| `footprint` | (test, fv) | bitsets `lines`, `units`; `setup_lines`, `setup_units` (schema 2): the subsets only fixtures (pytest setup/teardown) executed |
 | `target` | (test, fv, line) | `name`, `func_id` (nullable); line 0 = whole file |
 | `mutant` | (run, func, site) | span, `op`, `original`, `replacement`, `label`, `outcome` ∈ killed, survived, uncovered; `sentinel` ∈ '', `<timeout>`, `<build>`; `narrowed`, `carried_from` |
 | `kill` | (mutant, test_key) | joined on the canonical test id, not a test row |
