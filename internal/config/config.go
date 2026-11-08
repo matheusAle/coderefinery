@@ -336,7 +336,7 @@ func (c Config) Validate() error {
 			bad("%s must be ≥ 1, got %d", k, v)
 		}
 	}
-	for k, v := range c.React.limits() {
+	for k, v := range c.React.Limits() {
 		if v != nil && *v < 0 {
 			bad("react.%s must be ≥ 0 or null (off), got %d", k, *v)
 		}
@@ -372,8 +372,9 @@ func (c Config) Validate() error {
 	return errors.New(strings.Join(errs, "; "))
 }
 
-// limits is the React metric limits by key.
-func (r React) limits() map[string]*int {
+// Limits is the React metric limits by key (the --max-<key> flags of
+// design-react §5); nil = off.
+func (r React) Limits() map[string]*int {
 	return map[string]*int{"props": r.Props, "bool-props": r.BoolProps, "pass-through": r.PassThrough, "state": r.State,
 		"effects": r.Effects, "deps": r.Deps, "setter-effects": r.SetterEffects, "jsx-depth": r.JSXDepth, "nested": r.Nested,
 		"elements": r.Elements, "inline-functions": r.InlineFunctions, "inline-objects": r.InlineObjects}

@@ -41,3 +41,26 @@ func TestChangedFilesOutsideARepoIsAGitError(t *testing.T) {
 		t.Fatalf("ChangedFiles outside a repo = %v (%#v)", err, gerr)
 	}
 }
+
+func TestChangedSinceListsCommitsAfterTheMergeBaseAndTheWorkingTree(t *testing.T) {
+	repo := Resolve(t.TempDir())
+	testutil.InitRepo(t, repo)
+	testutil.WriteFile(t, filepath.Join(repo, "a.py"), "x = 1\n")
+	testutil.WriteFile(t, filepath.Join(repo, "b.py"), "x = 1\n")
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-q", "-m", "base")
+	testutil.Git(t, repo, "branch", "main-line")
+	testutil.WriteFile(t, filepath.Join(repo, "a.py"), "x = 2\n") // committed on the branch
+	testutil.Git(t, repo, "commit", "-qam", "change a")
+	testutil.WriteFile(t, filepath.Join(repo, "c.py"), "y = 1\n") // untracked
+	got, err := ChangedSince(repo, "main-line")
+	want := []string{filepath.Join(repo, "a.py"), filepath.Join(repo, "c.py")}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ChangedSince = %v, %v; want %v", got, err, want)
+	}
+	_, err = ChangedSince(repo, "no-such-ref")
+	var gerr *GitError
+	if !errors.As(err, &gerr) || gerr.Message == "" {
+		t.Fatalf("an unknown ref: %v", err)
+	}
+}

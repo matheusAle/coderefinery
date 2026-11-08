@@ -30,9 +30,10 @@ func rel(root, p string) string {
 	return r
 }
 
-// selectFiles is crap's selection (a path, else a substring filter) minus
-// paths.exclude; paths.include stands in for absent positionals.
-func selectFiles(root string, positionals, include, exclude []string) ([]string, error) {
+// SelectFiles is crap's selection (a path, else a substring filter) minus
+// paths.exclude; paths.include stands in for absent positionals. Measure and
+// assay select the same files.
+func SelectFiles(root string, positionals, include, exclude []string) ([]string, error) {
 	if len(positionals) == 0 {
 		positionals = include
 	}
@@ -42,7 +43,7 @@ func selectFiles(root string, positionals, include, exclude []string) ([]string,
 	}
 	var out []string
 	for _, f := range files {
-		if !excluded(rel(root, f), exclude) {
+		if !Excluded(rel(root, f), exclude) {
 			out = append(out, discover.Resolve(f))
 		}
 	}
@@ -50,9 +51,9 @@ func selectFiles(root string, positionals, include, exclude []string) ([]string,
 	return out, nil
 }
 
-// excluded is whether rel matches a pattern: a path prefix (dir or file)
+// Excluded is whether rel matches a pattern: a path prefix (dir or file)
 // or a glob (path.Match on the path, or ** for any depth below a prefix).
-func excluded(rel string, patterns []string) bool {
+func Excluded(rel string, patterns []string) bool {
 	for _, p := range patterns {
 		p = strings.TrimSuffix(p, "/")
 		if rel == p || strings.HasPrefix(rel, p+"/") {

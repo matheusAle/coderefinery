@@ -173,8 +173,8 @@ func TestExcludedMatchesPrefixesAndGlobs(t *testing.T) {
 		rel  string
 		want bool
 	}{{"gen/a.py", true}, {"gen", true}, {"generic/a.py", false}, {"docs/x/y.md", true}, {"src/a_pb2.py", true}, {"src/a.py", false}} {
-		if got := excluded(c.rel, []string{"gen/", "docs/**", "src/*_pb2.py"}); got != c.want {
-			t.Errorf("excluded(%q) = %v", c.rel, got)
+		if got := Excluded(c.rel, []string{"gen/", "docs/**", "src/*_pb2.py"}); got != c.want {
+			t.Errorf("Excluded(%q) = %v", c.rel, got)
 		}
 	}
 }

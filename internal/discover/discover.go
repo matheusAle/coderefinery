@@ -273,6 +273,39 @@ func ChangedFiles(root string) ([]string, error) {
 	return found, nil
 }
 
+// ChangedSince is the regular files below root that differ between the
+// merge base of HEAD and ref and the working tree (committed, staged or
+// not), plus ChangedFiles (untracked ones included), resolved and sorted:
+// what `--base REF` scopes a report to (docs/design-cli.md §2.1).
+func ChangedSince(root, ref string) ([]string, error) {
+	base, gerr, err := git(root, "merge-base", "HEAD", ref)
+	if err == nil && gerr == nil {
+		var top, diff string
+		if top, gerr, err = git(root, "rev-parse", "--show-toplevel"); err == nil && gerr == nil {
+			diff, gerr, err = git(root, "diff", "--name-only", "-z", "--no-renames", strings.TrimSpace(base), "--", ".")
+			if err == nil && gerr == nil {
+				found, err := ChangedFiles(root)
+				if err != nil {
+					return nil, err
+				}
+				limit := Resolve(root)
+				for _, name := range strings.Split(diff, "\x00") {
+					path := Resolve(filepath.Join(strings.TrimSpace(top), name))
+					if name != "" && IsFile(path) && IsRelativeTo(path, limit) && !contains(found, path) {
+						found = append(found, path)
+					}
+				}
+				sort.Strings(found)
+				return found, nil
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, gerr
+}
+
 // RelativeOrSelf is path relative to base, or path itself when it is not
 // below base.
 func RelativeOrSelf(path, base string) string {

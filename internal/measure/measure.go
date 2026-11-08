@@ -259,7 +259,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 func planJobs(opts Options, rep *Report) ([]*job, error) {
 	root := opts.Root
 	level := Level{Coverage: !opts.NoCoverage, PerTest: opts.PerTest}
-	files, err := selectFiles(root, opts.Positionals, opts.Config.Paths.Include, opts.Config.Paths.Exclude)
+	files, err := SelectFiles(root, opts.Positionals, opts.Config.Paths.Include, opts.Config.Paths.Exclude)
 	if err != nil {
 		return nil, err
 	}

@@ -193,6 +193,19 @@ func (t *Tree) walk() error {
 	})
 }
 
+// BlobOf is the blob of a repo-relative path as measure stores its file
+// version: the tree's blob, else the hash of the file's current content.
+func (t *Tree) BlobOf(rel string) (string, error) {
+	if blob, ok := t.Blobs[rel]; ok {
+		return blob, nil
+	}
+	content, err := os.ReadFile(filepath.Join(t.Root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", err
+	}
+	return blobOf(content, t.Git), nil
+}
+
 // Under is the sorted paths of the tree inside dir (repo-relative, "." the root).
 func (t *Tree) Under(dir string) []string {
 	prefix := modulePrefix(dir)
