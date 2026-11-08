@@ -420,3 +420,37 @@ func TestEachProfileFailsOnlyWhenEveryProfileFails(t *testing.T) {
 		t.Errorf("no profiles: %v", err)
 	}
 }
+
+// Bug 7 of docs/design-cli.md §6 (bytes): targets resolved for 2 of 1057
+// tests, because the integration tests `use bytes::Bytes`, which lib.rs
+// re-exports from a private module (`pub use crate::bytes::Bytes;`), and
+// the reader did not follow `pub use`. Chains (buf/mod.rs re-exporting
+// buf_impl's trait, re-exported again by lib.rs) resolve too.
+func TestRustTargetsFollowPubUseReExports(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	files := map[string]string{
+		"Cargo.toml":          "[package]\nname = \"mybytes\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":          "mod buf;\nmod bytes;\n\npub use crate::buf::{Buf, BufMut as Writer};\npub use crate::bytes::Bytes;\n",
+		"src/buf/mod.rs":      "mod buf_impl;\npub use self::buf_impl::Buf;\npub use self::buf_impl::BufMut;\n",
+		"src/buf/buf_impl.rs": "pub trait Buf {\n    fn remaining(&self) -> usize;\n    fn get_u8(&mut self) -> u8 {\n        0\n    }\n}\n\npub trait BufMut {\n    fn put_u8(&mut self, n: u8) {\n        let _ = n;\n    }\n}\n",
+		"src/bytes.rs":        "pub struct Bytes(Vec<u8>);\n\nimpl Bytes {\n    pub fn new() -> Self {\n        Bytes(Vec::new())\n    }\n    pub fn slice(&self, n: usize) -> usize {\n        n\n    }\n}\n",
+		"tests/test_bytes.rs": "use mybytes::{Buf, Bytes, Writer};\n\n#[test]\nfn slice() {\n    let b = Bytes::new();\n    assert_eq!(b.slice(1), 1);\n}\n\n#[test]\nfn reads() {\n    let mut b = mybytes::Bytes::new();\n    b.get_u8();\n    b.put_u8(1);\n}\n",
+	}
+	for rel, text := range files {
+		writeFile(t, filepath.Join(root, rel), text, 0o666)
+	}
+	targets := newRustTargets(newIndex(root), root, ".")
+	bytesRS := func(line int, name string) Target { return Target{File: "src/bytes.rs", Line: line, Name: name} }
+	impl := func(line int, name string) Target { return Target{File: "src/buf/buf_impl.rs", Line: line, Name: name} }
+	for _, c := range []struct {
+		name string
+		want []Target
+	}{
+		{"slice", []Target{bytesRS(4, "new"), bytesRS(7, "slice")}},
+		{"reads", []Target{bytesRS(4, "new"), impl(3, "get_u8"), impl(9, "put_u8")}},
+	} {
+		if got := targets.of("mybytes::test_bytes", c.name); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\n got %v\nwant %v", c.name, got, c.want)
+		}
+	}
+}

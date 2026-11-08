@@ -148,7 +148,7 @@ func rustCaseFile(root, moduleRel string, c Case) string {
 	if !ok {
 		return ""
 	}
-	if t := findRustTest(root, moduleRel, binary, c.Name, parseRust); t != nil {
+	if t := findRustTest(root, rustCrateRel(root, moduleRel, binary), binary, c.Name, parseRust); t != nil {
 		return t.file.rel
 	}
 	return ""
@@ -242,6 +242,7 @@ type rustTargets struct {
 	crateName string
 	funcs     []*Func                // every function crap scores under the crate's src/
 	parsed    map[string]*rustSource // test files, parsed once
+	reexports map[string][]string    // "crate::m::Name" -> the path a `pub use` in module m names
 }
 
 func (t *rustTargets) parse(root, rel string) *rustSource {
@@ -272,7 +273,97 @@ func newRustTargets(ix *index, root, moduleRel string) *rustTargets {
 			t.funcs = append(t.funcs, sf.funcs...)
 		}
 	}
+	t.reexports = rustReexports(root, dir, name, rels)
 	return t
+}
+
+// rustReexports is the crate's `pub use` table (bug 7 of docs/design-cli.md
+// §6): per module file of src/ (lib.rs/main.rs the crate root, a.rs and
+// a/mod.rs module a), each name a top-level `pub use` (pub(crate) too)
+// brings in, with the path it names resolved from that module.
+func rustReexports(root, dir, crateName string, rels []string) map[string][]string {
+	out := map[string][]string{}
+	srcRel, _ := discover.RelativeTo(filepath.Join(dir, "src"), discover.Resolve(root))
+	for _, rel := range rels {
+		inSrc := strings.TrimPrefix(rel, srcRel+"/")
+		module := []string{crateName}
+		switch inSrc {
+		case "lib.rs", "main.rs":
+		default:
+			parts := strings.Split(strings.TrimSuffix(inSrc, ".rs"), "/")
+			if parts[len(parts)-1] == "mod" {
+				parts = parts[:len(parts)-1]
+			}
+			if len(parts) > 0 && parts[0] == "bin" {
+				continue
+			}
+			module = append(module, parts...)
+		}
+		file := parseRust(root, rel)
+		if file == nil {
+			continue
+		}
+		for _, n := range file.root.Children {
+			if n.Type != "use_declaration" || !rustPublic(n, file.src) {
+				continue
+			}
+			arg := n.ChildByFieldName("argument")
+			if arg == nil {
+				continue
+			}
+			scope := &rustScope{module: module, aliases: map[string][]string{}}
+			scope.addUse(arg, file.src, nil)
+			for name, path := range scope.aliases {
+				// `use a::b` paths are crate-relative in edition 2018+ only through crate::/self::/super::
+				full := scope.resolve(path, crateName, 0)
+				if len(path) > 0 && path[0] != "crate" && path[0] != "self" && path[0] != "super" && path[0] != crateName {
+					full = append(append([]string{}, module...), path...)
+				}
+				out[strings.Join(append(append([]string{}, module...), name), "::")] = full
+			}
+		}
+	}
+	return out
+}
+
+// rustPublic is whether an item has a pub visibility (pub, pub(crate), ...).
+func rustPublic(n *syntax.Node, src []byte) bool {
+	for _, c := range n.Children {
+		if c.Type == "visibility_modifier" {
+			return strings.HasPrefix(c.Text(src), "pub")
+		}
+	}
+	return false
+}
+
+// reexported is whether a canonical path is the target of a re-export.
+func (t *rustTargets) reexported(path []string) bool {
+	joined := strings.Join(path, "::")
+	for _, target := range t.reexports {
+		if strings.Join(target, "::") == joined {
+			return true
+		}
+	}
+	return false
+}
+
+// canonical rewrites a resolved path through the re-export table until no
+// prefix is a re-exported name (bytes::Bytes -> bytes::bytes::Bytes).
+func (t *rustTargets) canonical(path []string) []string {
+	for depth := 0; depth < 8; depth++ {
+		changed := false
+		for i := len(path); i >= 2; i-- {
+			if target, ok := t.reexports[strings.Join(path[:i], "::")]; ok && strings.Join(target, "::") != strings.Join(path[:i], "::") {
+				path = append(append([]string{}, target...), path[i:]...)
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return path
+		}
+	}
+	return path
 }
 
 // rustCall is one call in a test body: a path f / a::b::f, or a method .m.
@@ -340,10 +431,10 @@ func (t *rustTargets) of(binary, name string) []Target {
 // callees resolves one call to crate functions.
 func (t *rustTargets) callees(scope *rustScope, c rustCall) []*Func {
 	if c.method == "" {
-		candidates := [][]string{scope.resolve(c.path, t.crateName, 0)}
+		candidates := [][]string{t.canonical(scope.resolve(c.path, t.crateName, 0))}
 		if _, aliased := scope.aliases[c.path[0]]; !aliased {
 			for _, g := range scope.globs { // use super::*; f(x), Type::new()
-				candidates = append(candidates, scope.resolve(append(append([]string{}, g...), c.path...), t.crateName, 0))
+				candidates = append(candidates, t.canonical(scope.resolve(append(append([]string{}, g...), c.path...), t.crateName, 0)))
 			}
 		}
 		var out []*Func
@@ -356,16 +447,20 @@ func (t *rustTargets) callees(scope *rustScope, c rustCall) []*Func {
 		return out
 	}
 	types := map[string]bool{}
-	for alias := range scope.aliases {
-		types[strings.Join(scope.resolve([]string{alias}, t.crateName, 0), "::")] = true
-	}
 	modules := map[string]bool{strings.Join(scope.module, "::"): true}
+	for alias := range scope.aliases {
+		path := t.canonical(scope.resolve([]string{alias}, t.crateName, 0))
+		types[strings.Join(path, "::")] = true
+		if t.reexported(path) && len(path) > 1 { // a re-exported trait: crap names its default methods by its module
+			modules[strings.Join(path[:len(path)-1], "::")+"::"] = true
+		}
+	}
 	for _, g := range scope.globs {
-		modules[strings.Join(scope.resolve(g, t.crateName, 0), "::")] = true
+		modules[strings.Join(t.canonical(scope.resolve(g, t.crateName, 0)), "::")] = true
 	}
 	return named(t.funcs, c.method, func(ns string) bool {
 		parent := ns[:max(strings.LastIndex(ns, "::"), 0)]
-		return types[ns] || modules[parent]
+		return types[ns] || modules[parent] || modules[ns+"::"]
 	})
 }
 
