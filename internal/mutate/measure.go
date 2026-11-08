@@ -102,7 +102,7 @@ type Mutant struct {
 type Report struct {
 	Run                                       int64 // the mutants run (0 when nothing was written)
 	Status                                    store.RunStatus
-	Note                                      string
+	Note                                      string   // the counts, then how the run degraded (the run's note)
 	Mutants                                   []Mutant // by path and byte offset
 	Ran, Carried, Killed, Survived, Uncovered int
 	Unstable                                  []string // canary failures the stored results pass (or lack): worker-unstable
@@ -769,6 +769,8 @@ func (e *engine) report(seconds float64) Report {
 	if len(rep.Failing) > 0 {
 		notes = append(notes, fmt.Sprintf("%d test(s) failing before mutation not credited", len(rep.Failing)))
 	}
+	notes = append([]string{fmt.Sprintf("%d killed, %d survived, %d uncovered (%d run, %d carried)",
+		rep.Killed, rep.Survived, rep.Uncovered, rep.Ran, rep.Carried)}, notes...)
 	rep.Note = strings.Join(notes, "; ")
 	return rep
 }
