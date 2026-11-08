@@ -1,6 +1,6 @@
 # design-cli: measure → assay → refine over one store
 
-Status: design, not built. Replaces crap / dry / mutate / test / tests / react. Story and doc-cleanup schedule:
+Status: design; Day 0 built (`internal/store` schema v1, `internal/findings`). Replaces crap / dry / mutate / test / tests / react. Story and doc-cleanup schedule:
 `docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
 **value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
 
@@ -160,8 +160,9 @@ untested arms are advice (reported, never gated), as today.
 ### 3.1 Decision: SQLite through `modernc.org/sqlite`
 
 The one exception to stdlib-only: `modernc.org/sqlite` (v1.62.0, SQLite 3.54.1, C transpiled to Go,
-runs SQLite's own test suite). Only `internal/store` imports `database/sql` and the driver (a test
-asserts it with `go list -deps`); harness/ and bench/ stay stdlib-only. Probe
+runs SQLite's own test suite). Only `internal/store` imports `database/sql` and the driver
+(`internal/store/imports_test.go` parses every import of the module and checks go.mod's require list);
+harness/ and bench/ stay stdlib-only. Probe
 (`.local/scratch/sqlite-probe`, not in the repo): `CGO_ENABLED=0` builds and cross-compiles to
 linux/amd64, linux/arm64, darwin/amd64 (darwin/arm64 native); compiled in and working: WAL, STRICT
 (type errors rejected), expression and partial indexes, generated columns, JSON1 + JSONB, FTS5 (incl.
@@ -213,47 +214,70 @@ everything coderefinery owns; the only cost, a root file being easier to spot, d
 
 ### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version 1)
 
+Frozen on Day 0 in `internal/store/migrations/001_schema.sql` (summary and Go API: `internal/store/README.md`).
+Columns as built; `NOT NULL` defaults and CHECKs omitted here:
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                                -- tool version that created/migrated
-snapshot(id INTEGER PRIMARY KEY, commit_sha TEXT, tree_hash TEXT NOT NULL, dirty INT, tool TEXT, created TEXT, complete INT, UNIQUE(commit_sha, tree_hash))
+meta(key TEXT PRIMARY KEY, value TEXT)                                -- created_by, migrated_by, schema
+snapshot(id INTEGER PRIMARY KEY, commit_sha TEXT /*'' outside git*/, tree_hash TEXT, dirty INT, tool TEXT, created TEXT, complete INT, UNIQUE(commit_sha, tree_hash))
 module(id INTEGER PRIMARY KEY, dir TEXT, lang TEXT, tool TEXT, UNIQUE(dir, lang))
 run(id INTEGER PRIMARY KEY, module_id INT REFERENCES module, layer TEXT CHECK(layer IN ('results','coverage','footprints',
-    'mutants','renders')), input_hash TEXT, producer INT, options TEXT /*canonical json*/, status TEXT, seconds REAL,
-    created TEXT, complete INT, UNIQUE(module_id, layer, input_hash, producer, options))
-snapshot_run(snapshot_id INT REFERENCES snapshot ON DELETE CASCADE, run_id INT REFERENCES run, carried INT, PRIMARY KEY(snapshot_id, run_id)) WITHOUT ROWID
+    'mutants','renders')), input_hash TEXT, producer INT, options TEXT /*canonical json*/, tool TEXT, status TEXT /*ok|failed|error*/,
+    note TEXT, seconds REAL, created TEXT, complete INT, UNIQUE(module_id, layer, input_hash, producer, options))
+snapshot_run(snapshot_id INT REFERENCES snapshot ON DELETE CASCADE, run_id INT REFERENCES run ON DELETE CASCADE, carried INT, PRIMARY KEY(snapshot_id, run_id)) WITHOUT ROWID
 file(id INTEGER PRIMARY KEY, path TEXT UNIQUE)
 file_version(id INTEGER PRIMARY KEY, file_id INT, blob TEXT, lines INT, UNIQUE(file_id, blob))
-func(id INTEGER PRIMARY KEY, fv_id INT, ns TEXT, name TEXT, form TEXT, start_line INT, end_line INT, cc INT, digest TEXT)
-func_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- changed line -> enclosing function
-unit(id INTEGER PRIMARY KEY, fv_id INT, ord INT, kind TEXT, line INT, col INT, end_line INT, end_col INT, to_line INT, arm INT, of INT, type TEXT, UNIQUE(fv_id, ord))
-unit_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- line range -> units
-test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, file TEXT, base TEXT, parent INT, status TEXT, duration REAL, flaky INT, failure TEXT)
-cov(run_id INT, fv_id INT, exec BLOB, hit BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID   -- line bitsets
-cov_unit(run_id INT, fv_id INT, taken BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID      -- unit-ordinal bitset
+func(id INTEGER PRIMARY KEY, fv_id INT, ns TEXT, name TEXT, form TEXT, start_line INT, end_line INT, start_byte INT, end_byte INT,
+     cc INT, digest TEXT, UNIQUE(fv_id, ns, name, start_line))
+func_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- changed line -> enclosing function (trigger-maintained)
+unit(id INTEGER PRIMARY KEY, fv_id INT, ord INT, uid TEXT, kind TEXT, line INT, col INT, end_line INT, end_col INT, to_line INT,
+     arm INT, arms INT, type TEXT, UNIQUE(fv_id, ord), UNIQUE(fv_id, uid))   -- ord append-only per file version
+unit_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- line range -> units (trigger-maintained)
+test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, locator TEXT, file TEXT, suite TEXT /*json*/, name TEXT, base TEXT,
+     parent INT, status TEXT, duration REAL, flaky INT, failure TEXT, UNIQUE(run_id, key))
+cov(run_id INT, fv_id INT, granularity TEXT, exec BLOB, hit BLOB, units BLOB, taken BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID
 cov_method(run_id INT, fv_id INT, name TEXT, line INT, covered INT, missed INT)            -- JaCoCo instr.; Cloverage forms alike
 footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID
-target(test_id INT, func_id INT, PRIMARY KEY(test_id, func_id)) WITHOUT ROWID
+target(test_id INT, fv_id INT, line INT /*0 = whole file*/, name TEXT, func_id INT NULL, PRIMARY KEY(test_id, fv_id, line)) WITHOUT ROWID
 mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, start_byte INT, end_byte INT,
-       op TEXT, original TEXT, replacement TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
-       sentinel TEXT, narrowed INT, carried_from INT)                 -- sentinel '<timeout>'|'<build>'
-kill(mutant_id INT, test_id INT, PRIMARY KEY(mutant_id, test_id)) WITHOUT ROWID
-render(run_id INT, component TEXT, ns TEXT, path TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL)
-finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, file TEXT, line INT, value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
-not_judged(snapshot_id INT, section TEXT, reason TEXT)
-decision(seq INTEGER PRIMARY KEY, key TEXT, verdict TEXT, who TEXT, why TEXT, at TEXT, expires TEXT, src TEXT, line INT)
-history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, event TEXT, totals TEXT /*json*/, src TEXT, line INT)
+       op TEXT, original TEXT, replacement TEXT, label TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
+       sentinel TEXT, narrowed INT, carried_from INT, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<build>'
+kill(mutant_id INT, test_key TEXT, PRIMARY KEY(mutant_id, test_key)) WITHOUT ROWID
+render(run_id INT, path TEXT, ns TEXT, component TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL, PRIMARY KEY(run_id, path, component))
+finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, severity TEXT, file TEXT, line INT,
+        value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
+not_judged(snapshot_id INT, layer TEXT, section TEXT, reason TEXT, PRIMARY KEY(snapshot_id, section))
+decision(seq INTEGER PRIMARY KEY, key TEXT, verdict TEXT, who TEXT, why TEXT, at TEXT, expires TEXT, commit_sha TEXT, src TEXT, line INT, UNIQUE(src, line))
+history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, branch TEXT, event TEXT, layers TEXT, totals TEXT /*json*/,
+        src TEXT, line INT, UNIQUE(src, line))
 text_import(path TEXT PRIMARY KEY, size INT, sha256 TEXT, lines INT)
-search USING fts5(key, text, tokenize='trigram')                      -- test ids, finding keys, decision whys
+search_doc(id INTEGER PRIMARY KEY, kind TEXT /*test|finding|decision*/, key TEXT, text TEXT, UNIQUE(kind, key))
+search USING fts5(key, text, content='search_doc', content_rowid='id', tokenize='trigram')  -- triggers on test, finding, decision
 ```
-Indexes: `test(run_id, key)`, `test(key)`, `kill(test_id)`, `mutant(func_id, site)`, `func(fv_id, ns, name)`,
-`finding(kind, key)`, expression indexes `history(json_extract(totals,'$.crap_over'))` and the other
-history totals `history` prints. Bitsets are little-endian, bit k = line k or unit ordinal k; Go scalar
-functions `bits_any(a,b)`, `bits_count(a)`, `bits_and_count(a,b)`, `bits_has(a,k)` do overlap, Jaccard
-(same path) and own-coverage in SQL. `ANALYZE` after the first measure; `PRAGMA optimize` on every close.
+Indexes: `test(key)`, `kill(test_key)`, `mutant(func_id, site)`, `footprint(fv_id)`, `cov(fv_id)`, `finding(kind, key)`,
+`finding(short)`, `decision(key, at)`, expression indexes `history(json_extract(totals,'$.crap_over'))` and the other
+history totals `history` prints. Bitsets are little-endian, bit k = line k or unit ordinal k, trailing zero bytes
+trimmed; Go scalar functions `bits_any(a,b)`, `bits_count(a)`, `bits_and_count(a,b)`, `bits_has(a,k)`, `bits_or_count(a,b)`,
+`bits_jaccard(a,b)`, `bits_and(a,b)`, `bits_or(a,b)` and the aggregate `bits_union(a)` do overlap, Jaccard (same path),
+union and own-coverage in SQL. `ANALYZE` when the first snapshot completes; `PRAGMA optimize` on close after a write.
+
+Day 0 changes to the first draft, each forced by building it: `snapshot.commit_sha` is `''` outside git (a NULL
+never conflicts, so UNIQUE would not dedupe); `run` records `tool` and a one-line `note` (degradation, cannot-measure
+reason); `cov_unit` merged into `cov`, which now also stores the unit **universe** the tool reported (coverage.py with
+and without arcs, Go blocks and Istanbul arms differ per run, not per file); `unit.uid` keeps the collector's unit id
+(footprints name units by it) and ordinals are append-only per file version so stored bitsets stay valid; `unit.of`
+is `arms` (OF is an SQL keyword); `test` keeps `locator`, `suite`, `name` so `testresult.Case` round-trips; `target`
+keeps file-level targets (line 0) and lines not yet resolved to a function; `kill` joins on the canonical test id,
+because a mutants run is carried independently of the results run whose test rows it would name; `mutant.label`
+(React operators); `func` keeps byte spans (mutate needs them); `finding.severity`; `not_judged.layer` (assay and refine
+each replace their own rows); `history.branch`/`layers` (they are in the line); the FTS table is external-content over
+`search_doc`, kept by triggers, so a key is indexed once however many runs hold it.
 
 ### 3.5 Writes, atomicity, invalidation, size
 
-- Open: `journal_mode=WAL`, `foreign_keys=1`, `busy_timeout=5000`, `auto_vacuum=INCREMENTAL` at creation.
+- Open: `journal_mode=WAL`, `foreign_keys=1`, `busy_timeout=5000`, `auto_vacuum=INCREMENTAL` at creation (plus a
+  `VACUUM` of the empty file: the WAL switch already wrote page 1). Writes go through one connection that begins
+  `IMMEDIATE`; reads through a `query_only` pool. A process that only reads never takes the write lock: text is
+  re-imported only when a file changed, and `PRAGMA optimize` runs on close only after a write.
   Tests run with **no** transaction open; each module's layer is parsed in memory, then written in one
   `BEGIN IMMEDIATE` transaction with `run.complete=1` last. The snapshot gets `complete=1` when measure
   ends. Readers use only complete runs, so a crash leaves the previous state; WAL lets assay read during a measure.
@@ -263,10 +287,12 @@ functions `bits_any(a,b)`, `bits_count(a)`, `bits_and_count(a,b)`, `bits_has(a,k
   site (no footprints: no test file of the module) changed. Everything else re-runs.
 - Invalidation: different input hash or producer ⇒ new run; schema older ⇒ embedded migrations
   (`internal/store/migrations/NNN_name.sql`, one transaction, `user_version` bumped); schema newer ⇒ exit 1
-  `store built by a newer coderefinery`; a failed migration renames the DB to `coderefinery.db.broken-<ts>`
-  and rebuilds (it is a cache; history and decisions re-import from text).
+  `store built by a newer coderefinery`; a migration script failing on the data, or a file that is not a database or
+  is corrupt, renames the DB to `coderefinery.db.broken-<ts>` and rebuilds (it is a cache; history and decisions
+  re-import from text). Busy, locked and I/O errors never do: renaming a store another process uses would lose it.
 - Size: after measure, drop snapshots beyond `store.keep` (newest kept; the current base kept), delete
-  unreferenced runs, `PRAGMA incremental_vacuum` when freelist > 25 %, `VACUUM` when DBSTAT exceeds `store.max-mb`.
+  unreferenced runs and file versions, `PRAGMA incremental_vacuum` when freelist > 25 %, `VACUUM` when
+  `page_count × page_size` exceeds `store.max-mb` (the same number DBSTAT sums, without the scan).
   Raw reports are never stored (normalized only) unless `--keep-raw`, and then only in `work/`.
 
 ### 3.6 DB ↔ text consistency (history, decisions)
@@ -292,7 +318,9 @@ next open. Deleting the DB loses only measured data.
   with a note. tsc, eslint and IDE watchers are the user's to exclude (README note).
 - Size and cleanup: ≤ `--max-workers` workers, fewer when copies would pass `work.max-mb`; each is deleted when
   its file is done. Cleanup removes exactly `<root>/.coderefinery/work/workers`, a path built from constants
-  and checked to lie inside the root (never from config or input), at the start and end of every run.
+  and checked to lie inside the root (never from config or input), at the start and end of every run:
+  `store.ClearWork(root, store.Workers)` (also `store.Raw`, `store.Work`), which refuses a relative root and any
+  symlink on the way, `.coderefinery` included.
 
 ## 4. History, decisions, ratchet, diff
 

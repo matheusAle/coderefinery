@@ -1,6 +1,7 @@
 # coderefinery architecture
 
-`coderefinery` is one stdlib-only Go binary (no third-party modules, no cgo) that
+`coderefinery` is one Go binary (no cgo; standard library only, except
+`modernc.org/sqlite`, which only `internal/store` may import) that
 re-implements Uncle Bob's crapper, dryer and mutator:
 
 ```
@@ -75,6 +76,8 @@ Additions (opt-in, no upstream counterpart; contract in `docs/design-tests.md`):
 | `internal/branch` | maps tool branch data onto the decisions crap counts and renders the `crap --branches` section and `.metrics/branches.edn` |
 | `internal/coverage/branch*.go` | branch loaders: coverage.py arcs (branch), Istanbul JSON (branch) / V8 / LCOV `BRDA` (branch-count), JaCoCo `mb`/`cb` (branch-count), Go profile (block), llvm-cov (region, or branch with `--branch`), Cloverage (form) |
 | `internal/react` | `coderefinery react` (contract in `docs/design-react.md`): function components and custom hooks from the TSX/JSX tree, hook callbacks and handlers split into their own CRAP entries, render/logic complexity, props, hooks and render-cost metrics, thresholds, report and `.metrics/react.edn` |
+| `internal/store` | the measure → assay → refine store (`docs/design-cli.md` §3; schema v1 and API in `internal/store/README.md`): `.coderefinery/coderefinery.db` (SQLite via `modernc.org/sqlite`, WAL, STRICT), embedded migrations, typed writers/readers per layer (runs, tests, coverage, footprints as bitsets + `bits_*` SQL functions, R*Tree spans, mutants + kills, renders, findings), atomic run commit, text-first history/decisions with re-import, FTS5 search, GC, `ClearWork`. The only importer of `database/sql` and the driver (`imports_test.go`). Not wired to a command yet (Phase 1) |
+| `internal/findings` | the one finding model (`docs/design-cli.md` §4): `Finding`, line-number-free `Key` and its constructors per kind, `Kind` (layer, gate/advice severity), 8-hex `Short` + `Resolve`, `Status` + `Classify` (new / worsened / unchanged / fixed) for the ratchet; stdlib-only, imports nothing internal |
 | `internal/selfupdate` | `coderefinery update` and the passive update notice (DEVIATIONS X11): release format (`latest.json`, `SHA256SUMS`, ed25519 `SHA256SUMS.sig`, built-in public key), download + verify + atomic replace, the 24 h cached check run by a detached `coderefinery __update-check`; release side in `tools/release`, layout in `docs/release.md` |
 
 Inside existing packages: `internal/crap/decisions.go` (decision nodes with
@@ -93,7 +96,7 @@ crap, coverage`; `mutate -> testplan, testresult, testrun, branch`;
 `testreport -> mutate, testresult, testrun, footprint`;
 `footprint -> crap, branch, dry, lang`; `testrun -> footprint`; `crap -> branch -> coverage`;
 `react -> crap, coverage, lang`.
-`testresult` imports nothing internal.
+`testresult` and `findings` import nothing internal; `store -> findings`.
 
 ## Test-relevance data flow (additions)
 

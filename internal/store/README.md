@@ -1,0 +1,98 @@
+# internal/store — schema v1 (frozen on Day 0)
+
+The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db`, SQLite through
+`modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`). It is a cache: delete it and the next `measure`
+rebuilds it; history and decisions re-import from their JSONL files. Only this package may import
+`database/sql` or the driver (`imports_test.go`); everyone else uses the typed API below.
+
+## Open, write, read
+
+```go
+s, err := store.Open(ctx, root, store.Options{Tool: version}) // creates, migrates, imports text
+defer s.Close()
+
+err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIATE transaction
+    snap, _ := tx.Snapshot(commit, treeHash, dirty)          // same (commit, tree) => same row
+    mod, _  := tx.Module("svc", "go", "go")
+    fv, _   := tx.FileVersion("svc/calc.go", blobSHA, lines) // functions, units, coverage hang off it
+    _ = tx.Funcs([]store.Func{...})                          // sets Func.ID; func_span R*Tree via trigger
+    ords, _ := tx.Units(fv, []store.Unit{...})               // uid -> bit ordinal, append-only per fv
+    rw, _ := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: store.Results, InputHash: h, Producer: 1})
+    _ = rw.Tests(cases)                                      // then Footprints/Targets by test key
+    return rw.Finish(store.RunOK, note, seconds)             // last: complete = 1
+})
+```
+
+- **Atomic runs.** `Update` commits only when `fn` returns nil and every `NewRun` was `Finish`ed;
+  an error, a panic or an unfinished run rolls everything back. Parse a module's layer in memory
+  first, then write it in one `Update`; never hold a transaction while tests run.
+- **Reuse.** `FindRun(key)` returns a complete run with the same key; link it with
+  `tx.CarryRun(snapshot, run)` (one row, no copy). `NewRun` with an existing key (`--fresh`)
+  replaces that run and re-points every snapshot that referenced it.
+- **Options** in a `RunKey` must be `CanonicalJSON(opts)` so equal options compare equal.
+- **Readers** never wait: a separate read-only pool reads the last committed state (WAL), so
+  `assay` can open and read while `measure` writes. A read-only `Store` never takes the write lock
+  (`Close` runs `PRAGMA optimize` only after a write; `Open` imports text only when it changed).
+- **Findings.** `tx.WriteFindings(snap, findings.Assay|Refine, fs, notJudged)` replaces that
+  layer's rows of the snapshot; `s.Findings(snap)` returns them worst first.
+- **Text first.** `s.AppendHistory` / `s.AppendDecision` append one JSON line (`O_APPEND`, one
+  write, fsync) to `history/<YYYY-MM>.jsonl` / `decisions/decisions.jsonl`, then index it.
+  `ImportText` (run by `Open`) re-reads only changed files: appended lines when the stored prefix
+  hash matches, the whole file otherwise (edit, checkout, `merge=union`); removed files drop their
+  rows; a line with no `\n` yet (crash mid-append) waits; invalid lines are reported in
+  `ImportReport.Bad` and skipped. `DecisionState(s.Decisions())` folds to the last event per key;
+  `Decision.Active(now)` applies the inclusive expiry date.
+- **GC.** `s.GC(GCOptions{Keep, Protect, MaxBytes})` after measure: drops snapshots past `Keep`
+  (newest and protected kept), unreferenced runs (cascade), file versions nothing references
+  (cascade funcs, units, spans), stale search entries; `incremental_vacuum` when the freelist is over
+  25 %, `VACUUM` over `MaxBytes`. GC deletes rows only.
+- **Scratch.** `store.ClearWork(root, store.Workers|store.Raw|store.Work)` is the only file
+  removal: `<root>/.coderefinery/` + a constant relative name (the `WorkDir` type has no exported
+  field, so no caller can pass another path), `root` absolute, the result strictly inside
+  `.coderefinery`, and no component (`.coderefinery` included) may be a symlink.
+- **Schema changes** after Day 0: add `migrations/NNN_name.sql` (never edit 001) and bump
+  `SchemaVersion`. Each script runs in one transaction with `PRAGMA user_version = N`. A newer
+  store is refused (`ErrNewerSchema`); a corrupt file or a script failing on old data moves the DB
+  to `coderefinery.db.broken-<ts>` and rebuilds (`Store.Rebuilt()`); busy or I/O errors never do.
+
+## Tables (`migrations/001_schema.sql`; all STRICT, times RFC 3339 UTC)
+
+| table | one row per | key columns |
+|---|---|---|
+| `meta` | key | `created_by`, `migrated_by`, `schema` |
+| `snapshot` | (commit, tree) | `commit_sha` (`''` outside git), `tree_hash`, `dirty`, `tool`, `complete` |
+| `module` | (dir, lang) | `tool` |
+| `run` | (module, layer, input_hash, producer, options) | `layer` ∈ results, coverage, footprints, mutants, renders; `tool`, `status` ∈ ok, failed, error; `note`; `complete` |
+| `snapshot_run` | (snapshot, run) | `carried` |
+| `file`, `file_version` | path; (file, blob) | `lines` |
+| `func` (+ `func_span` R*Tree) | (fv, ns, name, start_line) | `form`, lines, bytes, `cc`, `digest` |
+| `unit` (+ `unit_span` R*Tree) | (fv, uid) and (fv, ord) | `kind`, `line`, `col`, `end_line`, `end_col`, `to_line`, `arm`, `arms`, `type` |
+| `test` | (run, key) | testresult.Case fields + `flaky` |
+| `cov` | (run, fv) | `granularity`, bitsets `exec`, `hit` (lines), `units`, `taken` (unit ordinals) |
+| `cov_method` | method counter | JaCoCo / Cloverage `covered`, `missed` |
+| `footprint` | (test, fv) | bitsets `lines`, `units` |
+| `target` | (test, fv, line) | `name`, `func_id` (nullable); line 0 = whole file |
+| `mutant` | (run, func, site) | span, `op`, `original`, `replacement`, `label`, `outcome` ∈ killed, survived, uncovered; `sentinel` ∈ '', `<timeout>`, `<build>`; `narrowed`, `carried_from` |
+| `kill` | (mutant, test_key) | joined on the canonical test id, not a test row |
+| `render` | (run, path, component) | renders, mounts, updates, ms |
+| `finding` | (snapshot, key) | `layer`, `kind`, `short`, `severity`, `file`, `line`, `value`, `threshold`, `over`, `detail` (JSON) |
+| `not_judged` | (snapshot, section) | `layer`, `reason` |
+| `decision`, `history` | (src, line) of the JSONL files | event fields; `history.totals` JSON with expression indexes |
+| `text_import` | file | `size`, `sha256`, `lines` of the complete lines imported |
+| `search_doc` (+ `search` FTS5 trigram) | (kind, key) | kind ∈ test, finding, decision; filled by triggers |
+
+Bitsets are BLOBs, little-endian, bit k = line k or unit ordinal k, trailing zero bytes trimmed
+(`store.Bits`; empty sets read back as nil). SQL functions on every connection, NULL = empty:
+`bits_count(a)`, `bits_has(a,k)`, `bits_any(a,b)`, `bits_and_count(a,b)`, `bits_or_count(a,b)`,
+`bits_jaccard(a,b)`, `bits_and(a,b)`, `bits_or(a,b)` and the aggregate `bits_union(a)`; the Go
+functions `And`, `Or`, `AndNot`, `AndCount`, `OrCount`, `Any`, `Jaccard` give the same answers
+(`TestBitsSQLAgreesWithGo`).
+
+Mapping from today's models: `model.Function` → `Func`; `testresult.Case` → `Test`
+(`Key` = `Case.ID`); `footprint.Doc` → `Units` (per `File.Units`, `uid` = `Unit.ID`),
+`Footprints` (`Covered.Lines` / unit ordinals), `Targets`; `mutate.Site` + outcome + `:killed-by`
+→ `Mutant` (`Site` = `Site.ID`, `Op` = `Category`, `Replacement` = `Mutant`, `Label`);
+`react.RenderStats` → `Render`; coverage loaders → `FileCoverage` (lines, unit universe, taken)
+and `Method` (JaCoCo). Measured on an M4 (`BenchmarkFootprints10k`): 10 000 tests × 20 files
+(200 000 footprint rows) insert in 1.9 s, 15.8 MB; impact query 0.8 ms; union + Jaccard over one
+file's footprints 0.5 ms.
