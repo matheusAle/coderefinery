@@ -113,11 +113,13 @@ jobs:
           go run ./tools/release verify "$RUNNER_TEMP/sign-check"
           echo "CODEREFINERY_SIGNING_KEY matches the public key in internal/selfupdate"
 
-  parity:
-    # Golden mode: coderefinery vs harness/golden, recorded from upstream on macOS
-    # with the toolchain in harness/UPSTREAM.md. No upstream checkout needed.
-    # Test-runner banners (pytest prints the platform and Python version) are
-    # part of the golden stdout, so the platform and versions are pinned.
+  oracle:
+    # Value oracle (harness/cmd/oracle, docs/design-cli.md §7): measure, assay
+    # and export --json on every fixture, compared value by value (CRAP,
+    # duplicate scores, mutant outcomes) with harness/values, recorded from
+    # upstream. No upstream checkout needed; formats and banners are not
+    # compared, so only the tools' versions are pinned. Listed deviations:
+    # harness/oracle-deviations.txt.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,18 +134,13 @@ jobs:
           node-version: '24.13.0'
       - name: Point env.sh at this Go
         run: echo "REPO_GOROOT_BIN=$(go env GOROOT)/bin" >> "$GITHUB_ENV"
-      - name: Pin the fixture venv to the golden recording
-        # fixtures/setup.sh pins pytest and coverage only; pytest's banner also
-        # prints pluggy's version. Pre-create the venv with the recorded set,
-        # setup.sh then keeps it.
-        run: |
-          python3 -m venv .local/venvs/fixture-python
-          .local/venvs/fixture-python/bin/pip install -q \
-            pytest==9.2.0 coverage==7.17.1 pluggy==1.7.0 iniconfig==2.3.1 \
-            packaging==26.3 Pygments==2.21.0
       - name: Fixture dependencies
-        run: fixtures/setup.sh
+        run: |
+          fixtures/setup.sh
+          fixtures/setup-tests.sh
       - name: Build coderefinery
         run: make build
-      - name: Parity check (36 cases vs golden)
-        run: harness/run.sh check
+      - name: Harness unit tests
+        run: harness/run.sh test
+      - name: Value oracle (store adapter vs harness/values)
+        run: harness/run.sh oracle

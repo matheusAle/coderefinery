@@ -42,7 +42,7 @@ harness/run.sh test              # harness unit tests
 harness/run.sh selftest          # upstream vs golden: must be 36/36 PASS
 harness/run.sh check             # coderefinery vs golden (bin/coderefinery)
 harness/run.sh live              # coderefinery vs upstream, both running at the same time
-harness/run.sh oracle            # value oracle: coderefinery vs harness/values (no upstream needed)
+harness/run.sh oracle            # value oracle: coderefinery (measure/assay/export) vs harness/values
 ```
 
 `run.sh` modes:
@@ -93,12 +93,12 @@ errors, and 2 on a usage error.
 ## Value oracle (`cmd/oracle`)
 
 ```bash
-harness/run.sh oracle                      # golden: ours vs harness/values/ (CI; upstream not needed)
+harness/run.sh oracle                      # golden: ours (store adapter) vs harness/values/ (CI; upstream not needed)
 harness/run.sh oracle live [-serial]       # upstream and ours on separate copies of each fixture
 harness/run.sh oracle record               # run upstream, rewrite harness/values/
 harness/run.sh oracle selftest             # upstream vs harness/values/: nondeterminism check
 harness/run.sh oracle -tool mutate -fixture go,python -max-diffs 30
-harness/run.sh oracle -adapter store       # read ours from the new surface (Phase 2)
+harness/run.sh oracle -adapter metrics -ours '<tmpl>'  # read ours from .metrics/ EDN like upstream
 ```
 
 Each case copies the fixture to `.local/scratch/oracle/<side>/<case>/<fixture>`
@@ -208,10 +208,11 @@ design, and `oracle-deviations.txt` lists those cases (below).
 
 ### Adapters
 
-`-adapter metrics` (default today) runs `-ours` (`{repo_root}/bin/coderefinery
-{tool} {args}`, the old commands) and reads `.metrics/` exactly as for
-upstream. `-adapter store` runs `-bin` (`{repo_root}/bin/coderefinery`) once
-per step in the same fixture copy and reads the last step's stdout:
+`-adapter store` (the default) runs `-bin` (`{repo_root}/bin/coderefinery`)
+once per step in the same fixture copy and reads the last step's stdout.
+`-adapter metrics` runs `-ours` (a command template) and reads `.metrics/`
+exactly as for upstream; it is how upstream is always read, and the self-test
+(`-ours upstream`) uses it without being asked.
 
 | case | steps (each also gets `--set react.split=false`) |
 |---|---|
@@ -255,10 +256,10 @@ every other key is ignored):
 **Phase 2 flip**:
 1. Done: `export --json` emits the envelope above (mutants moved under
    `sections.layers`; `thresholds.crap=1`).
-2. Run `harness/run.sh oracle -adapter store` until it passes. Expected
-   deltas: `mutate/go*/full` (bug #3), recorded as oracle deviations.
-3. Make `store` the default of `-adapter`; the metrics adapter stays, it is
-   how upstream is read, but drop `-ours`/`-ours-mutate-args` (old commands).
+2. Done: `harness/run.sh oracle -adapter store` passes, with the Go
+   deviations listed in `oracle-deviations.txt`.
+3. Done: `store` is the default of `-adapter`; the metrics adapter stays
+   (upstream, the self-test, `-ours` templates).
 4. Delete `cmd/compare`, `matrix.txt`, `golden/`, `internal/textdiff` and the
    byte-parity sections of this README; `run.sh` keeps only the oracle modes.
 

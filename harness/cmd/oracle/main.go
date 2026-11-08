@@ -8,9 +8,10 @@
 //	oracle -live [-serial]   run upstream and ours on separate fixture copies and compare
 //	oracle -ours upstream    self-test: "ours" is upstream itself
 //
-// -adapter picks how ours is read: metrics (today's crap/dry/mutate
-// commands and their .metrics/ files) or store (measure/assay and
-// `export --json`). See harness/README.md "Value oracle".
+// -adapter picks how ours is read: store (the default: measure/assay and
+// `export --json`) or metrics (crap/dry/mutate-style commands writing
+// .metrics/ EDN, how upstream itself is read; the self-test uses it). See
+// harness/README.md "Value oracle".
 package main
 
 import (
@@ -77,7 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		tools    = fs.String("tool", "all", "comma list of tools: crap,dry,mutate")
 		fixtureF = fs.String("fixture", "all", "comma list of fixtures")
 		variants = fs.String("variant", "all", "comma list of variants")
-		adapter  = fs.String("adapter", "metrics", "how ours is read: metrics (old commands, .metrics/ EDN) or store (measure/assay + export --json)")
+		adapter  = fs.String("adapter", "store", "how ours is read: store (measure/assay + export --json) or metrics (-ours template, .metrics/ EDN; the self-test's default)")
 		ours     = fs.String("ours", "{repo_root}/bin/coderefinery {tool} {args}", "metrics adapter: command template for ours; 'upstream' = the upstream tool (self-test)")
 		bin      = fs.String("bin", "{repo_root}/bin/coderefinery", "store adapter: the coderefinery binary")
 		upstream = fs.String("upstream", upstreamTemplate, "command template for upstream")
@@ -124,9 +125,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		record: *record, live: *live, serial: *serial, stderr: stderr,
 	}
 	if cfg.ours == "upstream" {
-		if cfg.adapter == "store" {
+		adapterGiven := false
+		fs.Visit(func(f *flag.Flag) { adapterGiven = adapterGiven || f.Name == "adapter" })
+		if adapterGiven && cfg.adapter == "store" {
 			return usage("-ours upstream needs -adapter metrics")
 		}
+		cfg.adapter = "metrics" // upstream is read from its .metrics/ files
 		cfg.ours = upstreamTemplate
 		*oursMut = *upMut // the self-test's "ours" is upstream: give it upstream's args
 	}

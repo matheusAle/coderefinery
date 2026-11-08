@@ -39,7 +39,7 @@ func expectLines(t *testing.T, out string, lines ...string) {
 }
 
 func TestSmokeGoldenModePassesWhenOursPrintsUpstreamsValues(t *testing.T) {
-	code, out := oracle(t, "-ours", "{repo_root}/fake.sh clean {tool} {variant}")
+	code, out := oracle(t, "-adapter", "metrics", "-ours", "{repo_root}/fake.sh clean {tool} {variant}")
 	if code != 0 {
 		t.Fatalf("exit %d, want 0\n%s", code, out)
 	}
@@ -49,7 +49,7 @@ func TestSmokeGoldenModePassesWhenOursPrintsUpstreamsValues(t *testing.T) {
 }
 
 func TestSmokeASeededValueChangeFailsEachTool(t *testing.T) {
-	code, out := oracle(t, "-ours", "{repo_root}/fake.sh seeded {tool} {variant}")
+	code, out := oracle(t, "-adapter", "metrics", "-ours", "{repo_root}/fake.sh seeded {tool} {variant}")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, out)
 	}
@@ -67,7 +67,7 @@ func TestSmokeASeededValueChangeFailsEachTool(t *testing.T) {
 }
 
 func TestSmokeFloatTolExcusesSmallNumbersButNeverOutcomes(t *testing.T) {
-	code, out := oracle(t, "-float-tol", "1e-3", "-ours", "{repo_root}/fake.sh seeded {tool} {variant}")
+	code, out := oracle(t, "-adapter", "metrics", "-float-tol", "1e-3", "-ours", "{repo_root}/fake.sh seeded {tool} {variant}")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 (the mutant outcome still differs)\n%s", code, out)
 	}
@@ -76,7 +76,7 @@ func TestSmokeFloatTolExcusesSmallNumbersButNeverOutcomes(t *testing.T) {
 }
 
 func TestSmokeLiveModeComparesTwoRunningSides(t *testing.T) {
-	code, out := oracle(t, "-live", "-upstream", "{repo_root}/fake.sh clean {tool} {variant}", "-ours", "{repo_root}/fake.sh seeded {tool} {variant}", "-tool", "crap")
+	code, out := oracle(t, "-adapter", "metrics", "-live", "-upstream", "{repo_root}/fake.sh clean {tool} {variant}", "-ours", "{repo_root}/fake.sh seeded {tool} {variant}", "-tool", "crap")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, out)
 	}
@@ -124,7 +124,7 @@ func TestSmokeAFullCaseBringsItsUniverseCase(t *testing.T) {
 }
 
 func TestSmokeAToolThatFailsIsAnErrorNotAnEmptySet(t *testing.T) {
-	code, out := oracle(t, "-ours", "{repo_root}/missing-tool {tool}", "-tool", "dry")
+	code, out := oracle(t, "-adapter", "metrics", "-ours", "{repo_root}/missing-tool {tool}", "-tool", "dry")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, out)
 	}
@@ -254,5 +254,20 @@ func TestDeviationRulesAllowOnlyTheirOutcomeChange(t *testing.T) {
 		if got := (Deviation{Rule: c.rule}).Allows(c.d); got != c.want {
 			t.Errorf("%s allows %+v = %v, want %v", c.rule, c.d, got, c.want)
 		}
+	}
+}
+
+func TestStoreIsTheDefaultAdapterAndTheSelfTestReadsUpstreamsMetrics(t *testing.T) {
+	code, out := oracle(t, "-bin", "{repo_root}/fake-store.sh clean {tool} {variant}")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	expectLines(t, out, "mode=golden adapter=store cases=4")
+	// The test repo has no upstream checkout: the self-test errors, but on
+	// the metrics adapter.
+	_, out = oracle(t, "-ours", "upstream", "-tool", "crap")
+	expectLines(t, out, "mode=golden adapter=metrics cases=1", "upstream/crapper/crapper")
+	if code, out = oracle(t, "-ours", "upstream", "-adapter", "store"); code != 2 || !strings.Contains(out, "-ours upstream needs -adapter metrics") {
+		t.Fatalf("self-test with -adapter store: exit %d\n%s", code, out)
 	}
 }
