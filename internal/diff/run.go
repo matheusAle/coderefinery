@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -39,6 +40,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/export"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/history"
+	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -125,24 +127,26 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if exit, err := d.judgeHead(ctx, levels); err != nil || exit != 0 {
-		res.Exit = exit
-		return res, err
-	}
-	if base == nil {
-		if opts.NoMeasure {
-			res.Hint = "the base commit " + short(commit) + " has no judged snapshot in the store: run diff without --no-measure, or pass --base-bundle"
-			res.Exit = report.ExitNotJudged
-			if opts.ReportOnly {
-				res.Exit = report.ExitOK
-			}
-			return res, nil
-		}
+	if base == nil && !opts.NoMeasure { // the base first: the head is measured against it (impact mode)
 		if base, err = d.checkout(ctx, levels); err != nil {
 			return nil, err
 		}
 	}
-	defer base.close()
+	if base != nil {
+		defer base.close()
+	}
+	if exit, err := d.judgeHead(ctx, levels, base); err != nil || exit != 0 {
+		res.Exit = exit
+		return res, err
+	}
+	if base == nil { // --no-measure
+		res.Hint = "the base commit " + short(commit) + " has no judged snapshot in the store: run diff without --no-measure, or pass --base-bundle"
+		res.Exit = report.ExitNotJudged
+		if opts.ReportOnly {
+			res.Exit = report.ExitOK
+		}
+		return res, nil
+	}
 	res.BaseFrom = base.from
 	res.Base = report.SnapshotOf(base.snap)
 
@@ -373,9 +377,9 @@ func layersOf(ctx context.Context, s *store.Store, snap store.Snapshot) (map[sto
 
 // judgeHead measures the working tree at levels (unless --no-measure),
 // then assays and refines it. A nonzero exit is measure's "cannot measure".
-func (d *run) judgeHead(ctx context.Context, levels map[store.Layer]bool) (int, error) {
+func (d *run) judgeHead(ctx context.Context, levels map[store.Layer]bool, base *baseStore) (int, error) {
 	if !d.opts.NoMeasure {
-		if exit, err := d.measure(ctx, d.root, levels); err != nil || exit != 0 {
+		if exit, err := d.measure(ctx, d.root, levels, base); err != nil || exit != 0 {
 			return exit, err
 		}
 	}
@@ -383,12 +387,19 @@ func (d *run) judgeHead(ctx context.Context, levels map[store.Layer]bool) (int, 
 }
 
 // measure runs measure on root at levels; its report goes to stderr.
-func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]bool) (int, error) {
+func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]bool, base *baseStore) (int, error) {
 	opts := measure.Options{Root: root, Config: d.opts.Config, PerTest: levels[store.Footprints], Renders: levels[store.Renders],
 		Verbose: d.opts.Verbose, Quiet: d.opts.Quiet, Tool: d.opts.Tool, Stderr: d.opts.Stderr, Mutator: d.opts.Mutator,
 		Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
 	if levels[store.Mutants] {
 		opts.Mutants = measure.MutantsChanged
+	}
+	if base != nil { // impact mode: run only what the change can affect, carry the rest from the base
+		b, err := impact.NewBase(ctx, base.s, base.snap, base.from)
+		if err != nil {
+			return 0, err
+		}
+		opts.BaseFrom = b
 	}
 	rep, err := measure.Run(ctx, opts)
 	if err != nil {
@@ -463,6 +474,9 @@ func (d *run) checkout(ctx context.Context, levels map[store.Layer]bool) (*baseS
 		return nil, err
 	}
 	wtRoot := filepath.Join(wt, filepath.FromSlash(strings.TrimSuffix(strings.TrimSpace(prefix), "/")))
+	if err := LinkDependencies(d.root, wtRoot); err != nil {
+		return nil, err
+	}
 	if d.seed != nil {
 		if err := os.MkdirAll(store.Dir(wtRoot), 0o777); err != nil {
 			return nil, err
@@ -471,7 +485,7 @@ func (d *run) checkout(ctx context.Context, levels map[store.Layer]bool) (*baseS
 			return nil, err
 		}
 	}
-	exit, err := d.measure(ctx, wtRoot, levels)
+	exit, err := d.measure(ctx, wtRoot, levels, nil)
 	if err != nil {
 		return nil, fmt.Errorf("measuring the base: %w", err)
 	}
@@ -625,4 +639,44 @@ func short(commit string) string {
 		return commit[:10]
 	}
 	return commit
+}
+
+// LinkDependencies links the head's untracked dependency dirs
+// (discover.DependencyDirs: node_modules, .venv, venv) into the base
+// checkout at the same place, as mutation workers do: a git worktree has
+// only tracked files, so TS and Python modules could not run there. A dir
+// the checkout lacks the parent of, or already has, is left alone; the
+// walk never enters .git, .coderefinery or a dependency dir.
+func LinkDependencies(head, checkout string) error {
+	return filepath.WalkDir(head, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable: nothing to link there
+		}
+		name := e.Name()
+		if p != head && (name == ".git" || name == store.DirName) {
+			return filepath.SkipDir
+		}
+		if !discover.DependencyDirs[name] || !e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(head, p)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(checkout, rel)
+		if _, err := os.Lstat(dst); err == nil || !discover.IsDir(filepath.Dir(dst)) {
+			return skipDir(e)
+		}
+		if err := os.Symlink(p, dst); err != nil {
+			return err
+		}
+		return skipDir(e)
+	})
+}
+
+func skipDir(e fs.DirEntry) error {
+	if e.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
 }

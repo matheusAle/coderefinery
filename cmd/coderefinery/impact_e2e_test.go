@@ -373,3 +373,38 @@ func onlyIn(a, b []string) (onlyA, onlyB []string) {
 	sort.Strings(onlyB)
 	return onlyA, onlyB
 }
+
+// TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact:
+// a Python repository whose .venv is untracked (git worktree has only
+// tracked files): diff links it into the base checkout, measures the base
+// there, then measures the head against it in impact mode.
+func TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs pytest twice")
+	}
+	needsDir("fixtures/python-footprints/.venv")(t)
+	root := copyFixture(t, "python-footprints")
+	testutil.InitRepo(t, root)
+	testutil.WriteFile(t, filepath.Join(root, ".gitignore"), "/.coderefinery/*\n!/.coderefinery/config.json\n.venv\n__pycache__/\n")
+	testutil.Git(t, root, "add", "-A")
+	testutil.Git(t, root, "commit", "-qm", "base")
+	testutil.Git(t, root, "branch", "-M", "main")
+	// measured, not judged: diff still checks the base out (seeded with it)
+	measureOK(t, root, "--per-test")
+	testutil.Git(t, root, "checkout", "-qb", "change")
+	edit("tests/unit/test_pricing.py", "== 25", "== 25.0")(t, root)
+	testutil.Git(t, root, "commit", "-qam", "change")
+	d := diffRun(t, root, "--base", "main", "--verbose")
+	if d.code != 0 {
+		t.Fatalf("diff exit %d\n%s", d.code, d.stderr)
+	}
+	for _, want := range []string{"measuring the base", "impact: base", "from the checkout", "impact: ran 4 tests, carried 4",
+		filepath.Join("work", "base", ".venv", "bin", "python") + " -m pytest"} {
+		if !strings.Contains(d.stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, d.stderr)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".coderefinery", "work", "base")); !os.IsNotExist(err) {
+		t.Errorf("the checkout is removed after the diff: %v", err)
+	}
+}

@@ -17,15 +17,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 // mirrorNever are never mirrored, at any depth: VCS metadata, the folder the
 // workers live in, the old command's output.
 var mirrorNever = map[string]bool{".git": true, ".hg": true, ".svn": true, store.DirName: true, ".metrics": true}
-
-// mirrorLinked are dependency dirs: linked, never copied (§3.7).
-var mirrorLinked = map[string]bool{"node_modules": true, ".venv": true, "venv": true}
 
 // mirrorEntry is how one directory entry of the project enters a worker.
 type mirrorEntry int
@@ -51,7 +49,7 @@ func classify(dir string, e fs.DirEntry, keep func(dir, name string) bool) mirro
 			return mirrorCopy
 		}
 		return mirrorSkip // sockets, fifos, devices
-	case mirrorLinked[name]:
+	case discover.DependencyDirs[name]:
 		return mirrorLink
 	case skipLink[name] && (keep == nil || !keep(dir, name)):
 		return mirrorSkip // build output and tool caches (target, dist, __pycache__, .pytest_cache ...)
