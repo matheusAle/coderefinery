@@ -20,13 +20,16 @@ type mutantsOptions struct {
 	Lines            []int  `json:"lines,omitempty"`
 	IncludeUncovered bool   `json:"include_uncovered,omitempty"`
 	TestCommand      string `json:"test_command,omitempty"`
+	NoReact          bool   `json:"no_react,omitempty"`
+	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
 }
 
 // mutantsEngine is measure.Mutator. A changed-mode run whose key (module
 // input hash, options, producer) is already stored complete is carried: the
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
-	opts, err := store.CanonicalJSON(mutantsOptions{Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand})
+	opts, err := store.CanonicalJSON(mutantsOptions{Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand,
+		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors})
 	if err != nil {
 		return measure.MutantsResult{}, err
 	}
@@ -42,7 +45,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 		}
 	}
 	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
-		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, Coverage: r.Coverage, Footprints: r.Footprints,
+		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, Coverage: r.Coverage, Footprints: r.Footprints,
 		Results: r.Results, TestCommand: r.TestCommand, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
 		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr}
 	if len(r.Lines) > 0 {

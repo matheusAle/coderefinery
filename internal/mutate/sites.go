@@ -221,7 +221,7 @@ func visit(root *syntax.Node, each func(*syntax.Node)) {
 
 // discoverRaw is sites.discover_raw: sites in (line, start, end) order.
 // A file the hand parser rejects has no sites (DEVIATIONS.md A2). react adds
-// the React operators' sites (react_sites.go).
+// the React operators' sites (react_sites.go) to files that use React.
 func discoverRaw(source, language, path string, react bool) []RawSite {
 	data := []byte(source)
 	var root *syntax.Node
@@ -239,7 +239,7 @@ func discoverRaw(source, language, path string, react bool) []RawSite {
 		visit(root, f.clojureNode)
 	} else {
 		visit(root, f.node)
-		if react && language == "typescript" {
+		if react && language == "typescript" && usesReact(root, data) {
 			f.found = append(f.found, reactSites(root, data)...)
 		}
 	}

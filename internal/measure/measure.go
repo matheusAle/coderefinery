@@ -68,7 +68,10 @@ type MutantsRequest struct {
 	Lines     []int
 	// IncludeUncovered runs sites on lines no test covers.
 	IncludeUncovered bool
-	TestCommand      string
+	// From config: mutants.react false (NoReact), mutants.confirm-survivors
+	// false (NoConfirmSurvivors).
+	NoReact, NoConfirmSurvivors bool
+	TestCommand                 string
 	// Run ids of this snapshot's layers for the module (0 = not measured).
 	Results, Coverage, Footprints int64
 	MaxWorkers                    int
@@ -599,6 +602,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		}
 		req := MutantsRequest{Root: opts.Root, Snapshot: snap, Module: mod,
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
+			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			TestCommand: j.command, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr}
 		fs := newFiles(tree)

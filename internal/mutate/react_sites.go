@@ -9,6 +9,7 @@ package mutate
 // description the site log and the scan print instead of `<orig> -> <mutant>`.
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,7 +18,7 @@ import (
 )
 
 // depHooks are the React hooks whose last argument is a dependency array
-// (the `deps` metric of `coderefinery react` reads the same set).
+// (the React `deps` metric of assay reads the same set).
 var depHooks = map[string]bool{
 	"useEffect": true, "useLayoutEffect": true, "useInsertionEffect": true,
 	"useMemo": true, "useCallback": true, "useImperativeHandle": true,
@@ -263,4 +264,22 @@ func (f *reactFinder) dependencies(call *syntax.Node) {
 		}
 		f.add(d, start, end, "", "drop dep "+short(f.text(d))+" from "+hook)
 	}
+}
+
+// importsReact is an import or require of react (or a react/... entry).
+var importsReact = regexp.MustCompile(`(?m)(\bfrom\s*|\bimport\s*|\brequire\(\s*)['"]react(/[^'"]*)?['"]`)
+
+// usesReact is whether the React operators apply to a file: it holds JSX
+// (the automatic runtime needs no import) or imports react (hooks files).
+// A plain TS/JS file gets no React site even when it calls a function
+// named useEffect.
+func usesReact(root *syntax.Node, data []byte) bool {
+	if importsReact.Match(data) {
+		return true
+	}
+	jsx := false
+	visit(root, func(n *syntax.Node) {
+		jsx = jsx || strings.HasPrefix(n.Type, "jsx_")
+	})
+	return jsx
 }

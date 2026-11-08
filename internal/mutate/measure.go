@@ -81,6 +81,12 @@ type Request struct {
 	Lines     map[int]bool // --lines; nil = every line
 	// IncludeUncovered runs sites no test covers (measure --include-uncovered).
 	IncludeUncovered bool
+	// NoReact leaves the React operators out (config mutants.react false).
+	NoReact bool
+	// NoConfirmSurvivors keeps a narrowed run's survivor without re-running it
+	// with the full suite (config mutants.confirm-survivors false): faster,
+	// but a kill only a test outside the footprint makes is missed.
+	NoConfirmSurvivors bool
 	// Run ids of this snapshot's layers; 0 = not measured. Coverage gates
 	// sites, Footprints narrows each mutant to its covering tests, Results
 	// tells worker-only canary failures from tests failing anyway.
@@ -351,7 +357,7 @@ func (e *engine) addFile(f File) error {
 		return nil
 	}
 	fs.unit = newFileUnit(string(data), abs, e.root, f.Path)
-	fs.unit.react = true // React operators apply to files that import react (§2.2); others have no JSX
+	fs.unit.react = !e.req.NoReact // React operators, on files that use React (usesReact)
 	fs.sites = fs.unit.sites()
 	fs.digests = fs.unit.digests()
 	fs.covered = make([]bool, len(fs.sites))
@@ -690,7 +696,7 @@ func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, timeout time.
 	tests := e.covering(g, f, s)
 	o := e.decide(g, worker, tests, timeout)
 	if tests != nil {
-		if o.status == store.Killed {
+		if o.status == store.Killed || e.req.NoConfirmSurvivors {
 			o.narrowed = true
 		} else {
 			o = e.decide(g, worker, nil, timeout)

@@ -95,7 +95,8 @@ func TestReactOperatorsSkipWhatTheyLeaveAlone(t *testing.T) {
 }
 
 func TestReactDependencyRemovalKeepsTheArrayWellFormed(t *testing.T) {
-	src := `function useX(a, b, c) {
+	src := `import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+function useX(a, b, c) {
   useCallback(() => a, [a]);
   useLayoutEffect(() => {}, [a, b, c]);
   useState(() => [a, b]);
@@ -105,10 +106,10 @@ func TestReactDependencyRemovalKeepsTheArrayWellFormed(t *testing.T) {
 `
 	got := reactOnly(t, src, "src/useX.ts")
 	want := []reactSite{
-		{2, 49, 50, "a", "", "drop dep a from useCallback"},
-		{3, 83, 86, "a, ", "", "drop dep a from useLayoutEffect"},
-		{3, 86, 89, "b, ", "", "drop dep b from useLayoutEffect"},
-		{3, 87, 90, ", c", "", "drop dep c from useLayoutEffect"},
+		{3, 124, 125, "a", "", "drop dep a from useCallback"},
+		{4, 158, 161, "a, ", "", "drop dep a from useLayoutEffect"},
+		{4, 161, 164, "b, ", "", "drop dep b from useLayoutEffect"},
+		{4, 162, 165, ", c", "", "drop dep c from useLayoutEffect"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sites:\n%#v\nwant:\n%#v", got, want)
@@ -185,5 +186,25 @@ func TestReactSitesBelongToCrapperFormsAndKeepTheIDShape(t *testing.T) {
 func TestReactOperatorsIgnoreOtherLanguages(t *testing.T) {
 	if got := discoverRaw("def f(a):\n    return a and b\n", "python", "a.py", true); len(got) != 1 || got[0].Category != "logical" {
 		t.Fatalf("python sites %+v", got)
+	}
+}
+
+// The React operators apply to files that use React: JSX, or an import of
+// react (a hooks file). A plain module calling its own useEffect, or with a
+// ternary, gets only the usual operators.
+func TestReactOperatorsNeedJSXOrAReactImport(t *testing.T) {
+	plain := "export function useEffect(f: () => void, deps: number[]) { f(); }\nexport function g(a: number, b: number) {\n  useEffect(() => g(a, b), [a, b]);\n  return a ? 1 : 2;\n}\n"
+	if got := reactOnly(t, plain, "src/g.ts"); len(got) != 0 {
+		t.Fatalf("React sites in a plain module: %+v", got)
+	}
+	hooks := "import { useEffect } from \"react\";\n" + plain[strings.Index(plain, "export function g"):]
+	if got := reactOnly(t, hooks, "src/useG.ts"); len(got) != 2 || got[0].Label != "drop dep a from useEffect" {
+		t.Fatalf("hooks file sites: %+v", got)
+	}
+	if got := reactOnly(t, panelTSX, "src/Panel.tsx"); len(got) == 0 {
+		t.Fatal("a JSX file without an import (automatic runtime) keeps its React sites")
+	}
+	if !importsReact.MatchString(`const R = require("react/jsx-runtime")`) || importsReact.MatchString(`import x from "react-router"`) {
+		t.Error("importsReact: require of react/... matches, react-router does not")
 	}
 }

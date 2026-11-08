@@ -474,3 +474,34 @@ func TestACanaryWithNoReportIsAModuleError(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 }
+
+// mutants.confirm-survivors false: a narrowed survivor is kept without the
+// full-suite re-run (only the canary runs everything), and it says so.
+func TestSurvivorsCanSkipTheFullSuiteConfirmation(t *testing.T) {
+	d := newDemoStore(t, true)
+	suite := &demoSuite{}
+	req := d.request(suite, ModeAll)
+	req.NoConfirmSurvivors = true
+	rep, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := 0
+	for _, sel := range suite.runs {
+		if len(sel) == 0 {
+			full++
+		}
+	}
+	if full != 1 {
+		t.Fatalf("%d full-suite runs, want the canary's only: %v", full, suite.runs)
+	}
+	for _, m := range rep.Mutants {
+		if m.Outcome != store.Uncovered && !m.Narrowed {
+			t.Errorf("line %d %s ran unnarrowed", m.Line, m.Outcome)
+		}
+	}
+	// smoke: the demo's verdicts hold here (its survivors survive the full suite too)
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v", got)
+	}
+}
