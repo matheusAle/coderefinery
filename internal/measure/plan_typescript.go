@@ -273,8 +273,9 @@ func nodeTestPlan(env Env, script string) *Plan {
 	return p
 }
 
-// loadNodeLcov reads node's lcov report as line coverage (paths relative to
-// the module dir, test files left out).
+// loadNodeLcov reads node's lcov report: lines and its BRDA branch counts
+// per line (V8 ranges, not named arms; lcovFile), paths relative to the
+// module dir, test files left out.
 func loadNodeLcov(path, dir, prefix string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -282,7 +283,7 @@ func loadNodeLcov(path, dir, prefix string) (*Coverage, error) {
 	}
 	lcov := coverage.ParseLcov(string(raw))
 	cov := &Coverage{Tool: "node --experimental-test-coverage", Granularity: footprint.GranLine, Files: map[string]*CoverageFile{},
-		Note: "node:test reports V8 ranges, not branch arms: line coverage"}
+		Note: "node:test reports V8 ranges, not branch arms: branch counts per line"}
 	for _, key := range lcov.Keys {
 		rel := filepath.ToSlash(key)
 		if filepath.IsAbs(key) {
@@ -296,15 +297,7 @@ func loadNodeLcov(path, dir, prefix string) (*Coverage, error) {
 		if discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") {
 			continue
 		}
-		f := &CoverageFile{}
-		for line, h := range lcov.Records[key].Lines {
-			f.Lines = append(f.Lines, line)
-			if h.Covered > 0 {
-				f.Hit = append(f.Hit, line)
-			}
-		}
-		f.Lines, f.Hit = sortedUnion(f.Lines), sortedUnion(f.Hit)
-		cov.Files[rel] = f
+		cov.Files[rel] = lcovFile(lcov.Records[key])
 	}
 	return cov, nil
 }

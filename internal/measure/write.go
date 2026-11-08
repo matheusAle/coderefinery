@@ -19,7 +19,7 @@ import (
 // semantics change, so stored runs are not reused.
 const (
 	ProducerResults    = 1
-	ProducerCoverage   = 1
+	ProducerCoverage   = 2 // 2: LCOV readers keep BRDA branch counts
 	ProducerFootprints = 2 // 2: setup-only lines and units (pytest fixtures)
 )
 

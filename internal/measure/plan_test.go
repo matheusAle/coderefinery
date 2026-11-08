@@ -144,3 +144,34 @@ func TestPythonPlanRunsPytestWithACovPerRootAndIgnoresTheStore(t *testing.T) {
 		t.Fatalf("mutate command = %v", cmd.Argv)
 	}
 }
+
+func TestLoadLcovLinesKeepsBranchCountsPerLine(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "src", "a.ts"), "x\n")
+	lcov := filepath.Join(root, "lcov.info")
+	testutil.WriteFile(t, lcov, "SF:src/a.ts\nDA:1,3\nDA:2,0\nBRDA:1,0,0,2\nBRDA:1,0,1,0\nBRDA:1,1,0,-\nend_of_record\n"+
+		"SF:src/a.test.ts\nDA:1,1\nend_of_record\n")
+	cov, err := LoadLcovLines(root, ".", lcov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cov.Files) != 1 {
+		t.Fatalf("files = %v (the test file is left out)", cov.Files)
+	}
+	f := cov.Files["src/a.ts"]
+	if f == nil || !reflect.DeepEqual(f.Lines, []int{1, 2}) || !reflect.DeepEqual(f.Hit, []int{1}) || f.Granularity != footprint.GranBranchCount {
+		t.Fatalf("file = %+v", f)
+	}
+	want := []footprint.Unit{
+		{ID: "1/0", Kind: footprint.GranBranchCount, Line: 1, Arm: 1, Of: 3},
+		{ID: "1/1", Kind: footprint.GranBranchCount, Line: 1, Arm: 2, Of: 3},
+		{ID: "1/2", Kind: footprint.GranBranchCount, Line: 1, Arm: 3, Of: 3},
+	}
+	if !reflect.DeepEqual(f.Units, want) || !reflect.DeepEqual(f.Taken, []string{"1/0"}) {
+		t.Fatalf("units = %+v taken = %v", f.Units, f.Taken)
+	}
+	testutil.WriteFile(t, lcov, "SF:src/a.ts\nDA:1,1\nend_of_record\n")
+	if cov, _ := LoadLcovLines(root, ".", lcov); cov.Files["src/a.ts"].Granularity != "" || len(cov.Files["src/a.ts"].Units) != 0 {
+		t.Fatalf("no BRDA: %+v", cov.Files["src/a.ts"])
+	}
+}

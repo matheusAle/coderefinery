@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
@@ -217,7 +218,8 @@ func LoadGoProfile(root, path string) (*Coverage, error) {
 	return cov, nil
 }
 
-// LoadLcovLines reads LCOV DA records as line coverage (no units).
+// LoadLcovLines reads an LCOV report: DA lines and BRDA branch counts
+// (lcovFile).
 func LoadLcovLines(root, moduleRel, path string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -234,18 +236,50 @@ func LoadLcovLines(root, moduleRel, path string) (*Coverage, error) {
 		if !ok || discover.IsTestFile(r) {
 			continue
 		}
-		f := &CoverageFile{}
-		for line, h := range parsed.Records[key].Lines {
-			f.Lines = append(f.Lines, line)
-			if h.Covered > 0 {
-				f.Hit = append(f.Hit, line)
-			}
-		}
-		sort.Ints(f.Lines)
-		sort.Ints(f.Hit)
-		cov.Files[r] = f
+		cov.Files[r] = lcovFile(parsed.Records[key])
 	}
 	return cov, nil
+}
+
+// lcovFile is one LCOV record as a coverage file: DA lines, and BRDA arms
+// as branch counts per line (kind branch-count, id "<line>/<k>", the first
+// taken of a line's arms counted taken: crapper reads LCOV branches per
+// line, not which arm ran).
+func lcovFile(rec *coverage.FileCoverage) *CoverageFile {
+	f := &CoverageFile{}
+	for line, h := range rec.Lines {
+		f.Lines = append(f.Lines, line)
+		if h.Covered > 0 {
+			f.Hit = append(f.Hit, line)
+		}
+	}
+	sort.Ints(f.Lines)
+	sort.Ints(f.Hit)
+	if len(rec.Branches) == 0 {
+		return f
+	}
+	f.Granularity = footprint.GranBranchCount
+	for _, line := range sortedKeys(rec.Branches) {
+		h := rec.Branches[line]
+		for k := 0; k < h.Total; k++ {
+			id := strconv.Itoa(line) + "/" + strconv.Itoa(k)
+			f.Units = append(f.Units, footprint.Unit{ID: id, Kind: footprint.GranBranchCount, Line: line, Arm: k + 1, Of: h.Total})
+			if k < h.Covered {
+				f.Taken = append(f.Taken, id)
+			}
+		}
+	}
+	sort.Strings(f.Taken)
+	return f
+}
+
+func sortedKeys(m map[int]coverage.Hits) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
 }
 
 func keys(m map[int]bool) []int {
