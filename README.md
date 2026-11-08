@@ -196,6 +196,7 @@ coderefinery measure --mutants       # + the kill matrix (=changed, the default,
 coderefinery measure --renders       # + React render counts (Vitest/Jest modules that depend on react)
 coderefinery measure --plan          # print modules, commands and reuse decisions; run nothing
 coderefinery measure --changed       # only modules with added, modified or untracked files
+coderefinery measure --base main     # impact mode: only the tests the change can affect; the rest carried
 ```
 
 A module is the nearest project marker above its files (`pyproject.toml`,
@@ -232,6 +233,34 @@ Tools that watch the tree (tsc, eslint, IDE indexers) should exclude
 | TypeScript/JavaScript | `npm test` with Vitest, Jest (jest-junit) or Mocha (mocha-junit-reporter + c8); node:test with its junit and lcov reporters | Vitest and Jest | branch (Istanbul arms) |
 | Java | Maven Surefire + JaCoCo (the project's own `prepare-agent` reused); Gradle `test jacocoTestReport` | Maven + JUnit Platform | branch-count (JaCoCo) |
 | Rust | cargo nextest under cargo llvm-cov, one module per cargo workspace | a profile per test through a generated target runner | region |
+
+### Impact mode (`--base`)
+
+`measure --base REF` measures the working tree against the snapshot of
+`git merge-base HEAD REF` (the store's, or `--base-bundle FILE|URL`, a bundle
+of that commit or of an older ancestor). A module with unchanged inputs is
+reused; in a changed one only these tests run, and `--plan` lists each with
+why:
+
+- every test of a new or changed test file;
+- tests whose stored footprint runs a function the change edits (an inserted
+  line counts for its enclosing function);
+- tests with no footprint, and tests using a deleted file;
+- when only a source file's coverage is needed (a new file no test runs, a
+  rename), the cheapest test.
+
+Every other test's result, footprint, targets and coverage is carried from the
+base onto the head (renamed paths, lines shifted through the diff, arms
+matched by their place), so assay and refine see a complete snapshot: on the
+footprints fixtures it equals a full run, layer by layer and finding by
+finding. With `--mutants`, only the functions the change edits are mutated;
+other sites keep the base's outcome unless a new or changed test covers them.
+The whole module runs when a build or test-config file changed
+(`impact.full-run-on`), a non-source file changed (a test may read it), a test
+helper without tests changed, the base has no per-test footprints for it, or a
+carried row cannot be mapped exactly (the note says which). Files matching
+`impact.ignore` (`**/*.md`, `docs/**`) never count. `diff` measures the head
+this way.
 
 coderefinery never installs a runner or plugin: when one is missing the
 module is listed as `cannot measure` with one line naming what to install,
@@ -493,6 +522,21 @@ coderefinery diff --base "$base" --base-bundle store.bundle > ratchet.txt || cod
 cat ratchet.txt >> "$GITHUB_STEP_SUMMARY"
 exit $code                                # 3 new (fails), 4 not judged, 0 pass (worsened is reported)
 ```
+
+How `--base` saves time: diff measures the pull request at the base's
+levels in impact mode, so a change runs the tests whose footprint reaches
+what it edits, plus its new and changed tests, and (with `--mutants`) mutates
+only the functions it edits; everything else is carried from the bundle. On
+the footprints fixtures a one-function change runs 7 of 8 tests, a test-only
+change 4, a new uncovered file 1. To keep mutants cheap on the base branch
+too, measure each push against the previous push's bundle:
+
+```bash
+coderefinery measure --per-test --mutants --base "$previous" --base-bundle previous.bundle
+```
+
+Without a previous bundle (the first push) leave `--mutants` out: with no
+outcomes to carry, every site would run.
 
 In GitHub Actions, `actions/cache` is enough: save `store.bundle` on the base
 branch with key `coderefinery-${{ github.sha }}`, restore it in the pull

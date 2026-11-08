@@ -69,14 +69,20 @@ the first of:
    `.coderefinery/work/base`, measured, assayed and refined with the
    working tree's config, kept in `basestore/`, then removed. This is slow:
    it runs the base's tests unless the store already holds its runs. The
-   checkout has no `node_modules` or `.venv` of its own, so a module that
-   needs them may fail there (exit 1 names it). Judge the base in the
-   project instead (1.), or use a bundle (2.).
+   working tree's `node_modules`, `.venv` and `venv` dirs are linked into the
+   checkout; anything else a module needs must be tracked or installed
+   globally (exit 1 names the module). Judge the base in the project instead
+   (1.), or use a bundle (2.).
 
 The working tree is measured at the levels the base holds (results and
-coverage; `--per-test` footprints; `--mutants`), then assayed and refined.
-`--no-measure` runs no test. Assay and refine still judge the working tree,
-and a base that is not already in the store is not judged.
+coverage; `--per-test` footprints; `--mutants`), in impact mode
+(`measure --base`): only the tests the change can affect run, the others are
+carried from the base, and only the functions the change edits are mutated.
+stderr says what ran (`impact: ran 4 tests, carried 4 from the base …`) and
+why a module ran whole (`impact: whole module: go.mod changed
+(impact.full-run-on)`). Then it is assayed and refined. `--no-measure` runs no
+test. Assay and refine still judge the working tree, and a base that is not
+already in the store is not judged.
 
 ## In CI
 
@@ -88,12 +94,19 @@ URL: coderefinery talks to no server, so the project's own CI storage
   should be judged at, e.g. `--per-test`), `assay --report-only`, `refine
   --report-only` (the base's debt is the floor, not a failure), then
   `export --bundle store.bundle` (or an HTTP `PUT` URL, e.g. presigned).
-  Store it under the commit sha.
+  Store it under the commit sha. With mutants, measure each push against the
+  previous push's bundle so only edited functions are mutated:
+  `measure --per-test --mutants --base <previous sha> --base-bundle
+  previous.bundle`; on the first push (no previous bundle) leave `--mutants`
+  out, or every site runs.
 - Pull request: check out with full history (`fetch-depth: 0`), take
   `B=$(git merge-base HEAD origin/main)`, fetch the bundle stored for `B`,
   and run `coderefinery diff --base "$B" --base-bundle store.bundle`. The
   exit code is the gate: 3 fails (new), 4 fails (not judged), 0 passes with
-  worsened findings reported. Send the text to the job summary.
+  worsened findings reported. Send the text to the job summary. The pull
+  request pays only for what it touches: diff measures it in impact mode
+  against the bundle (`measure --base <ref> --plan` shows the selection and
+  why each test runs).
 - A bundle of another commit is refused (exit 1: "holds a snapshot of …, but
   the merge base is …"). With no bundle for `B`, either diff against an older
   base-branch commit that has one and is an ancestor of HEAD (`--base` that

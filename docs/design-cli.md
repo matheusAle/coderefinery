@@ -1,6 +1,6 @@
 # design-cli: measure → assay → refine over one store
 
-Status: Phases 1–3 built (store, `measure`, `assay`, `refine`, `export`, `history`, `decide`, `diff`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phase 4 (CI impact) is a design. Story and doc-cleanup schedule:
+Status: Phases 1–3 built (store, `measure`, `assay`, `refine`, `export`, `history`, `decide`, `diff`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phase 4 (CI impact) is built: `internal/impact`, `measure --base`/`--base-bundle`, diff in impact mode (§4.4 step 3). Story and doc-cleanup schedule:
 `docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
 **value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
 
@@ -77,7 +77,8 @@ Attribution (`:killed-by`) is always on; `--fix-overlay`, `--fix-go-coverage`, `
 is always on (React operators apply to files that import `react`).
 Incremental: a module whose **input hash** (§3.3) equals a stored run of the same layer and producer
 version is reused (`python .: reused 4f1c…`), not re-run.
-Until impact mode (Phase 4), `--changed` works per module: a module holding an added, modified or
+`--changed` still works per module (impact mode is `--base REF`; `--base HEAD` is its form for
+uncommitted changes): a module holding an added, modified or
 untracked file (git status; test and non-source files count, attributed to the deepest module dir)
 is measured; every other module carries its stored run when its input hash matches, and is
 otherwise skipped with a note (Phase 1, `internal/measure`).
@@ -385,6 +386,20 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
    changed file matches `impact.full-run-on`, is not a source file and not in `impact.ignore`, or the
    module's language has no per-test collector. Unselected tests' results and footprints are carried,
    remapped through the line map. Mutants: sites in functions whose digest changed, plus the carry rules of §3.5.
+   Built (`internal/impact`, `measure/impact.go`), with what building it forced: (b) widens a hunk to
+   every base function enclosing it (crap's readers on `git show B:path`), so a carried test never ran a
+   changed function and its lines map; lines outside functions match line by line (`TestsTouching`).
+   Added: (d) tests using a deleted file; a changed test helper no test lives in runs the whole module
+   (which tests import it is not recorded); a changed, added or renamed source file whose coverage only
+   a run can tell gets one anchor test (the cheapest), JS/TS one that loads each changed file (Istanbul
+   reports loaded files only). Python selection is a deselect plugin, so collection (import-time
+   coverage) is whole. Carried coverage = run ∪ carried footprints ∪ what S_B ran outside every test;
+   units map by structure at the mapped lines; JaCoCo method counters only when they cannot mix; any
+   row that does not map exactly runs the whole module (the note names it). A bundle of an ancestor of
+   HEAD is a valid base. Mutants in impact mode: only functions the change touches run; a kill carries
+   while its killers exist and none is new or in a changed test file, a survivor while no such test
+   covers it; a site S_B never judged is left out (a base without mutants mutates changed functions
+   only). Proven: `TestImpactSelectionIsEquivalentToAFullRun` (§7).
 4. assay + refine on the head snapshot (whole tree, carried data included).
 5. Classify each head finding over threshold against S_B's findings by key: **new** (absent or under
    threshold in base) → regression; **worsened** (both over, head worse; also a lower mutation score of a
@@ -520,7 +535,13 @@ phase that ran the site).
   bug in §6.
 - **Equivalence (the ratchet's safety net)**: on a scripted git repo (`testutil.InitRepo`), `measure
   --base` (impact + carry) and `measure --fresh` must yield identical findings; diff cases: new CRAP, new
-  dup, new survivor, new shadowed test, improvement, accepted, expired, rename.
+  dup, new survivor, new shadowed test, improvement, accepted, expired, rename. Built as
+  `cmd/coderefinery/impact_e2e_test.go`: per footprints fixture (python, go with `--mutants`; ts, java,
+  rust) a shared-dependency change, a test-only change, a rename and a new uncovered file; the stored
+  layers (results, coverage, methods, footprints, targets, mutants) and the assay/refine findings equal
+  a full run's on an empty store, the base read from a bundle; which of two tests killing the same
+  mutants is shadowed is compared by count only (the covering set breaks that tie by duration, which
+  differs between any two runs).
 - Tests assert named values (fluent expectations on rows and keys), not counts alone, plus a smoke run of the binary.
 
 ## 8. Build plan (package ownership; freeze the interfaces first)
@@ -534,7 +555,10 @@ Day 0, one owner freezes `internal/store` schema v1 + types and `internal/findin
 | 3 history, decide, diff, export | `internal/history`, `internal/decisions` (name clash: crap's branch "decisions" become `branch points` in code), `internal/diff` (git hunks, line map, rename map, classification), `internal/export` (json, sqlite, bundle + HTTP PUT/GET) | diff cases of §7 pass | README ratchet/decide, skill rule: never `decide accept` without the user's say-so |
 | 4 CI impact | `internal/impact` (selection, carry + remap), measure `--base/--base-bundle`, per-test mutant narrowing for every collector, `.github/workflows/ci.yml` dogfooding (R2 `stores/` via wrangler), `/dl` 404 test for `stores/` | equivalence test passes; CI on a PR runs < full suite | CI guide in README, release.md (bucket layout), site "CI" copy |
 
-Status (2026-11-08): Phases 1 and 2 are built and the cut is done: the old commands, their help texts,
+Status (2026-11-09): Phase 4 is built: impact selection, carry and remap, `measure --base/--base-bundle`,
+diff measuring the head in impact mode (its base checkout linking the head's dependency dirs), Maven
+and nextest mutant narrowing; the equivalence test passes on the python, go, ts, java and rust
+footprints fixtures with fewer tests run. Phases 1 and 2 are built and the cut is done: the old commands, their help texts,
 EDN writers and stdout formats, and the byte-parity harness are deleted (§5 delete list). The oracle
 (`harness/run.sh`) gives 92 cases: 82 PASS, 10 listed DEVIATION, 0 FAIL. Phase 3 is built: `export`
 (bundle write and read), `history`, `decide` and `diff` (its §7 cases are `cmd/coderefinery/diff_e2e_test.go`
