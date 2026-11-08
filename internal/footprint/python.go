@@ -107,7 +107,7 @@ func (r *coveragePyReport) hasArcs() bool {
 // (`coverage json --show-contexts`), in the helper's shape without arcs:
 // phases merged per node id, the import-time context "" dropped.
 func (r *coveragePyReport) contextLines() map[string]map[string]helperFileContext {
-	seen := map[string]map[string]map[int]bool{}
+	seen := map[string]map[string]map[int]bool{} // line -> whether the test's body (not a fixture) ran it
 	for path, rec := range r.Files {
 		for key, labels := range rec.Contexts {
 			line, err := strconv.Atoi(key)
@@ -125,7 +125,7 @@ func (r *coveragePyReport) contextLines() map[string]map[string]helperFileContex
 				if seen[test][path] == nil {
 					seen[test][path] = map[int]bool{}
 				}
-				seen[test][path][line] = true
+				seen[test][path][line] = seen[test][path][line] || !pythonSetupPhase(label)
 			}
 		}
 	}
@@ -134,10 +134,14 @@ func (r *coveragePyReport) contextLines() map[string]map[string]helperFileContex
 		out[test] = map[string]helperFileContext{}
 		for path, lines := range files {
 			ctx := helperFileContext{Arcs: [][2]int{}}
-			for l := range lines {
+			for l, body := range lines {
 				ctx.Lines = append(ctx.Lines, l)
+				if !body {
+					ctx.SetupLines = append(ctx.SetupLines, l)
+				}
 			}
 			sort.Ints(ctx.Lines)
+			sort.Ints(ctx.SetupLines)
 			out[test][path] = ctx
 		}
 	}
@@ -152,6 +156,12 @@ func pythonNodeID(label string) string {
 		}
 	}
 	return label
+}
+
+// pythonSetupPhase is whether a context label is a fixture phase (setup
+// or teardown) rather than the test's own body.
+func pythonSetupPhase(label string) bool {
+	return strings.HasSuffix(label, "|setup") || strings.HasSuffix(label, "|teardown")
 }
 
 type helperOutput struct {
@@ -195,6 +205,10 @@ func pythonTests(report *coveragePyReport, f PythonFiles, py string) (tests map[
 type helperFileContext struct {
 	Lines []int    `json:"lines"`
 	Arcs  [][2]int `json:"arcs"`
+	// SetupLines and SetupArcs are the lines and arcs only a setup or
+	// teardown phase (fixtures) executed, never the test's own body.
+	SetupLines []int    `json:"setup_lines"`
+	SetupArcs  [][2]int `json:"setup_arcs"`
 }
 
 func readJSON(path string, v any) error {
@@ -287,6 +301,16 @@ func BuildPython(root, moduleDir, coverageJSON, py string, f PythonFiles) (*Doc,
 			for _, a := range ctx.Arcs {
 				if id := arcID(a[0], a[1]); arcs[rel][id] {
 					c.Units = append(c.Units, id)
+				}
+			}
+			for _, l := range ctx.SetupLines {
+				if lines[rel][l] {
+					c.SetupLines = append(c.SetupLines, l)
+				}
+			}
+			for _, a := range ctx.SetupArcs {
+				if id := arcID(a[0], a[1]); arcs[rel][id] {
+					c.SetupUnits = append(c.SetupUnits, id)
 				}
 			}
 			if len(c.Lines)+len(c.Units) > 0 {

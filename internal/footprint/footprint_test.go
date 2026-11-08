@@ -484,3 +484,67 @@ func TestPythonFilesInstallTheEmbeddedCollector(t *testing.T) {
 		t.Errorf("the plugin creates its output dir itself: %v", err)
 	}
 }
+
+// docs/benchmarks.md 2026-11-07, flask: 797 of 803 re-tested rows were
+// functions every app fixture runs. Code only a test's fixtures executed
+// (pytest setup/teardown) is not the test's footprint: no dependency of
+// it, so neither re-tested nor only guard, and not in its same-path
+// Jaccard; the union stays in Lines/Units for mutant narrowing.
+func TestFixtureOnlyCodeIsNotADependencyOfTheTest(t *testing.T) {
+	in := shopInput(t)
+	vip := in.Docs[0].Tests[quoteTest+"test_vip_quote_total"].Covered[pricingPy]
+	ship := in.Docs[0].Tests[quoteTest+"test_shipping_is_free_from_100"].Covered[pricingPy]
+	// smoke: as measured, vip re-tests price and ship guards shipping alone
+	rep := Analyze(in)
+	if len(rep.Retested) != 1 || rep.Retested[0].Function != priceFn || len(rep.OnlyGuard) != 1 || rep.OnlyGuard[0].Function != shipFn {
+		t.Fatalf("baseline: retested %+v only guard %+v", rep.Retested, rep.OnlyGuard)
+	}
+	// a fixture ran price for vip and shipping for ship; their bodies did not
+	vip.SetupLines, vip.SetupUnits = []int{6, 9, 11, 12}, []string{"9>11", "11>12"}
+	ship.SetupLines, ship.SetupUnits = []int{16, 17}, []string{"16>17"}
+	rep = Analyze(in)
+	if len(rep.Retested) != 0 || len(rep.OnlyGuard) != 0 {
+		t.Errorf("fixture-only functions are no dependency: retested %+v only guard %+v", rep.Retested, rep.OnlyGuard)
+	}
+	// shipping is still vip's dependency (its body reached it): kills there stay judged
+	vip.SetupLines, vip.SetupUnits = []int{9, 11, 12}, []string{"9>11", "11>12"}
+	ship.SetupLines, ship.SetupUnits = nil, nil
+	rep = Analyze(in)
+	if len(rep.Retested) != 0 || len(rep.OnlyGuard) != 1 || rep.OnlyGuard[0].Test != quoteTest+"test_shipping_is_free_from_100" {
+		t.Errorf("a body-reached dependency is judged: retested %+v only guard %+v", rep.Retested, rep.OnlyGuard)
+	}
+}
+
+// The helper lists what only a fixture phase ran (setup_lines/setup_arcs);
+// BuildPython keeps the universe's part of it beside the union, and the
+// report fallback derives it from the per-line context labels.
+func TestBuildPythonKeepsWhatOnlyFixturesRan(t *testing.T) {
+	root, module, cov, f := pythonModuleFiles(t, `{"meta":{"version":"7.17.1","branch_coverage":true},"files":{
+"app/a.py":{"executed_lines":[2,3,5],"missing_lines":[],"executed_branches":[[2,3],[2,5]],"missing_branches":[]}}}`,
+		`{"helper":1,"reader":"sqlite","schema":7,"tests":{"tests/test_a.py::test_x":{
+"app/a.py":{"lines":[2,3,5],"arcs":[[2,3],[2,5],[5,-1]],"setup_lines":[2,5,9],"setup_arcs":[[2,5],[5,-1]]}}}}`)
+	doc, err := BuildPython(root, module, cov, "py", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Covered{Lines: []int{2, 3, 5}, Units: []string{"2>3", "2>5"}, SetupLines: []int{2, 5}, SetupUnits: []string{"2>5"}}
+	if got := doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("covered:\n got %+v\nwant %+v", got, want)
+	}
+
+	root, module, cov, f = pythonModuleFiles(t, lineContextsReport, "")
+	doc, err = BuildPython(root, module, cov, "/v/bin/python", f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// line 2 ran in test_x's setup and run: its body ran it, nothing is setup-only
+	if got := doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"]; len(got.SetupLines) != 0 {
+		t.Errorf("a line the body also ran is not setup-only: %+v", got)
+	}
+	setupOnly := strings.Replace(lineContextsReport, `"3":["tests/test_a.py::test_x|run"]`, `"3":["tests/test_a.py::test_x|teardown"]`, 1)
+	root, module, cov, f = pythonModuleFiles(t, setupOnly, "")
+	doc, _ = BuildPython(root, module, cov, "/v/bin/python", f)
+	if got := doc.Tests["svc/tests/test_a.py::test_x"].Covered["svc/app/a.py"]; !reflect.DeepEqual(got.SetupLines, []int{3}) {
+		t.Errorf("a teardown-only line is setup-only: %+v", got)
+	}
+}

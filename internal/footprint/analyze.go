@@ -222,9 +222,13 @@ func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 				units[path][u.ID] = u
 			}
 		}
+		setupUnits, setupLines := setOf(cov.SetupUnits), map[int]bool{}
+		for _, l := range cov.SetupLines {
+			setupLines[l] = true
+		}
 		for _, id := range cov.Units {
 			u, ok := units[path][id]
-			if !ok {
+			if !ok || setupUnits[id] { // only fixtures ran it: not the test's footprint
 				continue
 			}
 			tp.units[key(path, id)] = true
@@ -233,6 +237,9 @@ func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 			}
 		}
 		for _, l := range cov.Lines {
+			if setupLines[l] {
+				continue
+			}
 			tp.lines[key(path, itoa(l))] = true
 			if fn := sf.at(l, true); fn != nil {
 				tp.covered[fn] = true
@@ -494,3 +501,11 @@ func intsKey(ks []int) string {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func setOf(list []string) map[string]bool {
+	out := make(map[string]bool, len(list))
+	for _, s := range list {
+		out[s] = true
+	}
+	return out
+}

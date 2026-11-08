@@ -79,9 +79,14 @@ type Test struct {
 }
 
 // Covered is what one test executed in one file: units by ID.
+// SetupLines and SetupUnits are the subsets of Lines and Units only the
+// test's fixtures executed (pytest setup/teardown), never its own body;
+// omitted when empty (collectors without phases never set them).
 type Covered struct {
-	Lines []int    `json:"lines"`
-	Units []string `json:"units"`
+	Lines      []int    `json:"lines"`
+	Units      []string `json:"units"`
+	SetupLines []int    `json:"setup_lines,omitempty"`
+	SetupUnits []string `json:"setup_units,omitempty"`
 }
 
 // Target is a direct target. Line is a line inside the function (Python:
@@ -120,6 +125,8 @@ func Write(path string, doc *Doc) error {
 			c.Lines, c.Units = nonNil(c.Lines), nonNil(c.Units)
 			sort.Ints(c.Lines)
 			sort.Strings(c.Units)
+			sort.Ints(c.SetupLines)
+			sort.Strings(c.SetupUnits)
 		}
 		sort.Slice(t.Targets, func(i, j int) bool {
 			a, b := t.Targets[i], t.Targets[j]

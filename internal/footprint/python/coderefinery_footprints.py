@@ -7,7 +7,9 @@ Reads the contexts pytest-cov's --cov-context=test recorded
 ("<nodeid>|setup", "|run", "|teardown"), merges the phases per node id, drops
 the import-time context "", and writes {"helper": 1, "reader": ..., "schema":
 ..., "tests": {nodeid: {file: {"lines": [...], "arcs": [[from, to], ...]}}}}
-with file paths relative to BASE_DIR (files outside it are dropped). Raw arcs
+with file paths relative to BASE_DIR (files outside it are dropped). A file
+whose lines or arcs only the setup or teardown phase executed (fixtures, never
+the test's own body) also lists them as "setup_lines" / "setup_arcs". Raw arcs
 are written as recorded; coderefinery keeps only those in the `coverage json`
 branch universe. Readers, in order: "sqlite" (the documented SQLite schema,
 version 7, read with sqlite3), then "api" (the public CoverageData API). When
@@ -32,6 +34,12 @@ def node_id(label):
         if label.endswith(phase):
             return label[: -len(phase)]
     return label
+
+
+def in_setup(label):
+    """Whether the context is a fixture phase (setup or teardown), not the
+    test's own body (a label without a phase counts as the body)."""
+    return label.endswith("|setup") or label.endswith("|teardown")
 
 
 def relative(path, base):
@@ -67,16 +75,23 @@ class Collector:
         rel = self.paths[path]
         if rel is None:
             return None
-        return self.tests.setdefault(test, {}).setdefault(rel, {"lines": set(), "arcs": set()})
+        return self.tests.setdefault(test, {}).setdefault(
+            rel, {"lines": set(), "arcs": set(), "run_lines": set(), "run_arcs": set()}
+        )
 
     def add_arc(self, label, path, start, end):
         e = self.entry(label, path)
         if e is None:
             return
+        body = not in_setup(label)
         e["arcs"].add((start, end))
+        if body:
+            e["run_arcs"].add((start, end))
         for line in (start, end):
             if line > 0:
                 e["lines"].add(line)
+                if body:
+                    e["run_lines"].add(line)
 
     def add_lines(self, label, path, lines):
         if not lines:
@@ -84,14 +99,21 @@ class Collector:
         e = self.entry(label, path)
         if e is not None:
             e["lines"].update(lines)
+            if not in_setup(label):
+                e["run_lines"].update(lines)
 
     def result(self):
         out = {}
         for test, files in self.tests.items():
-            out[test] = {
-                f: {"lines": sorted(e["lines"]), "arcs": sorted([list(a) for a in e["arcs"]])}
-                for f, e in files.items()
-            }
+            out[test] = {}
+            for f, e in files.items():
+                doc = {"lines": sorted(e["lines"]), "arcs": sorted([list(a) for a in e["arcs"]])}
+                setup_lines, setup_arcs = e["lines"] - e["run_lines"], e["arcs"] - e["run_arcs"]
+                if setup_lines:
+                    doc["setup_lines"] = sorted(setup_lines)
+                if setup_arcs:
+                    doc["setup_arcs"] = sorted([list(a) for a in setup_arcs])
+                out[test][f] = doc
         return out
 
 

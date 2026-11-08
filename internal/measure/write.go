@@ -20,7 +20,7 @@ import (
 const (
 	ProducerResults    = 1
 	ProducerCoverage   = 1
-	ProducerFootprints = 1
+	ProducerFootprints = 2 // 2: setup-only lines and units (pytest fixtures)
 )
 
 func producer(l store.Layer) int {
@@ -165,6 +165,17 @@ func writeCoverage(tx *store.Tx, rw *store.RunWriter, fs *files, cov *Coverage) 
 	return skipped, rw.Methods(methods)
 }
 
+// unitBits is the ordinals of the unit ids (ids with no ordinal are left out).
+func unitBits(ords map[string]int, ids []string) store.Bits {
+	var b store.Bits
+	for _, u := range ids {
+		if o, ok := ords[u]; ok {
+			b.Set(o)
+		}
+	}
+	return b
+}
+
 func storeUnits(us []footprint.Unit) []store.Unit {
 	out := make([]store.Unit, len(us))
 	for i, u := range us {
@@ -233,13 +244,8 @@ func writeFootprints(tx *store.Tx, rw *store.RunWriter, fs *files, doc *footprin
 				continue
 			}
 			c := t.Covered[p]
-			var units store.Bits
-			for _, u := range c.Units {
-				if o, ok := ords[p][u]; ok {
-					units.Set(o)
-				}
-			}
-			fps = append(fps, store.Footprint{Test: id, FileVersion: fv, Lines: bitsOf(c.Lines), Units: units})
+			fps = append(fps, store.Footprint{Test: id, FileVersion: fv, Lines: bitsOf(c.Lines), Units: unitBits(ords[p], c.Units),
+				SetupLines: bitsOf(c.SetupLines), SetupUnits: unitBits(ords[p], c.SetupUnits)})
 		}
 		seen := map[[2]int64]bool{}
 		for _, g := range t.Targets {
