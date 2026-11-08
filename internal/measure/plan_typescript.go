@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
@@ -77,16 +78,16 @@ func (typescript) Plan(env Env) (*Plan, error) {
 			}
 			return writeJestWrapper(wrapper, junit)
 		}
-		p.Mutate = nodeMutate(p.Tool, func(argv []string) []string {
+		p.Mutate = nodeMutate(p.Tool, env.Module.Rel, func(argv []string) []string {
 			_ = writeJestWrapper(wrapper, junit) // a later measure may carry the results and skip Prepare
 			return jestReporterArgs(argv, wrapper)
 		})
 	case "vitest":
 		run.Argv = append(run.Argv, "--exclude="+jsIgnore)
-		p.Mutate = nodeMutate(p.Tool, nil)
+		p.Mutate = nodeMutate(p.Tool, env.Module.Rel, nil)
 	case "mocha":
 		run.Argv = append(run.Argv, "--ignore="+jsIgnore)
-		p.Mutate = nodeMutate(p.Tool, nil)
+		p.Mutate = nodeMutate(p.Tool, env.Module.Rel, nil)
 	}
 	if env.Level.Coverage && mp.Coverage != "" {
 		report := mp.Coverage
@@ -142,11 +143,29 @@ func jestIgnorePatterns(dir, root string) ([]string, error) {
 }
 
 // nodeMutate is `npm test` with the runner's JUnit reporter writing to the
-// worker's results file; adjust rewrites the argv (Jest's wrapper).
-func nodeMutate(runner string, adjust func([]string) []string) *MutateCommand {
-	return &MutateCommand{Tool: runner, Command: func(_, results string, _ []string) testplan.Command {
+// worker's results file, narrowed to the test files of the selected ids
+// (module-relative; Jest takes regexps). The files go before the reporter
+// options: Jest's array options would swallow later positionals. adjust
+// rewrites the argv (Jest's wrapper).
+func nodeMutate(runner, rel string, adjust func([]string) []string) *MutateCommand {
+	prefix := modulePrefix(rel)
+	return &MutateCommand{Tool: runner, Selects: true, Command: func(_, results string, tests []string) testplan.Command {
 		args, env := testrun.NodeReporter(runner, results)
-		argv := append([]string{"npm", "test", "--"}, args...)
+		argv := []string{"npm", "test", "--"}
+		seen := map[string]bool{}
+		for _, id := range tests {
+			file, _, _ := strings.Cut(id, "::")
+			file = strings.TrimPrefix(file, prefix)
+			if file == "" || seen[file] {
+				continue
+			}
+			seen[file] = true
+			if runner == "jest" {
+				file = regexp.QuoteMeta(file)
+			}
+			argv = append(argv, file)
+		}
+		argv = append(argv, args...)
 		if adjust != nil {
 			argv = adjust(argv)
 		}

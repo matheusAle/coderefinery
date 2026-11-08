@@ -180,3 +180,19 @@ func TestNodeTestPlanRunsTheScriptWithJunitAndLcov(t *testing.T) {
 		t.Errorf("a shell script: %q", p.Hint)
 	}
 }
+
+func TestNodeMutateNarrowsToTheSelectedTestFilesBeforeTheReporters(t *testing.T) {
+	ids := []string{"web/__tests__/a.test.js::s::x", "web/__tests__/a.test.js::s::y", "web/test/b.spec.ts::z"}
+	jest := nodeMutate("jest", "web", nil)
+	got := strings.Join(jest.Command("/w", "/w/r.xml", ids).Argv, " ")
+	if !jest.Selects || !strings.HasPrefix(got, `npm test -- __tests__/a\.test\.js test/b\.spec\.ts --ci --reporters=default`) {
+		t.Errorf("jest %q", got)
+	}
+	vitest := strings.Join(nodeMutate("vitest", "web", nil).Command("/w", "/w/r.xml", ids).Argv, " ")
+	if !strings.HasPrefix(vitest, "npm test -- __tests__/a.test.js test/b.spec.ts --reporter=default") {
+		t.Errorf("vitest %q", vitest)
+	}
+	if full := strings.Join(nodeMutate("mocha", ".", nil).Command("/w", "/w/r.xml", nil).Argv, " "); !strings.HasPrefix(full, "npm test -- --reporter mocha-junit-reporter") {
+		t.Errorf("full suite %q", full)
+	}
+}
