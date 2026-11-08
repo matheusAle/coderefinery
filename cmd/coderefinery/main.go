@@ -24,6 +24,7 @@ const usage = `Usage: coderefinery <command> [options] [path-or-filter ...]
 
 Commands:
   measure  run each module's tests once: results, coverage, footprints -> .coderefinery/coderefinery.db
+  assay    judge the code from the store: CRAP, duplicates, duplicate JSX, React metrics
   refine   judge the tests from the store: gaps, kills, footprints, duplicated tests, levels
   export   the store as JSON (--json [FILE|-]), a SQLite copy (--sqlite FILE) or a
            single-snapshot bundle (--bundle FILE|URL)
