@@ -474,3 +474,29 @@ func TestMeasureGoThroughATestCommand(t *testing.T) {
 		t.Fatalf("go tests = %+v, %v", tests, err)
 	}
 }
+
+// Two different project copies under a git-ignored dir (the oracle's and
+// bench's scratch copies) get their own snapshot keys, from their content:
+// git lists none of their files.
+func TestMeasureKeysCopiesUnderAnIgnoredDirOnTheirContent(t *testing.T) {
+	repo := t.TempDir()
+	testutil.InitRepo(t, repo)
+	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "/scratch/\n")
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-qm", "repo")
+	trees := map[string]string{}
+	for _, copy := range []string{"one", "two"} {
+		root := filepath.Join(repo, "scratch", copy)
+		testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "[project]\nname = \"p\"\n")
+		testutil.WriteFile(t, filepath.Join(root, "src", "p.py"), "def f():\n    return \""+copy+"\"\n")
+		m := measureRun(t, root, "--plan")
+		if m.code != 0 || m.doc.Snapshot.Commit != "" || len(m.doc.Snapshot.Tree) != 64 {
+			t.Fatalf("%s: exit %d snapshot %+v\n%s", copy, m.code, m.doc.Snapshot, m.stderr)
+		}
+		trees[copy] = m.doc.Snapshot.Tree
+	}
+	const emptyTree = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	if trees["one"] == trees["two"] || trees["one"] == emptyTree || trees["two"] == emptyTree {
+		t.Fatalf("snapshot trees %v", trees)
+	}
+}

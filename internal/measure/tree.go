@@ -22,7 +22,7 @@ import (
 // Tree is the listed files of the root and its git identity.
 type Tree struct {
 	Root   string            // absolute
-	Git    bool              // the root is inside a git work tree
+	Git    bool              // the root is inside a git work tree and not ignored by it
 	Commit string            // HEAD sha, "" outside git or before the first commit
 	Dirty  bool              // the files differ from HEAD
 	Hash   string            // sha256 over sorted (path, blob)
@@ -87,12 +87,15 @@ func firstLine(s, fallback string) string {
 
 // ReadTree lists the root: inside git, tracked and untracked-not-ignored
 // files (blobs from the index, re-hashed where the work tree differs);
-// outside git, a walk. Files under ignoredDirs are left out.
+// outside git, a walk. A root that git ignores (a copy under an ignored
+// scratch dir) is walked as outside git: git lists none of its files, so
+// its key would be the empty tree's whatever it holds. Files under
+// ignoredDirs are left out.
 func ReadTree(root string) (*Tree, error) {
 	t := &Tree{Root: root, Blobs: map[string]string{}}
 	if _, err := exec.LookPath("git"); err == nil {
 		if inside, err := gitOut(root, "rev-parse", "--is-inside-work-tree"); err == nil && strings.TrimSpace(inside) == "true" {
-			t.Git = true
+			t.Git = !ignoredByGit(root)
 		}
 	}
 	var err error
@@ -115,6 +118,13 @@ func ReadTree(root string) (*Tree, error) {
 	}
 	t.Hash = hex.EncodeToString(h.Sum(nil))
 	return t, nil
+}
+
+// ignoredByGit is whether git ignores the root directory itself
+// (check-ignore exits 0 when it does, 1 when not).
+func ignoredByGit(root string) bool {
+	cmd := exec.Command("git", "-C", root, "check-ignore", "-q", ".")
+	return cmd.Run() == nil
 }
 
 func (t *Tree) readGit() error {

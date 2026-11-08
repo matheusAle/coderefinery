@@ -75,6 +75,37 @@ func TestReadTreeInGitUsesBlobsAndSeesEdits(t *testing.T) {
 	}
 }
 
+func TestReadTreeKeysARootGitIgnoresOnItsContent(t *testing.T) {
+	repo := t.TempDir()
+	testutil.InitRepo(t, repo)
+	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "/scratch/\n")
+	testutil.WriteFile(t, filepath.Join(repo, "main.go"), "package main\n")
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-qm", "repo")
+	one, two := filepath.Join(repo, "scratch", "one"), filepath.Join(repo, "scratch", "two")
+	testutil.WriteFile(t, filepath.Join(one, "src", "a.py"), "A = 1\n")
+	testutil.WriteFile(t, filepath.Join(two, "src", "a.py"), "A = 2\n")
+	a, err := ReadTree(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := ReadTree(two)
+	if a.Git || a.Commit != "" || a.Dirty || !reflect.DeepEqual(a.Blobs, map[string]string{"src/a.py": blobOf([]byte("A = 1\n"), false)}) {
+		t.Fatalf("ignored root = %+v", a)
+	}
+	if a.Hash == b.Hash {
+		t.Fatalf("two different copies under an ignored dir share the key %s", a.Hash)
+	}
+	testutil.WriteFile(t, filepath.Join(two, "src", "a.py"), "A = 1\n")
+	if same, _ := ReadTree(two); same.Hash != a.Hash {
+		t.Fatal("the same content under another ignored dir must have the same key")
+	}
+	// smoke: the repo itself is still read through git
+	if top, _ := ReadTree(repo); !top.Git || top.Commit == "" || len(top.Blobs) != 2 {
+		t.Fatalf("repo root = %+v", top)
+	}
+}
+
 func TestInputHashChangesWithModuleFilesInputsAndToolchainOnly(t *testing.T) {
 	root := t.TempDir()
 	testutil.WriteFile(t, filepath.Join(root, "a", "x.py"), "X = 1\n")
