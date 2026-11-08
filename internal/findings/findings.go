@@ -309,15 +309,17 @@ type Status string
 const (
 	New       Status = "new"       // over in head, absent or under in base: a regression
 	Worsened  Status = "worsened"  // over in both, head worse: ratchet.worsened decides
-	Unchanged Status = "unchanged" // over in both, not worse: old debt
+	Improved  Status = "improved"  // over in both, head better: still debt, but less
+	Unchanged Status = "unchanged" // over in both, same value: old debt
 	Fixed     Status = "fixed"     // over in base, absent or under in head: an improvement
 	Accepted  Status = "accepted"  // covered by an active decision; never gates
 )
 
 // Classify compares one key's base and head findings (either may be nil).
 // It returns "" when neither side is over (nothing to report). Worsened
-// applies only to valued kinds: a higher head Value. Decisions, sections
-// not judged and mutation-score drops are the diff's (Phase 3).
+// and Improved apply only to valued kinds: a higher or lower head Value.
+// Decisions, sections not judged and mutation-score changes are the
+// diff's (internal/diff).
 func Classify(base, head *Finding) Status {
 	baseOver := base != nil && base.Over
 	headOver := head != nil && head.Over
@@ -330,6 +332,8 @@ func Classify(base, head *Finding) Status {
 		return ""
 	case head.Kind.Valued() && head.Value > base.Value:
 		return Worsened
+	case head.Kind.Valued() && head.Value < base.Value:
+		return Improved
 	}
 	return Unchanged
 }

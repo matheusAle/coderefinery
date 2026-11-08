@@ -203,7 +203,7 @@ func TestClassifyRatchet(t *testing.T) {
 		{"fixed", crap(12), crap(9), Fixed},
 		{"removed", crap(12), nil, Fixed},
 		{"worsened", crap(12), crap(30), Worsened},
-		{"improved but still over", crap(30), crap(12), Unchanged},
+		{"improved but still over", crap(30), crap(12), Improved},
 		{"same", crap(12), crap(12), Unchanged},
 		{"never over", crap(5), crap(6), ""},
 		{"unvalued kinds never worsen", surv, surv, Unchanged},
