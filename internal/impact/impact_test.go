@@ -1,0 +1,324 @@
+package impact
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/change"
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testutil"
+)
+
+// calc.py: foo is lines 1-4, bar lines 6-9.
+const calcBase = `def foo(x):
+    if x:
+        return 1
+    return 2
+
+def bar(y):
+    if y:
+        return 3
+    return 4
+`
+
+// fixture is a git repo with calc.py and tests/test_calc.py committed, and
+// a store whose base snapshot of that commit holds three tests:
+// test_foo runs foo (lines 1-3, arc 2>3), test_bar runs bar (lines 6-8,
+// arc 7>8), test_none has no footprint. Line 5 is executed at import
+// (def lines are 1 and 6: coverage hit 1, 5?, 6 here: 1 and 6 are the
+// import-time lines no test owns).
+type fixture struct {
+	root   string
+	commit string
+	s      *store.Store
+	base   *Base
+	runs   ModuleRuns
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root := filepath.Join(discover.Resolve(t.TempDir()), "proj")
+	if err := os.MkdirAll(root, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InitRepo(t, root)
+	testutil.WriteFile(t, filepath.Join(root, "calc.py"), calcBase)
+	testutil.WriteFile(t, filepath.Join(root, "tests", "test_calc.py"), "def test_foo():\n    pass\n")
+	testutil.WriteFile(t, filepath.Join(root, ".gitignore"), "/.coderefinery/\n")
+	testutil.Git(t, root, "add", "-A")
+	testutil.Git(t, root, "commit", "-q", "-m", "base")
+	commit := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
+	ctx := context.Background()
+	s, err := store.Open(ctx, root, store.Options{Tool: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	units := []store.Unit{{UID: "2>3", Kind: "arc", Line: 2, To: 3}, {UID: "2>4", Kind: "arc", Line: 2, To: 4},
+		{UID: "7>8", Kind: "arc", Line: 7, To: 8}, {UID: "7>9", Kind: "arc", Line: 7, To: 9}}
+	err = s.Update(ctx, func(tx *store.Tx) error {
+		snap, err := tx.Snapshot(commit, "tree", false)
+		if err != nil {
+			return err
+		}
+		mod, err := tx.Module(".", "python", "pytest")
+		if err != nil {
+			return err
+		}
+		fv, err := tx.FileVersion("calc.py", "blob", 9)
+		if err != nil {
+			return err
+		}
+		ords, err := tx.Units(fv, units)
+		if err != nil {
+			return err
+		}
+		key := func(l store.Layer) store.RunKey {
+			return store.RunKey{Module: mod.ID, Layer: l, InputHash: "h", Producer: 1, Options: "{}"}
+		}
+		tests := []store.Test{{Key: "tests/test_calc.py::test_foo", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.2},
+			{Key: "tests/test_calc.py::test_bar", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.1},
+			{Key: "tests/other.py::test_none", File: "tests/other.py", Status: store.TestPass, Duration: 0.3}}
+		res, err := tx.NewRun(snap.ID, key(store.Results))
+		if err != nil {
+			return err
+		}
+		if err := res.Tests(tests); err != nil {
+			return err
+		}
+		if err := res.Finish(store.RunOK, "", 1); err != nil {
+			return err
+		}
+		cov, err := tx.NewRun(snap.ID, key(store.Coverage))
+		if err != nil {
+			return err
+		}
+		if err := cov.Coverage([]store.FileCoverage{{FileVersion: fv, Granularity: "branch", Exec: store.BitsOf(1, 2, 3, 4, 6, 7, 8, 9),
+			Hit: store.BitsOf(1, 2, 3, 6, 7, 8), Units: store.BitsOf(0, 1, 2, 3), Taken: store.BitsOf(ords["2>3"], ords["7>8"])}}); err != nil {
+			return err
+		}
+		if err := cov.Finish(store.RunOK, "", 1); err != nil {
+			return err
+		}
+		fps, err := tx.NewRun(snap.ID, key(store.Footprints))
+		if err != nil {
+			return err
+		}
+		if err := fps.Tests(tests); err != nil {
+			return err
+		}
+		if err := fps.Footprints([]store.Footprint{
+			{Test: "tests/test_calc.py::test_foo", FileVersion: fv, Lines: store.BitsOf(2, 3), Units: store.BitsOf(ords["2>3"])},
+			{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Lines: store.BitsOf(7, 8), Units: store.BitsOf(ords["7>8"])}}); err != nil {
+			return err
+		}
+		if err := fps.Targets([]store.Target{{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Line: 6, Name: "bar"}}); err != nil {
+			return err
+		}
+		if err := fps.Finish(store.RunOK, "", 1); err != nil {
+			return err
+		}
+		return tx.CompleteSnapshot(snap.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := Locate(ctx, s, root, commit, "", nil, "test")
+	if err != nil || base == nil {
+		t.Fatalf("locate: %v %v", base, err)
+	}
+	runs, ok := base.Module(".", "python")
+	if !ok || !runs.Has(store.Footprints) || runs.Has(store.Mutants) {
+		t.Fatalf("module runs %+v", runs)
+	}
+	return &fixture{root: root, commit: commit, s: s, base: base, runs: runs}
+}
+
+func (f *fixture) input(t *testing.T) Input {
+	t.Helper()
+	ch, err := change.ReadChanges(f.root, f.commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Input{Root: f.root, Base: f.base, Runs: f.runs, Changes: ch, Module: ".", Lang: "python",
+		Owns: func(string) bool { return true }, Ignore: []string{"**/*.md"}, FullRunOn: []string{"pyproject.toml"}}
+}
+
+func picks(sel *Selection) map[string]string {
+	out := map[string]string{}
+	for _, p := range sel.Picks {
+		out[p.Key] = p.Why
+	}
+	return out
+}
+
+func TestAChangedFunctionSelectsTheTestsRunningItAndCarriesTheRest(t *testing.T) {
+	f := newFixture(t)
+	// foo's line 3 becomes two lines: bar moves down by one
+	testutil.WriteFile(t, filepath.Join(f.root, "calc.py"), strings.Replace(calcBase, "        return 1\n", "        one = 1\n        return one\n", 1))
+	in := f.input(t)
+	sel, err := Select(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"tests/test_calc.py::test_foo": "changes calc/foo (calc.py:1)", "tests/other.py::test_none": "no footprint in the base"}
+	if got := picks(sel); !reflect.DeepEqual(got, want) || sel.Whole != "" || sel.Total != 3 || !sel.Runs() {
+		t.Fatalf("picks %v whole %q total %d", got, sel.Whole, sel.Total)
+	}
+	if got := sel.Keys(); !reflect.DeepEqual(got, []string{"tests/other.py::test_none", "tests/test_calc.py::test_foo"}) {
+		t.Fatalf("keys %v", got)
+	}
+	// the run: test_foo and test_none ran; the head file has bar at 7-10
+	headUnits := []footprint.Unit{{ID: "2>3", Kind: "arc", Line: 2, To: 3}, {ID: "2>5", Kind: "arc", Line: 2, To: 5},
+		{ID: "8>9", Kind: "arc", Line: 8, To: 9}, {ID: "8>10", Kind: "arc", Line: 8, To: 10}}
+	fresh := &Fresh{Tests: map[string]bool{"tests/test_calc.py::test_foo": true, "tests/other.py::test_none": true},
+		Files:    map[string]*FileCov{"calc.py": {Granularity: "branch", Lines: []int{1, 2, 3, 4, 5, 7, 8, 9, 10}, Units: headUnits, Hit: []int{1, 2, 3, 4, 7}, Taken: []string{"2>3"}}},
+		Universe: map[string]*footprint.File{"calc.py": {Lines: []int{1, 2, 3, 4, 5, 7, 8, 9, 10}, Units: headUnits}}}
+	m, err := Carry(context.Background(), in, sel, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Unresolved) != 0 || len(m.Tests) != 1 || m.Tests[0].Key != "tests/test_calc.py::test_bar" || m.Tests[0].Duration != 0.1 {
+		t.Fatalf("carried %+v unresolved %v", m.Tests, m.Unresolved)
+	}
+	bar := m.Footprints["tests/test_calc.py::test_bar"]
+	if bar == nil || !reflect.DeepEqual(bar.Covered["calc.py"], &footprint.Covered{Lines: []int{8, 9}, Units: []string{"8>9"}, SetupLines: []int{}}) {
+		t.Fatalf("bar's footprint moved down one line: %+v", bar.Covered["calc.py"])
+	}
+	if !reflect.DeepEqual(bar.Targets, []footprint.Target{{File: "calc.py", Line: 7, Name: "bar"}}) {
+		t.Fatalf("bar's target %+v", bar.Targets)
+	}
+	cov := m.Files["calc.py"]
+	if !reflect.DeepEqual(cov.Hit, []int{1, 2, 3, 4, 7, 8, 9}) || !reflect.DeepEqual(cov.Taken, []string{"2>3", "8>9"}) {
+		t.Fatalf("head coverage = run ∪ carried ∪ import time: hit %v taken %v", cov.Hit, cov.Taken)
+	}
+	if !reflect.DeepEqual(m.Universe["calc.py"].Lines, fresh.Universe["calc.py"].Lines) {
+		t.Fatalf("universe %+v", m.Universe["calc.py"])
+	}
+}
+
+func TestATestOnlyChangeRunsTheWholeTestFile(t *testing.T) {
+	f := newFixture(t)
+	testutil.WriteFile(t, filepath.Join(f.root, "tests", "test_calc.py"), "def test_foo():\n    assert True\n")
+	testutil.WriteFile(t, filepath.Join(f.root, "README.md"), "ignored\n")
+	sel, err := Select(context.Background(), f.input(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sel.Files, []string{"tests/test_calc.py"}) || !reflect.DeepEqual(picks(sel), map[string]string{"tests/other.py::test_none": "no footprint in the base"}) {
+		t.Fatalf("files %v picks %v", sel.Files, picks(sel))
+	}
+	if !reflect.DeepEqual(sel.Changed, []string{"tests/test_calc.py"}) {
+		t.Fatalf("README.md is impact.ignore'd: changed %v", sel.Changed)
+	}
+	if sel.carries(store.Test{Key: "tests/test_calc.py::test_bar"}) || !sel.carries(store.Test{Key: "tests/other.py::test_x"}) {
+		t.Fatal("the changed file's tests run with it; others carry")
+	}
+}
+
+func TestBuildFilesDataFilesAndHelpersRunTheWholeModule(t *testing.T) {
+	cases := map[string]struct{ path, content, want string }{
+		"full-run-on": {"pyproject.toml", "[project]\n", "pyproject.toml changed (impact.full-run-on)"},
+		"data file":   {"tests/data.json", "{}\n", "tests/data.json changed and is not a source file (a test may read it)"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			testutil.WriteFile(t, filepath.Join(f.root, c.path), c.content)
+			sel, err := Select(context.Background(), f.input(t))
+			if err != nil || sel.Whole != c.want || len(sel.Picks) != 0 {
+				t.Fatalf("whole %q picks %v err %v; want %q", sel.Whole, sel.Picks, err, c.want)
+			}
+		})
+	}
+	t.Run("helper", func(t *testing.T) {
+		f := newFixture(t)
+		testutil.WriteFile(t, filepath.Join(f.root, "tests", "helpers.py"), "X = 1\n")
+		testutil.Git(t, f.root, "add", "-A")
+		testutil.Git(t, f.root, "commit", "-q", "-m", "helper")
+		f.commit = strings.TrimSpace(testutil.Git(t, f.root, "rev-parse", "HEAD"))
+		f.base.Commit = f.commit
+		testutil.WriteFile(t, filepath.Join(f.root, "tests", "helpers.py"), "X = 2\n")
+		sel, err := Select(context.Background(), f.input(t))
+		if err != nil || sel.Whole != "test helper tests/helpers.py changed (which tests use it is not recorded)" {
+			t.Fatalf("whole %q err %v", sel.Whole, err)
+		}
+	})
+}
+
+func TestANewFileNoTestCoversRunsTheCheapestTestOnly(t *testing.T) {
+	f := newFixture(t)
+	testutil.WriteFile(t, filepath.Join(f.root, "grade.py"), "def grade(n):\n    return n\n")
+	sel, err := Select(context.Background(), f.input(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"tests/other.py::test_none": "no footprint in the base"}
+	if got := picks(sel); !reflect.DeepEqual(got, want) {
+		t.Fatalf("picks %v", got)
+	}
+	// with every test footprinted the anchor is the fastest test
+	sel.Picks, sel.picked = nil, map[string]bool{}
+	sel.footprints = append(sel.footprints, store.Footprint{Test: "tests/other.py::test_none"})
+	sel.anchor(nil, "anchor")
+	if got := picks(sel); !reflect.DeepEqual(got, map[string]string{"tests/test_calc.py::test_bar": "anchor"}) {
+		t.Fatalf("anchor %v", got)
+	}
+}
+
+func TestAnUnmappableFootprintIsUnresolved(t *testing.T) {
+	f := newFixture(t)
+	testutil.WriteFile(t, filepath.Join(f.root, "calc.py"), strings.Replace(calcBase, "    return 4\n", "    return 5\n", 1))
+	in := f.input(t)
+	sel, err := Select(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// bar changed: test_bar runs; force it carried to see the guard
+	delete(sel.picked, "tests/test_calc.py::test_bar")
+	sel.Picks = nil
+	sel.footprints[1].Lines = store.BitsOf(7, 9) // pretend it ran the changed line
+	m, err := Carry(context.Background(), in, sel, &Fresh{Tests: map[string]bool{}, Files: map[string]*FileCov{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(m.Unresolved, "the footprint of tests/test_calc.py::test_bar in calc.py does not map onto the head") {
+		t.Fatalf("unresolved %v", m.Unresolved)
+	}
+}
+
+func TestGlobsAndRustModulePaths(t *testing.T) {
+	for _, c := range []struct {
+		globs   []string
+		module  string
+		path    string
+		matches bool
+	}{
+		{[]string{"**/*.md"}, ".", "docs/a/b.md", true},
+		{[]string{"docs/**"}, ".", "docs/x.py", true},
+		{[]string{"docs/**"}, "svc", "svc/docs/x.py", true},
+		{[]string{"go.mod"}, ".", "sub/go.mod", true},
+		{[]string{"vitest.config.*"}, ".", "web/vitest.config.ts", true},
+		{[]string{"fixtures/**"}, ".", "src/fixtures.py", false},
+		{[]string{"**/*.md"}, ".", "a.py", false},
+	} {
+		if got := Matches(c.globs, c.module, c.path); got != c.matches {
+			t.Errorf("Matches(%v, %s, %s) = %v", c.globs, c.module, c.path, got)
+		}
+	}
+	for rel, want := range map[string]string{"src/lib.rs": "", "src/pricing.rs": "pricing", "src/a/mod.rs": "a", "src/a/b.rs": "a::b",
+		"crates/x/src/q.rs": "q"} {
+		if got := RustModulePath(rel); got != want {
+			t.Errorf("RustModulePath(%s) = %q, want %q", rel, got, want)
+		}
+	}
+	if !RustUnitTestIn("shop::pricing::tests::x", "src/pricing.rs") || RustUnitTestIn("shop::quote::tests::x", "src/pricing.rs") {
+		t.Error("RustUnitTestIn names a unit test's file by its module path")
+	}
+}

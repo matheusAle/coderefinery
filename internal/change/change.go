@@ -177,7 +177,43 @@ func ReadChanges(root, base string) (*Changes, error) {
 			c.Files[p] = &File{Path: p, Whole: true}
 		}
 	}
+	c.dropOwn()
 	return c, nil
+}
+
+// notCode are directories whose files are never the project's change:
+// coderefinery's own (history and decisions are committed, the store is
+// not) and dependency or cache dirs a project may leave untracked.
+var notCode = map[string]bool{".coderefinery": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true,
+	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".tox": true, "target": true, ".gradle": true}
+
+// own reports whether a path lies in one of notCode (or is one).
+func own(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if notCode[part] {
+			return true
+		}
+	}
+	return false
+}
+
+// dropOwn removes paths under notCode from the change set.
+func (c *Changes) dropOwn() {
+	for p, f := range c.Files {
+		if own(p) || f.OldPath != "" && own(f.OldPath) {
+			delete(c.Files, p)
+		}
+	}
+	for p := range c.Deleted {
+		if own(p) {
+			delete(c.Deleted, p)
+		}
+	}
+	for old, p := range c.Renames {
+		if own(old) || own(p) {
+			delete(c.Renames, old)
+		}
+	}
 }
 
 // ParseHunks reads a unified diff (any context, normally -U0) and returns

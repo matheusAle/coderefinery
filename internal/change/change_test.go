@@ -123,3 +123,32 @@ func TestReadChangesRenamesModifiesAddsAndDeletes(t *testing.T) {
 		t.Fatalf("bad ref: %v", err)
 	}
 }
+
+func TestReadChangesLeavesOutToolAndDependencyDirs(t *testing.T) {
+	dir := filepath.Join(discover.Resolve(t.TempDir()), "repo")
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InitRepo(t, dir)
+	testutil.WriteFile(t, filepath.Join(dir, "a.py"), "a\n")
+	testutil.WriteFile(t, filepath.Join(dir, ".coderefinery", "history", "2026-11.jsonl"), "{}\n")
+	testutil.Git(t, dir, "add", "-A")
+	testutil.Git(t, dir, "commit", "-q", "-m", "base")
+	base := strings.TrimSpace(testutil.Git(t, dir, "rev-parse", "HEAD"))
+	testutil.WriteFile(t, filepath.Join(dir, ".coderefinery", "history", "2026-11.jsonl"), "{}\n{}\n")
+	testutil.WriteFile(t, filepath.Join(dir, ".coderefinery", "coderefinery.db"), "db")
+	testutil.WriteFile(t, filepath.Join(dir, "node_modules", "x", "index.js"), "x\n")
+	testutil.WriteFile(t, filepath.Join(dir, "web", ".venv", "lib.py"), "x\n")
+	testutil.WriteFile(t, filepath.Join(dir, "b.py"), "b\n")
+	c, err := ReadChanges(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for p := range c.Files {
+		paths = append(paths, p)
+	}
+	if !reflect.DeepEqual(paths, []string{"b.py"}) {
+		t.Fatalf("only the project's own change: %v", paths)
+	}
+}
