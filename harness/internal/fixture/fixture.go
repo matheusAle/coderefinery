@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"syscall"
 	"time"
 )
@@ -85,17 +84,6 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 	return out.Close()
 }
 
-// Execute copies the fixture to root, runs argv there and collects the
-// .metrics files the command left.
-func Execute(argv []string, fixtureDir, root string, timeout time.Duration, verbose bool) Run {
-	if err := Copy(fixtureDir, root); err != nil {
-		return Run{Argv: argv, Root: root, Exit: -1, Err: "copy fixture: " + err.Error()}
-	}
-	r := Exec(argv, root, timeout, verbose)
-	r.Metrics = ReadMetrics(root)
-	return r
-}
-
 // Exec runs argv in root (an existing directory) in its own process group,
 // killed with the group after timeout. Metrics is left nil.
 func Exec(argv []string, root string, timeout time.Duration, verbose bool) Run {
@@ -152,14 +140,4 @@ func ReadMetrics(root string) map[string][]byte {
 		return nil
 	})
 	return files
-}
-
-// SortedNames is m's keys, sorted.
-func SortedNames(m map[string][]byte) []string {
-	names := make([]string, 0, len(m))
-	for k := range m {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
 }

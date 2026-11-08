@@ -8,10 +8,10 @@
 //	oracle -live [-serial]   run upstream and ours on separate fixture copies and compare
 //	oracle -ours upstream    self-test: "ours" is upstream itself
 //
-// -adapter picks how ours is read: store (the default: measure/assay and
-// `export --json`) or metrics (crap/dry/mutate-style commands writing
-// .metrics/ EDN, how upstream itself is read; the self-test uses it). See
-// harness/README.md "Value oracle".
+// -adapter picks how ours is read: store (the default: coderefinery's
+// measure/assay and `export --json`) or metrics (a -ours template of a
+// crap/dry/mutate-style tool writing .metrics/ EDN, which is how upstream
+// itself is read; the self-test uses it). See harness/README.md.
 package main
 
 import (
@@ -79,7 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fixtureF = fs.String("fixture", "all", "comma list of fixtures")
 		variants = fs.String("variant", "all", "comma list of variants")
 		adapter  = fs.String("adapter", "store", "how ours is read: store (measure/assay + export --json) or metrics (-ours template, .metrics/ EDN; the self-test's default)")
-		ours     = fs.String("ours", "{repo_root}/bin/coderefinery {tool} {args}", "metrics adapter: command template for ours; 'upstream' = the upstream tool (self-test)")
+		ours     = fs.String("ours", "", "metrics adapter: command template of a crapper/dryer/mutator-style tool; 'upstream' = the upstream tool (self-test)")
 		bin      = fs.String("bin", "{repo_root}/bin/coderefinery", "store adapter: the coderefinery binary")
 		upstream = fs.String("upstream", upstreamTemplate, "command template for upstream")
 		record   = fs.Bool("record", false, "run upstream and write the golden values")
@@ -133,6 +133,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cfg.adapter = "metrics" // upstream is read from its .metrics/ files
 		cfg.ours = upstreamTemplate
 		*oursMut = *upMut // the self-test's "ours" is upstream: give it upstream's args
+	}
+	if cfg.adapter == "metrics" && cfg.ours == "" {
+		return usage("-adapter metrics needs -ours (a command template, or upstream)")
 	}
 	if cfg.oursMutArgs, err = matrix.SplitWords(*oursMut); err != nil {
 		return usage("-ours-mutate-args: %v", err)

@@ -1,7 +1,7 @@
 # Value-oracle matrix (cmd/oracle): <tool> <fixture|a,b|*> <variant> [upstream args...]
 # Only variants that change VALUES (docs/design-cli.md §7). Args are upstream's;
-# the metrics adapter passes them to the old coderefinery commands unchanged and
-# the store adapter translates them (cmd/oracle/store.go storeSteps).
+# the store adapter translates them into measure/assay flags (cmd/oracle/store.go
+# storeSteps); the metrics adapter passes them to its -ours tool unchanged.
 fixtures python typescript javascript go python-footprints go-footprints ts-footprints js-footprints python-tests go-tests ts-tests js-jest-tests
 
 # crapper: complexity, coverage %, CRAP per function. rust/java coverage needs

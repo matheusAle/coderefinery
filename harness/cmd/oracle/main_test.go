@@ -270,4 +270,8 @@ func TestStoreIsTheDefaultAdapterAndTheSelfTestReadsUpstreamsMetrics(t *testing.
 	if code, out = oracle(t, "-ours", "upstream", "-adapter", "store"); code != 2 || !strings.Contains(out, "-ours upstream needs -adapter metrics") {
 		t.Fatalf("self-test with -adapter store: exit %d\n%s", code, out)
 	}
+	// the metrics adapter reads a tool's .metrics/: it needs one named
+	if code, out = oracle(t, "-adapter", "metrics"); code != 2 || !strings.Contains(out, "oracle: -adapter metrics needs -ours (a command template, or upstream)") {
+		t.Fatalf("-adapter metrics without -ours: exit %d\n%s", code, out)
+	}
 }

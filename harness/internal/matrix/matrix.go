@@ -1,6 +1,5 @@
-// Package matrix reads the harness's case matrices (harness/matrix.txt for
-// cmd/compare, harness/oracle.txt for cmd/oracle) and expands the command
-// templates both programs run.
+// Package matrix reads the value oracle's case matrix (harness/oracle.txt)
+// and expands the command templates cmd/oracle runs.
 package matrix
 
 import (
