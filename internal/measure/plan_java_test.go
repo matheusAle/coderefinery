@@ -82,4 +82,8 @@ func TestJavaPlanMeasuresTheMavenFixture(t *testing.T) {
 	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); got != "mvn -q test -Dsurefire.skipAfterFailureCount=0 -Djacoco.skip=true" || r.plan.Mutate.ReportDir != "target/surefire-reports" {
 		t.Errorf("mutate %q", got)
 	}
+	narrowed := strings.Join(r.plan.Mutate.Command(root, "", []string{"src/test/java/shop/CalcTest.java::CalcTest::adds"}).Argv, " ")
+	if !r.plan.Mutate.Selects || !strings.HasSuffix(narrowed, " -Dtest=CalcTest -Dsurefire.failIfNoSpecifiedTests=false") {
+		t.Errorf("mutants are narrowed to the covering classes: %q", narrowed)
+	}
 }

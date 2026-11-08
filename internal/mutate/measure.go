@@ -895,3 +895,16 @@ func lastLines(output string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// maxSelected: more covering tests than this run the full suite (an argv
+// that long would be slower than the suite, and may pass ARG_MAX).
+const maxSelected = 200
+
+func sortedSet(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

@@ -26,4 +26,3 @@ func TestSelectorsNarrowEachRunnerToTheCoveringTests(t *testing.T) {
 		[]string{"-E", "test(=get_u8) | test(=slice) | test(=tests::slice)"})
 	eq("nextest nothing", RustFilterArgs(nil), nil)
 }
-

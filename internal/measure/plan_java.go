@@ -40,9 +40,11 @@ func (java) Plan(env Env) (*Plan, error) {
 	p.Toolchain = javaToolchain()
 	p.Inputs = parentPOMs(env.Root, dir)
 	if p.Tool == "surefire" {
-		p.Mutate = &MutateCommand{Tool: "surefire", ReportDir: filepath.Join("target", "surefire-reports"),
-			Command: func(string, string, []string) testplan.Command {
-				return testplan.Command{Argv: []string{"mvn", "-q", "test", "-Dsurefire.skipAfterFailureCount=0", "-Djacoco.skip=true"}}
+		// narrowed to the covering tests' classes (-Dtest), as the impact run is
+		p.Mutate = &MutateCommand{Tool: "surefire", ReportDir: filepath.Join("target", "surefire-reports"), Selects: true,
+			Command: func(_, _ string, tests []string) testplan.Command {
+				argv := []string{"mvn", "-q", "test", "-Dsurefire.skipAfterFailureCount=0", "-Djacoco.skip=true"}
+				return testplan.Command{Argv: append(argv, testplan.JavaTestArgs(tests)...)}
 			}}
 	} else {
 		gradle := "gradle"

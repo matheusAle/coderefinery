@@ -49,8 +49,8 @@ func (rust) Plan(env Env) (*Plan, error) {
 	p.Toolchain = rustToolchain(dir)
 	p.Inputs = rustPathDeps(dir)
 	config := filepath.Join(env.Out, "coverage", "nextest.toml")
-	p.Mutate = &MutateCommand{Tool: "nextest", ReportFile: filepath.Join("target", "nextest", "coderefinery", "junit.xml"),
-		Command: func(dir, _ string, _ []string) testplan.Command {
+	p.Mutate = &MutateCommand{Tool: "nextest", ReportFile: filepath.Join("target", "nextest", "coderefinery", "junit.xml"), Selects: true,
+		Command: func(dir, _ string, tests []string) testplan.Command {
 			if !fileExists(config) { // a later measure may carry the results and skip Prepare
 				_ = os.MkdirAll(filepath.Dir(config), 0o777)
 				_ = os.WriteFile(config, []byte(testrun.NextestConfig), 0o666)
@@ -58,7 +58,8 @@ func (rust) Plan(env Env) (*Plan, error) {
 			// each worker builds into its own target dir: a shared one (a
 			// CARGO_TARGET_DIR or a .cargo/config target-dir, linked into the
 			// worker) would let parallel workers run each other's mutant
-			return testplan.Command{Argv: append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...),
+			argv := append(append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...), testplan.RustFilterArgs(tests)...)
+			return testplan.Command{Argv: argv,
 				Env: []string{"CARGO_TARGET_DIR=" + filepath.Join(dir, "target")}}
 		}}
 	if env.Level.Coverage && mp.Coverage != "" {

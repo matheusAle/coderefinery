@@ -57,6 +57,10 @@ func TestRustPlanMeasuresAWorkspaceFromItsRoot(t *testing.T) {
 	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); !strings.HasPrefix(got, "cargo nextest run --no-fail-fast --config-file ") || r.plan.Mutate.ReportFile != "target/nextest/coderefinery/junit.xml" {
 		t.Errorf("mutate %q", got)
 	}
+	narrowed := strings.Join(r.plan.Mutate.Command(root, "", []string{"tests/ops.rs::adds"}).Argv, " ")
+	if !r.plan.Mutate.Selects || !strings.HasSuffix(narrowed, " -E test(=adds)") {
+		t.Errorf("mutants are narrowed to the covering tests: %q", narrowed)
+	}
 	if !strings.Contains(r.plan.Toolchain, "rustc ") {
 		t.Errorf("toolchain %q", r.plan.Toolchain)
 	}

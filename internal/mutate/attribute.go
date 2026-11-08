@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
@@ -53,7 +54,7 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		a.tool, a.goOutput, a.noReport, a.selects = "go", true, "go test -json wrote no test events", true
 		pkg := argv[len(argv)-1]
 		a.build = func(_ string, tests []string) Command {
-			return Command{Argv: append(append([]string{"go", "test", "-json", "-count=1"}, goRunArgs(tests)...), pkg)}
+			return Command{Argv: append(append([]string{"go", "test", "-json", "-count=1"}, testplan.GoRunArgs(tests)...), pkg)}
 		}
 	case "typescript":
 		runner, hint := testrun.NodeRunner(cwd)
@@ -68,7 +69,7 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		a.build = func(results string, tests []string) Command {
 			args, env := testrun.NodeReporter(runner, results)
 			// files first: Jest's array options (--reporters) swallow later positionals
-			args = append(nodeTestFiles(runner, moduleRel, tests), args...)
+			args = append(testplan.NodeTestFiles(runner, moduleRel, tests), args...)
 			return Command{Argv: append(append(append([]string(nil), argv...), "--"), args...), Env: env}
 		}
 	case "java":
@@ -78,7 +79,7 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		a.tool, a.reportDir, a.noReport = "surefire", filepath.Join("target", "surefire-reports"), "Maven wrote no Surefire reports"
 		a.selects = true
 		a.build = func(_ string, tests []string) Command {
-			return Command{Argv: append(append(append([]string(nil), argv...), "-Dsurefire.skipAfterFailureCount=0"), javaTestArgs(tests)...)}
+			return Command{Argv: append(append(append([]string(nil), argv...), "-Dsurefire.skipAfterFailureCount=0"), testplan.JavaTestArgs(tests)...)}
 		}
 	case "rust":
 		if _, err := exec.LookPath("cargo-nextest"); err != nil {
@@ -91,7 +92,7 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		a.tool, a.reportFile, a.noReport = "nextest", filepath.Join("target", "nextest", "coderefinery", "junit.xml"), "cargo nextest wrote no JUnit report"
 		a.selects = true
 		a.build = func(results string, tests []string) Command {
-			cmd := Command{Argv: append(append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...), rustFilterArgs(tests)...)}
+			cmd := Command{Argv: append(append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...), testplan.RustFilterArgs(tests)...)}
 			if os.Getenv("CARGO_TARGET_DIR") != "" {
 				// one shared build dir would let parallel workers run each other's mutant
 				cmd.Env = []string{"CARGO_TARGET_DIR=" + filepath.Dir(filepath.Dir(filepath.Dir(results)))}
