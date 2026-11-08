@@ -271,7 +271,7 @@ func TestReactProfileNeedsVitestOrJest(t *testing.T) {
 		}
 	}
 	code, stdout, stderr := runCapture([]string{"react", "--no-coverage", "--profile", "--root", root}, "v")
-	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "react: --profile: no Vitest or Jest test setup in ") ||
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "react: renders: no Vitest or Jest test setup in ") ||
 		strings.Count(stderr, "\n") != 1 {
 		t.Fatalf("exit %d\nstdout=%q\nstderr=%q", code, stdout, stderr)
 	}

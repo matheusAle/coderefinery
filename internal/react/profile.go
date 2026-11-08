@@ -23,7 +23,7 @@ type RenderStats struct {
 // Updates are the renders of instances already mounted (re-renders).
 func (s RenderStats) Updates() int { return s.Renders - s.Mounts }
 
-// Profile is the merged profiler output of one `react --profile` run.
+// Profile is the merged profiler output of one `measure --renders` run.
 type Profile struct {
 	Runners    []string               // the test runners used, in package order
 	Components map[string]RenderStats // by runtime component name
@@ -92,11 +92,11 @@ func (p *Profile) ReadProfiles(dir string) error {
 func (p *Profile) Problem() string {
 	switch {
 	case p.Error != "":
-		return "--profile: the profiler hook failed: " + strings.SplitN(p.Error, "\n", 2)[0]
+		return "the render profiler hook failed: " + strings.SplitN(p.Error, "\n", 2)[0]
 	case p.Renderers == 0:
-		return "--profile: React never connected to the profiler hook (the tests render no React tree, or react-dom was loaded before the setup file)"
+		return "React never connected to the render profiler hook (the tests render no React tree, or react-dom was loaded before the setup file)"
 	case p.Untimed:
-		return "--profile: the tests ran a production React build (no render timings); run them with NODE_ENV=test"
+		return "the tests ran a production React build (no render timings); run them with NODE_ENV=test"
 	}
 	return ""
 }

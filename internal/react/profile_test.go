@@ -63,13 +63,13 @@ func TestReadProfilesMergesEveryFileAndReportsBadJSON(t *testing.T) {
 
 func TestProfileProblemNamesWhyThereAreNoNumbers(t *testing.T) {
 	cases := map[string]Profile{
-		"React never connected":       {},
-		"production React build":      {Renderers: 1, Untimed: true},
-		"profiler hook failed: boom!": {Renderers: 1, Error: "boom!\n    at commitRoot"},
+		"React never connected":              {},
+		"production React build":             {Renderers: 1, Untimed: true},
+		"render profiler hook failed: boom!": {Renderers: 1, Error: "boom!\n    at commitRoot"},
 	}
 	for want, p := range cases {
 		got := p.Problem()
-		if !strings.HasPrefix(got, "--profile: ") || !strings.Contains(got, want) || strings.Contains(got, "\n") {
+		if got == "" || !strings.Contains(got, want) || strings.Contains(got, "\n") {
 			t.Errorf("Problem() = %q, want one line containing %q", got, want)
 		}
 	}
@@ -199,8 +199,8 @@ func TestProfileRunnerPrefersVitestThenJest(t *testing.T) {
 			t.Errorf("%v: runner %q, want %q", c.files, got, c.want)
 		}
 	}
-	if _, err := profileCommand("", t.TempDir(), t.TempDir(), t.TempDir()); err == nil ||
-		!strings.HasPrefix(err.Error(), "--profile: no Vitest or Jest test setup in ") {
+	if _, err := ProfileCommand("", t.TempDir(), t.TempDir(), t.TempDir(), nil); err == nil ||
+		!strings.HasPrefix(err.Error(), "renders: no Vitest or Jest test setup in ") {
 		t.Fatalf("no runner error = %v", err)
 	}
 }
@@ -252,10 +252,10 @@ func TestJestArgsKeepTheUserSetupFiles(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("args = %q, %v", got, err)
 	}
-	if _, err := JestArgs([]byte(`{"configs":[{},{}]}`), "a", "b"); err == nil || err.Error() != "--profile: Jest projects (2 configs) are not supported" {
+	if _, err := JestArgs([]byte(`{"configs":[{},{}]}`), "a", "b"); err == nil || err.Error() != "renders: Jest projects (2 configs) are not supported" {
 		t.Fatalf("projects error = %v", err)
 	}
-	if _, err := JestArgs([]byte(`nope`), "a", "b"); err == nil || !strings.HasPrefix(err.Error(), "--profile: cannot read jest --showConfig") {
+	if _, err := JestArgs([]byte(`nope`), "a", "b"); err == nil || !strings.HasPrefix(err.Error(), "renders: cannot read jest --showConfig") {
 		t.Fatalf("bad JSON error = %v", err)
 	}
 }

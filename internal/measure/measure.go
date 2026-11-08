@@ -30,6 +30,7 @@ type Options struct {
 	Positionals      []string
 	PerTest          bool
 	Mutants          string // "", MutantsChanged, MutantsAll
+	Renders          bool   // profile React renders (Vitest/Jest modules depending on react)
 	Lines            []int
 	IncludeUncovered bool
 	Repeat           int
@@ -555,6 +556,11 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		}
 	}
 	rep.Snapshot.ID = snap.ID
+	if opts.Renders { // a real-tree run: before any mutation worker exists (§3.7)
+		if err := renders(ctx, s, tree, opts, rep, jobs, stderr); err != nil {
+			return err
+		}
+	}
 	if opts.Mutants != "" {
 		if err := mutants(ctx, s, tree, opts, rep, jobs, snap.ID, stderr); err != nil {
 			return err

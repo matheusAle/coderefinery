@@ -33,6 +33,8 @@ stored run is reused, not re-run. Levels are cumulative data:
                          since the last mutants run) or all
 
 Flags:
+  --renders              React render profile: one more Vitest or Jest run per module that
+                         depends on react, without coverage (read by assay --only react)
   --lines N,...          restrict mutants to these lines (implies --mutants)
   --include-uncovered    also mutate lines no test covers
   --repeat N             run the tests N times; a test whose status changes is flaky
@@ -77,13 +79,13 @@ func runMeasure(ctx context.Context, c *Context) int {
 func measureOptions(c *Context) (measure.Options, error) {
 	f := c.Flags
 	opts := measure.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, PerTest: f["per-test"] == "true",
-		Mutants: f["mutants"], IncludeUncovered: f["include-uncovered"] == "true", Changed: f["changed"] == "true",
+		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true", Changed: f["changed"] == "true",
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", TestCommand: f["test-command"], NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Stderr: c.Stderr,
 		Mutator: c.Env.Mutator, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
-	for _, later := range []string{"renders", "base", "base-bundle"} {
+	for _, later := range []string{"base", "base-bundle"} {
 		if _, ok := f[later]; ok {
-			return opts, &usageError{"--" + later + " is not available yet (design-cli §8: renders with React, --base in Phase 4)"}
+			return opts, &usageError{"--" + later + " is not available yet (design-cli §8: --base in Phase 4)"}
 		}
 	}
 	if opts.TestCommand == "" {
