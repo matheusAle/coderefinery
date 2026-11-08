@@ -2,6 +2,7 @@ package impact
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -320,5 +321,39 @@ func TestGlobsAndRustModulePaths(t *testing.T) {
 	}
 	if !RustUnitTestIn("shop::pricing::tests::x", "src/pricing.rs") || RustUnitTestIn("shop::quote::tests::x", "src/pricing.rs") {
 		t.Error("RustUnitTestIn names a unit test's file by its module path")
+	}
+}
+
+func TestLocateTakesABundleOfTheMergeBaseOrOfAnAncestor(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	bundle := func(ctx context.Context, dst string) error {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o777); err != nil {
+			return err
+		}
+		return f.s.BundleSnapshot(ctx, f.base.Snap.ID, dst)
+	}
+	testutil.WriteFile(t, filepath.Join(f.root, "later.py"), "x = 1\n")
+	testutil.Git(t, f.root, "add", "-A")
+	testutil.Git(t, f.root, "commit", "-q", "-m", "later")
+	head := strings.TrimSpace(testutil.Git(t, f.root, "rev-parse", "HEAD"))
+	b, err := Locate(ctx, nil, f.root, head, "base.db.gz", bundle, "test")
+	if err != nil || b == nil || b.From != FromBundle || b.Commit != f.commit {
+		t.Fatalf("an ancestor's bundle is the base: %+v %v", b, err)
+	}
+	if _, ok := b.Module(".", "python"); !ok {
+		t.Fatal("the bundle's module runs")
+	}
+	b.Close()
+	testutil.Git(t, f.root, "checkout", "-q", "--orphan", "other")
+	testutil.Git(t, f.root, "commit", "-q", "-m", "unrelated")
+	other := strings.TrimSpace(testutil.Git(t, f.root, "rev-parse", "HEAD"))
+	_, err = Locate(ctx, nil, f.root, other, "base.db.gz", bundle, "test")
+	var mismatch *MismatchError
+	if !errors.As(err, &mismatch) || mismatch.Have != f.commit || !strings.Contains(err.Error(), "not an ancestor of HEAD") {
+		t.Fatalf("a bundle off the branch: %v", err)
+	}
+	if none, err := Locate(ctx, f.s, f.root, other, "", nil, "test"); none != nil || err != nil {
+		t.Fatalf("no snapshot and no bundle: %v %v", none, err)
 	}
 }

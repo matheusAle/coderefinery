@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -171,7 +172,7 @@ func Locate(ctx context.Context, local *store.Store, root, commit, source string
 		}
 		return nil, err
 	}
-	if snaps[0].Commit != commit {
+	if snaps[0].Commit != commit && !ancestor(root, snaps[0].Commit) {
 		s.Close()
 		return nil, &MismatchError{Source: source, Have: snaps[0].Commit, Want: commit}
 	}
@@ -184,11 +185,19 @@ func Locate(ctx context.Context, local *store.Store, root, commit, source string
 	return b, nil
 }
 
-// MismatchError is a bundle of another commit than the merge base.
+// ancestor reports whether commit is an ancestor of HEAD: a bundle of an
+// older commit of the branch (CI's latest main bundle when the merge base
+// has none) is a valid base; the change set is then taken against it.
+func ancestor(root, commit string) bool {
+	_, err := change.Git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+	return commit != "" && err == nil
+}
+
+// MismatchError is a bundle of a commit that is not an ancestor of HEAD.
 type MismatchError struct{ Source, Have, Want string }
 
 func (e *MismatchError) Error() string {
-	return fmt.Sprintf("--base-bundle %s holds a snapshot of %s, but the merge base is %s", e.Source, Short(e.Have), Short(e.Want))
+	return fmt.Sprintf("--base-bundle %s holds a snapshot of %s, which is not an ancestor of HEAD (the merge base is %s)", e.Source, Short(e.Have), Short(e.Want))
 }
 
 // trimModule is path relative to the module dir ("." = the root).
