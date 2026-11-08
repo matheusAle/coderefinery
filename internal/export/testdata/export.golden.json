@@ -1,0 +1,314 @@
+{
+  "schema": 1,
+  "command": "export",
+  "snapshot": {
+    "id": 1,
+    "commit": "",
+    "tree": "<tree>",
+    "dirty": false,
+    "tool": "vtest",
+    "created": "2026-11-08T12:00:00Z",
+    "complete": true
+  },
+  "sections": {
+    "layers": {
+      "results": [
+        {
+          "run": 1,
+          "key": "tests/test_calc.py::test_add",
+          "locator": "tests/test_calc.py",
+          "file": "tests/test_calc.py",
+          "suite": [],
+          "name": "test_add",
+          "base": "tests/test_calc.py::test_add",
+          "parent": false,
+          "status": "pass",
+          "duration": 0.25,
+          "flaky": false
+        }
+      ],
+      "coverage": [
+        {
+          "run": 2,
+          "file": "src/calc.py",
+          "granularity": "branch",
+          "lines": [
+            1,
+            2
+          ],
+          "hit": [
+            1,
+            2
+          ],
+          "units": 2,
+          "taken": 1
+        }
+      ],
+      "methods": [
+        {
+          "run": 2,
+          "file": "src/calc.py",
+          "name": "add",
+          "line": 1,
+          "covered": 2,
+          "missed": 0
+        }
+      ],
+      "footprints": [
+        {
+          "run": 3,
+          "test": "tests/test_calc.py::test_add",
+          "file": "src/calc.py",
+          "lines": [
+            1,
+            2
+          ],
+          "units": [
+            0
+          ]
+        }
+      ],
+      "targets": [
+        {
+          "run": 3,
+          "test": "tests/test_calc.py::test_add",
+          "file": "src/calc.py",
+          "line": 1,
+          "name": "add",
+          "resolved": true
+        }
+      ],
+      "mutants": [
+        {
+          "run": 4,
+          "file": "src/calc.py",
+          "ns": "calc",
+          "form": "defn/add",
+          "line": 1,
+          "start_byte": 0,
+          "end_byte": 33,
+          "op": "react",
+          "original": "useMemo(f)",
+          "replacement": "f()",
+          "label": "useMemo→call",
+          "outcome": "killed",
+          "sentinel": "\u003ctimeout\u003e",
+          "killed_by": [],
+          "narrowed": false,
+          "carried": false
+        },
+        {
+          "run": 4,
+          "file": "src/calc.py",
+          "ns": "calc",
+          "form": "defn/add",
+          "line": 2,
+          "start_byte": 28,
+          "end_byte": 29,
+          "op": "arith",
+          "original": "+",
+          "replacement": "*",
+          "label": "",
+          "outcome": "survived",
+          "sentinel": "",
+          "killed_by": [],
+          "narrowed": true,
+          "carried": false
+        },
+        {
+          "run": 4,
+          "file": "src/calc.py",
+          "ns": "calc",
+          "form": "defn/add",
+          "line": 2,
+          "start_byte": 28,
+          "end_byte": 29,
+          "op": "arith",
+          "original": "+",
+          "replacement": "-",
+          "label": "",
+          "outcome": "killed",
+          "sentinel": "",
+          "killed_by": [
+            "tests/test_calc.py::test_add"
+          ],
+          "narrowed": false,
+          "carried": false
+        }
+      ],
+      "renders": [
+        {
+          "run": 5,
+          "file": "src/Card.tsx",
+          "ns": "Card",
+          "component": "Card",
+          "renders": 4,
+          "mounts": 1,
+          "updates": 3,
+          "total_ms": 2.5,
+          "max_ms": 1.25
+        }
+      ]
+    },
+    "runs": [
+      {
+        "id": 2,
+        "module": ".",
+        "lang": "python",
+        "runner": "pytest",
+        "layer": "coverage",
+        "status": "ok",
+        "note": "",
+        "seconds": 1.5,
+        "carried": false,
+        "input_hash": "in",
+        "producer": 1,
+        "options": {
+          "branch": true
+        },
+        "tool": "vtest",
+        "created": "2026-11-08T12:00:00Z"
+      },
+      {
+        "id": 3,
+        "module": ".",
+        "lang": "python",
+        "runner": "pytest",
+        "layer": "footprints",
+        "status": "ok",
+        "note": "",
+        "seconds": 1.5,
+        "carried": false,
+        "input_hash": "in",
+        "producer": 1,
+        "options": {
+          "branch": true
+        },
+        "tool": "vtest",
+        "created": "2026-11-08T12:00:00Z"
+      },
+      {
+        "id": 4,
+        "module": ".",
+        "lang": "python",
+        "runner": "pytest",
+        "layer": "mutants",
+        "status": "ok",
+        "note": "",
+        "seconds": 1.5,
+        "carried": false,
+        "input_hash": "in",
+        "producer": 1,
+        "options": {
+          "branch": true
+        },
+        "tool": "vtest",
+        "created": "2026-11-08T12:00:00Z"
+      },
+      {
+        "id": 5,
+        "module": ".",
+        "lang": "python",
+        "runner": "pytest",
+        "layer": "renders",
+        "status": "ok",
+        "note": "",
+        "seconds": 1.5,
+        "carried": false,
+        "input_hash": "in",
+        "producer": 1,
+        "options": {
+          "branch": true
+        },
+        "tool": "vtest",
+        "created": "2026-11-08T12:00:00Z"
+      },
+      {
+        "id": 1,
+        "module": ".",
+        "lang": "python",
+        "runner": "pytest",
+        "layer": "results",
+        "status": "ok",
+        "note": "",
+        "seconds": 1.5,
+        "carried": false,
+        "input_hash": "in",
+        "producer": 1,
+        "options": {
+          "branch": true
+        },
+        "tool": "vtest",
+        "created": "2026-11-08T12:00:00Z"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "kind": "crap",
+      "key": "crap:src/calc.py#calc/add",
+      "short": "f41337a2",
+      "layer": "assay",
+      "severity": "gate",
+      "file": "src/calc.py",
+      "line": 1,
+      "value": 1,
+      "threshold": 1,
+      "over": true,
+      "detail": {
+        "ns": "calc",
+        "name": "add",
+        "cc": 1,
+        "coverage": 100,
+        "crap": 1
+      }
+    },
+    {
+      "kind": "dup",
+      "key": "dup:src/calc.py#calc/add|src/calc.py#calc/sub",
+      "short": "c4e8e24b",
+      "layer": "assay",
+      "severity": "gate",
+      "file": "src/calc.py",
+      "line": 1,
+      "value": 0.9,
+      "threshold": 0.8,
+      "over": true,
+      "detail": {
+        "a": {
+          "file": "src/calc.py",
+          "start_line": 1,
+          "end_line": 2
+        },
+        "b": {
+          "file": "src/calc.py",
+          "start_line": 4,
+          "end_line": 5
+        }
+      }
+    },
+    {
+      "kind": "survivor",
+      "key": "survivor:src/calc.py#calc/defn/add#arith:+→*#0",
+      "short": "01be82dd",
+      "layer": "refine",
+      "severity": "gate",
+      "file": "src/calc.py",
+      "line": 2,
+      "value": 0,
+      "threshold": 0,
+      "over": true
+    }
+  ],
+  "not_judged": [
+    {
+      "layer": "refine",
+      "section": "footprints",
+      "missing": [
+        "footprints"
+      ],
+      "stale": false,
+      "reason": "missing footprints: run coderefinery measure --per-test"
+    }
+  ]
+}
