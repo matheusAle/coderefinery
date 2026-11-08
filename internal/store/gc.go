@@ -109,7 +109,18 @@ var (
 	Work    = WorkDir{WorkDirName}              // everything: collector files, raw reports
 	Workers = WorkDir{WorkDirName + "/workers"} // mutation workers, removed when a run ends
 	Raw     = WorkDir{WorkDirName + "/raw"}     // --keep-raw tool reports
+	// Base is diff's temporary checkout of the base commit (a git
+	// worktree, removed when the diff ends); BaseStore the single-snapshot
+	// store of the base it compares with (a --base-bundle, or what the
+	// checkout measured), kept for the next diff of the same base.
+	Base      = WorkDir{WorkDirName + "/base"}
+	BaseStore = WorkDir{WorkDirName + "/basestore"}
 )
+
+// Path is the scratch directory of the project at root.
+func (d WorkDir) Path(root string) string {
+	return filepath.Join(Dir(filepath.Clean(root)), filepath.FromSlash(d.rel))
+}
 
 // ClearWork removes one scratch directory of the project at root and
 // everything in it; a missing directory is not an error. The path is
@@ -121,7 +132,7 @@ var (
 // project).
 func ClearWork(root string, d WorkDir) error {
 	if d.rel == "" {
-		return errors.New("store: ClearWork needs store.Work, store.Workers or store.Raw")
+		return errors.New("store: ClearWork needs store.Work, store.Workers, store.Raw, store.Base or store.BaseStore")
 	}
 	if !filepath.IsAbs(root) {
 		return fmt.Errorf("store: ClearWork root %q is not absolute", root)

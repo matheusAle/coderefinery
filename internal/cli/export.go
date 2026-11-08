@@ -30,7 +30,7 @@ another by id.
                       "findings", "not_judged"}; on stdout by default
   --sqlite FILE       a compacted copy of the whole store (VACUUM INTO) for ad-hoc SQL
   --bundle FILE|URL   the snapshot alone as a gzipped SQLite store, to a file or an
-                      HTTP(S) PUT (a CI cache; Phase 4's measure --base-bundle reads it)
+                      HTTP(S) PUT (a CI cache; diff --base-bundle reads it)
   --snapshot ID       export this snapshot instead of the working tree's
 
 A FILE written inside the project is part of the next working tree (unless git
