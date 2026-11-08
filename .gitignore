@@ -1,7 +1,14 @@
 # Local toolchain caches, venvs, scratch (see harness/env.sh)
 /.local/
 # Reference checkouts of unclebob's tools — recreate with harness/fetch-upstream.sh
-/upstream/
+# (no trailing slash: worktrees link it to the main checkout's copy)
+/upstream
+# coderefinery's own store (CI dogfooding, docs/release.md); config, history
+# and decisions may be committed
+/.coderefinery/*
+!/.coderefinery/config.json
+!/.coderefinery/history/
+!/.coderefinery/decisions/
 # Build outputs
 /bin/
 /harness/bin/

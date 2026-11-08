@@ -1,0 +1,7 @@
+{
+  "paths": {
+    "include": ["cmd", "internal", "tools"],
+    "exclude": ["internal/footprint/java", "internal/footprint/js", "internal/footprint/python",
+      "internal/react/profile_hook.js", "tools/dryoracle/dryer_oracle.py", "tools/oracle/oracle.py"]
+  }
+}
