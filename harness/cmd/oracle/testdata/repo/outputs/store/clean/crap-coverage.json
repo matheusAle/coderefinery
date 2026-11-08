@@ -4,4 +4,4 @@
    "detail":{"ns":"mini","name":"grade","cc":6,"coverage":10.00001,"crap":32.24404}},
   {"kind":"crap","key":"crap:mini.py#mini.Cart/add","short":"0000bbbb","layer":"assay","severity":"gate","file":"mini.py","line":4,"value":1,"threshold":0,"over":true,
    "detail":{"ns":"mini.Cart","name":"add","cc":1,"coverage":100,"crap":1}}],
- "layers":{"mutants":[]},"not_judged":[]}
+ "sections":{"layers":{"mutants":[]}},"not_judged":[]}

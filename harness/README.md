@@ -195,39 +195,46 @@ per step in the same fixture copy and reads the last step's stdout:
 
 | case | steps (each also gets `--set react.split=false`) |
 |---|---|
-| crap | `measure [--no-coverage]`, `assay --only crap --report-only --set thresholds.crap=0`, `export --json -` |
+| crap | `measure [--no-coverage]`, `assay --only crap --report-only --set thresholds.crap=1`, `export --json -` |
 | dry | `assay --only dry --report-only --set dry.min-lines=N --set dry.min-nodes=N --set thresholds.dry=X`, `export --json -` |
 | mutate | `measure --mutants=all [--include-uncovered] --min-timeout 300`, `export --json -` |
 
 An upstream flag without a translation (`storeSteps` in `cmd/oracle/store.go`)
-is an error. The export document the adapter reads (`schema` 1; every other
-key is ignored):
+is an error. The export document the adapter reads is the shared `--json`
+envelope (`internal/report.Doc`; the producer is `internal/export`, whose
+golden `internal/export/testdata/export.golden.json` this adapter's tests
+also project, so the two cannot drift). Keys the adapter reads (`schema` 1;
+every other key is ignored):
 
 ```json
-{"schema": 1,
+{"schema": 1, "command": "export", "snapshot": {"id": 1, "tree": "…", …},
  "findings": [
    {"kind": "crap", "key": "crap:<file>#<ns>/<name>", "value": 32.244,
     "detail": {"ns": "shop.reports", "name": "_grade", "cc": 6, "coverage": 10.0, "crap": 32.244}},
    {"kind": "dup", "key": "dup:<a>|<b>", "value": 1.0,
     "detail": {"a": {"file": "src/shop/reports.py", "start_line": 4, "end_line": 12},
                "b": {"file": "src/shop/reports.py", "start_line": 15, "end_line": 23}}}],
- "layers": {"mutants": [
-   {"file": "src/shop/pricing.py", "ns": "shop.pricing.Cart", "form": "defn/add",
+ "sections": {"runs": […], "layers": {"mutants": [
+   {"run": 3, "file": "src/shop/pricing.py", "ns": "shop.pricing.Cart", "form": "defn/add", "line": 14,
     "start_byte": 244, "end_byte": 245, "op": "…", "original": "<", "replacement": "<=",
-    "label": "", "outcome": "survived", "sentinel": ""}]}}
+    "label": "", "outcome": "survived", "sentinel": "", "killed_by": [], …}]}},
+ "not_judged": […]}
 ```
 
-* crap rows are the `crap` findings; `thresholds.crap=0` makes every function
-  one. `detail.coverage`/`detail.crap` are `null` without coverage. ns and
-  name come from `detail`, not the key (both may contain `/`).
+* crap rows are the `crap` findings, whatever their `over`;
+  `thresholds.crap=1` (config requires > 0; CRAP and CC are never below 1)
+  makes every function one. `detail.coverage` (a percentage) and
+  `detail.crap` are `null` without coverage. ns and name come from
+  `detail`, not the key (both may contain `/`; a repeated name gets a
+  `#2` ordinal in the key only).
 * dry pairs are the `dup` findings at `thresholds.dry`; `value` is the score.
-* mutants are `layers.mutants`, one per `mutant` row of the snapshot joined
-  with its `func` (file, ns, form). `label` ≠ `""` (React operators) is
-  dropped; `sentinel: "<timeout>"` marks a timeout kill.
+* mutants are `sections.layers.mutants`, one per `mutant` row of the
+  snapshot joined with its `func` (file, ns, form). `label` ≠ `""` (React
+  operators) is dropped; `sentinel: "<timeout>"` marks a timeout kill.
 
 **Phase 2 flip**:
-1. Make `export --json` emit the shape above, or change `projectExport` (and
-   `testdata/repo/outputs/store/`) to the shape it settled on.
+1. Done: `export --json` emits the envelope above (mutants moved under
+   `sections.layers`; `thresholds.crap=1`).
 2. Run `harness/run.sh oracle -adapter store` until it passes. Expected
    deltas: `mutate/go*/full` (bug #3), recorded as oracle deviations.
 3. Make `store` the default of `-adapter`; the metrics adapter stays, it is

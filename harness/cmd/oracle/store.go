@@ -11,34 +11,39 @@ import (
 // .coderefinery/coderefinery.db as one document. It is selected with
 // -adapter store; Phase 2 flips the default once the old commands are cut.
 //
-// The export document it reads (harness/README.md "Store adapter" has the
-// same contract):
+// The export document it reads is the shared --json envelope
+// (internal/report.Doc; harness/README.md "Store adapter" has the same
+// contract, internal/export the producer):
 //
-//	{"schema": 1,
+//	{"schema": 1, "command": "export", "snapshot": {...},
 //	 "findings": [                       // findings.Finding (internal/findings), every kind
 //	   {"kind": "crap", "key": "crap:<file>#<ns>/<name>", "value": <crap>, ...,
 //	    "detail": {"ns": "...", "name": "...", "cc": 6, "coverage": 10.0|null, "crap": 32.244|null}},
 //	   {"kind": "dup", "key": "dup:<a>|<b>", "value": <score>, ...,
 //	    "detail": {"a": {"file": "...", "start_line": 4, "end_line": 12},
 //	               "b": {"file": "...", "start_line": 15, "end_line": 23}}}],
-//	 "layers": {
-//	   "mutants": [                      // one row per mutant table row of the snapshot
+//	 "sections": {"runs": [...], "layers": {
+//	   "mutants": [                      // one row per mutant of the snapshot's mutants runs
 //	     {"file": "...", "ns": "...", "form": "defn/add", "start_byte": 223, "end_byte": 224,
 //	      "op": "...", "original": "1", "replacement": "0", "label": "",
-//	      "outcome": "killed|survived|uncovered", "sentinel": ""|"<timeout>"|"<build>"}]}}
+//	      "outcome": "killed|survived|uncovered", "sentinel": ""|"<timeout>"|"<build>"}]}},
+//	 "not_judged": [...]}
 //
-// Every other key (snapshot, sections, not_judged, the other layers) is
+// Every other key (snapshot, runs, not_judged, the other layers) is
 // ignored. CRAP rows come from crap findings, so the oracle sets
-// thresholds.crap=0: every function is then at or over the threshold and
-// is reported. React operators (a non-empty label) are filtered out: upstream
-// has none.
+// thresholds.crap=1 (config requires > 0; CRAP and CC are never below 1):
+// every function is then at or over the threshold and is reported; rows
+// are read whatever their "over". React operators (a non-empty label) are
+// filtered out: upstream has none.
 
 type exportDoc struct {
 	Schema   int             `json:"schema"`
 	Findings []exportFinding `json:"findings"`
-	Layers   struct {
-		Mutants []exportMutant `json:"mutants"`
-	} `json:"layers"`
+	Sections struct {
+		Layers struct {
+			Mutants []exportMutant `json:"mutants"`
+		} `json:"layers"`
+	} `json:"sections"`
 }
 
 type exportFinding struct {
@@ -135,18 +140,18 @@ func exportDry(d exportDoc) (Values, error) {
 func exportMutants(d exportDoc) (Values, error) {
 	v := Values{Mutants: []Mutant{}}
 	react := 0
-	for i, m := range d.Layers.Mutants {
+	for i, m := range d.Sections.Layers.Mutants {
 		if m.Label != "" {
 			react++
 			continue
 		}
 		if m.StartByte == nil || m.EndByte == nil {
-			return v, fmt.Errorf("layers.mutants[%d]: no start_byte/end_byte", i)
+			return v, fmt.Errorf("sections.layers.mutants[%d]: no start_byte/end_byte", i)
 		}
 		switch m.Outcome {
 		case Killed, Survived, Uncovered:
 		default:
-			return v, fmt.Errorf("layers.mutants[%d]: outcome %q", i, m.Outcome)
+			return v, fmt.Errorf("sections.layers.mutants[%d]: outcome %q", i, m.Outcome)
 		}
 		v.Mutants = append(v.Mutants, Mutant{
 			File: m.File, NS: m.NS, Form: m.Form, Start: *m.StartByte, End: *m.EndByte,
@@ -172,7 +177,7 @@ func storeSteps(tool string, args []string, minTimeout string) ([][]string, erro
 	switch tool {
 	case "crap":
 		measure = []string{"measure"}
-		sets = append(sets, "--set", "thresholds.crap=0")
+		sets = append(sets, "--set", "thresholds.crap=1")
 		for _, a := range args {
 			switch a {
 			case "--no-coverage":

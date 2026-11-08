@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -159,8 +160,8 @@ func TestStoreExportRefusesADocumentItCannotRead(t *testing.T) {
 		"schema":       {"crap", `{"schema":2}`, "schema 2"},
 		"crap detail":  {"crap", `{"schema":1,"findings":[{"kind":"crap","key":"crap:a#n/f","detail":{"ns":"n"}}]}`, "detail needs ns, name and cc"},
 		"dup detail":   {"dry", `{"schema":1,"findings":[{"kind":"dup","key":"dup:a|b","value":1,"detail":{}}]}`, "detail needs a and b"},
-		"byte span":    {"mutate", `{"schema":1,"layers":{"mutants":[{"outcome":"killed"}]}}`, "no start_byte/end_byte"},
-		"outcome":      {"mutate", `{"schema":1,"layers":{"mutants":[{"start_byte":1,"end_byte":2,"outcome":"timeout"}]}}`, `outcome "timeout"`},
+		"byte span":    {"mutate", `{"schema":1,"sections":{"layers":{"mutants":[{"outcome":"killed"}]}}}`, "no start_byte/end_byte"},
+		"outcome":      {"mutate", `{"schema":1,"sections":{"layers":{"mutants":[{"start_byte":1,"end_byte":2,"outcome":"timeout"}]}}}`, `outcome "timeout"`},
 		"not json":     {"dry", `measure: ok`, "export --json"},
 		"unknown tool": {"test", `{"schema":1}`, "unknown tool"},
 	} {
@@ -178,8 +179,8 @@ func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
 		want [][]string
 	}{
 		{"crap", []string{"--no-coverage"}, [][]string{
-			{"measure", "--no-coverage", "--set", "react.split=false", "--set", "thresholds.crap=0"},
-			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=0"},
+			{"measure", "--no-coverage", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
 			{"export", "--json", "-"}}},
 		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, [][]string{
 			{"assay", "--only", "dry", "--report-only", "--set", "react.split=false", "--set", "dry.min-lines=3", "--set", "dry.min-nodes=5", "--set", "thresholds.dry=0.8"},
@@ -204,5 +205,41 @@ func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
 		if _, err := storeSteps(bad[0], bad[1:], ""); err == nil || !strings.Contains(err.Error(), "has no store translation") {
 			t.Errorf("%q: error %v, want no store translation", bad, err)
 		}
+	}
+}
+
+// TestStoreAdapterReadsTheRealExportDocument projects the golden document
+// internal/export writes (the producer's own test pins it), so the
+// adapter and `coderefinery export --json` cannot drift apart.
+func TestStoreAdapterReadsTheRealExportDocument(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "export", "testdata", "export.golden.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crap, err := projectExport("crap", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cov, score := 100.0, 1.0
+	if want := []CrapRow{{NS: "calc", Name: "add", CC: 1, Coverage: &cov, Crap: &score}}; !reflect.DeepEqual(crap.Crap, want) {
+		t.Fatalf("crap rows %+v, want %+v", crap.Crap, want)
+	}
+	dry, err := projectExport("dry", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []DryPair{{A: Span{"src/calc.py", 1, 2}, B: Span{"src/calc.py", 4, 5}, Score: 0.9}}; !reflect.DeepEqual(dry.Dry, want) {
+		t.Fatalf("dry pairs %+v, want %+v", dry.Dry, want)
+	}
+	mut, err := projectExport("mutate", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Mutant{
+		{File: "src/calc.py", NS: "calc", Form: "defn/add", Start: 28, End: 29, Original: "+", Replacement: "*", Outcome: Survived},
+		{File: "src/calc.py", NS: "calc", Form: "defn/add", Start: 28, End: 29, Original: "+", Replacement: "-", Outcome: Killed},
+	}
+	if !reflect.DeepEqual(mut.Mutants, want) || len(mut.Notes) != 1 {
+		t.Fatalf("mutants %+v notes %q, want %+v and the React row left out", mut.Mutants, mut.Notes, want)
 	}
 }
