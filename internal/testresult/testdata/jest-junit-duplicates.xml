@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="5" failures="1" errors="0" time="0.02">
+  <testsuite name="wildcards" errors="0" failures="1" skipped="0" timestamp="2026-11-08T17:00:00" time="0.02" tests="5">
+    <testcase classname="wildcards › catch all" name="should match object values" time="0.001" file="tests/wildcards.test.ts">
+    </testcase>
+    <testcase classname="wildcards › catch all" name="should match object values" time="0.002" file="tests/wildcards.test.ts">
+      <failure>Error: second one fails</failure>
+    </testcase>
+    <testcase classname="wildcards › catch all" name="should match object values" time="0.001" file="tests/wildcards.test.ts">
+    </testcase>
+    <testcase classname="wildcards" name="unique" time="0" file="tests/wildcards.test.ts">
+    </testcase>
+    <testcase classname="wildcards" name="unique" time="0" file="tests/other.test.ts">
+    </testcase>
+  </testsuite>
+</testsuites>

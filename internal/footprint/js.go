@@ -192,6 +192,31 @@ func (t JSTest) ID(root string) string {
 	return testresult.MakeID(rel, names[:len(names)-1], names[len(names)-1])
 }
 
+// JSTestIDs is the canonical id of every test of raws (ids[i][j] is
+// raws[i].Tests[j]): the n-th test of a file with an earlier one's describe
+// path and title is numbered like internal/testresult numbers its JUnit
+// case (testresult.DuplicateName), in the order the hooks saw them.
+func JSTestIDs(raws []*JSRaw, root string) [][]string {
+	seen := map[string]int{}
+	out := make([][]string, len(raws))
+	for i, r := range raws {
+		out[i] = make([]string, len(r.Tests))
+		for j, t := range r.Tests {
+			id := t.ID(root)
+			if seen[id]++; seen[id] > 1 {
+				names := t.Names
+				if names == nil {
+					names = []string{t.Full}
+				}
+				names = append(append([]string(nil), names[:len(names)-1]...), testresult.DuplicateName(names[len(names)-1], seen[id]))
+				id = JSTest{File: t.File, Names: names}.ID(root)
+			}
+			out[i][j] = id
+		}
+	}
+	return out
+}
+
 // Concurrent is the tests the hooks could not attribute (they ran
 // interleaved with others): the per-test fallback reruns them alone.
 func Concurrent(raws []*JSRaw) []JSTest {
@@ -214,31 +239,50 @@ type JSInput struct {
 	CoverageFinal      string   // the run's coverage-final.json for the safety net ("" = none)
 }
 
-// jsFile is one source file's universe, mapped to original coordinates.
+// jsFile is one source file's universe, mapped to original coordinates:
+// the first statics seen for it (the hook's, before any rerun's) name its
+// units.
 type jsFile struct {
 	rel     string
 	file    *File
-	lines   map[string]int    // statement id -> original line (mapped ones only)
-	arms    map[string]string // "branch.k" -> unit id
+	byKey   map[string]string // arm key (jsArmKey) -> unit id
+	lineSet map[int]bool
+}
+
+// jsView reads one statics' counter ids: statement id -> original line,
+// "branch.k" -> the universe's unit id. Two copies of a file's statics
+// (two hooks, or the hook and a rerun's coverage-final.json, whose maps
+// istanbul-lib-source-maps already mapped and renumbered) share the
+// universe through the mapped arm keys, not through their raw ids.
+type jsView struct {
+	file    *jsFile
+	lines   map[string]int
+	arms    map[string]string
 	armLine map[string]string // "branch.k" -> "type:line:k", the safety-net key
-	statics string            // JSON of the maps: every copy must agree
+}
+
+type jsViewKey struct {
+	raw *JSRaw
+	abs string
 }
 
 type jsBuilder struct {
 	in      JSInput
 	rootAbs string
 	files   map[string]*jsFile // absolute path -> universe
+	views   map[jsViewKey]*jsView
+	dropped int // arms of a copy that are not in the universe
 }
 
 // BuildJS is the standard file of one JS/TS module.
 func BuildJS(in JSInput) (*Doc, error) {
-	b := &jsBuilder{in: in, rootAbs: discover.Resolve(in.Root), files: map[string]*jsFile{}}
+	b := &jsBuilder{in: in, rootAbs: discover.Resolve(in.Root), files: map[string]*jsFile{}, views: map[jsViewKey]*jsView{}}
 	doc := &Doc{Format: Format, Language: "typescript", Module: in.Module, Tool: in.Tool, Granularity: GranBranch,
 		Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}}
 	for _, raws := range [][]*JSRaw{in.Main, in.Fallback} {
 		for _, r := range raws {
-			for abs, st := range r.Statics {
-				if err := b.universe(abs, st); err != nil {
+			for _, abs := range sortedKeys(r.Statics) {
+				if err := b.universe(r, abs, r.Statics[abs]); err != nil {
 					return nil, err
 				}
 			}
@@ -256,30 +300,50 @@ func BuildJS(in JSInput) (*Doc, error) {
 		}
 	}
 	targets := newJSTargets(b.rootAbs)
-	add := func(t JSTest) {
-		id := t.ID(b.rootAbs)
-		doc.Tests[id] = &Test{Covered: b.covered(t.Cov), Targets: targets.of(t)}
+	add := func(r *JSRaw, t JSTest, id string) {
+		doc.Tests[id] = &Test{Covered: b.covered(r, t.Cov), Targets: targets.of(t)}
 	}
-	for _, r := range in.Main {
-		for _, t := range r.Tests {
+	ids := JSTestIDs(in.Main, b.rootAbs)
+	for i, r := range in.Main {
+		for j, t := range r.Tests {
 			if !t.Concurrent {
-				add(t)
+				add(r, t, ids[i][j])
 			}
 		}
 	}
 	for _, r := range in.Fallback {
 		for _, t := range r.Tests {
-			add(t)
+			add(r, t, t.ID(b.rootAbs))
 		}
+	}
+	if b.dropped > 0 {
+		doc.Note = fmt.Sprintf("%d branch arms of a rerun matched no arm of the hook's instrumentation and were left out", b.dropped)
 	}
 	return doc, nil
 }
 
-// universe adds one file's static maps: statement start lines and every
-// arm of every branch, mapped back to the original source when the code
-// was transformed. Test files, files outside the root and node_modules are
-// left out.
-func (b *jsBuilder) universe(abs string, st *jsStatics) error {
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// jsMappedArm is one arm of a statics, in original coordinates.
+type jsMappedArm struct {
+	id   string // "branch.k"
+	key  string // jsArmKey
+	unit Unit
+	line string // the safety-net key "type:line:k"
+}
+
+// universe reads one raw's statics of a file through the input source map
+// (one mapping function for every copy): the first copy seen becomes the
+// file's universe, every copy gets a view onto it. Test files, files
+// outside the root and node_modules are left out.
+func (b *jsBuilder) universe(raw *JSRaw, abs string, st *jsStatics) error {
 	if st == nil {
 		return nil
 	}
@@ -291,18 +355,57 @@ func (b *jsBuilder) universe(abs string, st *jsStatics) error {
 	if !ok || rel == "" || discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") || discover.LanguageOf(rel) == "" {
 		return nil
 	}
-	maps, _ := json.Marshal([]any{st.StatementMap, st.BranchMap})
-	if f := b.files[abs]; f != nil {
-		if f.statics != string(maps) {
-			return fmt.Errorf("%s: two test files saw different instrumentation", rel)
-		}
-		return nil
+	lines, arms, err := mapStatics(st)
+	if err != nil {
+		return fmt.Errorf("%s: %v", rel, err)
 	}
+	view := &jsView{lines: lines, arms: map[string]string{}, armLine: map[string]string{}}
+	f := b.files[abs]
+	if f == nil {
+		f = &jsFile{rel: rel, file: &File{}, byKey: map[string]string{}, lineSet: map[int]bool{}}
+		for _, line := range lines {
+			if !f.lineSet[line] {
+				f.lineSet[line] = true
+				f.file.Lines = append(f.file.Lines, line)
+			}
+		}
+		for _, a := range arms {
+			f.file.Units = append(f.file.Units, a.unit)
+			f.byKey[a.key] = a.unit.ID
+		}
+		b.files[abs] = f
+	}
+	view.file = f
+	for _, a := range arms {
+		if id, ok := f.byKey[a.key]; ok {
+			view.arms[a.id] = id
+			view.armLine[a.id] = a.line
+		} else {
+			b.dropped++
+		}
+	}
+	b.views[jsViewKey{raw, abs}] = view
+	return nil
+}
+
+// JSArmID is an Istanbul arm's unit id: the decision's type and original
+// line, its rank among that type's decisions on the line (by column), and
+// the arm index, e.g. "if@6#0.1". It names the arm by where it is, not by
+// Istanbul's counter ids, which differ between a hook's transpiled maps and
+// a report istanbul-lib-source-maps renumbered: the hook, a rerun's
+// coverage-final.json and the coverage layer all agree on it.
+func JSArmID(typ string, line, rank, arm int) string {
+	return typ + "@" + strconv.Itoa(line) + "#" + strconv.Itoa(rank) + "." + strconv.Itoa(arm)
+}
+
+// mapStatics is a statics' statement lines and branch arms in original
+// coordinates, the arms with their JSArmID.
+func mapStatics(st *jsStatics) (map[string]int, []jsMappedArm, error) {
 	var sm *sourceMap
 	if st.InputSourceMap != nil && st.InputSourceMap.Mappings != "" {
 		var err error
 		if sm, err = decodeMappings(st.InputSourceMap.Mappings); err != nil {
-			return fmt.Errorf("%s: %v", rel, err)
+			return nil, nil, err
 		}
 	}
 	at := func(p jsPos) (int, int, bool) {
@@ -318,63 +421,81 @@ func (b *jsBuilder) universe(abs string, st *jsStatics) error {
 		}
 		return sm.original(*p.Line, col)
 	}
-	f := &jsFile{rel: rel, file: &File{}, lines: map[string]int{}, arms: map[string]string{}, armLine: map[string]string{}, statics: string(maps)}
-	seen := map[int]bool{}
+	lines := map[string]int{}
 	for id, loc := range st.StatementMap {
 		if line, _, ok := at(loc.Start); ok {
-			f.lines[id] = line
-			if !seen[line] {
-				seen[line] = true
-				f.file.Lines = append(f.file.Lines, line)
-			}
+			lines[id] = line
 		}
 	}
+	type decision struct {
+		id        string
+		br        jsBranch
+		line, col int
+	}
+	var decs []decision
 	for id, br := range st.BranchMap {
-		line, col, ok := at(br.Loc.Start)
-		if !ok {
-			continue
+		if line, col, ok := at(br.Loc.Start); ok {
+			decs = append(decs, decision{id, br, line, col})
 		}
-		for k, loc := range br.Locations {
-			u := Unit{ID: "b" + id + "." + strconv.Itoa(k), Kind: "branch", Line: line, Column: col + 1, Arm: k + 1, Of: len(br.Locations), Type: br.Type}
-			if br.Type == "switch" { // a switch arm sits at its case
+	}
+	sort.Slice(decs, func(i, j int) bool {
+		a, b := decs[i], decs[j]
+		if a.line != b.line {
+			return a.line < b.line
+		}
+		if a.col != b.col {
+			return a.col < b.col
+		}
+		return a.id < b.id
+	})
+	rank := map[string]int{}
+	var arms []jsMappedArm
+	for _, d := range decs {
+		group := d.br.Type + ":" + strconv.Itoa(d.line)
+		n := rank[group]
+		rank[group]++
+		for k, loc := range d.br.Locations {
+			key := JSArmID(d.br.Type, d.line, n, k)
+			u := Unit{ID: key, Kind: "branch", Line: d.line, Column: d.col + 1, Arm: k + 1, Of: len(d.br.Locations), Type: d.br.Type}
+			if d.br.Type == "switch" { // a switch arm sits at its case
 				if l, c, ok := at(loc.Start); ok {
 					u.Line, u.Column = l, c+1
 				}
 			}
-			f.file.Units = append(f.file.Units, u)
-			f.arms[id+"."+strconv.Itoa(k)] = u.ID
-			f.armLine[id+"."+strconv.Itoa(k)] = br.Type + ":" + strconv.Itoa(line) + ":" + strconv.Itoa(k)
+			arms = append(arms, jsMappedArm{id: d.id + "." + strconv.Itoa(k), key: key, unit: u, line: group + ":" + strconv.Itoa(k)})
 		}
 	}
-	b.files[abs] = f
-	return nil
+	return lines, arms, nil
 }
 
-// covered is a test's sparse counters as lines and unit ids.
-func (b *jsBuilder) covered(cov map[string]*jsCounters) map[string]*Covered {
+// covered is a test's sparse counters as lines and unit ids, read through
+// the view of the raw that recorded them.
+func (b *jsBuilder) covered(raw *JSRaw, cov map[string]*jsCounters) map[string]*Covered {
 	out := map[string]*Covered{}
 	for abs, c := range cov {
-		f := b.files[abs]
-		if f == nil || c == nil {
+		v := b.views[jsViewKey{raw, abs}]
+		if v == nil || c == nil {
 			continue
 		}
 		lines := map[int]bool{}
 		got := &Covered{Lines: []int{}, Units: []string{}}
 		for id, n := range c.S {
-			if line, ok := f.lines[id]; ok && n > 0 && !lines[line] {
+			if line, ok := v.lines[id]; ok && n > 0 && !lines[line] {
 				lines[line] = true
 				got.Lines = append(got.Lines, line)
 			}
 		}
+		units := map[string]bool{}
 		for id, counts := range c.B {
 			for k, n := range counts {
-				if unit, ok := f.arms[id+"."+strconv.Itoa(k)]; ok && n > 0 {
+				if unit, ok := v.arms[id+"."+strconv.Itoa(k)]; ok && n > 0 && !units[unit] {
+					units[unit] = true
 					got.Units = append(got.Units, unit)
 				}
 			}
 		}
 		if len(got.Lines)+len(got.Units) > 0 {
-			out[f.rel] = got
+			out[v.file.rel] = got
 		}
 	}
 	return out
@@ -419,16 +540,16 @@ func (b *jsBuilder) check() error {
 			}
 		}
 	}
-	sum := func(cov map[string]*jsCounters) {
+	sum := func(r *JSRaw, cov map[string]*jsCounters) {
 		for abs, c := range cov {
-			f := b.files[abs]
-			if f == nil || c == nil {
+			v := b.views[jsViewKey{r, abs}]
+			if v == nil || c == nil {
 				continue
 			}
 			for id, counts := range c.B {
 				for k, n := range counts {
-					if key, ok := f.armLine[id+"."+strconv.Itoa(k)]; ok {
-						got[f.rel+"\x00"+key] += n
+					if key, ok := v.armLine[id+"."+strconv.Itoa(k)]; ok {
+						got[v.file.rel+"\x00"+key] += n
 					}
 				}
 			}
@@ -436,9 +557,9 @@ func (b *jsBuilder) check() error {
 	}
 	for _, r := range b.in.Main {
 		for _, t := range r.Tests {
-			sum(t.Cov)
+			sum(r, t.Cov)
 		}
-		sum(r.Outside)
+		sum(r, r.Outside)
 	}
 	var diff []string
 	for k := range union(want, got) {
@@ -524,4 +645,61 @@ func JSRawFromReports(t JSTest, alone, baseline string) (*JSRaw, error) {
 	t.Concurrent = false
 	raw.Tests = []JSTest{t}
 	return raw, nil
+}
+
+// ReadIstanbulReport reads a run's coverage-final.json (Jest, Vitest, c8)
+// as the coverage layer: per repo-relative source file its universe
+// (statement lines, branch arms with JSArmID ids, the ids the per-test hook
+// gives the same arms) and what ran (lines and arms with a count). Test
+// files, files outside root and node_modules are left out.
+func ReadIstanbulReport(path, root string) (map[string]*File, map[string]*Covered, error) {
+	var report map[string]*jsReport
+	if err := readJSON(path, &report); err != nil {
+		return nil, nil, err
+	}
+	rootAbs := discover.Resolve(root)
+	files, hit := map[string]*File{}, map[string]*Covered{}
+	for _, key := range sortedKeys(report) {
+		rec := report[key]
+		p := rec.Path
+		if p == "" {
+			p = key
+		}
+		rel, ok := discover.RelativeTo(discover.Resolve(p), rootAbs)
+		if !ok || rel == "" || discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") || discover.LanguageOf(rel) == "" {
+			continue
+		}
+		lines, arms, err := mapStatics(&rec.jsStatics)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %v", rel, err)
+		}
+		f, c := &File{Lines: []int{}, Units: []Unit{}}, &Covered{Lines: []int{}, Units: []string{}}
+		all, ran := map[int]bool{}, map[int]bool{}
+		for id, line := range lines {
+			all[line] = true
+			if rec.S[id] > 0 {
+				ran[line] = true
+			}
+		}
+		for line := range all {
+			f.Lines = append(f.Lines, line)
+		}
+		for line := range ran {
+			c.Lines = append(c.Lines, line)
+		}
+		for _, a := range arms {
+			f.Units = append(f.Units, a.unit)
+			branch, k, _ := strings.Cut(a.id, ".")
+			n, _ := strconv.Atoi(k)
+			if counts := rec.B[branch]; n < len(counts) && counts[n] > 0 {
+				c.Units = append(c.Units, a.unit.ID)
+			}
+		}
+		sort.Ints(f.Lines)
+		sort.Ints(c.Lines)
+		sort.SliceStable(f.Units, func(i, j int) bool { return unitLess(f.Units[i], f.Units[j]) })
+		sort.Strings(c.Units)
+		files[rel], hit[rel] = f, c
+	}
+	return files, hit, nil
 }

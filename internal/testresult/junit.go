@@ -190,17 +190,33 @@ func ParseJUnit(r io.Reader, root, toolHint string) (*Run, error) {
 	}
 	p := &junitParser{root: root, tool: tool, res: newResolver(root)}
 	run := &Run{Tool: tool}
+	repeats := map[string]int{}
 	for _, tc := range cases {
 		c, buildFailure := p.convert(tc)
 		if buildFailure {
 			run.BuildFailed = true
 			continue
 		}
+		if jsRunners[tool] {
+			if repeats[c.ID]++; repeats[c.ID] > 1 {
+				c.Name = DuplicateName(c.Name, repeats[c.ID])
+				c.ID = MakeID(c.Locator, c.Suite, c.Name)
+			}
+		}
 		run.Cases = append(run.Cases, c)
 	}
 	run.normalize()
 	return run, nil
 }
+
+// jsRunners report each test of a file once per run: a repeated id is a
+// second test with the same describe path and title, not a rerun.
+var jsRunners = map[string]bool{"jest": true, "vitest": true, "mocha": true, "node": true}
+
+// DuplicateName is the name of the n-th (n >= 2) test of a file sharing its
+// describe path and title with an earlier one, in run order. Its Base stays
+// the first one's id. The JS footprint collector numbers its tests alike.
+func DuplicateName(name string, n int) string { return name + " #" + strconv.Itoa(n) }
 
 type junitParser struct {
 	root, tool string

@@ -349,3 +349,54 @@ func TestFailureIsCappedAtFourKiB(t *testing.T) {
 		t.Errorf("generic id %q", r.Cases[0].ID)
 	}
 }
+
+// ts-pattern (docs/benchmarks.md 2026-11-07): Jest ran 467 cases but `test`
+// stored 456, because cases with the same describe path and title in one
+// file merged into one id. Each JS case is a test of its own: the n-th
+// repeat of a name gets " #n" (the order Jest runs and reports them), and
+// keeps the first one's id as its Base so --group still folds them.
+func TestJSDuplicateTitlesInOneFileStayDistinctCases(t *testing.T) {
+	r := load(t, "jest-junit-duplicates.xml", "", "jest")
+	expectIDs(t, r,
+		"tests/other.test.ts::wildcards::unique",
+		"tests/wildcards.test.ts::wildcards::catch all::should match object values",
+		"tests/wildcards.test.ts::wildcards::catch all::should match object values #2",
+		"tests/wildcards.test.ts::wildcards::catch all::should match object values #3",
+		"tests/wildcards.test.ts::wildcards::unique")
+	first := "tests/wildcards.test.ts::wildcards::catch all::should match object values"
+	expectCase(t, get(t, r, first+" #2"), "tests/wildcards.test.ts", []string{"wildcards", "catch all"}, "should match object values #2", first, Fail)
+	expectCase(t, get(t, r, first), "tests/wildcards.test.ts", []string{"wildcards", "catch all"}, "should match object values", first, Pass)
+	if got := DuplicateName("x", 2); got != "x #2" {
+		t.Errorf("DuplicateName = %q", got)
+	}
+	// smoke: other tools still merge a repeated id (Surefire reruns, pytest xdist)
+	if r := load(t, "jest-junit-duplicates.xml", "", "junit"); len(r.Cases) != 3 {
+		t.Errorf("generic JUnit merges repeats: %v", ids(r))
+	}
+}
+
+// fzf (docs/benchmarks.md 2026-11-07): 85 of 90 shadowed cases were Go fuzz
+// corpus seeds. Each seed (`f.Add`: seed#N; testdata/fuzz: the file name)
+// is a subtest of its fuzz target, so its Base is the target: refine folds
+// them into one row (docs/design-cli.md §6, Phase 2).
+func TestGoJSONFuzzSeedsShareTheirTargetAsBase(t *testing.T) {
+	stream := `{"Action":"run","Package":"m/algo","Test":"FuzzMatch"}` + "\n" +
+		`{"Action":"run","Package":"m/algo","Test":"FuzzMatch/seed#0"}` + "\n" +
+		`{"Action":"pass","Package":"m/algo","Test":"FuzzMatch/seed#0","Elapsed":0}` + "\n" +
+		`{"Action":"run","Package":"m/algo","Test":"FuzzMatch/582528ddfad69eb5"}` + "\n" +
+		`{"Action":"pass","Package":"m/algo","Test":"FuzzMatch/582528ddfad69eb5","Elapsed":0}` + "\n" +
+		`{"Action":"pass","Package":"m/algo","Test":"FuzzMatch","Elapsed":0.01}` + "\n"
+	r, err := ParseGoJSON(strings.NewReader(stream), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectIDs(t, r, "m/algo::FuzzMatch", "m/algo::FuzzMatch/582528ddfad69eb5", "m/algo::FuzzMatch/seed#0")
+	for _, id := range []string{"m/algo::FuzzMatch/seed#0", "m/algo::FuzzMatch/582528ddfad69eb5"} {
+		if c := get(t, r, id); c.Base != "m/algo::FuzzMatch" || c.Parent {
+			t.Errorf("%s: base %q parent %v", id, c.Base, c.Parent)
+		}
+	}
+	if !get(t, r, "m/algo::FuzzMatch").Parent {
+		t.Error("the fuzz target is a parent, never credited")
+	}
+}

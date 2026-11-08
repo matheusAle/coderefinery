@@ -157,9 +157,9 @@ func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
 func (c *jsCollector) unattributed(main []*footprint.JSRaw) []footprint.JSTest {
 	out := footprint.Concurrent(main)
 	seen := map[string]bool{}
-	for _, r := range main {
-		for _, t := range r.Tests {
-			seen[t.ID(discover.Resolve(c.root))] = true
+	for _, list := range footprint.JSTestIDs(main, discover.Resolve(c.root)) {
+		for _, id := range list {
+			seen[id] = true
 		}
 	}
 	run, err := loadResults(c.root, c.p)

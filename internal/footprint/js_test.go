@@ -81,7 +81,7 @@ func TestBuildJSTurnsHookCountersIntoTheStandardFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	units := []Unit{{ID: "b0.0", Kind: "branch", Line: 6, Column: 5, Arm: 1, Of: 2, Type: "if"}, {ID: "b0.1", Kind: "branch", Line: 6, Column: 5, Arm: 2, Of: 2, Type: "if"}}
+	units := []Unit{{ID: "if@6#0.0", Kind: "branch", Line: 6, Column: 5, Arm: 1, Of: 2, Type: "if"}, {ID: "if@6#0.1", Kind: "branch", Line: 6, Column: 5, Arm: 2, Of: 2, Type: "if"}}
 	if len(doc.Files) != 1 || !reflect.DeepEqual(doc.Files["src/pricing.ts"].Units, units) {
 		t.Fatalf("files: %+v", doc.Files)
 	}
@@ -90,11 +90,11 @@ func TestBuildJSTurnsHookCountersIntoTheStandardFile(t *testing.T) {
 		t.Fatalf("tests: %v", doc.Tests)
 	}
 	sortCovered(vip, top)
-	if !reflect.DeepEqual(vip.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 12}, Units: []string{"b0.1"}}}) {
+	if !reflect.DeepEqual(vip.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 12}, Units: []string{"if@6#0.1"}}}) {
 		t.Errorf("vip covered %+v", vip.Covered["src/pricing.ts"])
 	}
 	// the concurrent test's interleaved counters are replaced by its rerun
-	if !reflect.DeepEqual(top.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 7}, Units: []string{"b0.0"}}}) {
+	if !reflect.DeepEqual(top.Covered, map[string]*Covered{"src/pricing.ts": {Lines: []int{6, 7}, Units: []string{"if@6#0.0"}}}) {
 		t.Errorf("top covered %+v", top.Covered["src/pricing.ts"])
 	}
 	wantTargets := []Target{{File: "src/quote.ts", Line: 12, Name: "quote"}, {File: "src/quote.ts", Line: 10, Name: "constructor"}, {File: "src/pricing.ts", Line: 3, Name: "constructor"}}
@@ -128,7 +128,7 @@ func TestBuildJSRemapsTransformedCoordinatesThroughTheInputSourceMap(t *testing.
 	}
 	f := doc.Files["src/pricing.ts"]
 	sort.Ints(f.Lines)
-	want := []Unit{{ID: "b0.0", Kind: "branch", Line: 7, Column: 5, Arm: 1, Of: 2, Type: "switch"}, {ID: "b0.1", Kind: "branch", Line: 9, Column: 5, Arm: 2, Of: 2, Type: "switch"}}
+	want := []Unit{{ID: "switch@6#0.0", Kind: "branch", Line: 7, Column: 5, Arm: 1, Of: 2, Type: "switch"}, {ID: "switch@6#0.1", Kind: "branch", Line: 9, Column: 5, Arm: 2, Of: 2, Type: "switch"}}
 	if !reflect.DeepEqual(f.Lines, []int{6, 7, 9}) || !reflect.DeepEqual(sortedUnits(f.Units), want) {
 		t.Errorf("remapped: lines %v units %+v (an unmapped statement is dropped; a switch arm sits at its case)", f.Lines, f.Units)
 	}
@@ -166,13 +166,27 @@ func TestBuildJSSafetyNetAddsTestsAndOutsideUpToTheReport(t *testing.T) {
 	}
 }
 
-func TestBuildJSRefusesDifferentInstrumentationAndEmptyRuns(t *testing.T) {
+func TestBuildJSLeavesOutArmsMissingFromTheUniverseAndRefusesEmptyRuns(t *testing.T) {
 	root, in := jsInput(t)
 	other := pricingStatics(root)
 	other.StatementMap["9"] = loc(20, 0)
-	in.Fallback[0].Statics[filepath.Join(root, "src/pricing.ts")] = other
-	if _, err := BuildJS(in); err == nil || err.Error() != "src/pricing.ts: two test files saw different instrumentation" {
-		t.Errorf("different maps: %v", err)
+	other.BranchMap["5"] = jsBranch{Type: "cond-expr", Loc: loc(20, 2), Locations: []jsLoc{loc(20, 9), loc(20, 15)}}
+	abs := filepath.Join(root, "src/pricing.ts")
+	in.Fallback[0].Statics[abs] = other
+	in.Fallback[0].Tests[0].Cov[abs].B["5"] = []int{1, 0}
+	doc, err := BuildJS(in)
+	if err != nil {
+		t.Fatalf("a copy with an extra decision: %v", err)
+	}
+	if doc.Note != "2 branch arms of a rerun matched no arm of the hook's instrumentation and were left out" {
+		t.Errorf("note %q", doc.Note)
+	}
+	top := doc.Tests["test/quote.test.ts::top level"].Covered["src/pricing.ts"]
+	if !reflect.DeepEqual(top.Units, []string{"if@6#0.0"}) {
+		t.Errorf("the unknown arm is not credited: %+v", top)
+	}
+	if got := unitIDs(doc.Files["src/pricing.ts"].Units); !reflect.DeepEqual(got, []string{"if@6#0.0", "if@6#0.1"}) {
+		t.Errorf("the universe stays the hook's: %v", got)
 	}
 	if _, err := BuildJS(JSInput{Root: jsRoot}); err == nil || err.Error() != "the per-test hook wrote nothing" {
 		t.Errorf("nothing: %v", err)
@@ -300,5 +314,120 @@ func TestJSSetupFilesWireTheHooksAndTheOutputDir(t *testing.T) {
 	}
 	if !discover.IsFile(g.Converter()) || !discover.IsFile(filepath.Join(g.Dir, "setup.jest.cjs")) {
 		t.Error("installed under .metrics")
+	}
+}
+
+// tsJestStatics is src/pricing.ts as ts-jest's hook sees it: transpiled
+// coordinates and the input source map (generated lines 1, 2, 3 -> original
+// 6:4, 7:4, 9:4), the `if` on generated line 1.
+func tsJestStatics(abs string) *jsStatics {
+	st := &jsStatics{Path: abs, StatementMap: map[string]jsLoc{"0": loc(1, 0), "1": loc(2, 0), "2": loc(3, 0)},
+		BranchMap: map[string]jsBranch{"0": {Type: "if", Loc: loc(1, 0), Locations: []jsLoc{loc(2, 0), {}}}}}
+	st.InputSourceMap = &struct {
+		Mappings string `json:"mappings"`
+	}{Mappings: "AAKI;AACA;AAEA"}
+	return st
+}
+
+// Bug 6 of docs/design-cli.md §6 (ts-pattern): a test the hook could not
+// attribute is rerun alone and read from that rerun's coverage-final.json,
+// whose maps are already in original coordinates and renumbered by
+// istanbul-lib-source-maps. Before the fix BuildJS compared those maps with
+// the hook's transpiled ones byte for byte and failed the whole module
+// ("two test files saw different instrumentation").
+func TestBuildJSMapsTheHooksStaticsBeforeMergingAReportRerun(t *testing.T) {
+	root := discover.Resolve(jsRoot)
+	abs := filepath.Join(root, "src/pricing.ts")
+	test := filepath.Join(root, "test/quote.test.ts")
+	main := &JSRaw{Hook: "istanbul", Statics: map[string]*jsStatics{abs: tsJestStatics(abs)},
+		Tests: []JSTest{{File: test, Names: []string{"quotes", "pays less"},
+			Cov: map[string]*jsCounters{abs: {S: map[string]int{"0": 1, "1": 1}, B: map[string][]int{"0": {1, 0}}}}}}}
+	report := &jsStatics{Path: abs, StatementMap: map[string]jsLoc{"0": loc(9, 4), "1": loc(6, 4), "2": loc(7, 4)},
+		BranchMap: map[string]jsBranch{"3": {Type: "if", Loc: loc(6, 4), Locations: []jsLoc{loc(7, 4), {}}}}}
+	rerun := &JSRaw{Hook: "reports", Statics: map[string]*jsStatics{abs: report},
+		Tests: []JSTest{{File: test, Names: []string{"quotes", "regex('^[a-z]+$')"},
+			Cov: map[string]*jsCounters{abs: {S: map[string]int{"1": 1, "0": 1}, B: map[string][]int{"3": {0, 1}}}}}}}
+	doc, err := BuildJS(JSInput{Root: jsRoot, Module: ".", Main: []*JSRaw{main}, Fallback: []*JSRaw{rerun}})
+	if err != nil {
+		t.Fatalf("a report rerun beside ts-jest's hook: %v", err)
+	}
+	f := doc.Files["src/pricing.ts"]
+	sort.Ints(f.Lines)
+	if !reflect.DeepEqual(f.Lines, []int{6, 7, 9}) || !reflect.DeepEqual(unitIDs(f.Units), []string{"if@6#0.0", "if@6#0.1"}) {
+		t.Fatalf("the universe is the hook's, mapped: lines %v units %+v", f.Lines, f.Units)
+	}
+	hooked, alone := doc.Tests["test/quote.test.ts::quotes::pays less"], doc.Tests["test/quote.test.ts::quotes::regex('^[a-z]+$')"]
+	if hooked == nil || alone == nil {
+		t.Fatalf("tests %v", doc.Tests)
+	}
+	sortCovered(hooked, alone)
+	if want := (&Covered{Lines: []int{6, 7}, Units: []string{"if@6#0.0"}}); !reflect.DeepEqual(hooked.Covered["src/pricing.ts"], want) {
+		t.Errorf("hooked test %+v, want %+v", hooked.Covered["src/pricing.ts"], want)
+	}
+	// the rerun's renumbered statement and branch ids land on the hook's lines and unit ids
+	if want := (&Covered{Lines: []int{6, 9}, Units: []string{"if@6#0.1"}}); !reflect.DeepEqual(alone.Covered["src/pricing.ts"], want) {
+		t.Errorf("rerun test %+v, want %+v", alone.Covered["src/pricing.ts"], want)
+	}
+	if doc.Note != "" {
+		t.Errorf("no note when every arm maps: %q", doc.Note)
+	}
+}
+
+// The hook numbers tests sharing a describe path and title in one file as
+// internal/testresult numbers their JUnit cases, so footprints join results.
+func TestBuildJSNumbersRepeatedTitlesLikeTheResults(t *testing.T) {
+	root, in := jsInput(t)
+	main := in.Main[0]
+	again := main.Tests[0]
+	main.Tests = append(main.Tests, again, again)
+	doc, err := BuildJS(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := "test/quote.test.ts::quotes::vip::pays less"
+	for _, id := range []string{first, first + " #2", first + " #3"} {
+		if doc.Tests[id] == nil {
+			t.Errorf("no test %q in %v", id, sortedKeys(doc.Tests))
+		}
+	}
+	if got := JSTestIDs(in.Main, root)[0]; len(got) != 4 || got[3] != first+" #3" || got[1] != "test/quote.test.ts::top level" {
+		t.Errorf("ids %q", got)
+	}
+}
+
+// The coverage layer reads the run's report with the hook's arm ids, so a
+// file's coverage units and its tests' footprint units are the same rows.
+func TestReadIstanbulReportUsesTheHooksArmIDs(t *testing.T) {
+	root := discover.Resolve(jsRoot)
+	abs := filepath.Join(root, "src/pricing.ts")
+	st := pricingStatics(root)
+	raw, _ := json.Marshal(map[string]any{
+		abs: map[string]any{"path": abs, "statementMap": st.StatementMap, "branchMap": st.BranchMap,
+			"s": map[string]int{"0": 2, "1": 0, "2": 1}, "b": map[string][]int{"0": {0, 2}}},
+		filepath.Join(root, "test/quote.test.ts"):  map[string]any{"statementMap": map[string]jsLoc{"0": loc(1, 0)}, "s": map[string]int{"0": 1}},
+		filepath.Join(root, "node_modules/x/i.js"): map[string]any{"statementMap": map[string]jsLoc{"0": loc(1, 0)}, "s": map[string]int{"0": 1}},
+	})
+	path := filepath.Join(t.TempDir(), "coverage-final.json")
+	if err := os.WriteFile(path, raw, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	files, hit, err := ReadIstanbulReport(path, jsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || len(hit) != 1 {
+		t.Fatalf("only the source file: %v", sortedKeys(files))
+	}
+	f, c := files["src/pricing.ts"], hit["src/pricing.ts"]
+	if !reflect.DeepEqual(f.Lines, []int{6, 7, 12}) || !reflect.DeepEqual(unitIDs(f.Units), []string{"if@6#0.0", "if@6#0.1"}) {
+		t.Errorf("universe %v %v", f.Lines, unitIDs(f.Units))
+	}
+	if !reflect.DeepEqual(c.Lines, []int{6, 12}) || !reflect.DeepEqual(c.Units, []string{"if@6#0.1"}) {
+		t.Errorf("ran %+v", c)
+	}
+	// smoke: the hook names the same arms
+	doc, err := BuildJS(JSInput{Root: jsRoot, Module: ".", Main: []*JSRaw{{Statics: map[string]*jsStatics{abs: st}}}})
+	if err != nil || !reflect.DeepEqual(unitIDs(doc.Files["src/pricing.ts"].Units), unitIDs(f.Units)) {
+		t.Errorf("hook units %v %v", doc, err)
 	}
 }

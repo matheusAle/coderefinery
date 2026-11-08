@@ -39,11 +39,11 @@ func TestFootprintsOnTheJSFixtures(t *testing.T) {
 		t.Skip("runs vitest/jest and mutants")
 	}
 	for _, c := range []struct {
-		fixture, runner, quote, lib, pricing, quoteFile string
-		line, vipLine, shipLine                         int
+		fixture, runner, quote, lib, pricing, quoteFile, vipUnits string
+		line, vipLine, shipLine                                   int
 	}{
-		{"ts-footprints", "vitest", "test/quote.test.ts::", "", "src/pricing.ts", "src/quote.ts", 16, 6, 10},
-		{"js-footprints", "jest", "__tests__/quote.test.js::", "lib.", "lib/pricing.js", "lib/quote.js", 18, 5, 9},
+		{"ts-footprints", "vitest", "test/quote.test.ts::", "", "src/pricing.ts", "src/quote.ts", "if@16#0.0 if@6#0.1 if@9#0.0", 16, 6, 10},
+		{"js-footprints", "jest", "__tests__/quote.test.js::", "lib.", "lib/pricing.js", "lib/quote.js", "if@11#0.0 if@18#0.0 if@8#0.1", 18, 5, 9},
 	} {
 		t.Run(c.fixture, func(t *testing.T) {
 			if _, err := os.Stat(filepath.Join("..", "..", "fixtures", c.fixture, "node_modules")); err != nil {
@@ -62,7 +62,7 @@ func TestFootprintsOnTheJSFixtures(t *testing.T) {
 			}
 			vip := doc.Tests[c.quote+"vip quote total"]
 			if doc.Granularity != "branch" || doc.Targets != "function" || len(doc.Tests) != 8 || vip == nil ||
-				strings.Join(vip.Covered[c.pricing].Units, " ") != "b0.1 b1.0 b2.0" || len(vip.Targets) != 3 {
+				strings.Join(vip.Covered[c.pricing].Units, " ") != c.vipUnits || len(vip.Targets) != 3 {
 				t.Fatalf("footprints.json: %+v", vip)
 			}
 			if names := []string{vip.Targets[0].Name, vip.Targets[1].Name, vip.Targets[2].Name}; strings.Join(names, " ") != "constructor constructor quote" ||
@@ -70,7 +70,7 @@ func TestFootprintsOnTheJSFixtures(t *testing.T) {
 				t.Errorf("targets %+v", vip.Targets)
 			}
 			arms, _ := os.ReadFile(filepath.Join(root, ".metrics", "tests", "arms.edn"))
-			want := `{:file "` + c.pricing + `" :unit "b2.1" :line ` + strconv.Itoa(c.line) + ` :granularity "branch" :function "` + c.lib + `pricing.PricingService/shipping" :decision "if (total >= 100)" :arm "false" :tests ["` + c.quote + `three items are counted" "` + c.quote + `two items are counted"]}`
+			want := `{:file "` + c.pricing + `" :unit "if@` + strconv.Itoa(c.line) + `#0.1" :line ` + strconv.Itoa(c.line) + ` :granularity "branch" :function "` + c.lib + `pricing.PricingService/shipping" :decision "if (total >= 100)" :arm "false" :tests ["` + c.quote + `three items are counted" "` + c.quote + `two items are counted"]}`
 			if !strings.Contains(string(arms), want) {
 				t.Errorf("arms.edn lacks %s:\n%s", want, arms)
 			}
