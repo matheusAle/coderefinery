@@ -10,23 +10,13 @@ import (
 	"testing"
 )
 
-func TestWorkerExclusionsPerRunner(t *testing.T) {
-	for _, c := range []struct {
-		runner string
-		ignore []string
-		want   []string
-	}{
-		{"vitest", nil, []string{"--exclude=.coderefinery/**"}},
-		{"jest", nil, []string{"--testPathIgnorePatterns=/node_modules/", `--testPathIgnorePatterns=<rootDir>/\.coderefinery/`}},
-		{"jest", []string{"/node_modules/", "/fixtures/"}, []string{"--testPathIgnorePatterns=/node_modules/", "--testPathIgnorePatterns=/fixtures/", `--testPathIgnorePatterns=<rootDir>/\.coderefinery/`}},
-		{"mocha", nil, []string{"--ignore=.coderefinery/**"}},
-		{"pytest", nil, []string{"--ignore=.coderefinery"}},
-		{"go", nil, nil}, {"nextest", nil, nil}, {"surefire", nil, nil},
-	} {
-		if got := WorkerExclusions(c.runner, c.ignore); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s %v: %q", c.runner, c.ignore, got)
-		}
-	}
+// workerExclusions are the arguments measure's JS plans give real-tree runs
+// (internal/measure plan_typescript.go, docs/design-cli.md §3.7): Jest's
+// pattern is anchored at <rootDir> because Jest matches absolute paths and
+// every worker lives under .coderefinery.
+var workerExclusions = map[string][]string{
+	"jest":   {"--testPathIgnorePatterns=/node_modules/", `--testPathIgnorePatterns=<rootDir>/\.coderefinery/`},
+	"vitest": {"--exclude=.coderefinery/**"},
 }
 
 // listTests runs the fixture's runner in dir to list its test files,
@@ -92,7 +82,7 @@ func TestJSRunnersDoNotCollectWorkerCopies(t *testing.T) {
 			if err := mirror(worker, root, nil); err != nil {
 				t.Fatal(err)
 			}
-			exclude := WorkerExclusions(c.runner, nil)
+			exclude := workerExclusions[c.runner]
 			if got := listTests(t, c.runner, root, exclude...); !reflect.DeepEqual(got, c.real) {
 				t.Fatalf("real tree with the exclusion lists %v", got)
 			}
