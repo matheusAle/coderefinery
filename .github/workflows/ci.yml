@@ -5,6 +5,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ratchet:
+        description: 'ratchet job: publish (the main path: measure and upload the bundle) or diff (the pull-request path). Off main, bundles go to stores/_dryrun/.'
+        type: choice
+        options: [publish, diff]
+        default: publish
+      base:
+        description: 'diff: the base ref or commit (default origin/main)'
+        type: string
+        default: ''
+      keep:
+        description: 'publish off main: keep the stores/_dryrun/ keys (for a later diff run; delete them by exact key)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -144,3 +158,273 @@ jobs:
         run: harness/run.sh test
       - name: Value oracle (store adapter vs harness/values)
         run: harness/run.sh oracle
+
+  ratchet:
+    # coderefinery on itself (docs/release.md, "Store bundles"; product
+    # direction §5). Main: measure + assay + refine, then `export --bundle`
+    # to R2 at stores/<commit>.bundle with stores/main/latest (the newest
+    # commit) and stores/main/index (the kept commits, newest first; older
+    # bundles are deleted by exact key). Pull requests: the bundle of the
+    # merge base (else of main/latest when that is an ancestor, else none:
+    # diff then measures the base in a checkout) and `diff --base-bundle`;
+    # the ratchet's verdict is the job's: new findings fail, worsened ones
+    # warn (ratchet.worsened). The bucket is private to CI: the public /dl
+    # function 404s stores/ (tests/dl_test.mjs). Manual runs off main write
+    # and read stores/_dryrun/ and delete what they wrote.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      # Publishes run one at a time (a newer pending run replaces an older
+      # pending one); a pull request's newer push cancels its older run.
+      group: ratchet-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}-${{ github.event_name == 'pull_request' && 'diff' || inputs.ratchet || 'publish' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      R2_BUCKET: coderefinery-releases
+      WRANGLER: wrangler@4.158.0
+      # Levels measured on main (a pull request is measured at the levels of
+      # its base bundle). No --mutants yet: --mutants=changed re-runs every
+      # survivor and, with no earlier mutants run, all 14k sites of the root
+      # module (~35 s each); it goes here once impact mode (measure --base)
+      # mutates only changed functions.
+      MEASURE_FLAGS: --per-test
+      BUNDLE_MAX_MB: 50 # a bundle is ~3 MB at --per-test
+      KEEP_BUNDLES: 30 # main bundles kept in R2 (stores/main/index)
+      SITE_URL: ${{ vars.CODEREFINERY_SITE_URL || 'https://coderefinery.dev' }}
+    # The Cloudflare secrets go only to the R2 steps, never to a step that
+    # runs the test suite.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # merge bases, ancestry of main/latest, diff's base checkout
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .tool-versions
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.0'
+      - name: Point env.sh at this Go
+        run: echo "REPO_GOROOT_BIN=$(go env GOROOT)/bin" >> "$GITHUB_ENV"
+      - name: Build coderefinery
+        run: make build
+      - name: Path and keys
+        id: path
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT: ${{ github.event_name }}
+          INPUT_RATCHET: ${{ inputs.ratchet }}
+        run: |
+          case $EVENT in
+            pull_request) path='diff' ;;
+            workflow_dispatch) path=$INPUT_RATCHET ;;
+            *) path=publish ;;
+          esac
+          prefix=stores/
+          if [ "$EVENT" != pull_request ] && [ "$GITHUB_REF" != refs/heads/main ]; then prefix=stores/_dryrun/; fi
+          r2=true
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            if [ "$path" = publish ]; then
+              echo "::error::secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are missing; see docs/release.md (Secrets)"
+              exit 1
+            fi
+            echo "::notice::no Cloudflare secrets (a pull request from a fork): no base bundle, diff measures the base"
+            r2=false
+          fi
+          echo "ratchet: $path, keys under $prefix"
+          { echo "path=$path"; echo "prefix=$prefix"; echo "r2=$r2"; } >> "$GITHUB_OUTPUT"
+
+      # Main path.
+      - name: Measure, assay and refine coderefinery
+        if: steps.path.outputs.path == 'publish'
+        run: |
+          source harness/env.sh
+          # shellcheck disable=SC2086 # MEASURE_FLAGS is a list of flags
+          if ! bin/coderefinery measure $MEASURE_FLAGS > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
+            tail -n 80 "$RUNNER_TEMP/measure.log"
+            cat "$RUNNER_TEMP/measure.txt"
+            echo "::error::coderefinery measure failed on its own repository"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/measure.txt"
+          # The ratchet gates pull requests; main's absolute findings are the floor, not a failure.
+          bin/coderefinery assay --report-only > "$RUNNER_TEMP/assay.txt"
+          bin/coderefinery refine --report-only > "$RUNNER_TEMP/refine.txt"
+          {
+            echo "### coderefinery on itself ($MEASURE_FLAGS)"
+            echo '```text'
+            cat "$RUNNER_TEMP/measure.txt"
+            grep -E '^[A-Z][A-Za-z ]+: ' "$RUNNER_TEMP/assay.txt" "$RUNNER_TEMP/refine.txt" | sed 's/^[^:]*txt://'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Export the bundle and check its size
+        if: steps.path.outputs.path == 'publish'
+        run: |
+          bin/coderefinery export --bundle "$RUNNER_TEMP/store.bundle"
+          size=$(wc -c < "$RUNNER_TEMP/store.bundle")
+          echo "bundle: $size bytes (limit ${BUNDLE_MAX_MB} MB)"
+          if [ "$size" -gt $((BUNDLE_MAX_MB * 1024 * 1024)) ]; then
+            echo "::error::the store bundle is $size bytes, over BUNDLE_MAX_MB=${BUNDLE_MAX_MB} MB: find what grew (coderefinery export --sqlite, then sqlite3 dbstat) before raising the limit"
+            exit 1
+          fi
+          echo "BUNDLE_BYTES=$size" >> "$GITHUB_ENV"
+      - name: Retention self-test (off main)
+        # A dry run starts the stores/_dryrun/ index with the parent commit's
+        # bundle and keeps 1, so the upload below must delete it by name.
+        if: steps.path.outputs.path == 'publish' && steps.path.outputs.prefix == 'stores/_dryrun/'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+        run: |
+          parent=$(git rev-parse HEAD^)
+          .github/stores.sh put "$RUNNER_TEMP/store.bundle" "$PREFIX$parent.bundle" application/gzip
+          git rev-parse HEAD^ > "$RUNNER_TEMP/index.seed"
+          .github/stores.sh put "$RUNNER_TEMP/index.seed" "${PREFIX}main/index" 'text/plain; charset=utf-8'
+          echo "KEEP_BUNDLES=1" >> "$GITHUB_ENV"
+          echo "DRYRUN_PARENT=$parent" >> "$GITHUB_ENV"
+      - name: Upload the bundle to R2, move main/latest, drop old bundles
+        if: steps.path.outputs.path == 'publish'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+        run: |
+          sha=$GITHUB_SHA
+          key=$PREFIX$sha.bundle
+          .github/stores.sh put "$RUNNER_TEMP/store.bundle" "$key" application/gzip
+          .github/stores.sh get "$key" "$RUNNER_TEMP/check.bundle"
+          cmp "$RUNNER_TEMP/store.bundle" "$RUNNER_TEMP/check.bundle" || { echo "::error::$key does not read back as uploaded"; exit 1; }
+          maybe() { # maybe KEY FILE: 0 found, 1 missing (FILE emptied), else fail the step
+            local rc=0
+            .github/stores.sh get "$1" "$2" || rc=$?
+            if [ "$rc" = 1 ]; then : > "$2"; fi
+            if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+            return "$rc"
+          }
+          # The index: this commit first, then the kept older ones; the rest are deleted below.
+          maybe "${PREFIX}main/index" "$RUNNER_TEMP/index.old" || true
+          { echo "$sha"; grep -Ex '[0-9a-f]{40}' "$RUNNER_TEMP/index.old" | grep -vx "$sha" || true; } > "$RUNNER_TEMP/index.all"
+          head -n "$KEEP_BUNDLES" "$RUNNER_TEMP/index.all" > "$RUNNER_TEMP/index.new"
+          tail -n +$((KEEP_BUNDLES + 1)) "$RUNNER_TEMP/index.all" > "$RUNNER_TEMP/index.drop"
+          .github/stores.sh put "$RUNNER_TEMP/index.new" "${PREFIX}main/index" 'text/plain; charset=utf-8'
+          # main/latest only moves forward (a re-run of an older commit leaves it).
+          move=true
+          if maybe "${PREFIX}main/latest" "$RUNNER_TEMP/latest.old"; then
+            old=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest.old")
+            if [ "$old" != "$sha" ] && git merge-base --is-ancestor "$sha" "$old" 2>/dev/null; then move=false; fi
+          fi
+          if [ "$move" = true ]; then
+            echo "$sha" > "$RUNNER_TEMP/latest"
+            .github/stores.sh put "$RUNNER_TEMP/latest" "${PREFIX}main/latest" 'text/plain; charset=utf-8'
+          else
+            echo "::notice::${PREFIX}main/latest stays at $old (newer than $sha)"
+          fi
+          while read -r old; do
+            .github/stores.sh delete "$PREFIX$old.bundle"
+            echo "deleted $PREFIX$old.bundle (older than the last $KEEP_BUNDLES)"
+          done < "$RUNNER_TEMP/index.drop"
+          {
+            echo "bundle \`$key\` ($BUNDLE_BYTES bytes); \`${PREFIX}main/latest\` → ${sha::12} (moved: $move)"
+            echo "kept $(wc -l < "$RUNNER_TEMP/index.new"), deleted $(wc -l < "$RUNNER_TEMP/index.drop") older bundle(s)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the dry run, then delete its keys
+        if: steps.path.outputs.path == 'publish' && steps.path.outputs.prefix == 'stores/_dryrun/'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+          KEEP: ${{ inputs.keep }}
+        run: |
+          rc=0
+          .github/stores.sh get "$PREFIX$DRYRUN_PARENT.bundle" "$RUNNER_TEMP/parent.bundle" || rc=$?
+          if [ "$rc" != 1 ]; then
+            echo "::error::retention did not delete $PREFIX$DRYRUN_PARENT.bundle (get exit $rc)"
+            exit 1
+          fi
+          .github/stores.sh get "${PREFIX}main/index" "$RUNNER_TEMP/index.check"
+          test "$(tr -d '[:space:]' < "$RUNNER_TEMP/index.check")" = "$GITHUB_SHA" || { echo "::error::the dry-run index is not just $GITHUB_SHA"; exit 1; }
+          for k in "$PREFIX$GITHUB_SHA.bundle" "${PREFIX}main/latest" "${PREFIX}main/index"; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE_URL/dl/$k")
+            test "$code" = 404 || { echo "::error::$SITE_URL/dl/$k answered $code, not 404"; exit 1; }
+          done
+          echo "retention deleted the parent's bundle; /dl answers 404 for the dry run's keys"
+          if [ "$KEEP" = true ]; then
+            echo "::notice::kept $PREFIX$GITHUB_SHA.bundle, ${PREFIX}main/latest, ${PREFIX}main/index"
+            exit 0
+          fi
+          for k in "$PREFIX$GITHUB_SHA.bundle" "${PREFIX}main/latest" "${PREFIX}main/index"; do
+            .github/stores.sh delete "$k"
+          done
+          echo "deleted the dry run's keys"
+
+      # Pull-request path.
+      - name: Base bundle
+        if: steps.path.outputs.path == 'diff'
+        id: base
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+          R2: ${{ steps.path.outputs.r2 }}
+          BASE: ${{ github.event.pull_request.base.sha || inputs.base || 'origin/main' }}
+        run: |
+          merge=$(git merge-base HEAD "$BASE")
+          get() { # get KEY FILE: 0 found, 1 missing; anything else warns and counts as missing
+            local rc=0
+            .github/stores.sh get "$1" "$2" || rc=$?
+            if [ "$rc" -gt 1 ]; then echo "::warning::could not read $1 from R2 (exit $rc)"; fi
+            return $(( rc != 0 ))
+          }
+          base=$merge from=checkout
+          if [ "$R2" = true ]; then
+            if get "$PREFIX$merge.bundle" "$RUNNER_TEMP/base.bundle"; then
+              from="bundle of the merge base"
+            elif get "${PREFIX}main/latest" "$RUNNER_TEMP/latest" &&
+              latest=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest") &&
+              [[ $latest =~ ^[0-9a-f]{40}$ ]] &&
+              git merge-base --is-ancestor "$latest" HEAD &&
+              get "$PREFIX$latest.bundle" "$RUNNER_TEMP/base.bundle"; then
+              base=$latest from="bundle of main/latest (no bundle for the merge base ${merge::12})"
+            fi
+          fi
+          echo "base ${base::12}: $from"
+          { echo "base=$base"; echo "from=$from"; } >> "$GITHUB_OUTPUT"
+          if [ "$from" != checkout ]; then echo "bundle=$RUNNER_TEMP/base.bundle" >> "$GITHUB_OUTPUT"; fi
+      - name: Ratchet (coderefinery diff)
+        if: steps.path.outputs.path == 'diff'
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          FROM: ${{ steps.base.outputs.from }}
+          BUNDLE: ${{ steps.base.outputs.bundle }}
+        run: |
+          source harness/env.sh
+          if [ -z "$BUNDLE" ]; then
+            echo "::notice::no bundle for ${BASE::12}: diff measures the base in a checkout (results and coverage only)"
+          fi
+          code=0
+          bin/coderefinery diff --base "$BASE" ${BUNDLE:+--base-bundle "$BUNDLE"} \
+            > "$RUNNER_TEMP/diff.txt" 2> "$RUNNER_TEMP/diff.log" || code=$?
+          cat "$RUNNER_TEMP/diff.txt"
+          verdict=$(grep -m1 '^ratchet:' "$RUNNER_TEMP/diff.txt" || echo "ratchet: no verdict (exit $code)")
+          {
+            echo "### coderefinery ratchet"
+            echo "base \`${BASE::12}\` from the $FROM"
+            echo
+            echo "**$verdict**"
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/diff.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          case $code in
+            0)
+              if grep -q '^Worsened' "$RUNNER_TEMP/diff.txt"; then
+                echo "::warning::$verdict (worsened findings are reported, ratchet.worsened=warn)"
+              fi ;;
+            3) echo "::error::$verdict" ;;
+            4) echo "::error::$verdict (a gate section is measured on one side only)" ;;
+            *)
+              tail -n 80 "$RUNNER_TEMP/diff.log"
+              echo "::error::coderefinery diff failed (exit $code)" ;;
+          esac
+          exit "$code"
