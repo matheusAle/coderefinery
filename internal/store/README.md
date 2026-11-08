@@ -84,7 +84,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 | `render` | (run, path, component) | renders, mounts, updates, ms |
 | `finding` | (snapshot, key) | `layer`, `kind`, `short`, `severity`, `file`, `line`, `value`, `threshold`, `over`, `detail` (JSON) |
 | `not_judged` | (snapshot, section) | `layer`, `reason` |
-| `decision`, `history` | (src, line) of the JSONL files | event fields; `history.totals` JSON with expression indexes |
+| `decision`, `history` | (src, line) of the JSONL files | event fields; `history.totals` JSON with expression indexes; `history.tool` (schema 3) the version that wrote the line |
 | `text_import` | file | `size`, `sha256`, `lines` of the complete lines imported |
 | `search_doc` (+ `search` FTS5 trigram) | (kind, key) | kind ∈ test, finding, decision; filled by triggers |
 

@@ -51,7 +51,8 @@ type HistoryLine struct {
 	Commit string             `json:"commit"`
 	Tree   string             `json:"tree"`
 	Branch string             `json:"branch,omitempty"`
-	Event  string             `json:"event"` // measure|assay|refine|diff
+	Event  string             `json:"event"`          // measure|assay|refine|diff
+	Tool   string             `json:"tool,omitempty"` // coderefinery version that wrote the line
 	Layers []string           `json:"layers"`
 	Totals map[string]float64 `json:"totals"`
 	Src    string             `json:"-"` // set by reads: file relative to .coderefinery/
@@ -374,8 +375,8 @@ func (tx *Tx) insertHistory(raw []byte, src string, line int) error {
 	if len(obj.Totals) == 0 || string(obj.Totals) == "null" {
 		totals = "{}"
 	}
-	err := tx.execP(`INSERT INTO history(at, commit_sha, tree_hash, branch, event, layers, totals, src, line)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.At, h.Commit, h.Tree, h.Branch, h.Event, string(layers), totals, src, line)
+	err := tx.execP(`INSERT INTO history(at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.At, h.Commit, h.Tree, h.Branch, h.Event, h.Tool, string(layers), totals, src, line)
 	return err
 }
 
@@ -397,7 +398,7 @@ func (tx *Tx) insertDecision(raw []byte, src string, line int) error {
 
 // History is every indexed history line, oldest first (at, file, line).
 func (s *Store) History(ctx context.Context) ([]HistoryLine, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT at, commit_sha, tree_hash, branch, event, layers, totals, src, line
+	rows, err := s.r.QueryContext(ctx, `SELECT at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line
 		FROM history ORDER BY at, src, line`)
 	if err != nil {
 		return nil, err
@@ -407,7 +408,7 @@ func (s *Store) History(ctx context.Context) ([]HistoryLine, error) {
 	for rows.Next() {
 		h := HistoryLine{Schema: TextSchema}
 		var layers, totals string
-		if err := rows.Scan(&h.At, &h.Commit, &h.Tree, &h.Branch, &h.Event, &layers, &totals, &h.Src, &h.Line); err != nil {
+		if err := rows.Scan(&h.At, &h.Commit, &h.Tree, &h.Branch, &h.Event, &h.Tool, &layers, &totals, &h.Src, &h.Line); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(layers), &h.Layers); err != nil {

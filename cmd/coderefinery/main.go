@@ -24,6 +24,7 @@ Commands (measure first; assay and refine read what it stored):
            (--mutants), React render counts (--renders)
   assay    judge the code: CRAP, duplicates, duplicate JSX, React metrics
   refine   judge the tests: gaps, kills, footprints, duplicated tests, levels
+  history  how the totals evolved: one row per snapshot, newest first, and the trend
   export   the store as JSON (--json [FILE|-]), a SQLite copy (--sqlite FILE) or a
            single-snapshot bundle (--bundle FILE|URL)
   update   replace this binary with the latest release (--check: only report)

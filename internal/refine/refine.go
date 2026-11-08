@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -118,6 +120,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		if err := j.decide(ctx, s); err != nil {
 			return nil, err
 		}
+		var written int64
 		if err := s.Update(ctx, func(tx *store.Tx) error {
 			snap, err := tx.Snapshot(tree.Commit, tree.Hash, tree.Dirty)
 			if err != nil {
@@ -126,8 +129,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			if res.Snapshot == nil {
 				res.Snapshot = report.SnapshotOf(snap)
 			}
+			written = snap.ID
 			return tx.WriteFindings(snap.ID, findings.Refine, res.Findings, report.ToStore(res.NotJudged))
 		}); err != nil {
+			return nil, err
+		}
+		if err := history.Append(ctx, s, history.Entry{Event: history.Refine, Commit: tree.Commit, Tree: tree.Hash, Snapshot: written,
+			Totals: history.Counts(res.Findings, j.judged()), Tool: opts.Tool}); err != nil {
 			return nil, err
 		}
 	}
@@ -447,6 +455,30 @@ func (j *judge) footprintReport() {
 			Original: mu.Original, Mutant: mu.Mutant, Start: mu.Start})
 	}
 	j.fp = footprint.Analyze(in)
+}
+
+// sectionKinds is the finding kinds each section reports.
+var sectionKinds = map[string][]findings.Kind{
+	Gaps:       {findings.Survivor, findings.Uncovered, findings.Arm},
+	Kills:      {findings.ZeroKill, findings.Shadowed},
+	Footprints: {findings.Retested, findings.OnlyGuard, findings.SamePath, findings.SameAssertion},
+	Dups:       {findings.DupTest},
+	Levels:     {findings.Level},
+}
+
+// judged is the kinds of the sections refine judged: wanted, and not
+// (even partly) not judged.
+func (j *judge) judged() map[findings.Kind]bool {
+	out := map[findings.Kind]bool{}
+	for _, name := range SectionNames {
+		if !j.opts.wants(name) || slices.ContainsFunc(j.res.NotJudged, func(nj report.NotJudged) bool { return nj.Section == name }) {
+			continue
+		}
+		for _, k := range sectionKinds[name] {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // decide marks findings an active decision accepts (§4.2).

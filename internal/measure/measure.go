@@ -13,6 +13,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
@@ -543,8 +544,8 @@ func describe(ctx context.Context, s *store.Store, tree *Tree, j *job, mr *Modul
 
 var layerRank = map[store.Layer]int{store.Results: 0, store.Coverage: 1, store.Footprints: 2, store.Mutants: 3, store.Renders: 4}
 
-// finish runs the mutants seam, completes the snapshot, collects garbage
-// and clears the raw reports.
+// finish runs the mutants seam, completes the snapshot, appends the history
+// line, collects garbage and clears the raw reports.
 func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, jobs []*job, stderr io.Writer) error {
 	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
 	if err != nil {
@@ -573,6 +574,9 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		return err
 	}
 	rep.Snapshot.Complete = true
+	if err := history.Measured(ctx, s, snap, opts.Tool); err != nil {
+		return err
+	}
 	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: []int64{snap.ID},
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {
 		return err

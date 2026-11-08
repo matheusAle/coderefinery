@@ -1,0 +1,182 @@
+package history
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+// column is one total the table prints.
+type column struct{ title, key string }
+
+// columns is the table's totals, in print order (§2.6: functions ≥ CRAP,
+// duplicates, mutation score, survivors, test offenders, suite seconds).
+// A column no row has a value for is left out.
+var columns = []column{
+	{"CRAP≥", store.TotalCrapOver}, {"Dups", store.TotalDupPairs}, {"JSX", store.TotalJSXPairs},
+	{"React", store.TotalReactViolations}, {"Score%", store.TotalScore}, {"Survived", store.TotalSurvived},
+	{"Zero-kill", store.TotalZeroKill}, {"Shadowed", store.TotalShadowed}, {"Dup tests", TotalDupTestPairs},
+	{"Tests", store.TotalTests}, {"Suite s", store.TotalSuiteSeconds}, {"Regressions", store.TotalRegressions},
+}
+
+func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+func short(commit string) string {
+	if commit == "" {
+		return "–"
+	}
+	return report.ShortHash(commit)
+}
+
+// when is an RFC 3339 time to the minute: "2026-11-08 12:00".
+func when(at string) string {
+	s := strings.Replace(at, "T", " ", 1)
+	if len(s) > 16 {
+		s = s[:16]
+	}
+	return s
+}
+
+// WriteTable prints rows (newest first) as one table and, under it, the
+// trend of every column from the oldest row shown to the newest.
+func WriteTable(w io.Writer, rows []Row) {
+	if len(rows) == 0 {
+		fmt.Fprintln(w, "history: no runs recorded yet (measure, assay and refine each add a line)")
+		return
+	}
+	var shown []column
+	for _, c := range columns {
+		if anyHas(rows, c.key) {
+			shown = append(shown, c)
+		}
+	}
+	titles := []string{"When", "Commit", "Branch"}
+	for _, c := range shown {
+		titles = append(titles, c.title)
+	}
+	tb := report.NewTable(append(titles, "Layers")...)
+	for i := 3; i < 3+len(shown); i++ {
+		tb.Columns[i].Right = true
+	}
+	for _, r := range rows {
+		cells := []string{when(r.At), short(r.Commit), r.Branch}
+		for _, c := range shown {
+			cells = append(cells, cell(r, c.key))
+		}
+		tb.Add(append(cells, strings.Join(r.Layers, ","))...)
+	}
+	fmt.Fprintf(w, "history: %d %s, newest first\n\n", len(rows), plural(len(rows), "snapshot", "snapshots"))
+	tb.Write(w)
+	if trend := trendLine(rows, shown); trend != "" {
+		fmt.Fprintf(w, "\ntrend %s → %s: %s\n", short(rows[len(rows)-1].Commit), short(rows[0].Commit), trend)
+	}
+}
+
+func anyHas(rows []Row, key string) bool {
+	for _, r := range rows {
+		if _, ok := r.Totals[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func cell(r Row, key string) string {
+	if v, ok := r.Totals[key]; ok {
+		return num(v)
+	}
+	return "–"
+}
+
+// trendLine is "CRAP≥ 290 → 288 (-2) · ..." for the columns the oldest and
+// the newest row that carry them differ in, oldest → newest.
+func trendLine(rows []Row, shown []column) string {
+	var parts []string
+	for _, c := range shown {
+		from, to, ok := ends(rows, c.key)
+		if !ok || from == to {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %s → %s (%s)", c.title, num(from), num(to), delta(to-from)))
+	}
+	if len(parts) == 0 {
+		return "unchanged"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ends is key's value in the oldest and the newest row carrying it.
+func ends(rows []Row, key string) (from, to float64, ok bool) {
+	n := 0
+	for _, r := range rows { // newest first
+		if v, has := r.Totals[key]; has {
+			if n == 0 {
+				to = v
+			}
+			from = v
+			n++
+		}
+	}
+	return from, to, n > 1
+}
+
+func delta(d float64) string {
+	if d > 0 {
+		return "+" + num(d)
+	}
+	return num(d)
+}
+
+// WriteSeries prints one total per row (newest first) with its change
+// from the next older row that has it. It errors when no row has it.
+func WriteSeries(w io.Writer, rows []Row, key string) error {
+	var have []Row
+	for _, r := range rows {
+		if _, ok := r.Totals[key]; ok {
+			have = append(have, r)
+		}
+	}
+	if len(have) == 0 {
+		return fmt.Errorf("--metric %s: no history line has it (recorded: %s)", key, strings.Join(Metrics(rows), ", "))
+	}
+	tb := report.NewTable("When", "Commit", key, "Change")
+	tb.Columns[2].Right, tb.Columns[3].Right = true, true
+	for i, r := range have {
+		change := ""
+		if i+1 < len(have) {
+			change = delta(r.Totals[key] - have[i+1].Totals[key])
+		}
+		tb.Add(when(r.At), short(r.Commit), num(r.Totals[key]), change)
+	}
+	fmt.Fprintf(w, "history: %s over %d %s, newest first\n\n", key, len(have), plural(len(have), "snapshot", "snapshots"))
+	tb.Write(w)
+	return nil
+}
+
+// Metrics is every totals key the rows carry, sorted.
+func Metrics(rows []Row) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range rows {
+		for k := range r.Totals {
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

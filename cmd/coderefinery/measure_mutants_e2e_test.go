@@ -70,6 +70,12 @@ func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 	if f := funcs[ms[0].Func]; f.Form == "" || len(f.Digest) != 64 {
 		t.Fatalf("func rows carry the form and digest: %+v", f)
 	}
+	// measure's history line totals the mutants layer: 6 of 7 killed.
+	if h := historyFile(t, root); len(h) != 1 || h[0].Event != "measure" || h[0].Totals["mutants"] != 7 || h[0].Totals["killed"] != 6 ||
+		h[0].Totals["survived"] != 1 || h[0].Totals["uncovered"] != 0 || h[0].Totals["score"] != 85.7 || h[0].Totals["tests"] != 8 ||
+		!reflect.DeepEqual(h[0].Layers, []string{"coverage", "footprints", "mutants", "results"}) {
+		t.Fatalf("history = %+v", h)
+	}
 
 	// same tree: the mutants run is carried with the other layers, no mutant runs
 	again := measureRun(t, root, "--per-test", "--mutants")
