@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -169,19 +172,25 @@ func exportMutants(d exportDoc) (Values, error) {
 // that measure the same values, ending with the export the adapter reads.
 // Every step is run as `<coderefinery> <step...>` in the fixture copy.
 // An upstream flag with no translation is an error, so a new matrix row
-// cannot silently compare different things.
-func storeSteps(tool string, args []string, minTimeout string) ([][]string, error) {
+// cannot silently compare different things. crap --no-coverage runs no
+// measure: assay without coverage scores CC only, as crapper does, and
+// needs no test toolchain. testCommand, when set (the upstream-coverage
+// variant), replaces crap's measure plan with that shell command.
+func storeSteps(tool string, args []string, minTimeout, testCommand string) ([][]string, error) {
 	sets := []string{"--set", "react.split=false"}
 	var measure []string
 	var assay []string
 	switch tool {
 	case "crap":
 		measure = []string{"measure"}
+		if testCommand != "" {
+			measure = append(measure, "--test-command", testCommand)
+		}
 		sets = append(sets, "--set", "thresholds.crap=1")
 		for _, a := range args {
 			switch a {
 			case "--no-coverage":
-				measure = append(measure, "--no-coverage")
+				measure = nil
 			default:
 				return nil, fmt.Errorf("crap flag %q has no store translation", a)
 			}
@@ -227,3 +236,101 @@ func storeSteps(tool string, args []string, minTimeout string) ([][]string, erro
 }
 
 func stepString(step []string) string { return strings.Join(step, " ") }
+
+// upstreamCoverageVariant is the crap variant that proves the CRAP formula
+// on JS/TS fixtures, where measure collects coverage differently from
+// crapper on purpose (a listed deviation of the coverage variant): its
+// measure step runs crapper's own coverage command as --test-command, so
+// assay scores upstream's coverage report and must reproduce upstream's
+// rows exactly. Upstream runs it like the coverage variant (no args).
+const upstreamCoverageVariant = "upstream-coverage"
+
+// junitStub is the JUnit document the upstream-coverage command writes
+// after crapper's coverage command (which writes none): measure needs
+// results, CRAP does not read them.
+const junitStub = `<testsuite name="upstream-coverage" tests="1"><testcase name="crapper coverage command"/></testsuite>`
+
+// upstreamCoverageCommand is crapper's JS/TS coverage command for the
+// fixture copy at root (internal/coverage/runners.go: vitest with lcov and
+// one --coverage.include per source file when the project uses vitest,
+// else c8 around npm test), writing lcov.info to
+// $CODEREFINERY_COVERAGE_DIR and a JUnit stub to $CODEREFINERY_RESULTS.
+func upstreamCoverageCommand(root string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil {
+		return "", fmt.Errorf("%s: crapper's JS coverage needs a package.json: %v", upstreamCoverageVariant, err)
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return "", fmt.Errorf("%s: package.json: %v", upstreamCoverageVariant, err)
+	}
+	if _, ok := pkg.Scripts["coverage"]; ok {
+		return "", fmt.Errorf("%s: a coverage script (npm run coverage) has no lcov location to read", upstreamCoverageVariant)
+	}
+	stub := " && printf '%s' '" + junitStub + `' > "$CODEREFINERY_RESULTS"`
+	if !usesVitest(root, pkg.Scripts["test"]) {
+		return `npx --yes c8 --reporter=lcov --reports-dir "$CODEREFINERY_COVERAGE_DIR" npm test` + stub, nil
+	}
+	cmd := `node_modules/.bin/vitest run --coverage --coverage.reporter=lcov --coverage.reportsDirectory="$CODEREFINERY_COVERAGE_DIR" --coverage.reportOnFailure=true`
+	files, err := jsSources(root)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range files {
+		cmd += " '--coverage.include=" + f + "'"
+	}
+	return cmd + stub, nil
+}
+
+func usesVitest(root, testScript string) bool {
+	if strings.Contains(testScript, "vitest") {
+		return true
+	}
+	for _, ext := range []string{"ts", "mts", "cts", "js", "mjs", "cjs"} {
+		if _, err := os.Stat(filepath.Join(root, "vitest.config."+ext)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// jsSources is the fixture's JS/TS source files crapper selects (not test
+// files, not .d.ts, outside node_modules and dot directories), relative to
+// root, sorted.
+func jsSources(root string) ([]string, error) {
+	exts := map[string]bool{".ts": true, ".tsx": true, ".mts": true, ".cts": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true}
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && (name == "node_modules" || strings.HasPrefix(name, ".") || name == "coverage" || name == "target") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !exts[filepath.Ext(name)] || strings.HasSuffix(name, ".d.ts") || isJSTest(name) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err == nil {
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+func isJSTest(name string) bool {
+	for _, kind := range []string{".test.", ".spec."} {
+		if strings.Contains(name, kind) {
+			return true
+		}
+	}
+	return false
+}

@@ -174,26 +174,34 @@ func TestStoreExportRefusesADocumentItCannotRead(t *testing.T) {
 
 func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
 	cases := []struct {
-		tool string
-		args []string
-		want [][]string
+		tool        string
+		args        []string
+		testCommand string
+		want        [][]string
 	}{
-		{"crap", []string{"--no-coverage"}, [][]string{
-			{"measure", "--no-coverage", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+		{"crap", []string{"--no-coverage"}, "", [][]string{
 			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
 			{"export", "--json", "-"}}},
-		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, [][]string{
+		{"crap", nil, "", [][]string{
+			{"measure", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+			{"export", "--json", "-"}}},
+		{"crap", nil, "npx c8 npm test", [][]string{
+			{"measure", "--test-command", "npx c8 npm test", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+			{"export", "--json", "-"}}},
+		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, "", [][]string{
 			{"assay", "--only", "dry", "--report-only", "--set", "react.split=false", "--set", "dry.min-lines=3", "--set", "dry.min-nodes=5", "--set", "thresholds.dry=0.8"},
 			{"export", "--json", "-"}}},
-		{"mutate", []string{"--no-coverage"}, [][]string{
+		{"mutate", []string{"--no-coverage"}, "", [][]string{
 			{"measure", "--mutants=all", "--include-uncovered", "--min-timeout", "300", "--set", "react.split=false"},
 			{"export", "--json", "-"}}},
-		{"mutate", nil, [][]string{
+		{"mutate", nil, "", [][]string{
 			{"measure", "--mutants=all", "--min-timeout", "300", "--set", "react.split=false"},
 			{"export", "--json", "-"}}},
 	}
 	for _, c := range cases {
-		got, err := storeSteps(c.tool, c.args, "300")
+		got, err := storeSteps(c.tool, c.args, "300", c.testCommand)
 		if err != nil {
 			t.Fatalf("%s %q: %v", c.tool, c.args, err)
 		}
@@ -202,7 +210,7 @@ func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]string{{"crap", "--threshold"}, {"dry", "--min-lines"}, {"mutate", "--scan"}} {
-		if _, err := storeSteps(bad[0], bad[1:], ""); err == nil || !strings.Contains(err.Error(), "has no store translation") {
+		if _, err := storeSteps(bad[0], bad[1:], "", ""); err == nil || !strings.Contains(err.Error(), "has no store translation") {
 			t.Errorf("%q: error %v, want no store translation", bad, err)
 		}
 	}
@@ -241,5 +249,53 @@ func TestStoreAdapterReadsTheRealExportDocument(t *testing.T) {
 	}
 	if !reflect.DeepEqual(mut.Mutants, want) || len(mut.Notes) != 1 {
 		t.Fatalf("mutants %+v notes %q, want %+v and the React row left out", mut.Mutants, mut.Notes, want)
+	}
+}
+
+func TestUpstreamCoverageCommandIsCrappersOwnRunner(t *testing.T) {
+	write := func(t *testing.T, root, rel, body string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub := ` && printf '%s' '` + junitStub + `' > "$CODEREFINERY_RESULTS"`
+
+	vitest := t.TempDir()
+	write(t, vitest, "package.json", `{"scripts":{"test":"vitest run"}}`)
+	for _, f := range []string{"src/b.tsx", "src/a.ts", "src/a.test.ts", "src/types.d.ts", "node_modules/x/i.js", ".cache/c.js", "README.md"} {
+		write(t, vitest, f, "")
+	}
+	got, err := upstreamCoverageCommand(vitest)
+	want := `node_modules/.bin/vitest run --coverage --coverage.reporter=lcov --coverage.reportsDirectory="$CODEREFINERY_COVERAGE_DIR" ` +
+		`--coverage.reportOnFailure=true '--coverage.include=src/a.ts' '--coverage.include=src/b.tsx'` + stub
+	if err != nil || got != want {
+		t.Fatalf("vitest:\n got %s (%v)\nwant %s", got, err, want)
+	}
+
+	configOnly := t.TempDir()
+	write(t, configOnly, "package.json", `{"scripts":{"test":"node run.js"}}`)
+	write(t, configOnly, "vitest.config.mts", "")
+	if got, _ := upstreamCoverageCommand(configOnly); !strings.HasPrefix(got, "node_modules/.bin/vitest run") {
+		t.Fatalf("a vitest config means vitest: %s", got)
+	}
+
+	c8 := t.TempDir()
+	write(t, c8, "package.json", `{"scripts":{"test":"jest"}}`)
+	if got, err := upstreamCoverageCommand(c8); err != nil || got != `npx --yes c8 --reporter=lcov --reports-dir "$CODEREFINERY_COVERAGE_DIR" npm test`+stub {
+		t.Fatalf("c8: %s (%v)", got, err)
+	}
+
+	script := t.TempDir()
+	write(t, script, "package.json", `{"scripts":{"coverage":"x","test":"jest"}}`)
+	if _, err := upstreamCoverageCommand(script); err == nil || !strings.Contains(err.Error(), "coverage script") {
+		t.Fatalf("coverage script: %v", err)
+	}
+	if _, err := upstreamCoverageCommand(t.TempDir()); err == nil || !strings.Contains(err.Error(), "needs a package.json") {
+		t.Fatalf("no package.json: %v", err)
 	}
 }

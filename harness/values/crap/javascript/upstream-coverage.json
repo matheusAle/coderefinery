@@ -1,0 +1,13 @@
+{"schema":1,"tool":"crap","fixture":"javascript","variant":"upstream-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"lib.format","name":"clamp","cc":3,"coverage":66.6667,"crap":3.3333},
+  {"ns":"lib.format","name":"describe","cc":7,"coverage":85.7143,"crap":7.1429},
+  {"ns":"lib.format","name":"plural","cc":2,"coverage":100,"crap":2},
+  {"ns":"lib.format","name":"totals","cc":4,"coverage":75,"crap":4.25},
+  {"ns":"lib.format","name":"weights","cc":4,"coverage":9.0909,"crap":16.021},
+  {"ns":"lib.queue","name":"priority","cc":7,"coverage":50,"crap":13.125},
+  {"ns":"lib.queue.Queue","name":"constructor","cc":2,"coverage":50,"crap":2.5},
+  {"ns":"lib.queue.Queue","name":"pop","cc":2,"coverage":50,"crap":2.5},
+  {"ns":"lib.queue.Queue","name":"push","cc":4,"coverage":100,"crap":4},
+  {"ns":"lib.queue.Queue","name":"size","cc":1,"coverage":100,"crap":1}
+]}

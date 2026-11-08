@@ -1,0 +1,8 @@
+{"schema":1,"tool":"crap","fixture":"js-footprints","variant":"upstream-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"lib.pricing.PricingService","name":"constructor","cc":1,"coverage":100,"crap":1},
+  {"ns":"lib.pricing.PricingService","name":"price","cc":3,"coverage":100,"crap":3},
+  {"ns":"lib.pricing.PricingService","name":"shipping","cc":2,"coverage":100,"crap":2},
+  {"ns":"lib.quote.QuoteService","name":"constructor","cc":1,"coverage":100,"crap":1},
+  {"ns":"lib.quote.QuoteService","name":"quote","cc":2,"coverage":66.6667,"crap":2.1481}
+]}

@@ -228,7 +228,9 @@ func TestLoadDeviationsRejectsMalformedLines(t *testing.T) {
 }
 
 func TestDeviationRulesAllowOnlyTheirOutcomeChange(t *testing.T) {
-	outcome := func(want, got string) Diff { return Diff{Kind: "value", Key: "site", Field: "outcome", Want: want, Got: got} }
+	outcome := func(want, got string) Diff {
+		return Diff{Kind: "value", Key: "site", Field: "outcome", Want: want, Got: got}
+	}
 	cases := []struct {
 		rule string
 		d    Diff
@@ -242,6 +244,11 @@ func TestDeviationRulesAllowOnlyTheirOutcomeChange(t *testing.T) {
 		{"want-survived", outcome(Killed, Survived), false},
 		{"want-survived", outcome(Survived, Uncovered), false},
 		{"want-survived", Diff{Kind: "value", Key: "f", Field: "crap", Want: Survived, Got: Killed}, false},
+		{"coverage-values", Diff{Kind: "value", Key: "ns f", Field: "coverage", Want: "60", Got: "50"}, true},
+		{"coverage-values", Diff{Kind: "value", Key: "ns f", Field: "crap", Want: "2", Got: "nil"}, true},
+		{"coverage-values", Diff{Kind: "value", Key: "ns f", Field: "cc", Want: "2", Got: "3"}, false},
+		{"coverage-values", Diff{Kind: "missing", Key: "ns f", Want: "cc=1"}, false},
+		{"coverage-values", outcome(Survived, Killed), false},
 	}
 	for _, c := range cases {
 		if got := (Deviation{Rule: c.rule}).Allows(c.d); got != c.want {

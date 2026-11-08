@@ -176,6 +176,7 @@ working, or the entry is stale). Rules:
 |---|---|
 | `want-uncovered` | an outcome diff where upstream says `uncovered` and ours ran the site (`killed` or `survived`) |
 | `want-survived` | an outcome diff where upstream says `survived` and ours says `killed` |
+| `coverage-values` | a CRAP row's `coverage`/`crap` diff (the rows and complexities still match) |
 
 The summary counts them apart (`PASS=21 DEVIATION=3 FAIL=0 …`); the per-tool
 counts include them. `-deviations FILE` reads another list; self-test
@@ -188,6 +189,7 @@ Only variants that change values. Args are upstream's.
 | tool | variant | args | fixtures |
 |---|---|---|---|
 | crap | `coverage` | (none) | the 12 below + `react`, `react-jsx` |
+| crap | `upstream-coverage` | (none; the store adapter's measure runs crapper's own coverage command) | `typescript ts-footprints react javascript js-footprints js-jest-tests` |
 | crap | `no-coverage` | `--no-coverage` | the 12 + `react`, `react-jsx`, `rust-footprints`, `java-footprints` |
 | dry | `default` | `--threshold 0.8` (the new default; upstream's own is 0.82) | as crap `no-coverage` |
 | dry | `loose` | `--min-lines 3 --min-nodes 5 --threshold 0.8` | as crap `no-coverage` |
@@ -213,7 +215,7 @@ per step in the same fixture copy and reads the last step's stdout:
 
 | case | steps (each also gets `--set react.split=false`) |
 |---|---|
-| crap | `measure [--no-coverage]`, `assay --only crap --report-only --set thresholds.crap=1`, `export --json -` |
+| crap | `measure` (no step with `--no-coverage`: assay scores CC only, as crapper does; `upstream-coverage`: `measure --test-command '<crapper's coverage command>'`), `assay --only crap --report-only --set thresholds.crap=1`, `export --json -` |
 | dry | `assay --only dry --report-only --set dry.min-lines=N --set dry.min-nodes=N --set thresholds.dry=X`, `export --json -` |
 | mutate | `measure --mutants=all [--include-uncovered] --min-timeout 300`, `export --json -` |
 

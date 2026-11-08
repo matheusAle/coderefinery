@@ -8,6 +8,11 @@ fixtures python typescript javascript go python-footprints go-footprints ts-foot
 # cargo-llvm-cov / mvn (upstream scores 0% without them), so only no-coverage there.
 crap   *                                       coverage
 crap   react,react-jsx                         coverage
+# The JS/TS coverage cases differ by design (measure's own instrumentation;
+# oracle-deviations.txt). upstream-coverage proves the CRAP formula there: its
+# measure step runs crapper's own coverage command (--test-command), so assay
+# must reproduce upstream's rows exactly. Upstream runs it as `coverage`.
+crap   typescript,ts-footprints,react,javascript,js-footprints,js-jest-tests  upstream-coverage
 crap   *                                       no-coverage   --no-coverage
 crap   react,react-jsx,rust-footprints,java-footprints  no-coverage   --no-coverage
 

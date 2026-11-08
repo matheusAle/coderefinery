@@ -1,0 +1,14 @@
+{"schema":1,"tool":"crap","fixture":"react","variant":"upstream-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"Badge","name":"Badge","cc":2,"coverage":100,"crap":2},
+  {"ns":"Cart","name":"Cart","cc":14,"coverage":64.7059,"crap":22.6171},
+  {"ns":"Clicker","name":"Clicker","cc":1,"coverage":100,"crap":1},
+  {"ns":"Dashboard","name":"Dashboard","cc":1,"coverage":100,"crap":1},
+  {"ns":"Dashboard","name":"Layout","cc":1,"coverage":100,"crap":1},
+  {"ns":"Dashboard","name":"Sidebar","cc":2,"coverage":100,"crap":2},
+  {"ns":"SettingsPanel","name":"SettingsPanel","cc":6,"coverage":20,"crap":24.432},
+  {"ns":"TodoList","name":"TodoList","cc":3,"coverage":100,"crap":3},
+  {"ns":"Toolbar","name":"Toolbar","cc":1,"coverage":0,"crap":2},
+  {"ns":"Toolbar","name":"ToolbarGroup","cc":1,"coverage":0,"crap":2},
+  {"ns":"useCounter","name":"useCounter","cc":4,"coverage":100,"crap":4}
+]}

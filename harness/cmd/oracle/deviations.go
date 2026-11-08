@@ -29,6 +29,12 @@ var deviationRules = map[string]func(Diff) bool{
 	"want-uncovered": func(d Diff) bool {
 		return d.Kind == "value" && d.Field == "outcome" && d.Want == Uncovered && (d.Got == Killed || d.Got == Survived)
 	},
+	// coverage-values: a CRAP row differs only in coverage and CRAP (the
+	// row set and complexity still match): ours measured coverage with
+	// another instrumentation, or did not measure the file at all.
+	"coverage-values": func(d Diff) bool {
+		return d.Kind == "value" && (d.Field == "coverage" || d.Field == "crap")
+	},
 	// want-survived: upstream let the mutant survive, ours killed it (a
 	// test upstream does not run for that file noticed it).
 	"want-survived": func(d Diff) bool {

@@ -288,7 +288,14 @@ func (s *side) runMetrics(c matrix.Case, root string) outcome {
 }
 
 func (s *side) runStore(c matrix.Case, root string) outcome {
-	steps, err := storeSteps(c.Tool, c.Args, s.cfg.minTimeout)
+	testCommand := ""
+	if c.Tool == "crap" && c.Variant == upstreamCoverageVariant {
+		var err error
+		if testCommand, err = upstreamCoverageCommand(root); err != nil {
+			return outcome{err: err}
+		}
+	}
+	steps, err := storeSteps(c.Tool, c.Args, s.cfg.minTimeout, testCommand)
 	if err != nil {
 		return outcome{err: err}
 	}

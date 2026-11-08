@@ -1,0 +1,7 @@
+{"schema":1,"tool":"crap","fixture":"js-jest-tests","variant":"upstream-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"lib.checkout","name":"checkout","cc":2,"coverage":100,"crap":2},
+  {"ns":"lib.pricing","name":"applyCoupon","cc":2,"coverage":100,"crap":2},
+  {"ns":"lib.pricing","name":"price","cc":2,"coverage":100,"crap":2},
+  {"ns":"lib.pricing","name":"tierRate","cc":3,"coverage":80,"crap":3.072}
+]}

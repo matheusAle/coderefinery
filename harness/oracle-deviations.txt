@@ -17,3 +17,21 @@ store  mutate/go-tests/full       want-uncovered  upstream bug #3: no Go coverag
 # killed/survived equals a full-suite run), and quote's
 # TestShippingIsFreeFrom100 kills the >= -> > boundary of pricing.Shipping.
 store  mutate/go-footprints/include-uncovered  want-survived  upstream runs the mutated package's tests only; quote's TestShippingIsFreeFrom100 kills pricing.Service.Shipping's >= -> > in the module-wide run
+
+# JS/TS coverage is collected by design differently from crapper's runner
+# (measure: Vitest with AST-aware remapping, Jest's babel-istanbul, node
+# --test's lcov; crapper: plain v8 via Vitest or c8 around npm test), chosen
+# so coverage units line up with the per-test footprints. Coverage % and
+# CRAP differ; functions and complexity do not. The crap upstream-coverage
+# variant (oracle.txt) feeds crapper's own coverage command to measure and
+# must match upstream exactly, which keeps the formula proven.
+store  crap/typescript/coverage     coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/typescript/upstream-coverage
+store  crap/ts-footprints/coverage  coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/ts-footprints/upstream-coverage
+store  crap/react/coverage          coverage-values  coverage collection differs by design (Vitest AST-aware remapping vs crapper's plain v8); formula proven by crap/react/upstream-coverage
+store  crap/javascript/coverage     coverage-values  coverage collection differs by design (node --test lcov vs crapper's c8); formula proven by crap/javascript/upstream-coverage
+store  crap/js-footprints/coverage  coverage-values  coverage collection differs by design (Jest babel-istanbul vs crapper's c8); formula proven by crap/js-footprints/upstream-coverage
+store  crap/js-jest-tests/coverage  coverage-values  coverage collection differs by design (Jest babel-istanbul vs crapper's c8); formula proven by crap/js-jest-tests/upstream-coverage
+
+# react-jsx has no package.json: measure leaves its files unmeasured (design
+# bug 2) and assay reports CRAP N/A, not judged; crapper scores them 0 %.
+store  crap/react-jsx/coverage      coverage-values  no package.json: measure leaves the files unmeasured (not judged, coverage and CRAP null); crapper scores 0 %
