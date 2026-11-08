@@ -72,6 +72,9 @@ func (rust) Plan(env Env) (*Plan, error) {
 			return coverageOf("cargo llvm-cov", footprint.GranRegion, files, ran), nil
 		}
 	}
+	if p.Footprints != nil {
+		p.Select = func(keys, files []string) { rustSelect(p, env, keys, files) }
+	}
 	return p, nil
 }
 

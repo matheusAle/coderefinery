@@ -153,6 +153,11 @@ type Plan struct {
 	// Mutate is the mutant test command; nil when the language cannot run
 	// attributed mutant tests.
 	Mutate *MutateCommand
+	// Select narrows the steps to some tests (impact mode, measure --base):
+	// the canonical ids keys and every test of the head test files files
+	// (repo-relative). A superset is fine (the run's tests are not carried).
+	// nil when the plan cannot select: the whole module runs. Optional.
+	Select func(keys, files []string)
 }
 
 // missing records a layer the module cannot have (Plan.Missing).

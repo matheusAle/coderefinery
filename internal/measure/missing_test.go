@@ -74,7 +74,7 @@ func measureBroken(t *testing.T, l brokenCollector) (first, second ModuleReport)
 			t.Fatal(err)
 		}
 		j.hash = tree.InputHash(j.env.Module, j.plan, nil)
-		if *out, err = measureModule(ctx, s, tree, opts, j, io.Discard); err != nil {
+		if *out, err = measureModule(ctx, s, tree, opts, j, io.Discard, nil); err != nil {
 			t.Fatalf("measure %d: %v", i+1, err)
 		}
 	}

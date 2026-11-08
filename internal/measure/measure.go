@@ -15,6 +15,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/history"
+	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
@@ -37,17 +38,25 @@ type Options struct {
 	IncludeUncovered bool
 	Repeat           int
 	Changed          bool
-	Fresh            bool
-	PlanOnly         bool
-	TestCommand      string
-	NoCoverage       bool
-	MaxWorkers       int
-	TimeoutFactor    float64
-	MinTimeout       float64
-	KeepRaw          bool
-	Verbose, Quiet   bool
-	Tool             string // the coderefinery version recorded in the store
-	Stderr           io.Writer
+	// Base is --base REF: impact mode against merge-base(HEAD, REF)
+	// (impact.go). BaseBundle names --base-bundle in messages; FetchBundle
+	// unpacks it (the CLI wires export.ReadBundle). BaseFrom is a base the
+	// caller located already (diff); it wins over Base.
+	Base           string
+	BaseBundle     string
+	FetchBundle    impact.Fetch
+	BaseFrom       *impact.Base
+	Fresh          bool
+	PlanOnly       bool
+	TestCommand    string
+	NoCoverage     bool
+	MaxWorkers     int
+	TimeoutFactor  float64
+	MinTimeout     float64
+	KeepRaw        bool
+	Verbose, Quiet bool
+	Tool           string // the coderefinery version recorded in the store
+	Stderr         io.Writer
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
 	Mutator Mutator
@@ -121,6 +130,17 @@ type MutantsRequest struct {
 	WorkMaxMB                     int
 	Command                       *MutateCommand
 	Stderr                        io.Writer
+	// Impact mode (--base, --mutants=changed): only functions Changed
+	// (head lines lo..hi of a file changed since the base) are mutated;
+	// every other site carries its outcome from the base's mutants run of
+	// the module (BaseMutants in BaseStore, 0 = none; Renames maps base
+	// paths onto the head) unless a ChangedTests test (new, or in a new or
+	// changed test file) kills or covers it.
+	Changed      func(path string, lo, hi int) bool
+	BaseStore    *store.Store
+	BaseMutants  int64
+	Renames      map[string]string
+	ChangedTests map[string]bool
 }
 
 // SourceFile is a source file and the blob its file version is stored under.
@@ -147,7 +167,9 @@ type Report struct {
 	// Cannot is why nothing could be measured (exit 2): every selected
 	// source file is unmeasured, "" otherwise.
 	Cannot string `json:"cannot,omitempty"`
-	Exit   int    `json:"-"`
+	// Notes are run-wide notes (impact mode off, levels raised to the base's).
+	Notes []string `json:"notes,omitempty"`
+	Exit  int      `json:"-"`
 }
 
 // Module actions.
@@ -172,6 +194,7 @@ type ModuleReport struct {
 	Tests     Counts        `json:"tests"`
 	Note      string        `json:"note,omitempty"`
 	Mutants   *SitesPlan    `json:"mutants,omitempty"` // --mutants --plan: the sites
+	Impact    *ImpactReport `json:"impact,omitempty"`  // --base: the selection
 }
 
 // LayerReport is one stored run of the module.
@@ -211,6 +234,10 @@ func (o Options) validate() error {
 		return &UsageError{"--mutants with --no-coverage needs --include-uncovered"}
 	case o.Mutants != "" && o.Mutants != MutantsChanged && o.Mutants != MutantsAll:
 		return &UsageError{fmt.Sprintf("--mutants=%s: want changed or all", o.Mutants)}
+	case o.Changed && (o.Base != "" || o.BaseFrom != nil):
+		return &UsageError{"--changed and --base exclude each other"}
+	case o.BaseBundle != "" && o.Base == "":
+		return &UsageError{"--base-bundle needs --base REF"}
 	case o.Repeat < 1:
 		return &UsageError{"--repeat needs a positive integer"}
 	case !filepath.IsAbs(o.Root):
@@ -273,10 +300,6 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		return nil, err
 	}
 	rep := &Report{Plan: opts.PlanOnly, Verbose: opts.Verbose, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
-	jobs, err := planJobs(opts, rep)
-	if err != nil {
-		return nil, err
-	}
 	var s *store.Store
 	if !opts.PlanOnly || discover.IsFile(store.DBPath(root)) {
 		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool}); err != nil {
@@ -287,6 +310,30 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			fmt.Fprintf(stderr, "coderefinery: the store was unreadable, moved to %s and rebuilt\n", moved)
 		}
 	}
+	var im *impactMode
+	if opts.Base != "" || opts.BaseFrom != nil {
+		if im, err = openImpact(ctx, s, opts, rep, stderr); err != nil {
+			return nil, err
+		}
+		if im != nil {
+			if im.base != opts.BaseFrom {
+				defer im.base.Close()
+			}
+			if layers := im.base.Layers(); layers[store.Footprints] && !opts.PerTest && opts.TestCommand == "" {
+				opts.PerTest = true
+				rep.Notes = append(rep.Notes, "impact: the base has per-test footprints: measuring at --per-test")
+			}
+		}
+	}
+	jobs, err := planJobs(opts, rep)
+	if err != nil {
+		return nil, err
+	}
+	if im != nil {
+		for _, j := range jobs {
+			im.modules = append(im.modules, j.env.Module)
+		}
+	}
 	if !opts.PlanOnly {
 		if err := store.ClearWork(root, store.Raw); err != nil {
 			return nil, err
@@ -294,14 +341,14 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	for _, j := range jobs {
 		j.hash = tree.InputHash(j.env.Module, j.plan, opts.Config.Measure.Inputs)
-		mr, err := measureModule(ctx, s, tree, opts, j, stderr)
+		mr, err := measureModule(ctx, s, tree, opts, j, stderr, im)
 		if err != nil {
 			return nil, err
 		}
 		rep.Modules = append(rep.Modules, mr)
 	}
 	if !opts.PlanOnly {
-		if err := finish(ctx, s, tree, opts, rep, jobs, stderr); err != nil {
+		if err := finish(ctx, s, tree, opts, rep, jobs, stderr, im); err != nil {
 			return nil, err
 		}
 	}
@@ -458,7 +505,7 @@ func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) 
 	return runs, nil
 }
 
-func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer) (ModuleReport, error) {
+func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer, im *impactMode) (ModuleReport, error) {
 	m, p := j.env.Module, j.plan
 	mr := ModuleReport{Dir: m.Rel, Lang: m.Lang, Tool: p.Tool, InputHash: j.hash, Commands: []string{}, Layers: []LayerReport{}}
 	for _, st := range p.Steps {
@@ -471,9 +518,35 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 			return mr, err
 		}
 	}
+	var sel *impact.Selection
+	var in impact.Input
+	if im != nil && reuse == nil && p.Hint == "" && !opts.Fresh {
+		var ok bool
+		var err error
+		if sel, in, ok, err = im.selection(ctx, opts, j); err != nil {
+			return mr, err
+		}
+		if ok {
+			mr.Impact = im.report(sel)
+		} else {
+			mr.Note = joinNotes(mr.Note, "impact: the base snapshot never measured this module: it runs whole")
+		}
+		if sel != nil && sel.Whole != "" {
+			mr.Note = joinNotes(mr.Note, "impact: whole module: "+sel.Whole)
+			sel = nil
+		}
+	}
 	switch {
 	case p.Hint != "":
 		mr.Action, mr.Note = ActionCannot, p.Hint
+	case sel != nil && opts.PlanOnly && sel.Runs():
+		mr.Action = ActionWouldImpact
+	case sel != nil && opts.PlanOnly:
+		mr.Action = ActionWouldCarry
+	case sel != nil && sel.Runs():
+		mr.Action = ActionImpact
+	case sel != nil:
+		mr.Action = ActionCarried
 	case reuse != nil && opts.PlanOnly:
 		mr.Action = ActionWouldUse
 	case opts.PlanOnly && !j.changed:
@@ -486,6 +559,13 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		mr.Action, mr.Note = ActionSkipped, "unchanged (--changed) and never measured at this input"
 	default:
 		mr.Action = ActionRan
+	}
+	if mr.Action == ActionImpact || mr.Action == ActionWouldImpact {
+		j.plan.Select(sel.Keys(), sel.Files)
+		mr.Commands = mr.Commands[:0]
+		for _, st := range j.plan.Steps {
+			mr.Commands = append(mr.Commands, st.Display())
+		}
 	}
 	if opts.PlanOnly {
 		if opts.Mutants != "" && mr.Action != ActionSkipped {
@@ -508,6 +588,8 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		err = store1(ctx, s, tree, j, []layerWrite{{layer: store.Results, status: store.RunError, options: j.opts.results, note: p.Hint, write: noWrite}}, 0)
 	case ActionRan:
 		err = run(ctx, s, tree, opts, j, &mr, stderr)
+	case ActionImpact, ActionCarried:
+		err = runImpact(ctx, s, tree, opts, j, &mr, stderr, sel, in)
 	}
 	if err != nil {
 		return mr, err
@@ -567,6 +649,10 @@ func progressWord(action, hash string) string {
 		return "reused " + hash[:8] + " (inputs unchanged)"
 	case ActionCannot:
 		return "cannot measure"
+	case ActionImpact:
+		return "running the selected tests"
+	case ActionCarried:
+		return "carrying the base (nothing to run)"
 	}
 	return "running"
 }
@@ -576,7 +662,7 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 	if err := os.MkdirAll(j.env.Out, 0o777); err != nil {
 		return err
 	}
-	if err := prepare(tree, opts, j, mr); err != nil {
+	if err := prepareRun(tree, opts, j, mr); err != nil {
 		return err
 	}
 	out := stderr
@@ -590,10 +676,10 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
 }
 
-// prepare runs the plan's setup writes. A per-test collector that cannot
+// prepareRun runs the plan's setup writes. A per-test collector that cannot
 // be set up falls back to the plain run (withoutPerTest): the module is
 // still measured at level 0, its footprints stored as Missing.
-func prepare(tree *Tree, opts Options, j *job, mr *ModuleReport) error {
+func prepareRun(tree *Tree, opts Options, j *job, mr *ModuleReport) error {
 	if j.plan.Prepare == nil {
 		return nil
 	}
@@ -719,7 +805,7 @@ var layerRank = map[store.Layer]int{store.Results: 0, store.Coverage: 1, store.F
 
 // finish runs the mutants seam, completes the snapshot, appends the history
 // line, collects garbage and clears the raw reports.
-func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, jobs []*job, stderr io.Writer) error {
+func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, jobs []*job, stderr io.Writer, im *impactMode) error {
 	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
 	if err != nil {
 		return err
@@ -739,7 +825,7 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		}
 	}
 	if opts.Mutants != "" {
-		if err := mutants(ctx, s, tree, opts, rep, jobs, snap.ID, stderr); err != nil {
+		if err := mutants(ctx, s, tree, opts, rep, jobs, snap.ID, stderr, im); err != nil {
 			return err
 		}
 	}
@@ -750,7 +836,11 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 	if err := history.Measured(ctx, s, snap, opts.Tool); err != nil {
 		return err
 	}
-	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: []int64{snap.ID},
+	protect := []int64{snap.ID}
+	if im != nil && im.base.Store == s {
+		protect = append(protect, im.base.Snap.ID) // the next impact run's base
+	}
+	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: protect,
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {
 		return err
 	}
@@ -764,7 +854,7 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 var ErrNoMutator = errors.New("--mutants: the mutation engine is not wired into measure yet")
 
 // mutants calls the Mutator per measured module.
-func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, jobs []*job, snap int64, stderr io.Writer) error {
+func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, jobs []*job, snap int64, stderr io.Writer, im *impactMode) error {
 	if opts.Mutator == nil {
 		return ErrNoMutator
 	}
@@ -782,6 +872,11 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			TestCommand: j.command, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr}
+		if im != nil && opts.Mutants != MutantsAll {
+			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
+				return err
+			}
+		}
 		fs := newFiles(tree)
 		for _, f := range j.env.Module.Files {
 			p := rel(opts.Root, f)

@@ -48,6 +48,9 @@ func (golang) Plan(env Env) (*Plan, error) {
 			return coverageOf("go test -covermode=count", footprint.GranBlock, files, ran), nil
 		}
 	}
+	if p.Footprints != nil {
+		p.Select = func(keys, files []string) { goSelect(p, env, keys, files) }
+	}
 	return p, nil
 }
 

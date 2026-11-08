@@ -247,6 +247,7 @@ func pythonFootprints(p *Plan, env Env, py, data, jsonRep string, contexts bool)
 		return
 	}
 	files := footprint.NewPythonFiles(env.Out)
+	p.Select = func(keys, tests []string) { pythonSelect(p, env, files.Dir, keys, tests) }
 	run := &p.Steps[0]
 	run.Argv = append(run.Argv, "-p", footprint.PythonPlugin)
 	run.Env = append(run.Env, files.Env()...)

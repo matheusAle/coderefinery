@@ -102,6 +102,9 @@ func (typescript) Plan(env Env) (*Plan, error) {
 	if env.Level.PerTest && p.Footprints == nil {
 		p.Note = p.Tool + " has no per-test collector (Jest and Vitest have one): level 0 data only"
 	}
+	if p.Footprints != nil {
+		p.Select = func(keys, files []string) { nodeSelect(p, env, keys, files) }
+	}
 	return p, nil
 }
 

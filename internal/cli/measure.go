@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/export"
 	"github.com/matheusAle/coderefinery/internal/measure"
 )
 
@@ -40,6 +41,16 @@ Flags:
   --repeat N             run the tests N times; a test whose status changes is flaky
   --changed              measure only modules with added, modified or untracked files;
                          unchanged modules keep their stored runs
+  --base REF             impact mode: against the snapshot of merge-base(HEAD, REF) in
+                         the store, run only the tests the change can affect (their
+                         footprint touches a changed function, they live in a new or
+                         changed test file, or they have no footprint); carry every
+                         other test's results, coverage and footprints onto the head;
+                         with --mutants, mutate only changed functions. A module whose
+                         base has no footprints, or where a build file changed
+                         (impact.full-run-on), runs whole. --plan lists the selection
+  --base-bundle F|URL    the base snapshot from a bundle (coderefinery export --bundle,
+                         e.g. CI's cache) when the store has none
   --fresh                ignore stored runs: re-run every measured module
   --plan                 print the modules, commands and reuse decisions (with --mutants,
                          the mutation sites per file and function; --verbose lists each); run nothing
@@ -84,10 +95,18 @@ func measureOptions(c *Context) (measure.Options, error) {
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", TestCommand: f["test-command"], NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Stderr: c.Stderr,
 		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
-	for _, later := range []string{"base", "base-bundle"} {
-		if _, ok := f[later]; ok {
-			return opts, &usageError{"--" + later + " is not available yet (design-cli §8: --base in Phase 4)"}
+	if v, ok := f["base"]; ok {
+		if v == "" {
+			return opts, &usageError{"--base needs a ref"}
 		}
+		opts.Base = v
+	}
+	if v, ok := f["base-bundle"]; ok {
+		if v == "" {
+			return opts, &usageError{"--base-bundle needs a file or URL"}
+		}
+		opts.BaseBundle = v
+		opts.FetchBundle = func(ctx context.Context, dst string) error { return export.ReadBundle(ctx, v, dst, nil) }
 	}
 	if opts.TestCommand == "" {
 		if _, given := f["test-command"]; given {

@@ -65,6 +65,9 @@ func (java) Plan(env Env) (*Plan, error) {
 		report, files := mp.Coverage, env.Module.Files
 		p.Coverage = func() (*Coverage, error) { return LoadJacocoXML(report, env.Root, files) }
 	}
+	if p.Footprints != nil && p.Tool == "surefire" {
+		p.Select = func(keys, files []string) { javaSelect(p, keys, files) }
+	}
 	return p, nil
 }
 

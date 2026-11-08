@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/report"
 )
 
@@ -105,7 +106,10 @@ func (r *Report) writePlan(w io.Writer) {
 	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", report.ShortHash(r.Snapshot.Tree))
 	for _, m := range r.Modules {
 		fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
-		if m.Action == ActionWouldRun {
+		if m.Impact != nil {
+			writeSelection(w, m.Impact, r.Verbose)
+		}
+		if m.Action == ActionWouldRun || m.Action == ActionWouldImpact {
 			for _, c := range m.Commands {
 				fmt.Fprintf(w, "  $ %s\n", c)
 			}
@@ -118,6 +122,36 @@ func (r *Report) writePlan(w io.Writer) {
 		}
 	}
 	r.writeNotes(w)
+}
+
+// writeSelection prints a module's impact selection: what runs and why,
+// and how many tests carry (every selected test; --verbose adds the
+// changed files).
+func writeSelection(w io.Writer, im *ImpactReport, verbose bool) {
+	switch {
+	case im.Whole != "":
+		fmt.Fprintf(w, "  impact vs %s: the whole module runs: %s\n", impact.Short(im.Base), im.Whole)
+		return
+	case len(im.Selected) == 0 && len(im.Files) == 0:
+		fmt.Fprintf(w, "  impact vs %s: nothing runs; %d %s carried\n", impact.Short(im.Base), im.Total, plural(im.Total, "test", "tests"))
+		return
+	}
+	fmt.Fprintf(w, "  impact vs %s: %d of %d %s selected", impact.Short(im.Base), len(im.Selected), im.Total, plural(im.Total, "test", "tests"))
+	if len(im.Files) > 0 {
+		fmt.Fprintf(w, ", plus every test of %d changed test %s", len(im.Files), plural(len(im.Files), "file", "files"))
+	}
+	fmt.Fprintln(w)
+	for _, f := range im.Files {
+		fmt.Fprintf(w, "    run  %s (new or changed test file)\n", f)
+	}
+	for _, p := range im.Selected {
+		fmt.Fprintf(w, "    run  %s: %s\n", p.Key, p.Why)
+	}
+	if verbose {
+		for _, c := range im.Changed {
+			fmt.Fprintf(w, "    changed  %s\n", c)
+		}
+	}
 }
 
 // writeSites prints a module's mutation sites: the total, one line per
