@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/measure"
@@ -301,16 +302,11 @@ func touches(f findings.Finding, set map[string]bool) bool {
 
 // accept marks the findings an active decision accepts.
 func accept(ctx context.Context, s *store.Store, fs []findings.Finding, now time.Time) error {
-	events, err := s.Decisions(ctx)
+	set, err := decisions.Load(ctx, s, now)
 	if err != nil {
 		return err
 	}
-	state := store.DecisionState(events)
-	for i := range fs {
-		if d, ok := state[fs[i].Key]; ok && d.Active(now) {
-			fs[i].Status = findings.Accepted
-		}
-	}
+	set.Apply(fs)
 	return nil
 }
 

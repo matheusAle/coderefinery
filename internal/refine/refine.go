@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/footprint"
@@ -450,17 +451,11 @@ func (j *judge) footprintReport() {
 
 // decide marks findings an active decision accepts (§4.2).
 func (j *judge) decide(ctx context.Context, s *store.Store) error {
-	events, err := s.Decisions(ctx)
+	set, err := decisions.Load(ctx, s, j.opts.Now())
 	if err != nil {
 		return err
 	}
-	state := store.DecisionState(events)
-	now := j.opts.Now()
-	for i := range j.res.Findings {
-		if dec, ok := state[j.res.Findings[i].Key]; ok && dec.Verdict == store.Accept && dec.Active(now) {
-			j.res.Findings[i].Status = findings.Accepted
-		}
-	}
+	set.Apply(j.res.Findings)
 	return nil
 }
 
