@@ -558,10 +558,10 @@ func TestJavaFilesComposeTheMavenRun(t *testing.T) {
 		"-Djacoco.destFile=/r/.metrics/tests/java/coverage/jacoco.exec",
 		"-Djacoco.dataFile=/r/.metrics/tests/java/coverage/jacoco.exec",
 	}
-	if got := f.MavenArgs("a.*:b.*"); !reflect.DeepEqual(got, want) {
+	if got := f.MavenArgsFor("a.*:b.*", ""); !reflect.DeepEqual(got, want) {
 		t.Errorf("args:\n got %q\nwant %q", got, want)
 	}
-	if got := f.MavenArgs(""); !strings.HasPrefix(got[1], `-DargLine=@{coderefineryAgent} "-D`) {
+	if got := f.MavenArgsFor("", ""); !strings.HasPrefix(got[1], `-DargLine=@{coderefineryAgent} "-D`) {
 		t.Errorf("no includes: %q", got[1])
 	}
 	if !reflect.DeepEqual(f.Stale(), []string{f.Exec, f.Runtime, f.Map}) {

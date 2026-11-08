@@ -37,7 +37,7 @@ func TestJavaFootprintsExtendTheMavenRunWithTheListener(t *testing.T) {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
 	files := footprint.NewJavaFiles(p.out)
-	if want := append(append([]string(nil), mavenRun...), files.MavenArgs("shop.*")...); !reflect.DeepEqual(p.steps[0].argv, want) {
+	if want := append(append([]string(nil), mavenRun...), files.MavenArgsFor("shop.*", "")...); !reflect.DeepEqual(p.steps[0].argv, want) {
 		t.Errorf("argv:\n got %q\nwant %q", p.steps[0].argv, want)
 	}
 	if !strings.HasPrefix(files.Classes, filepath.Join(root, ".metrics", "tests", "java")+string(filepath.Separator)) ||
@@ -122,7 +122,7 @@ func TestJavaPlanReusesTheProjectsOwnJacocoAgent(t *testing.T) {
 	p := preparedPlan(t, root, m, Options{Footprints: true})
 	files := footprint.NewJavaFiles(p.out)
 	want := append([]string{"mvn", "-q", "test", "org.jacoco:jacoco-maven-plugin:0.8.16:report", "-Dmaven.test.failure.ignore=true",
-		"-Dsurefire.skipAfterFailureCount=0"}, files.MavenArgs("shop.*")...)
+		"-Dsurefire.skipAfterFailureCount=0"}, files.MavenArgsFor("shop.*", "")...)
 	if p.hint != "" || !reflect.DeepEqual(p.steps[0].argv, want) {
 		t.Fatalf("argv:\n got %q\nwant %q", p.steps[0].argv, want)
 	}

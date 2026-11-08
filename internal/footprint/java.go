@@ -144,17 +144,14 @@ func (f JavaFiles) compile(javac, name string, args ...string) error {
 	return fmt.Errorf("%s %s: %v: %s", javac, filepath.Base(src), err, strings.TrimSpace(string(out)))
 }
 
-// MavenArgs are the run's extra Maven properties: prepare-agent writes the
+// MavenArgsFor are the run's extra Maven properties: prepare-agent writes the
 // agent into its own property, which a composed argLine extends with the
 // project's packages (includes), the listener's dir and Jupiter's
 // parallelism off; the agent file is ours, and the report reads it.
-func (f JavaFiles) MavenArgs(includes string) []string {
-	return f.MavenArgsFor(includes, "")
-}
-
-// MavenArgsFor is MavenArgs when the project's own prepare-agent execution
-// writes the agent line to property (its explicit propertyName; "" when it
-// takes ours from -Djacoco.propertyName).
+//
+// property is the property a project's own prepare-agent execution writes
+// the agent line to when it names one explicitly; "" when the agent takes
+// ours from -Djacoco.propertyName.
 func (f JavaFiles) MavenArgsFor(includes, property string) []string {
 	if property == "" {
 		property = "coderefineryAgent"
