@@ -72,6 +72,9 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 			return Command{Argv: append(append(append([]string(nil), argv...), "--"), args...), Env: env}
 		}
 	case "java":
+		if len(argv) == 0 || argv[0] != "mvn" {
+			return nil, "only Maven projects have a built-in mutant command: pass --test-command"
+		}
 		a.tool, a.reportDir, a.noReport = "surefire", filepath.Join("target", "surefire-reports"), "Maven wrote no Surefire reports"
 		a.selects = true
 		a.build = func(_ string, tests []string) Command {

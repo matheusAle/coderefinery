@@ -149,11 +149,18 @@ func jestIgnorePatterns(dir, root string) ([]string, error) {
 // rewrites the argv (Jest's wrapper).
 func nodeMutate(runner, rel string, adjust func([]string) []string) *MutateCommand {
 	prefix := modulePrefix(rel)
-	return &MutateCommand{Tool: runner, Selects: true, Command: func(_, results string, tests []string) testplan.Command {
+	// Mocha adds positional files to its configured spec (the script's globs or
+	// .mocharc's spec) instead of replacing it: a file cannot narrow it, so
+	// every Mocha mutant runs the whole suite.
+	selects := runner != "mocha"
+	return &MutateCommand{Tool: runner, Selects: selects, Command: func(_, results string, tests []string) testplan.Command {
 		args, env := testrun.NodeReporter(runner, results)
 		argv := []string{"npm", "test", "--"}
 		seen := map[string]bool{}
 		for _, id := range tests {
+			if !selects {
+				break
+			}
 			file, _, _ := strings.Cut(id, "::")
 			file = strings.TrimPrefix(file, prefix)
 			if file == "" || seen[file] {

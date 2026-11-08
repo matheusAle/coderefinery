@@ -195,4 +195,11 @@ func TestNodeMutateNarrowsToTheSelectedTestFilesBeforeTheReporters(t *testing.T)
 	if full := strings.Join(nodeMutate("mocha", ".", nil).Command("/w", "/w/r.xml", nil).Argv, " "); !strings.HasPrefix(full, "npm test -- --reporter mocha-junit-reporter") {
 		t.Errorf("full suite %q", full)
 	}
+	// Mocha appends file arguments to its configured spec (checked with
+	// mocha 11: `npm test -- test/a.spec.js` still ran b.spec.js), so it is
+	// never narrowed: no file argument, Selects false
+	mocha := nodeMutate("mocha", "web", nil)
+	if got := strings.Join(mocha.Command("/w", "/w/r.xml", ids).Argv, " "); mocha.Selects || !strings.HasPrefix(got, "npm test -- --reporter mocha-junit-reporter") || strings.Contains(got, "a.test.js") {
+		t.Errorf("mocha %q selects=%v", got, mocha.Selects)
+	}
 }

@@ -39,6 +39,9 @@ func TestAttributionPlansPerLanguage(t *testing.T) {
 			t.Errorf("%s %v has no reporter", lang, plan)
 		}
 	}
+	if _, hint := newAttribution(root, "A.java", "java", Command{Argv: []string{"./gradlew", "test"}}, root, ""); hint != "only Maven projects have a built-in mutant command: pass --test-command" {
+		t.Errorf("a Gradle plan never falls back to Maven: %q", hint)
+	}
 	writeFile(t, filepath.Join(root, "jest", "package.json"), `{"scripts":{"test":"jest"}}`)
 	if _, hint := newAttribution(root, "x", "typescript", Command{Argv: []string{"npm", "test"}}, filepath.Join(root, "jest"), ""); hint != "install jest-junit: npm i -D jest-junit" {
 		t.Errorf("jest hint %q", hint)

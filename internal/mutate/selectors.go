@@ -51,8 +51,9 @@ func goRunArgs(ids []string) []string {
 
 // nodeTestFiles is the test files of the ids, relative to the module (the
 // npm test cwd): Vitest filters by path substring, Jest by a path regexp
-// (escaped, so the file matches itself). Mocha replaces its spec list with
-// positional files, so it is never narrowed.
+// (escaped, so the file matches itself). Mocha adds positional files to its
+// configured spec (script globs or .mocharc) instead of replacing it, so it
+// is never narrowed (measure's plan_typescript.go does the same).
 func nodeTestFiles(runner, moduleRel string, ids []string) []string {
 	if runner != "vitest" && runner != "jest" {
 		return nil

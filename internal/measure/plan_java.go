@@ -44,9 +44,20 @@ func (java) Plan(env Env) (*Plan, error) {
 			Command: func(string, string, []string) testplan.Command {
 				return testplan.Command{Argv: []string{"mvn", "-q", "test", "-Dsurefire.skipAfterFailureCount=0", "-Djacoco.skip=true"}}
 			}}
-	} else if env.Level.PerTest {
-		p.Footprints = nil
-		p.Note = joinNotes(p.Note, "Gradle has no per-test collector yet (Maven has one): level 0 data only")
+	} else {
+		gradle := "gradle"
+		if fileExists(filepath.Join(dir, "gradlew")) {
+			gradle = "./gradlew"
+		}
+		// cleanTest: the test task runs even when Gradle thinks it is up to date
+		p.Mutate = &MutateCommand{Tool: "gradle", ReportDir: filepath.Join("build", "test-results", "test"),
+			Command: func(string, string, []string) testplan.Command {
+				return testplan.Command{Argv: []string{gradle, "cleanTest", "test", "--continue"}}
+			}}
+		if env.Level.PerTest {
+			p.Footprints = nil
+			p.Note = joinNotes(p.Note, "Gradle has no per-test collector yet (Maven has one): level 0 data only")
+		}
 	}
 	if env.Level.Coverage && mp.Coverage != "" {
 		report, files := mp.Coverage, env.Module.Files

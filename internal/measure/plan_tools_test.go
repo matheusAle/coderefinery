@@ -7,6 +7,7 @@ package measure
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -205,4 +206,49 @@ func TestPerTestDegradesInOneLineWithoutACollector(t *testing.T) {
 			t.Error("planning installs nothing")
 		}
 	})
+}
+
+// Parallel mutation workers never share a cargo build dir: the mutant
+// command points CARGO_TARGET_DIR into the worker, whatever the
+// environment or a .cargo/config target-dir say.
+func TestRustMutantsBuildInTheWorkersOwnTargetDir(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	writeMode(t, filepath.Join(root, "Cargo.toml"), "[package]\nname='calc'\n", 0o666)
+	writeMode(t, filepath.Join(root, "src", "lib.rs"), "fn a() {}\n", 0o666)
+	fakeTools(t, map[string]string{"cargo-nextest": "exit 0", "cargo-llvm-cov": "exit 0"})
+	for _, shared := range []string{"", "/shared/target"} {
+		t.Setenv("CARGO_TARGET_DIR", shared)
+		l, _ := Lookup("rust")
+		p, err := l.Plan(planEnv(root, "rust", ".", Level{Coverage: true}))
+		if err != nil || p.Hint != "" || p.Mutate == nil {
+			t.Fatalf("plan %+v (%v)", p, err)
+		}
+		w1 := p.Mutate.Command("/w/1/crate", "", nil)
+		w2 := p.Mutate.Command("/w/2/crate", "", nil)
+		if !reflect.DeepEqual(w1.Env, []string{"CARGO_TARGET_DIR=/w/1/crate/target"}) || !reflect.DeepEqual(w2.Env, []string{"CARGO_TARGET_DIR=/w/2/crate/target"}) {
+			t.Errorf("CARGO_TARGET_DIR=%q: worker envs %v %v", shared, w1.Env, w2.Env)
+		}
+		if strings.Join(w1.Argv[:3], " ") != "cargo nextest run" {
+			t.Errorf("argv %v", w1.Argv)
+		}
+	}
+}
+
+// A Gradle module's mutants run Gradle (never Maven), with the test task
+// forced to run and its JUnit reports read from build/test-results/test.
+func TestGradleMutantsRunGradle(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	writeMode(t, filepath.Join(root, "gradlew"), "#!/bin/sh\n", 0o755)
+	writeMode(t, filepath.Join(root, "build.gradle"), "plugins { id 'jacoco' }\n", 0o666)
+	writeMode(t, filepath.Join(root, "src", "main", "java", "A.java"), "class A {}\n", 0o666)
+	l, _ := Lookup("java")
+	p, err := l.Plan(planEnv(root, "java", ".", Level{Coverage: true}))
+	if err != nil || p.Hint != "" || p.Tool != "gradle" || p.Mutate == nil {
+		t.Fatalf("plan %+v (%v)", p, err)
+	}
+	c := p.Mutate.Command("/w/1", "/w/1/.coderefinery/results.xml", []string{"src/test/java/ATest.java::ATest::x"})
+	if !reflect.DeepEqual(c.Argv, []string{"./gradlew", "cleanTest", "test", "--continue"}) || p.Mutate.Tool != "gradle" ||
+		p.Mutate.ReportDir != filepath.Join("build", "test-results", "test") || p.Mutate.Selects {
+		t.Errorf("mutant command %+v %+v", c, p.Mutate)
+	}
 }
