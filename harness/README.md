@@ -1,19 +1,32 @@
 # coderefinery verification harness
 
 This harness runs coderefinery and the upstream Python tools (crapper, dryer,
-mutator) on the same fixture projects and compares what they produce: exit
-code, stdout, every file under `.metrics/`, and (for information) stderr.
+mutator) on the same fixture projects and compares what they produce. It has
+two programs:
+
+* **`cmd/oracle`, the value oracle** (the redesign's check, docs/design-cli.md §7):
+  compares only the numbers: per function complexity, coverage and CRAP; per
+  duplicate pair the score; per mutation site the outcome. See
+  [Value oracle](#value-oracle-cmdoracle).
+* **`cmd/compare`, byte parity** (until Phase 2 deletes it): exit code,
+  stdout, every file under `.metrics/`, and (for information) stderr.
+
 Everything lives inside `/Users/matheusale/workspaces/ub-mode`.
 
 ```
 harness/
   env.sh            source first: isolates every cache, venv and toolchain path
-  run.sh            matrix runner (wraps cmd/compare)
-  matrix.txt        the variant matrix
-  cmd/compare/      the comparison program (stdlib-only Go, module coderefinery/harness)
+  run.sh            matrix runner (wraps cmd/compare; `run.sh oracle ...` wraps cmd/oracle)
+  matrix.txt        the byte-parity variant matrix
+  oracle.txt        the value-oracle matrix
+  cmd/oracle/       the value oracle (stdlib-only Go, module coderefinery/harness)
+  cmd/compare/      the byte-parity comparison program
+  internal/matrix/  matrix files and command templates (both programs)
+  internal/fixture/ fixture copies and command runs (both programs)
   internal/edn/     EDN parser + structural comparison
-  internal/textdiff unified line diff
-  golden/<tool>/<fixture>/<variant>/   recorded upstream outputs
+  internal/textdiff unified line diff (cmd/compare only)
+  values/<tool>/<fixture>/<variant>.json   recorded upstream VALUES (oracle golden mode)
+  golden/<tool>/<fixture>/<variant>/   recorded upstream outputs (byte parity)
   UPSTREAM.md       upstream commits, test-suite results, quirks, nondeterminism
   logs/             upstream pytest logs, record/selftest logs
 fixtures/           pristine fixture projects (never run in place) + setup.sh
@@ -29,6 +42,7 @@ harness/run.sh test              # harness unit tests
 harness/run.sh selftest          # upstream vs golden: must be 36/36 PASS
 harness/run.sh check             # coderefinery vs golden (bin/coderefinery)
 harness/run.sh live              # coderefinery vs upstream, both running at the same time
+harness/run.sh oracle            # value oracle: coderefinery vs harness/values (no upstream needed)
 ```
 
 `run.sh` modes:
@@ -76,7 +90,167 @@ harness/run.sh live -fixture go -variant full -max-diffs 20
 The exit status is 0 when every selected case passes, 1 when any fails or
 errors, and 2 on a usage error.
 
-## What a case compares
+## Value oracle (`cmd/oracle`)
+
+```bash
+harness/run.sh oracle                      # golden: ours vs harness/values/ (CI; upstream not needed)
+harness/run.sh oracle live [-serial]       # upstream and ours on separate copies of each fixture
+harness/run.sh oracle record               # run upstream, rewrite harness/values/
+harness/run.sh oracle selftest             # upstream vs harness/values/: nondeterminism check
+harness/run.sh oracle -tool mutate -fixture go,python -max-diffs 30
+harness/run.sh oracle -adapter store       # read ours from the new surface (Phase 2)
+```
+
+Each case copies the fixture to `.local/scratch/oracle/<side>/<case>/<fixture>`
+(the only directory the oracle ever removes; one oracle run at a time per
+checkout, a second one refuses to start), runs the tool, and **projects** what
+it wrote onto rows. Only the rows are judged:
+
+| tool | row key | values | from upstream / `-adapter metrics` |
+|---|---|---|---|
+| crap | (namespace, name); a repeated key is a multiset | complexity, coverage %, CRAP (coverage and CRAP `nil` without coverage) | `.metrics/crap.edn` `:entries` |
+| dry | the pair of spans (file, start line, end line), sides sorted | score | `.metrics/dry.edn` `:candidates`; no file after exit 0 = no candidates (dryer has no `.js`) |
+| mutate | site: file, namespace, form, byte span, original, replacement | outcome: killed, survived or uncovered | `.metrics/mutate/**.edn` `:outcomes`, plus uncovered sites (below) |
+
+Formats, stdout, stderr and exit codes are not compared. An exit code that
+means "no valid values" (crapper/dryer ≠ 0, mutator ∉ {0, 3}, a timeout, a
+crash) is an ERROR, never an empty set.
+
+**Uncovered sites.** mutator's snapshots hold killed/survived per site but
+only a per-form *count* of uncovered sites. Every mutate fixture therefore has
+an `include-uncovered` case (`--no-coverage`: every site runs), and it is the
+*universe* of that fixture: a `full` case's uncovered sites are the universe's
+sites that did not run. The projection is refused unless the result matches
+each form's `:uncovered` count and every site that ran is in the universe.
+Selecting a `full` case selects its universe case too (it runs first).
+
+**Tolerance.** Default: exact at upstream's rounding. Both sides are rounded
+to the places upstream prints (crapper 4 for coverage and CRAP, dryer 12 for
+scores) and must then be equal; complexity is an exact integer. So an
+unrounded store value passes when it rounds to upstream's number and a change
+in the last printed digit fails. `-float-tol X` replaces this with
+|want − got| ≤ X (never for complexity or outcomes).
+
+**Mutant timeouts.** A timeout counts as killed (upstream has no timeout
+status), and a slow mutant under CPU load can flip from survived to killed.
+The metrics adapter cannot see timeouts, so they are kept out of play: ours
+runs with `--min-timeout 300` (`-ours-mutate-args`, store adapter
+`-min-timeout`) and upstream with `--timeout-factor 1000`
+(`-upstream-mutate-args`, used by `record` too). No fixture mutant hangs, so
+neither value changes an outcome. The store records timeouts (`mutant.sentinel
+= '<timeout>'`): with `-adapter store -timeout-flakes`, a site killed by a
+timeout on one side and survived on the other is printed as `flake` and does
+not fail the case. Default off: a flake is a mismatch.
+
+**Report.** One row per case (`WANT`/`GOT` row counts, `DIFFS`, `PASS`/`FAIL`/
+`ERROR`), then for each case that did not pass its error or its first
+`-max-diffs` (10) value diffs. With a copy of `values/` seeded with three
+changes (a CRAP, an outcome, a deleted uncovered row) and `-values <copy>`:
+
+```
+=== FAIL crap/python/coverage  args=[]
+  value    shop.reports _grade crap: want 32.2441, got 32.244
+
+=== FAIL mutate/python/full  args=[]
+  value    src/shop/pricing.py shop.pricing.Cart defn/add [223,224) "1"->"0" outcome: want survived, got killed
+  extra    src/shop/pricing.py shop.pricing.Cart defn/expensive [564,565) ">"->">="  got outcome=uncovered
+
+SUMMARY mode=golden adapter=metrics cases=86 PASS=84 FAIL=2 ERROR=0 | crap 29/30 dry 32/32 mutate 23/24 | rows=802 diffs=3 flakes=0
+```
+
+`missing`/`extra` name a row only one side has; `(#n)` marks the n-th row of
+a repeated key.
+
+Exit 0 when every case passes, 1 on any FAIL or ERROR, 2 on a usage error.
+
+### Oracle matrix (`oracle.txt`)
+
+Only variants that change values. Args are upstream's.
+
+| tool | variant | args | fixtures |
+|---|---|---|---|
+| crap | `coverage` | (none) | the 12 below + `react`, `react-jsx` |
+| crap | `no-coverage` | `--no-coverage` | the 12 + `react`, `react-jsx`, `rust-footprints`, `java-footprints` |
+| dry | `default` | `--threshold 0.8` (the new default; upstream's own is 0.82) | as crap `no-coverage` |
+| dry | `loose` | `--min-lines 3 --min-nodes 5 --threshold 0.8` | as crap `no-coverage` |
+| mutate | `include-uncovered` | `--no-coverage` (the universe) | the 12 |
+| mutate | `full` | (none) | the 12 |
+
+The 12: `python typescript javascript go python-footprints go-footprints
+ts-footprints js-footprints python-tests go-tests ts-tests js-jest-tests`.
+Left out: Rust and Java coverage (upstream needs `cargo llvm-cov` from a
+`.tool-versions`-pinned toolchain and `mvn`; without them it scores 0 %, an
+environment value, not a tool value) and their mutants (no coverage, a cargo
+or Maven build per mutant); `react` mutants (2 × 2.5 min, React operators are
+coderefinery-only anyway). `mutate/go*/full` pins upstream bug #3 (every site
+uncovered): the store adapter, which measures Go coverage, is expected to
+differ there until Phase 2 records that as an oracle deviation.
+
+### Adapters
+
+`-adapter metrics` (default today) runs `-ours` (`{repo_root}/bin/coderefinery
+{tool} {args}`, the old commands) and reads `.metrics/` exactly as for
+upstream. `-adapter store` runs `-bin` (`{repo_root}/bin/coderefinery`) once
+per step in the same fixture copy and reads the last step's stdout:
+
+| case | steps (each also gets `--set react.split=false`) |
+|---|---|
+| crap | `measure [--no-coverage]`, `assay --only crap --report-only --set thresholds.crap=0`, `export --json -` |
+| dry | `assay --only dry --report-only --set dry.min-lines=N --set dry.min-nodes=N --set thresholds.dry=X`, `export --json -` |
+| mutate | `measure --mutants=all [--include-uncovered] --min-timeout 300`, `export --json -` |
+
+An upstream flag without a translation (`storeSteps` in `cmd/oracle/store.go`)
+is an error. The export document the adapter reads (`schema` 1; every other
+key is ignored):
+
+```json
+{"schema": 1,
+ "findings": [
+   {"kind": "crap", "key": "crap:<file>#<ns>/<name>", "value": 32.244,
+    "detail": {"ns": "shop.reports", "name": "_grade", "cc": 6, "coverage": 10.0, "crap": 32.244}},
+   {"kind": "dup", "key": "dup:<a>|<b>", "value": 1.0,
+    "detail": {"a": {"file": "src/shop/reports.py", "start_line": 4, "end_line": 12},
+               "b": {"file": "src/shop/reports.py", "start_line": 15, "end_line": 23}}}],
+ "layers": {"mutants": [
+   {"file": "src/shop/pricing.py", "ns": "shop.pricing.Cart", "form": "defn/add",
+    "start_byte": 244, "end_byte": 245, "op": "…", "original": "<", "replacement": "<=",
+    "label": "", "outcome": "survived", "sentinel": ""}]}}
+```
+
+* crap rows are the `crap` findings; `thresholds.crap=0` makes every function
+  one. `detail.coverage`/`detail.crap` are `null` without coverage. ns and
+  name come from `detail`, not the key (both may contain `/`).
+* dry pairs are the `dup` findings at `thresholds.dry`; `value` is the score.
+* mutants are `layers.mutants`, one per `mutant` row of the snapshot joined
+  with its `func` (file, ns, form). `label` ≠ `""` (React operators) is
+  dropped; `sentinel: "<timeout>"` marks a timeout kill.
+
+**Phase 2 flip**:
+1. Make `export --json` emit the shape above, or change `projectExport` (and
+   `testdata/repo/outputs/store/`) to the shape it settled on.
+2. Run `harness/run.sh oracle -adapter store` until it passes. Expected
+   deltas: `mutate/go*/full` (bug #3), recorded as oracle deviations.
+3. Make `store` the default of `-adapter`; the metrics adapter stays, it is
+   how upstream is read, but drop `-ours`/`-ours-mutate-args` (old commands).
+4. Delete `cmd/compare`, `matrix.txt`, `golden/`, `internal/textdiff` and the
+   byte-parity sections of this README; `run.sh` keeps only the oracle modes.
+
+### Tests
+
+`harness/run.sh test` runs the oracle's unit tests (rounding and tolerance,
+multisets, pair order, outcomes, timeout flakes, both adapters, the universe
+checks, the store step translation) and smoke tests that run the whole program
+on `cmd/oracle/testdata/repo` with fake tools: clean output passes, a seeded
+change in one value per tool (CRAP 32.244 → 32.2441, score …429 → …428, one
+outcome killed → survived) fails with exactly that diff, live mode, the store
+adapter, timeout flakes, and `record` reproducing the golden files byte for
+byte.
+
+## Byte parity (`cmd/compare`)
+
+The pre-redesign check; Phase 2 deletes it with the old commands.
+
+### What a case compares
 
 Each case copies `fixtures/<fixture>` to a fresh scratch directory
 `.local/scratch/<run-id>/<side>/<tool>__<fixture>__<variant>/<fixture>`. On
@@ -102,7 +276,7 @@ a unified diff of stdout, and EDN differences with paths such as
 SUMMARY mode=golden cases=36 PASS=36 FAIL=0 ERROR=0 | metrics files=55 semantic-equal=55 raw-equal=55 | stderr-equal=36/36
 ```
 
-### Normalisation (applied to both sides)
+#### Normalisation (applied to both sides)
 
 * The scratch root (plus its `/private` and symlink-resolved forms) becomes
   `<ROOT>`, and the repo root becomes `<REPO_ROOT>`.
@@ -119,7 +293,7 @@ SUMMARY mode=golden cases=36 PASS=36 FAIL=0 ERROR=0 | metrics files=55 semantic-
 `UPSTREAM.md` explains why each rule is needed. Mutator's timeouts are not
 masked; they are kept out of play instead (next section).
 
-### Mutant timeouts
+#### Mutant timeouts
 
 A mutant's timeout is `max(2 s, 10 × baseline)`, from one baseline run. Under
 heavy CPU load a slow mutant used to flip from survived to killed. Every
@@ -135,7 +309,7 @@ run is cut off, and no fixture mutant hangs (the longest case runs under a
 minute at load 170). Pass `-ours-mutate-args ''` to run the bare matrix row.
 `argv.txt` records the arguments the next `record` actually used.
 
-## Variant matrix (`matrix.txt`)
+### Variant matrix (`matrix.txt`)
 
 `*` means every fixture: python, typescript, javascript, go. That makes 36
 cases.
