@@ -27,15 +27,16 @@ const (
 
 // attribution is how one plan reports per-test results.
 type attribution struct {
-	root, cwd  string // project root and the real plan cwd
-	moduleRel  string // cwd relative to root: the prefix that makes IDs repo-relative
-	tool       string // testresult tool hint ("" = sniff)
-	goOutput   bool   // go test -json: parse the captured output
-	reportDir  string // Surefire: the reports dir, relative to cwd
-	reportFile string // nextest: the JUnit file, relative to cwd
-	noReport   string // the hint when the baseline writes no parseable report
-	build      func(results string, tests []string) Command
-	narrow     map[string]map[int][]string // python: module-relative file -> line -> node ids
+	root, cwd  string                                       // project root and the real plan cwd
+	moduleRel  string                                       // cwd relative to root: the prefix that makes IDs repo-relative
+	tool       string                                       // testresult tool hint ("" = sniff)
+	goOutput   bool                                         // go test -json: parse the captured output
+	reportDir  string                                       // Surefire: the reports dir, relative to cwd
+	reportFile string                                       // nextest: the JUnit file, relative to cwd
+	noReport   string                                       // the hint when the baseline writes no parseable report
+	build      func(results string, tests []string) Command // tests: canonical ids to narrow to, nil = all
+	selects    bool                                         // build honours tests (selectors.go)
+	narrow     map[string]map[int][]string                  // python: module-relative file -> line -> node ids
 }
 
 // cacheKey separates attributed baselines from plain ones.
@@ -63,16 +64,18 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		if len(argv) < 3 || argv[len(argv)-1] != "pytest" {
 			return nil, "unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command"
 		}
-		a.tool, a.noReport = "pytest", "pytest wrote no JUnit report: is pytest installed for "+argv[0]+"?"
+		a.tool, a.noReport, a.selects = "pytest", "pytest wrote no JUnit report: is pytest installed for "+argv[0]+"?", true
 		a.build = func(results string, tests []string) Command {
 			args := append(append(append([]string(nil), argv...), testrun.PytestReporter(results)...), tests...)
 			return Command{Argv: args}
 		}
 		a.narrow = pythonContexts(root, cwd)
 	case "go":
-		a.tool, a.goOutput, a.noReport = "go", true, "go test -json wrote no test events"
+		a.tool, a.goOutput, a.noReport, a.selects = "go", true, "go test -json wrote no test events", true
 		pkg := argv[len(argv)-1]
-		a.build = func(string, []string) Command { return Command{Argv: []string{"go", "test", "-json", "-count=1", pkg}} }
+		a.build = func(_ string, tests []string) Command {
+			return Command{Argv: append(append([]string{"go", "test", "-json", "-count=1"}, goRunArgs(tests)...), pkg)}
+		}
 	case "typescript":
 		runner, hint := testrun.NodeRunner(cwd)
 		if hint == "" {
@@ -81,15 +84,18 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 		if hint != "" {
 			return nil, hint
 		}
-		a.tool, a.noReport = runner, runner+" wrote no JUnit report"
-		a.build = func(results string, _ []string) Command {
+		a.tool, a.noReport, a.selects = runner, runner+" wrote no JUnit report", runner != "mocha"
+		moduleRel := a.moduleRel
+		a.build = func(results string, tests []string) Command {
 			args, env := testrun.NodeReporter(runner, results)
+			args = append(args, nodeTestFiles(runner, moduleRel, tests)...)
 			return Command{Argv: append(append(append([]string(nil), argv...), "--"), args...), Env: env}
 		}
 	case "java":
 		a.tool, a.reportDir, a.noReport = "surefire", filepath.Join("target", "surefire-reports"), "Maven wrote no Surefire reports"
-		a.build = func(string, []string) Command {
-			return Command{Argv: append(append([]string(nil), argv...), "-Dsurefire.skipAfterFailureCount=0")}
+		a.selects = true
+		a.build = func(_ string, tests []string) Command {
+			return Command{Argv: append(append(append([]string(nil), argv...), "-Dsurefire.skipAfterFailureCount=0"), javaTestArgs(tests)...)}
 		}
 	case "rust":
 		if _, err := exec.LookPath("cargo-nextest"); err != nil {
@@ -100,8 +106,9 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 			_ = os.WriteFile(config, []byte(testrun.NextestConfig), 0o666)
 		}
 		a.tool, a.reportFile, a.noReport = "nextest", filepath.Join("target", "nextest", "coderefinery", "junit.xml"), "cargo nextest wrote no JUnit report"
-		a.build = func(results string, _ []string) Command {
-			cmd := Command{Argv: append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...)}
+		a.selects = true
+		a.build = func(results string, tests []string) Command {
+			cmd := Command{Argv: append(append([]string{"cargo", "nextest", "run"}, testrun.NextestArgs(config)...), rustFilterArgs(tests)...)}
 			if os.Getenv("CARGO_TARGET_DIR") != "" {
 				// one shared build dir would let parallel workers run each other's mutant
 				cmd.Env = []string{"CARGO_TARGET_DIR=" + filepath.Dir(filepath.Dir(filepath.Dir(results)))}
