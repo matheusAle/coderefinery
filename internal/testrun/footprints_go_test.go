@@ -32,7 +32,7 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	}
 	exe, _ := os.Executable()
 	script, err := os.ReadFile(files.Exec)
-	if err != nil || !strings.Contains(string(script), "exec '"+exe+"' test --go-exec '"+files.Tests+"' '"+root+"' \"$@\"") {
+	if err != nil || !strings.Contains(string(script), "exec '"+exe+"' __go-exec '"+files.Tests+"' '"+root+"' \"$@\"") {
 		t.Errorf("the wrapper is written under .metrics and calls this binary back: %v\n%s", err, script)
 	}
 	if !strings.HasPrefix(files.Exec, filepath.Join(root, ".metrics", "tests", "go")+string(filepath.Separator)) {
@@ -46,15 +46,5 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	if !reflect.DeepEqual(plain.steps[0].argv, []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverprofile=" + profile, "./..."}) ||
 		plain.footprints != nil || !reflect.DeepEqual(plain.cleanup, []string{profile}) {
 		t.Errorf("plain plan changed: %+v", plain.steps)
-	}
-}
-
-func TestGoExecIsAHiddenModeOfTest(t *testing.T) {
-	code, stdout, stderr := runTest(t, footprint.GoExecFlag, "only-one-arg")
-	if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: coderefinery test --go-exec <tests dir> <module dir> <test binary>") {
-		t.Errorf("exit %d stdout %q stderr %q", code, stdout, stderr)
-	}
-	if strings.Contains(Help, "--go-exec") {
-		t.Error("--go-exec is not in the help")
 	}
 }

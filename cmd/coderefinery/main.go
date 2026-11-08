@@ -13,6 +13,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/cli"
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/dry"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/mutate"
 	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/selfupdate"
@@ -98,6 +99,8 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		return 0
 	case "update":
 		return selfupdate.Main(args[1:], stdout, stderr, selfupdate.Options{Binary: bin})
+	case footprint.GoExecCommand: // hidden: the Go per-test collector's go test -exec wrapper calls it
+		return footprint.GoExec(args[1:], stdout, stderr)
 	}
 	if cli.Handles(args) {
 		return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine}, stdout, stderr)

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/cliutil"
-	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/pyfmt"
 )
 
@@ -123,12 +122,8 @@ func ParseArgs(args []string) Options {
 	return opts
 }
 
-// Main runs `coderefinery test` and returns the exit code. The hidden
-// --go-exec mode is the Go footprint collector's `go test -exec` wrapper.
+// Main runs `coderefinery test` and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == footprint.GoExecFlag {
-		return footprint.GoExec(args[1:], stdout, stderr)
-	}
 	opts := ParseArgs(args)
 	return cliutil.Main(opts.Help, opts.Message, opts.ExitCode, "coderefinery test", stdout, stderr, func() (int, error) {
 		return Run(opts, stdout, stderr)

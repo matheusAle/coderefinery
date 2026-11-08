@@ -30,11 +30,11 @@ import (
 )
 
 // TestMain lets this test binary stand in for coderefinery when the Go
-// footprint wrapper calls it back (`<exe> test --go-exec ...`), as
+// footprint wrapper calls it back (`<exe> __go-exec ...`), as
 // cmd/coderefinery's tests do.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "test" {
-		os.Exit(testrun.Main(os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == footprint.GoExecCommand {
+		os.Exit(footprint.GoExec(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }

@@ -234,10 +234,10 @@ func requireTools(t *testing.T, names ...string) {
 }
 
 // TestMain lets the test binary stand in for coderefinery as the Go
-// footprint collector's `go test -exec` wrapper (`<exe> test --go-exec`).
+// footprint collector's `go test -exec` wrapper (`<exe> __go-exec`).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 2 && os.Args[1] == "test" && os.Args[2] == footprint.GoExecFlag {
-		os.Exit(footprint.GoExec(os.Args[3:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == footprint.GoExecCommand {
+		os.Exit(footprint.GoExec(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }

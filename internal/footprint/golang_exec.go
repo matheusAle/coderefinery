@@ -2,7 +2,7 @@ package footprint
 
 // The Go collector's runner (docs/research/coverage-go.md §2.1, §9): `go test
 // -exec` hands each compiled test binary to a generated wrapper that calls
-// back `coderefinery test --go-exec`. GoExec lists the binary's tests and
+// back `coderefinery __go-exec`. GoExec lists the binary's tests and
 // runs each one in its own process with its own coverprofile, so the
 // footprint of a test is exactly what it executes (no shared process state,
 // no TestMain injection, nothing written into the project). The top-level
@@ -24,9 +24,9 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 )
 
-// GoExecFlag is the hidden `coderefinery test` mode the wrapper runs:
-// `coderefinery test --go-exec <tests dir> <module dir> <binary> <flags>`.
-const GoExecFlag = "--go-exec"
+// GoExecCommand is the hidden command the wrapper runs (not in the usage):
+// `coderefinery __go-exec <tests dir> <module dir> <binary> <flags>`.
+const GoExecCommand = "__go-exec"
 
 // GoFiles are the Go collector's files under a module's output dir.
 type GoFiles struct {
@@ -35,7 +35,7 @@ type GoFiles struct {
 	Tests string // one <package>.prof per test binary: each test's sparse profile
 }
 
-// NewGoFiles lays the files out under out (.metrics/tests/go[/<slug>]).
+// NewGoFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewGoFiles(out string) GoFiles {
 	dir := filepath.Join(out, "footprints")
 	return GoFiles{Dir: dir, Exec: filepath.Join(dir, "go-exec.sh"), Tests: filepath.Join(out, "coverage", "tests")}
@@ -44,13 +44,13 @@ func NewGoFiles(out string) GoFiles {
 // shellQuote is s in single quotes for /bin/sh.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Install writes the wrapper: it runs exe in --go-exec mode for moduleDir.
+// Install writes the wrapper: it runs exe's hidden __go-exec command for moduleDir.
 func (f GoFiles) Install(exe, moduleDir string) error {
 	if err := os.MkdirAll(f.Dir, 0o777); err != nil {
 		return err
 	}
-	script := "#!/bin/sh\n# go test -exec wrapper of coderefinery test --footprints: one process per test.\nexec " +
-		shellQuote(exe) + " test " + GoExecFlag + " " + shellQuote(f.Tests) + " " + shellQuote(moduleDir) + " \"$@\"\n"
+	script := "#!/bin/sh\n# go test -exec wrapper of coderefinery measure --per-test: one process per test.\nexec " +
+		shellQuote(exe) + " " + GoExecCommand + " " + shellQuote(f.Tests) + " " + shellQuote(moduleDir) + " \"$@\"\n"
 	return os.WriteFile(f.Exec, []byte(script), 0o777)
 }
 
@@ -74,7 +74,7 @@ var testName = regexp.MustCompile(`^(Test|Example|Fuzz)[\p{L}\p{N}_]*$`)
 // test binary and the flags go test passes it. It runs in the package dir.
 func GoExec(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 3 {
-		fmt.Fprintln(stderr, "usage: coderefinery test "+GoExecFlag+" <tests dir> <module dir> <test binary> [flags]")
+		fmt.Fprintln(stderr, "usage: coderefinery "+GoExecCommand+" <tests dir> <module dir> <test binary> [flags]")
 		return 2
 	}
 	r := &goRunner{tests: args[0], bin: args[2], stderr: stderr}

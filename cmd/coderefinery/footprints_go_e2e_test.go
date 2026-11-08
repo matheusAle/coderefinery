@@ -16,7 +16,7 @@ import (
 
 // TestMain lets this test binary stand in for coderefinery when it is run
 // as a command: the Go footprint wrapper calls os.Executable() back
-// (`<exe> test --go-exec ...`). Test flags start with -test.
+// (`<exe> __go-exec ...`). Test flags start with -test.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(run(os.Args[1:], selfupdate.Binary{Version: "(devel)", Build: selfupdate.Dev}, os.Stdout, os.Stderr))

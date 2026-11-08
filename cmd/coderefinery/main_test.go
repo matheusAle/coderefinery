@@ -121,3 +121,13 @@ func TestAdditionsAreDispatched(t *testing.T) {
 		}
 	}
 }
+
+func TestGoExecIsAHiddenCommand(t *testing.T) {
+	code, stdout, stderr := runCapture([]string{"__go-exec", "only-one-arg"}, "v1")
+	if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: coderefinery __go-exec <tests dir> <module dir> <test binary>") {
+		t.Errorf("exit %d stdout %q stderr %q", code, stdout, stderr)
+	}
+	if _, help, _ := runCapture([]string{"--help"}, "v1"); strings.Contains(help, "go-exec") {
+		t.Error("__go-exec is not in the usage")
+	}
+}

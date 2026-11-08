@@ -15,10 +15,10 @@ import (
 )
 
 // TestMain lets this test binary stand in for coderefinery when the Go
-// collector's wrapper calls it back (`<exe> test --go-exec ...`).
+// collector's wrapper calls it back (`<exe> __go-exec ...`).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 2 && os.Args[1] == "test" && os.Args[2] == GoExecFlag {
-		os.Exit(GoExec(os.Args[3:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == GoExecCommand {
+		os.Exit(GoExec(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
@@ -329,7 +329,7 @@ func TestGoExecHelpers(t *testing.T) {
 	if b.String() != "=== RUN   T\n=== RUN   T/a\nPASS" || !reflect.DeepEqual(seen, []string{"=== RUN   T", "=== RUN   T/a", "PASS"}) {
 		t.Errorf("passed %q, saw %q", b.String(), seen)
 	}
-	if code := GoExec([]string{"a", "b"}, &b, &b); code != 2 || !strings.Contains(b.String(), "usage: coderefinery test --go-exec") {
+	if code := GoExec([]string{"a", "b"}, &b, &b); code != 2 || !strings.Contains(b.String(), "usage: coderefinery __go-exec <tests dir>") {
 		t.Errorf("usage: %d", code)
 	}
 }
@@ -341,7 +341,7 @@ func TestGoFilesInstallTheWrapperUnderTheOutputDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(files.Exec)
-	if !strings.HasSuffix(string(raw), "exec '/opt/it'\\''s/coderefinery' test --go-exec '"+files.Tests+"' '/src/mod' \"$@\"\n") {
+	if !strings.HasSuffix(string(raw), "exec '/opt/it'\\''s/coderefinery' __go-exec '"+files.Tests+"' '/src/mod' \"$@\"\n") {
 		t.Errorf("script:\n%s", raw)
 	}
 	if info, err := os.Stat(files.Exec); err != nil || info.Mode()&0o100 == 0 {
