@@ -4,10 +4,11 @@ SHELL := /bin/bash
 ENV := source harness/env.sh &&
 PY_CORPUS ?= testdata/python fixtures/python upstream/crapper/src upstream/crapper/tests upstream/dryer/src upstream/mutator/src
 
-.PHONY: build test vet ci treediff dist clean
+.PHONY: build test vet deps ci treediff dist clean
 
+# CGO_ENABLED=0 as in the release: the SQLite driver is pure Go.
 build:
-	$(ENV) go build -o bin/coderefinery ./cmd/coderefinery
+	$(ENV) CGO_ENABLED=0 go build -o bin/coderefinery ./cmd/coderefinery
 
 vet:
 	$(ENV) gofmt -l cmd internal tools testdata | (! grep .) && go vet ./...
@@ -15,7 +16,13 @@ vet:
 test:
 	$(ENV) go test ./...
 
-ci: vet test build
+# The one third-party module (modernc.org/sqlite, docs/design-cli.md §3.1)
+# and its dependencies must match go.sum. Who may import it is checked by
+# internal/store/imports_test.go (part of `make test`).
+deps:
+	$(ENV) go mod verify
+
+ci: vet deps test build
 
 treediff:
 	$(ENV) go run ./tools/treediff -q $(PY_CORPUS)
