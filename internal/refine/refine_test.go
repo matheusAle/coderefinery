@@ -278,7 +278,7 @@ func TestWithoutMutantsKillsAreNotJudged(t *testing.T) {
 		Kills:      "missing mutants: run coderefinery measure --mutants",
 		Levels:     "missing mutants: run coderefinery measure --mutants",
 		Gaps:       "missing coverage+mutants: run coderefinery measure --mutants",
-		Footprints: "missing footprints+mutants: run coderefinery measure --mutants",
+		Footprints: "missing footprints+mutants: run coderefinery measure --per-test --mutants",
 	}
 	if !reflect.DeepEqual(reasons, want) || res.Exit != report.ExitOK || len(res.Findings) != 0 {
 		t.Fatalf("not judged %v, exit %d, findings %v", reasons, res.Exit, keys(res.Findings))

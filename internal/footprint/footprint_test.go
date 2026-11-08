@@ -503,3 +503,24 @@ func TestLineFootprintsClaimNoArm(t *testing.T) {
 		t.Errorf("a branch module next to a line module: %q", rep.Granularity["python"])
 	}
 }
+
+// A JaCoCo branch count lands on its line's decision; its arm is "counted"
+// (the tool says how many branches of the line ran, never which).
+func TestBranchCountUnitsLandOnTheirLinesDecision(t *testing.T) {
+	root := t.TempDir()
+	src := "package a;\nclass A {\n  int f(int x) {\n    if (x > 0) {\n      return 1;\n    }\n    return 0;\n  }\n}\n"
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "A.java"), []byte(src), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	doc := &Doc{Language: "java", Granularity: GranBranchCount, Files: map[string]*File{"src/A.java": {Granularity: GranBranchCount,
+		Lines: []int{4, 5, 7}, Units: []Unit{{ID: "4#1", Kind: GranBranchCount, Line: 4, Arm: 1, Of: 2}, {ID: "4#2", Kind: GranBranchCount, Line: 4, Arm: 2, Of: 2}}}},
+		Tests: map[string]*Test{"T": {Covered: map[string]*Covered{"src/A.java": {Lines: []int{4, 5}, Units: []string{"4#1"}}}}}}
+	arms := Arms(root, []*Doc{doc})
+	if len(arms) != 2 || arms[0].Decision != "if (x > 0)" || arms[0].Arm != ArmCounted || !reflect.DeepEqual(arms[0].Tests, []string{"T"}) ||
+		arms[1].Decision != "if (x > 0)" || len(arms[1].Tests) != 0 {
+		t.Fatalf("arms %+v", arms)
+	}
+}

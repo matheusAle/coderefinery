@@ -34,7 +34,8 @@ Sections (--only, default all):
 
 Flags:
   --only S,...     run only these sections (crap,dry,jsx,react); a named section
-                   whose measure layer is missing exits 4
+                   whose measure layer is missing makes the exit 4, unless a
+                   finding over its threshold already makes it 3
   --changed        list only findings in files changed in the working tree
   --base REF       list only findings in files changed since the merge base with REF
   --top N          print at most N rows per table (0 = all, the default); findings

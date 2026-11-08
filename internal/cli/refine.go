@@ -35,15 +35,15 @@ refine.own-score, refine.same-path, thresholds.dry (--set KEY=VALUE).
 
 Flags:
   --only S,...      sections to judge (default: all); a named section whose layer is
-                    missing exits 4
+                    missing makes the exit 4, unless a gate finding already makes it 3
   --group           one row per parametrized test (cases fold onto their base)
   --changed         list only findings in added, modified or untracked files (a test
                     also when it kills a mutant in one); the math covers every test
   --report-only     exit 0 even with findings
 
 Exit status: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed test,
-or a duplicated test pair; 4 a section named in --only or a gate.require layer was
-not judged.
+or a duplicated test pair; 4 (when nothing gates) a section named in --only or a
+gate.require layer was not judged.
 `
 
 func runRefine(ctx context.Context, c *Context) int {

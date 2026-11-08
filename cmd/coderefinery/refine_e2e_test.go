@@ -404,6 +404,11 @@ func TestRefineFootprintsOnTheJavaFixture(t *testing.T) {
 		t.Fatalf("refine exit %d:\n%s\n%s", res.code, res.text, res.stderr)
 	}
 	footprintParity(t, res, javaFootprintSections)
+	// JaCoCo counts a line's branches, not which arm: the decision gets one
+	// gaps row with the count
+	if !strings.Contains(res.text, "if (items.size() == 0) · 1 of 2 branches never taken") {
+		t.Errorf("java untested branches:\n%s", res.text)
+	}
 }
 
 func TestRefineFootprintsOnTheRustFixture(t *testing.T) {

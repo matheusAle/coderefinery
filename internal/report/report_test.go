@@ -68,6 +68,8 @@ func TestNotJudgedReasonsNameTheLayersAndTheDeepestMeasureCommand(t *testing.T) 
 			NotJudged{findings.Assay, "crap", []store.Layer{store.Results, store.Coverage}, false, "missing results+coverage: run coderefinery measure"}},
 		{Missing(findings.Refine, "footprints", store.Footprints),
 			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints}, false, "missing footprints: run coderefinery measure --per-test"}},
+		{Missing(findings.Refine, "footprints", store.Mutants, store.Footprints),
+			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints, store.Mutants}, false, "missing footprints+mutants: run coderefinery measure --per-test --mutants"}},
 		{Missing(findings.Assay, "react", store.Renders),
 			NotJudged{findings.Assay, "react", []store.Layer{store.Renders}, false, "missing renders: run coderefinery measure --renders"}},
 		{Stale(findings.Assay, "crap", "3 files changed since measure", store.Coverage),

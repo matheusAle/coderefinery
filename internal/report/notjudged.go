@@ -36,6 +36,18 @@ var measureCommand = map[store.Layer]string{
 	store.Renders:    "coderefinery measure --renders",
 }
 
+// measureFor is one measure command that supplies every layer of ls:
+// footprints+mutants is "coderefinery measure --per-test --mutants".
+func measureFor(ls []store.Layer) string {
+	cmd := "coderefinery measure"
+	for _, l := range ls {
+		if flag := strings.TrimPrefix(measureCommand[l], "coderefinery measure"); flag != "" && !strings.Contains(cmd, flag) {
+			cmd += flag
+		}
+	}
+	return cmd
+}
+
 // Missing is a section not judged because the snapshot has none of the
 // given layers (with no store at all, pass results and coverage). The
 // reason names the layers and the measure command that adds the deepest:
@@ -67,7 +79,7 @@ func newNotJudged(layer findings.Layer, section string, stale bool, detail strin
 		reason += " (" + detail + ")"
 	}
 	if len(ls) > 0 {
-		reason += ": run " + measureCommand[ls[len(ls)-1]]
+		reason += ": run " + measureFor(ls)
 	}
 	return NotJudged{Layer: layer, Section: section, Missing: ls, Stale: stale, Reason: reason}
 }

@@ -402,10 +402,13 @@ func granText(g map[string]string) string {
 }
 
 // untested is one arm no test executed, of a decision some test reached.
+// A branch-count decision (JaCoCo) is one row for all its missed branches:
+// missed of of.
 type untested struct {
-	arm  footprint.Arm
-	unit store.Unit
-	n    int
+	arm        footprint.Arm
+	unit       store.Unit
+	n          int
+	missed, of int
 }
 
 // gapRow is one gaps finding and its table cells.
@@ -421,6 +424,9 @@ func (u untested) row() (r gapRow) {
 		Detail: detail(map[string]any{"function": a.Function, "decision": a.Decision, "arm": a.Arm, "granularity": a.Granularity, "unit": a.Unit})}
 	r.where, r.fn = report.Loc(a.File, a.Line), a.Function
 	r.text = a.Decision + " · " + armText(a, u.unit)
+	if a.Arm == footprint.ArmCounted {
+		r.text = fmt.Sprintf("%s · %d of %d branches never taken", a.Decision, u.missed, u.of)
+	}
 	return r
 }
 
@@ -487,11 +493,21 @@ func (j *judge) untestedArms(gran map[string]string) []untested {
 			}
 		}
 		ord := map[string]int{}
+		counted := map[string]int{} // branch-count decision -> its row in out
 		for _, a := range all {
 			if a.Decision == "" || len(a.Tests) > 0 || !reached[decision(a)] {
 				continue
 			}
 			k := decision(a) + "\x00" + a.Arm
+			if a.Arm == footprint.ArmCounted {
+				if i, ok := counted[k]; ok {
+					out[i].missed++
+					continue
+				}
+				counted[k] = len(out)
+				out = append(out, untested{arm: a, unit: units[a.File][a.Unit], missed: 1, of: units[a.File][a.Unit].Of})
+				continue
+			}
 			out = append(out, untested{arm: a, unit: units[a.File][a.Unit], n: ord[k]})
 			ord[k]++
 		}

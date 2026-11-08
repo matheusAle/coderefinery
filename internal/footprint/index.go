@@ -112,6 +112,10 @@ func (sf *sourceFile) targets(t Target) []*Func {
 	return nil
 }
 
+// ArmCounted is the arm of a branch-count unit: the tool counts a line's
+// branches (JaCoCo mb/cb), it never says which arm ran.
+const ArmCounted = "counted"
+
 // locate maps a unit onto the decision and arm crap counts (the
 // internal/branch rules): an arc by ArcArm, Go units by
 // locateGo, an Istanbul arm by IstanbulArm, a JaCoCo probe by locateProbe,
@@ -132,6 +136,12 @@ func (sf *sourceFile) locate(u Unit) (decision, arm string) {
 	case u.Kind == "branch": // an Istanbul arm (JS/TS)
 		if d, a, ok := branch.IstanbulArm(sf.decs, u.Type, u.Line, u.Column, u.Arm-1, u.Of); ok {
 			return d.Header, a.Label
+		}
+	case u.Kind == GranBranchCount: // a JaCoCo line count: the line's decision, never which arm
+		for _, d := range sf.decs {
+			if d.Line == u.Line {
+				return d.Header, ArmCounted
+			}
 		}
 	}
 	return "", ""
