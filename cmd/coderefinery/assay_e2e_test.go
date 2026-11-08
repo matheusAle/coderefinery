@@ -300,9 +300,9 @@ func TestAssayReactSplitsComponentsAndJudgesUnitMetrics(t *testing.T) {
 	}
 	wantReact := map[string]float64{
 		"react:src/SettingsPanel.tsx#SettingsPanel#props": 9, "react:src/Toolbar.tsx#Toolbar#props": 8,
-		"react:src/Dashboard.tsx#Dashboard#pass-through": 5, "react:src/SettingsPanel.tsx#SettingsPanel#boolean-props": 5,
+		"react:src/Dashboard.tsx#Dashboard#pass-through": 5, "react:src/SettingsPanel.tsx#SettingsPanel#bool-props": 5,
 		"react:src/Dashboard.tsx#Layout#pass-through": 4, "react:src/Cart.tsx#Cart#setter-effects": 1,
-		"react:src/TodoList.tsx#TodoList#nested-components": 1,
+		"react:src/TodoList.tsx#TodoList#nested": 1,
 	}
 	gotReact := map[string]float64{}
 	for _, f := range a.doc.Findings {

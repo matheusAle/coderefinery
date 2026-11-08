@@ -5,35 +5,35 @@ import (
 )
 
 // limit is one per-unit threshold: a unit offends when value > max.
-// max < 0 disables it.
+// max < 0 disables it. metric is the one name of the metric everywhere: the
+// config key react.<metric>, the finding key's last part, the report label.
 type limit struct {
-	flag   string // --max-<flag>
-	metric string // EDN :metric and report label
+	metric string
 	def    int
 	value  func(Unit) int
 }
 
-// limits is the table behind the --max-* flags, the checks and the help text.
+// limits is the table behind the react.<metric> limits and the checks.
 var limits = []limit{
-	{"props", "props", 7, func(u Unit) int { return u.Props.Count }},
-	{"bool-props", "boolean-props", 2, func(u Unit) int { return u.Props.Boolean }},
-	{"pass-through", "pass-through", 3, func(u Unit) int { return len(u.Props.PassThrough) }},
-	{"state", "state", 5, func(u Unit) int { return u.Hooks.State }},
-	{"effects", "effects", 3, func(u Unit) int { return u.Hooks.Effects }},
-	{"deps", "deps", 6, func(u Unit) int { return u.Hooks.MaxDeps }},
-	{"setter-effects", "setter-effects", 0, func(u Unit) int { return u.Hooks.SetterEffects }},
-	{"jsx-depth", "jsx-depth", 6, func(u Unit) int { return u.Cost.Depth }},
-	{"elements", "elements", -1, func(u Unit) int { return u.Cost.Elements }},
-	{"inline-functions", "inline-functions", -1, func(u Unit) int { return u.Cost.InlineFunctions }},
-	{"inline-objects", "inline-objects", -1, func(u Unit) int { return u.Cost.InlineObjects }},
-	{"nested", "nested-components", 0, func(u Unit) int { return u.Cost.Nested }},
+	{"props", 7, func(u Unit) int { return u.Props.Count }},
+	{"bool-props", 2, func(u Unit) int { return u.Props.Boolean }},
+	{"pass-through", 3, func(u Unit) int { return len(u.Props.PassThrough) }},
+	{"state", 5, func(u Unit) int { return u.Hooks.State }},
+	{"effects", 3, func(u Unit) int { return u.Hooks.Effects }},
+	{"deps", 6, func(u Unit) int { return u.Hooks.MaxDeps }},
+	{"setter-effects", 0, func(u Unit) int { return u.Hooks.SetterEffects }},
+	{"jsx-depth", 6, func(u Unit) int { return u.Cost.Depth }},
+	{"elements", -1, func(u Unit) int { return u.Cost.Elements }},
+	{"inline-functions", -1, func(u Unit) int { return u.Cost.InlineFunctions }},
+	{"inline-objects", -1, func(u Unit) int { return u.Cost.InlineObjects }},
+	{"nested", 0, func(u Unit) int { return u.Cost.Nested }},
 }
 
 // DefaultCrap is the CRAP gate: an entry offends at CRAP >= 10 (the
 // skill's "CRAP < 10"); without coverage at CC >= 10, CRAP's lower bound.
 const DefaultCrap = 10.0
 
-// Limits are the active thresholds, keyed by limit.flag.
+// Limits are the active thresholds, keyed by metric.
 type Limits struct {
 	Crap float64
 	Max  map[string]int
@@ -43,7 +43,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	l := Limits{Crap: DefaultCrap, Max: map[string]int{}}
 	for _, lim := range limits {
-		l.Max[lim.flag] = lim.def
+		l.Max[lim.metric] = lim.def
 	}
 	return l
 }
@@ -73,7 +73,7 @@ func Check(units []Unit, entries []Entry, l Limits) []Violation {
 	}
 	for _, u := range units {
 		for _, lim := range limits {
-			max := l.Max[lim.flag]
+			max := l.Max[lim.metric]
 			if v := lim.value(u); max >= 0 && v > max {
 				out = append(out, Violation{u.Name, u.Namespace, u.Path, u.Line, lim.metric, float64(v), float64(max)})
 			}

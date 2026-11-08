@@ -301,8 +301,8 @@ func TestCheckAppliesLimitsAndTheCrapGate(t *testing.T) {
 		"Big crap 10.0 >= 10.0",
 		"Raw complexity 10 >= 10.0 (no coverage)",
 		"Big props 8 > 7",
-		"Big boolean-props 3 > 2",
-		"Big nested-components 1 > 0",
+		"Big bool-props 3 > 2",
+		"Big nested 1 > 0",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("violations =\n%v\nwant\n%v", strings.Join(got, "\n"), strings.Join(want, "\n"))
