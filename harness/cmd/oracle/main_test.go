@@ -174,3 +174,78 @@ func removeTree(t *testing.T, dir string) {
 		os.Remove(dirs[i])
 	}
 }
+
+func TestSmokeListedDeviationsPassOnlyWithTheDiffsTheirRuleAllows(t *testing.T) {
+	devs := []string{"-adapter", "store", "-tool", "mutate", "-deviations", filepath.Join(pkgDir, "testdata/repo/deviations.txt")}
+	code, out := oracle(t, append(devs, "-bin", "{repo_root}/fake-store.sh deviant {tool} {variant}")...)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0: the only diff is an uncovered site ours ran\n%s", code, out)
+	}
+	expectLines(t, out,
+		"=== DEVIATION mutate/mini/full",
+		"listed deviation (want-uncovered, 1 diffs allowed): ours covers what upstream cannot (smoke test)",
+		"SUMMARY mode=golden adapter=store cases=2 PASS=1 DEVIATION=1 FAIL=0 ERROR=0 | mutate 2/2 | rows=6 diffs=1 flakes=0")
+
+	code, out = oracle(t, append(devs, "-bin", "{repo_root}/fake-store.sh clean {tool} {variant}")...)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1: a listed deviation that does not occur fails\n%s", code, out)
+	}
+	expectLines(t, out, "=== FAIL mutate/mini/full", "listed deviation (want-uncovered) did not occur: ours now matches upstream")
+
+	code, out = oracle(t, append(devs, "-bin", "{repo_root}/fake-store.sh flake {tool} {variant}")...)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1: a killed/survived flip is not an uncovered site\n%s", code, out)
+	}
+	expectLines(t, out, "listed deviation (want-uncovered) does not cover every diff",
+		`value    mini.py mini defn/grade [20,21) "0"->"1" outcome: want survived, got killed`)
+
+	code, out = oracle(t, "-adapter", "metrics", "-tool", "mutate", "-deviations", filepath.Join(pkgDir, "testdata/repo/deviations.txt"),
+		"-ours", "{repo_root}/fake.sh clean {tool} {variant}")
+	if code != 0 || strings.Contains(out, "DEVIATION") {
+		t.Fatalf("a store deviation must not apply to the metrics adapter: exit %d\n%s", code, out)
+	}
+}
+
+func TestLoadDeviationsRejectsMalformedLines(t *testing.T) {
+	dir := t.TempDir()
+	for body, want := range map[string]string{
+		"store mutate/go/full want-uncovered":       "want <adapter> <case> <rule> <reason>",
+		"other mutate/go/full want-uncovered x":     `adapter "other"`,
+		"store mutate/go/full anything-goes reason": `unknown rule "anything-goes"`,
+	} {
+		path := filepath.Join(dir, "d.txt")
+		if err := os.WriteFile(path, []byte("# comment\n\n"+body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadDeviations(path, "store"); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "d.txt:3") {
+			t.Errorf("%q: error %v, want one at d.txt:3 containing %q", body, err, want)
+		}
+	}
+	got, err := loadDeviations(filepath.Join(dir, "absent.txt"), "store")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("absent file: %v %v", got, err)
+	}
+}
+
+func TestDeviationRulesAllowOnlyTheirOutcomeChange(t *testing.T) {
+	outcome := func(want, got string) Diff { return Diff{Kind: "value", Key: "site", Field: "outcome", Want: want, Got: got} }
+	cases := []struct {
+		rule string
+		d    Diff
+		want bool
+	}{
+		{"want-uncovered", outcome(Uncovered, Killed), true},
+		{"want-uncovered", outcome(Uncovered, Survived), true},
+		{"want-uncovered", outcome(Survived, Killed), false},
+		{"want-uncovered", Diff{Kind: "missing", Key: "site", Want: "outcome=uncovered"}, false},
+		{"want-survived", outcome(Survived, Killed), true},
+		{"want-survived", outcome(Killed, Survived), false},
+		{"want-survived", outcome(Survived, Uncovered), false},
+		{"want-survived", Diff{Kind: "value", Key: "f", Field: "crap", Want: Survived, Got: Killed}, false},
+	}
+	for _, c := range cases {
+		if got := (Deviation{Rule: c.rule}).Allows(c.d); got != c.want {
+			t.Errorf("%s allows %+v = %v, want %v", c.rule, c.d, got, c.want)
+		}
+	}
+}

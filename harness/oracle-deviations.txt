@@ -1,0 +1,19 @@
+# Oracle deviations: cases whose values differ from upstream on purpose
+# (cmd/oracle; harness/README.md "Oracle deviations"). One per line:
+#   <adapter> <case> <rule> <reason ...>
+# A listed case passes as DEVIATION only when every diff is one its rule
+# allows, and fails when it has no diff (the fix stopped working).
+
+# Upstream bug #3 (harness/UPSTREAM.md, docs/DEVIATIONS.md M1): mutator looks
+# Go coverprofile keys (import paths) up by file path suffix, finds no Go
+# coverage in a module whose path is not its directory, and reports every site
+# uncovered. measure maps the keys through go.mod, so the covered sites run.
+store  mutate/go/full             want-uncovered  upstream bug #3: no Go coverage found, every site uncovered; measure maps profile keys through go.mod and runs the covered sites
+store  mutate/go-footprints/full  want-uncovered  upstream bug #3: no Go coverage found, every site uncovered; measure maps profile keys through go.mod and runs the covered sites
+store  mutate/go-tests/full       want-uncovered  upstream bug #3: no Go coverage found, every site uncovered; measure maps profile keys through go.mod and runs the covered sites
+
+# mutator runs a Go mutant against the mutated file's package only (go test
+# ./pricing); measure runs the module's whole suite (docs/design-cli.md §2.2:
+# killed/survived equals a full-suite run), and quote's
+# TestShippingIsFreeFrom100 kills the >= -> > boundary of pricing.Shipping.
+store  mutate/go-footprints/include-uncovered  want-survived  upstream runs the mutated package's tests only; quote's TestShippingIsFreeFrom100 kills pricing.Service.Shipping's >= -> > in the module-wide run

@@ -20,9 +20,14 @@ type Result struct {
 	failing   bool
 	flakes    int
 	wantValid bool
+	deviation *Deviation // the case is a listed deviation (harness/oracle-deviations.txt)
+	deviant   bool       // ... and its diffs are exactly what the deviation allows
 }
 
-func judge(c matrix.Case, want, got outcome, tol Tolerance) Result {
+// judge compares one case. dev, when the case is a listed deviation, turns
+// diffs its rule allows into DEVIATION; a listed case with no diff fails
+// (the fix it records stopped working).
+func judge(c matrix.Case, want, got outcome, tol Tolerance, dev *Deviation) Result {
 	r := Result{Case: c, Duration: got.duration, WantRows: -1, GotRows: -1}
 	var errs []string
 	if want.err != nil {
@@ -46,21 +51,39 @@ func judge(c matrix.Case, want, got outcome, tol Tolerance) Result {
 			r.flakes++
 		}
 	}
+	if dev != nil {
+		r.deviation = dev
+		allowed, other := 0, 0
+		for _, d := range r.Diffs {
+			switch {
+			case d.Kind == "flake":
+			case dev.Allows(d):
+				allowed++
+			default:
+				other++
+			}
+		}
+		r.deviant = allowed > 0 && other == 0
+		r.failing = !r.deviant
+	}
 	return r
 }
 
-// Verdict is PASS, FAIL or ERROR.
+// Verdict is PASS, DEVIATION (differs from upstream exactly as a listed
+// deviation allows), FAIL or ERROR.
 func (r Result) Verdict() string {
 	switch {
 	case r.Err != "":
 		return "ERROR"
 	case r.failing:
 		return "FAIL"
+	case r.deviant:
+		return "DEVIATION"
 	}
 	return "PASS"
 }
 
-const rowFormat = "%-40s %6s %6s %6s %-6s %s\n"
+const rowFormat = "%-40s %6s %6s %6s %-9s %s\n"
 
 func printHeader(w io.Writer) {
 	fmt.Fprintf(w, rowFormat, "CASE", "WANT", "GOT", "DIFFS", "RESULT", "TIME")
@@ -96,6 +119,17 @@ func printDiffs(w io.Writer, results []Result, max int) {
 			fmt.Fprintf(w, "  %s\n", r.Err)
 			continue
 		}
+		if dv := r.deviation; dv != nil {
+			if r.deviant {
+				fmt.Fprintf(w, "  listed deviation (%s, %d diffs allowed): %s\n", dv.Rule, len(r.Diffs)-r.flakes, dv.Reason)
+				continue
+			}
+			if len(r.Diffs) == r.flakes {
+				fmt.Fprintf(w, "  listed deviation (%s) did not occur: ours now matches upstream, so the fix it records stopped working or the entry is stale: %s\n", dv.Rule, dv.Reason)
+				continue
+			}
+			fmt.Fprintf(w, "  listed deviation (%s) does not cover every diff: %s\n", dv.Rule, dv.Reason)
+		}
 		for i, d := range r.Diffs {
 			if i == max {
 				fmt.Fprintf(w, "  ... %d more (raise -max-diffs)\n", len(r.Diffs)-max)
@@ -109,7 +143,7 @@ func printDiffs(w io.Writer, results []Result, max int) {
 // printSummary prints per-tool pass counts and the totals, and returns the
 // exit status: 0 when every case passed, 1 otherwise.
 func printSummary(w io.Writer, mode, adapter string, results []Result) int {
-	var pass, fail, errs, rows, diffs, flakes int
+	var pass, fail, errs, deviant, rows, diffs, flakes int
 	perTool := map[string][2]int{}
 	var tools []string
 	for _, r := range results {
@@ -121,6 +155,9 @@ func printSummary(w io.Writer, mode, adapter string, results []Result) int {
 		switch r.Verdict() {
 		case "PASS":
 			pass++
+			t[0]++
+		case "DEVIATION":
+			deviant++
 			t[0]++
 		case "FAIL":
 			fail++
@@ -138,8 +175,12 @@ func printSummary(w io.Writer, mode, adapter string, results []Result) int {
 	for _, t := range tools {
 		parts = append(parts, fmt.Sprintf("%s %d/%d", t, perTool[t][0], perTool[t][1]))
 	}
-	fmt.Fprintf(w, "\nSUMMARY mode=%s adapter=%s cases=%d PASS=%d FAIL=%d ERROR=%d | %s | rows=%d diffs=%d flakes=%d\n",
-		mode, adapter, len(results), pass, fail, errs, strings.Join(parts, " "), rows, diffs, flakes)
+	dev := ""
+	if deviant > 0 {
+		dev = fmt.Sprintf(" DEVIATION=%d", deviant)
+	}
+	fmt.Fprintf(w, "\nSUMMARY mode=%s adapter=%s cases=%d PASS=%d%s FAIL=%d ERROR=%d | %s | rows=%d diffs=%d flakes=%d\n",
+		mode, adapter, len(results), pass, dev, fail, errs, strings.Join(parts, " "), rows, diffs, flakes)
 	if fail+errs > 0 {
 		return 1
 	}

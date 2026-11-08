@@ -54,6 +54,7 @@ type config struct {
 	oursMutArgs  []string
 	upMutArgs    []string
 	minTimeout   string
+	deviations   map[string]Deviation // listed deviations of the adapter, by case
 	tol          Tolerance
 	timeout      time.Duration
 	maxDiffs     int
@@ -70,6 +71,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	repoRoot := fs.String("repo-root", envOr("REPO_ROOT", "/Users/matheusale/workspaces/ub-mode"), "repository root (scratch copies go to <root>/"+scratchDir+")")
 	var (
 		matrixF  = fs.String("matrix", "", "oracle matrix (default <root>/harness/oracle.txt)")
+		devsF    = fs.String("deviations", "", "listed oracle deviations (default <root>/harness/oracle-deviations.txt; absent = none)")
 		values   = fs.String("values", "", "golden values directory (default <root>/harness/values)")
 		fixtures = fs.String("fixtures", "", "pristine fixture projects (default <root>/fixtures)")
 		tools    = fs.String("tool", "all", "comma list of tools: crap,dry,mutate")
@@ -133,6 +135,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if cfg.upMutArgs, err = matrix.SplitWords(*upMut); err != nil {
 		return usage("-upstream-mutate-args: %v", err)
+	}
+	if !cfg.record {
+		devAdapter := cfg.adapter
+		if cfg.ours == upstreamTemplate {
+			devAdapter = "self-test" // upstream against itself: no deviation applies
+		}
+		if cfg.deviations, err = loadDeviations(orDefault(*devsF, filepath.Join(root, "harness/oracle-deviations.txt")), devAdapter); err != nil {
+			return usage("%v", err)
+		}
 	}
 	all, err := matrix.Load(orDefault(*matrixF, filepath.Join(root, "harness/oracle.txt")))
 	if err != nil {
@@ -403,7 +414,11 @@ func doCompare(cfg config, cases []matrix.Case, stdout io.Writer) int {
 			want.values, want.err = readValues(valuesPath(cfg.values, c.Tool, c.Fixture, c.Variant))
 			got = ours.run(c)
 		}
-		res := judge(c, want, got, cfg.tol)
+		var dev *Deviation
+		if d, ok := cfg.deviations[c.Name()]; ok {
+			dev = &d
+		}
+		res := judge(c, want, got, cfg.tol, dev)
 		results = append(results, res)
 		printRow(stdout, res)
 	}

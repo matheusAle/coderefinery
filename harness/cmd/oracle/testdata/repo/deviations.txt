@@ -1,0 +1,2 @@
+# Listed oracle deviations of the smoke repo (the real list: harness/oracle-deviations.txt).
+store  mutate/mini/full  want-uncovered  ours covers what upstream cannot (smoke test)

@@ -163,6 +163,24 @@ a repeated key.
 
 Exit 0 when every case passes, 1 on any FAIL or ERROR, 2 on a usage error.
 
+### Oracle deviations (`oracle-deviations.txt`)
+
+A case where coderefinery differs from upstream on purpose (an upstream bug
+we fix) is listed, per adapter, as `<adapter> <case> <rule> <reason>`. A
+listed case is `DEVIATION` (it does not fail the run) only when it has at
+least one diff and every diff is one its rule allows; a diff outside the rule
+fails as usual, and so does a listed case with **no** diff (the fix stopped
+working, or the entry is stale). Rules:
+
+| rule | allows |
+|---|---|
+| `want-uncovered` | an outcome diff where upstream says `uncovered` and ours ran the site (`killed` or `survived`) |
+| `want-survived` | an outcome diff where upstream says `survived` and ours says `killed` |
+
+The summary counts them apart (`PASS=21 DEVIATION=3 FAIL=0 …`); the per-tool
+counts include them. `-deviations FILE` reads another list; self-test
+(`-ours upstream`) applies none.
+
 ### Oracle matrix (`oracle.txt`)
 
 Only variants that change values. Args are upstream's.
@@ -183,8 +201,8 @@ Left out: Rust and Java coverage (upstream needs `cargo llvm-cov` from a
 environment value, not a tool value) and their mutants (no coverage, a cargo
 or Maven build per mutant); `react` mutants (2 × 2.5 min, React operators are
 coderefinery-only anyway). `mutate/go*/full` pins upstream bug #3 (every site
-uncovered): the store adapter, which measures Go coverage, is expected to
-differ there until Phase 2 records that as an oracle deviation.
+uncovered): the store adapter, which measures Go coverage, differs there by
+design, and `oracle-deviations.txt` lists those cases (below).
 
 ### Adapters
 
