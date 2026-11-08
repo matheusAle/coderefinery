@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/cliutil"
@@ -111,6 +112,7 @@ type jsxCandidate struct {
 	Span
 	Start, End int    // byte range, for containment
 	Tag        string // "" for a fragment
+	TagPath    string // see JSXSide.TagPath
 	Elements   int    // elements in the subtree, itself included (fragments do not count)
 	Markup     int    // those that are not SVG drawing elements (svgTags)
 	Nodes      int
@@ -125,6 +127,8 @@ type jsxScan struct {
 	elements int
 	markup   int
 	found    []jsxCandidate
+	tags     []string       // the enclosing elements' tags ("<>" a fragment), outermost first
+	paths    map[string]int // tag path -> elements seen with it
 }
 
 // element normalizes a jsx_element or jsx_self_closing_element:
@@ -157,6 +161,12 @@ func (s *jsxScan) element(z normalizer, n *syntax.Node) *Value {
 			s.markup++
 		}
 	}
+	label := tag
+	if label == "" {
+		label = "<>"
+	}
+	s.tags = append(s.tags, label)
+	path := strings.Join(s.tags, ">")
 	for _, a := range open.ChildrenByFieldName("attribute") {
 		out.append(s.attribute(z, a))
 	}
@@ -170,9 +180,16 @@ func (s *jsxScan) element(z normalizer, n *syntax.Node) *Value {
 			}
 		}
 	}
+	s.tags = s.tags[:len(s.tags)-1]
+	if s.paths == nil {
+		s.paths = map[string]int{}
+	}
+	if s.paths[path]++; s.paths[path] > 1 { // same-path elements finish in document order
+		path += "#" + strconv.Itoa(s.paths[path])
+	}
 	s.found = append(s.found, jsxCandidate{
 		Span:  Span{File: s.file, StartLine: n.StartLine(), EndLine: n.EndLine()},
-		Start: n.StartByte, End: n.EndByte, Tag: tag,
+		Start: n.StartByte, End: n.EndByte, Tag: tag, TagPath: path,
 		Elements: s.elements - count, Markup: s.markup - markup, Nodes: NodeCount(out), Norm: out,
 	})
 	return out
@@ -236,7 +253,12 @@ func jsxCandidatesIn(text, path, file string) []jsxCandidate {
 // JSXSide is one side of a JSX duplicate.
 type JSXSide struct {
 	Span
-	Tag             string
+	Tag string
+	// TagPath names the element without a line number: the tags from the
+	// outermost JSX element of its expression down to it ("div>ul>li";
+	// a fragment is "<>"), and "#n" for the n-th element of the file with
+	// that path (n > 1), in document order.
+	TagPath         string
 	Elements, Nodes int
 }
 
@@ -278,7 +300,7 @@ func findJSXDuplicates(all []jsxCandidate, o JSXOptions) []JSXDuplicate {
 }
 
 func side(c jsxCandidate) JSXSide {
-	return JSXSide{Span: c.Span, Tag: c.Tag, Elements: c.Elements, Nodes: c.Nodes}
+	return JSXSide{Span: c.Span, Tag: c.Tag, TagPath: c.TagPath, Elements: c.Elements, Nodes: c.Nodes}
 }
 
 // holds: outer's subtree contains inner (same file, byte range inside).

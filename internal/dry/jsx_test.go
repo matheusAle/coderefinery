@@ -19,10 +19,16 @@ func expectCandidate(t *testing.T, got jsxCandidate, tag string, elements, nodes
 	}
 }
 
+// expectPairs compares pairs without their sides' TagPath (asserted in
+// TestJSXSidesNameTheirElementByTagPath).
 func expectPairs(t *testing.T, got []JSXDuplicate, want ...JSXDuplicate) {
 	t.Helper()
 	if len(got) == 0 && len(want) == 0 {
 		return
+	}
+	got = append([]JSXDuplicate(nil), got...)
+	for i := range got {
+		got[i].Left.TagPath, got[i].Right.TagPath = "", ""
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("pairs:\n got %+v\nwant %+v", got, want)
@@ -173,6 +179,41 @@ func TestJSXPairsReportTheLargestEnclosingDuplicate(t *testing.T) {
 	expectPairs(t, findJSXDuplicates(jsxCorpus(), DefaultJSXOptions()),
 		JSXDuplicate{1, jsxSide("a.tsx", 2, 8, "section", 5, 43), jsxSide("b.jsx", 3, 9, "section", 5, 43)})
 	expectPairs(t, findJSXDuplicates(jsxCorpus(), JSXOptions{Threshold: 0.82, MinElements: 6, MinNodes: 1}))
+}
+
+func TestJSXSidesNameTheirElementByTagPath(t *testing.T) {
+	paths := func(dups []JSXDuplicate) []string {
+		var out []string
+		for _, d := range dups {
+			out = append(out, d.Left.File+" "+d.Left.TagPath+" | "+d.Right.File+" "+d.Right.TagPath)
+		}
+		return out
+	}
+	got := paths(findJSXDuplicates(jsxCorpus(), JSXOptions{Threshold: 0.82, MinElements: 1, MinNodes: 1}))
+	want := []string{
+		"a.tsx section | b.jsx section",
+		"a.tsx section>header>img | c.tsx section>header>img",
+		"a.tsx section>header>h2 | c.tsx section>header>h2",
+		"a.tsx section>p | c.tsx section>p",
+		"b.jsx section>header>img | c.tsx section>header>img",
+		"b.jsx section>header>h2 | c.tsx section>header>h2",
+		"b.jsx section>p | c.tsx section>p",
+		// the li in a .map and the li behind && keep the path of their JSX
+		"n.tsx div>ul>li | n.tsx div>aside>li",
+		// same-path siblings: the second is #2, in document order
+		"r.tsx form>label | r.tsx form>label#2",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tag paths:\n got %q\nwant %q", got, want)
+	}
+	frag := jsxCandidatesIn("const F = () => <><p/><p/></>;", "f.tsx", "f.tsx")
+	var fragPaths []string
+	for _, c := range frag {
+		fragPaths = append(fragPaths, c.TagPath)
+	}
+	if want := []string{"<>", "<>>p", "<>>p#2"}; !reflect.DeepEqual(fragPaths, want) {
+		t.Fatalf("fragment paths %q, want %q", fragPaths, want)
+	}
 }
 
 func TestJSXScoreIsJaccardOfSubtreeFingerprints(t *testing.T) {
