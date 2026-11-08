@@ -64,11 +64,9 @@ func runMeasure(ctx context.Context, c *Context) int {
 		return fail(c.Stderr, err, nil)
 	}
 	if c.JSON {
-		raw, err := rep.JSON()
-		if err != nil {
+		if err := rep.Doc().Write(c.Stdout); err != nil {
 			return fail(c.Stderr, err, nil)
 		}
-		fmt.Fprintf(c.Stdout, "%s\n", raw)
 	} else {
 		rep.WriteText(c.Stdout)
 	}

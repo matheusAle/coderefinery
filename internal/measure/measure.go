@@ -13,6 +13,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -92,19 +93,11 @@ type MutantsResult struct {
 
 // Report is what measure did (or, with --plan, would do).
 type Report struct {
-	Snapshot   SnapshotInfo   `json:"snapshot"`
-	Plan       bool           `json:"plan"`
-	Modules    []ModuleReport `json:"modules"`
-	Unmeasured []Unmeasured   `json:"unmeasured"`
-	Exit       int            `json:"-"`
-}
-
-// SnapshotInfo identifies the measured tree.
-type SnapshotInfo struct {
-	ID     int64  `json:"id,omitempty"`
-	Commit string `json:"commit"`
-	Tree   string `json:"tree"`
-	Dirty  bool   `json:"dirty"`
+	Snapshot   report.Snapshot `json:"snapshot"`
+	Plan       bool            `json:"plan"`
+	Modules    []ModuleReport  `json:"modules"`
+	Unmeasured []Unmeasured    `json:"unmeasured"`
+	Exit       int             `json:"-"`
 }
 
 // Module actions.
@@ -225,7 +218,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	rep := &Report{Plan: opts.PlanOnly, Snapshot: SnapshotInfo{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
+	rep := &Report{Plan: opts.PlanOnly, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
 	jobs, err := planJobs(opts, rep)
 	if err != nil {
 		return nil, err
@@ -570,6 +563,7 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 	if err := s.Update(ctx, func(tx *store.Tx) error { return tx.CompleteSnapshot(snap.ID) }); err != nil {
 		return err
 	}
+	rep.Snapshot.Complete = true
 	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: []int64{snap.ID},
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {
 		return err

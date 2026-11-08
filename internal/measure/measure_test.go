@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testutil"
@@ -280,18 +282,26 @@ printf '{"meta":{"version":"7.6","branch_coverage":true},"files":{"calc.py":{"ex
 	if snaps, _ := s.Snapshots(context.Background()); len(snaps) != 1 || !snaps[0].Complete {
 		t.Fatalf("snapshots = %+v", snaps)
 	}
-	raw, err := rep.JSON()
-	if err != nil {
+	var raw bytes.Buffer
+	if err := rep.Doc().Write(&raw); err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{"schema", "command", "snapshot", "sections", "findings", "not_judged"} {
-		if _, ok := doc[k]; !ok {
-			t.Errorf("JSON lacks %q", k)
+	var doc struct {
+		Schema   int
+		Command  string
+		Snapshot report.Snapshot
+		Sections struct {
+			Modules []ModuleReport
 		}
+		Findings  []any
+		NotJudged []any `json:"not_judged"`
+	}
+	if err := json.Unmarshal(raw.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Schema != 1 || doc.Command != "measure" || doc.Snapshot.ID != rep.Snapshot.ID || !doc.Snapshot.Complete ||
+		len(doc.Sections.Modules) != 1 || doc.Sections.Modules[0].Lang != rep.Modules[0].Lang || doc.Findings == nil || doc.NotJudged == nil {
+		t.Errorf("measure JSON: %s", raw.String())
 	}
 }
 

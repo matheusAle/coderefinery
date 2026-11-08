@@ -4,11 +4,12 @@ package measure
 // with --plan, the plan) on stdout, or the JSON document of §2.7.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/matheusAle/coderefinery/internal/report"
 )
 
 // summary is the stderr line after a module.
@@ -73,7 +74,7 @@ func (r *Report) WriteText(w io.Writer) {
 	if r.Snapshot.Dirty {
 		dirty = " (dirty)"
 	}
-	fmt.Fprintf(w, "Measured snapshot %d, tree %s%s\n\n", r.Snapshot.ID, short(r.Snapshot.Tree), dirty)
+	fmt.Fprintf(w, "Measured snapshot %d, tree %s%s\n\n", r.Snapshot.ID, report.ShortHash(r.Snapshot.Tree), dirty)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
 	for _, m := range r.Modules {
@@ -96,9 +97,9 @@ func (r *Report) WriteText(w io.Writer) {
 }
 
 func (r *Report) writePlan(w io.Writer) {
-	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", short(r.Snapshot.Tree))
+	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", report.ShortHash(r.Snapshot.Tree))
 	for _, m := range r.Modules {
-		fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, short(m.InputHash))
+		fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
 		if m.Action == ActionWouldRun {
 			for _, c := range m.Commands {
 				fmt.Fprintf(w, "  $ %s\n", c)
@@ -132,13 +133,6 @@ func (r *Report) writeNotes(w io.Writer) {
 	}
 }
 
-func short(h string) string {
-	if len(h) > 12 {
-		return h[:12]
-	}
-	return h
-}
-
 func dash(s string) string {
 	if s == "" {
 		return "-"
@@ -146,19 +140,17 @@ func dash(s string) string {
 	return s
 }
 
-// JSON is the machine document of design-cli §2.7.
-func (r *Report) JSON() ([]byte, error) {
+// Doc is the machine document of design-cli §2.7: the shared envelope,
+// sections {modules, unmeasured}; measure judges nothing, so findings and
+// not_judged are empty.
+func (r *Report) Doc() *report.Doc {
 	command := "measure"
 	if r.Plan {
 		command = "measure --plan"
 	}
-	doc := map[string]any{
-		"schema":     1,
-		"command":    command,
-		"snapshot":   r.Snapshot,
-		"sections":   map[string]any{"modules": r.Modules, "unmeasured": r.Unmeasured},
-		"findings":   []any{},
-		"not_judged": []any{},
-	}
-	return json.MarshalIndent(doc, "", "  ")
+	snap := r.Snapshot
+	doc := report.NewDoc(command, &snap)
+	doc.Sections["modules"] = r.Modules
+	doc.Sections["unmeasured"] = r.Unmeasured
+	return doc
 }
