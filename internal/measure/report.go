@@ -113,8 +113,33 @@ func (r *Report) writePlan(w io.Writer) {
 		if m.Note != "" {
 			fmt.Fprintf(w, "  note: %s\n", m.Note)
 		}
+		if m.Mutants != nil {
+			r.writeSites(w, m.Mutants)
+		}
 	}
 	r.writeNotes(w)
+}
+
+// writeSites prints a module's mutation sites: the total, one line per
+// file with its functions' counts, and with --verbose each site.
+func (r *Report) writeSites(w io.Writer, sp *SitesPlan) {
+	fmt.Fprintf(w, "  mutant sites: %d in %d %s (coverage decides which run; --include-uncovered runs them all)\n",
+		sp.Sites, len(sp.Files), plural(len(sp.Files), "file", "files"))
+	for _, f := range sp.Files {
+		counts := make([]string, len(f.Functions))
+		for i, fn := range f.Functions {
+			counts[i] = fmt.Sprintf("%s %d", fn.Function, len(fn.Sites))
+		}
+		fmt.Fprintf(w, "    %s: %d (%s)\n", f.File, f.Sites, strings.Join(counts, ", "))
+		if !r.Verbose {
+			continue
+		}
+		for _, fn := range f.Functions {
+			for _, s := range fn.Sites {
+				fmt.Fprintf(w, "      %d  %s  %s: %s\n", s.Line, fn.Function, s.Op, s.Mutation)
+			}
+		}
+	}
 }
 
 func (r *Report) writeNotes(w io.Writer) {

@@ -24,7 +24,8 @@ import (
 // Env is what the binary passes in.
 type Env struct {
 	Version string
-	Mutator measure.Mutator // the mutate engine, nil until wired
+	Mutator measure.Mutator    // the mutate engine, nil until wired
+	Sites   measure.SiteLister // the mutation sites for measure --mutants --plan, nil until wired
 	Getwd   func() (string, error)
 }
 

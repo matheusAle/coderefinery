@@ -347,17 +347,12 @@ func (e *engine) addFile(f File) error {
 	}
 	fs := &fileSites{File: f, abs: abs, data: data}
 	e.files = append(e.files, fs)
-	language := discover.LanguageOf(abs)
-	if language == "" {
-		e.note("%s: no mutation operators for this file", f.Path)
+	unit, why := mutableUnit(e.root, f.Path, abs, data, e.req.NoReact)
+	if unit == nil {
+		e.note("%s: %s", f.Path, why)
 		return nil
 	}
-	if !utf8.Valid(data) {
-		e.note("%s: not UTF-8, not mutated", f.Path)
-		return nil
-	}
-	fs.unit = newFileUnit(string(data), abs, e.root, f.Path)
-	fs.unit.react = !e.req.NoReact // React operators, on files that use React (usesReact)
+	fs.unit = unit
 	fs.sites = fs.unit.sites()
 	fs.digests = fs.unit.digests()
 	fs.covered = make([]bool, len(fs.sites))
@@ -374,6 +369,40 @@ func (e *engine) addFile(f File) error {
 		seen[base]++
 	}
 	return nil
+}
+
+// mutableUnit is a file's unit with the React operators unless noReact
+// (they apply to files that use React), or nil and why it is not mutated.
+func mutableUnit(root, path, abs string, data []byte, noReact bool) (*fileUnit, string) {
+	if discover.LanguageOf(abs) == "" {
+		return nil, "no mutation operators for this file"
+	}
+	if !utf8.Valid(data) {
+		return nil, "not UTF-8, not mutated"
+	}
+	u := newFileUnit(string(data), abs, root, path)
+	u.react = !noReact
+	return u, ""
+}
+
+// PlanSites is every mutation site of the files (repo-relative paths
+// below root) in file order, before coverage decides which run: what
+// measure --mutants --plan lists (docs/design-cli.md §2.2). Files with no
+// operators or not UTF-8 have none.
+func PlanSites(root string, paths []string, noReact bool) ([]Site, error) {
+	root = discover.Resolve(root)
+	var out []Site
+	for _, p := range paths {
+		abs := filepath.Join(root, filepath.FromSlash(p))
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return nil, err
+		}
+		if u, _ := mutableUnit(root, p, abs, data, noReact); u != nil {
+			out = append(out, u.sites()...)
+		}
+	}
+	return out, nil
 }
 
 // hitLines is the file's executed lines when the coverage run measured

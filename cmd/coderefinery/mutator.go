@@ -24,6 +24,25 @@ type mutantsOptions struct {
 	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
 }
 
+// mutantSites is measure.SiteLister: the sites internal/mutate would
+// mutate, for measure --mutants --plan.
+func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSite, error) {
+	sites, err := mutate.PlanSites(root, paths, noReact)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]measure.PlannedSite, len(sites))
+	for i, s := range sites {
+		fn := s.Name
+		if s.Namespace != "" {
+			fn = s.Namespace + "/" + s.Name
+		}
+		out[i] = measure.PlannedSite{File: s.File, Function: fn, Line: s.Line, Start: s.Start, End: s.End, Op: s.Category,
+			Original: s.Original, Replacement: s.Mutant, Mutation: s.Description()}
+	}
+	return out, nil
+}
+
 // mutantsEngine is measure.Mutator. A changed-mode run whose key (module
 // input hash, options, producer) is already stored complete is carried: the
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.

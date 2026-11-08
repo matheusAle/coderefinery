@@ -41,7 +41,8 @@ Flags:
   --changed              measure only modules with added, modified or untracked files;
                          unchanged modules keep their stored runs
   --fresh                ignore stored runs: re-run every measured module
-  --plan                 print the modules, commands and reuse decisions; run nothing
+  --plan                 print the modules, commands and reuse decisions (with --mutants,
+                         the mutation sites per file and function; --verbose lists each); run nothing
   --test-command CMD     run CMD (/bin/sh -c, in the root) instead of the plans; it must
                          write JUnit or go test -json to $CODEREFINERY_RESULTS and may write
                          coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR
@@ -82,7 +83,7 @@ func measureOptions(c *Context) (measure.Options, error) {
 		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true", Changed: f["changed"] == "true",
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", TestCommand: f["test-command"], NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Stderr: c.Stderr,
-		Mutator: c.Env.Mutator, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
+		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
 	for _, later := range []string{"base", "base-bundle"} {
 		if _, ok := f[later]; ok {
 			return opts, &usageError{"--" + later + " is not available yet (design-cli §8: --base in Phase 4)"}

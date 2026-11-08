@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -498,5 +500,72 @@ func TestMeasureKeysCopiesUnderAnIgnoredDirOnTheirContent(t *testing.T) {
 	const emptyTree = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	if trees["one"] == trees["two"] || trees["one"] == emptyTree || trees["two"] == emptyTree {
 		t.Fatalf("snapshot trees %v", trees)
+	}
+}
+
+// measure --mutants --plan lists exactly the sites upstream's mutator
+// judges in its --no-coverage run (harness/values: every site), by byte
+// span and text, runs nothing and writes no store. The mutant ids and
+// outcomes are the oracle's; this proves the plan names the same sites.
+func TestMeasureMutantsPlanListsUpstreamsSites(t *testing.T) {
+	for _, fixture := range []string{"python", "go"} {
+		t.Run(fixture, func(t *testing.T) {
+			root := copyFixture(t, fixture)
+			m := measureRun(t, root, "--mutants", "--plan")
+			var doc struct {
+				Sections struct {
+					Modules []struct {
+						Mutants *measure.SitesPlan `json:"mutants"`
+					} `json:"modules"`
+				} `json:"sections"`
+			}
+			if err := json.Unmarshal([]byte(m.stdout), &doc); err != nil || m.code != 0 || len(doc.Sections.Modules) == 0 {
+				t.Fatalf("exit %d (%v):\n%s\n%s", m.code, err, m.stdout, m.stderr)
+			}
+			var got []string
+			total := 0
+			for _, mod := range doc.Sections.Modules {
+				if mod.Mutants == nil {
+					t.Fatalf("a module without sites:\n%s", m.stdout)
+				}
+				total += mod.Mutants.Sites
+				for _, f := range mod.Mutants.Files {
+					for _, fn := range f.Functions {
+						for _, s := range fn.Sites {
+							got = append(got, fmt.Sprintf("%s %d-%d %s -> %s", s.File, s.Start, s.End, s.Original, s.Replacement))
+						}
+					}
+				}
+			}
+			raw, err := os.ReadFile(filepath.Join("..", "..", "harness", "values", "mutate", fixture, "include-uncovered.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var values struct {
+				Mutants []struct {
+					File, Original, Replacement string
+					Start, End                  int
+				} `json:"mutants"`
+			}
+			if err := json.Unmarshal(raw, &values); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, v := range values.Mutants {
+				want = append(want, fmt.Sprintf("%s %d-%d %s -> %s", v.File, v.Start, v.End, v.Original, v.Replacement))
+			}
+			sort.Strings(got)
+			sort.Strings(want)
+			if total != len(want) || !reflect.DeepEqual(got, want) {
+				t.Fatalf("%d sites, upstream %d:\n got %v\nwant %v", total, len(want), got, want)
+			}
+			if _, err := os.Stat(filepath.Join(root, ".coderefinery", "coderefinery.db")); err == nil {
+				t.Error("--plan wrote a store")
+			}
+			code, text, _ := runCapture([]string{"measure", "--root", root, "--mutants", "--plan"}, "v0.0.0-test")
+			if code != 0 || !strings.Contains(text, fmt.Sprintf("  mutant sites: %d in ", len(want))) {
+				t.Errorf("text (exit %d):\n%s", code, text)
+			}
+		})
 	}
 }

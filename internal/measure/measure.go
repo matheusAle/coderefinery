@@ -51,6 +51,46 @@ type Options struct {
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
 	Mutator Mutator
+	// Sites lists mutation sites for --mutants --plan (wired by
+	// cmd/coderefinery); nil means --plan cannot list them.
+	Sites SiteLister
+}
+
+// SiteLister is the seam to internal/mutate's site discovery for --mutants
+// --plan: every site of the files (repo-relative), nothing run.
+type SiteLister func(root string, paths []string, noReact bool) ([]PlannedSite, error)
+
+// PlannedSite is one mutation site.
+type PlannedSite struct {
+	File        string `json:"file"`
+	Function    string `json:"function"` // namespace/name
+	Line        int    `json:"line"`
+	Start       int    `json:"start"` // UTF-8 byte offsets of the mutated text, end exclusive
+	End         int    `json:"end"`
+	Op          string `json:"op"` // the operator category
+	Original    string `json:"original"`
+	Replacement string `json:"replacement"` // "" deletes
+	Mutation    string `json:"mutation"`    // as printed: "> -> >=", "delete x", a React operator's label
+}
+
+// SitesPlan is a module's mutation sites by file and function, in source
+// order (--mutants --plan).
+type SitesPlan struct {
+	Sites int         `json:"sites"`
+	Files []FileSites `json:"files"`
+}
+
+// FileSites is one file's sites.
+type FileSites struct {
+	File      string          `json:"file"`
+	Sites     int             `json:"sites"`
+	Functions []FunctionSites `json:"functions"`
+}
+
+// FunctionSites is one function's sites.
+type FunctionSites struct {
+	Function string        `json:"function"`
+	Sites    []PlannedSite `json:"sites"`
 }
 
 // Mutator is the seam to internal/mutate (docs/design-cli.md §2.2 level 2):
@@ -101,6 +141,7 @@ type MutantsResult struct {
 type Report struct {
 	Snapshot   report.Snapshot `json:"snapshot"`
 	Plan       bool            `json:"plan"`
+	Verbose    bool            `json:"-"` // --plan lists each mutation site
 	Modules    []ModuleReport  `json:"modules"`
 	Unmeasured []Unmeasured    `json:"unmeasured"`
 	// Cannot is why nothing could be measured (exit 2): every selected
@@ -130,6 +171,7 @@ type ModuleReport struct {
 	Layers    []LayerReport `json:"layers"`
 	Tests     Counts        `json:"tests"`
 	Note      string        `json:"note,omitempty"`
+	Mutants   *SitesPlan    `json:"mutants,omitempty"` // --mutants --plan: the sites
 }
 
 // LayerReport is one stored run of the module.
@@ -230,7 +272,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	rep := &Report{Plan: opts.PlanOnly, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
+	rep := &Report{Plan: opts.PlanOnly, Verbose: opts.Verbose, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
 	jobs, err := planJobs(opts, rep)
 	if err != nil {
 		return nil, err
@@ -446,6 +488,13 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		mr.Action = ActionRan
 	}
 	if opts.PlanOnly {
+		if opts.Mutants != "" && mr.Action != ActionSkipped {
+			sites, err := planSites(opts, j)
+			if err != nil {
+				return mr, err
+			}
+			mr.Mutants = sites
+		}
 		return mr, nil
 	}
 	if !opts.Quiet && mr.Action != ActionSkipped {
@@ -472,6 +521,44 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		}
 	}
 	return mr, nil
+}
+
+// planSites is the module's mutation sites, restricted to --lines,
+// grouped by file and function in source order.
+func planSites(opts Options, j *job) (*SitesPlan, error) {
+	if opts.Sites == nil {
+		return nil, errors.New("--mutants --plan: the mutation engine is not wired into measure")
+	}
+	var paths []string
+	for _, f := range j.env.Module.Files {
+		paths = append(paths, rel(opts.Root, f))
+	}
+	sites, err := opts.Sites(opts.Root, paths, !opts.Config.Mutants.React)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: mutant sites: %w", j.env.Module.Lang, j.env.Module.Rel, err)
+	}
+	lines := map[int]bool{}
+	for _, l := range opts.Lines {
+		lines[l] = true
+	}
+	sp := &SitesPlan{Files: []FileSites{}}
+	for _, s := range sites {
+		if len(lines) > 0 && !lines[s.Line] {
+			continue
+		}
+		sp.Sites++
+		if n := len(sp.Files); n == 0 || sp.Files[n-1].File != s.File {
+			sp.Files = append(sp.Files, FileSites{File: s.File})
+		}
+		f := &sp.Files[len(sp.Files)-1]
+		f.Sites++
+		if n := len(f.Functions); n == 0 || f.Functions[n-1].Function != s.Function {
+			f.Functions = append(f.Functions, FunctionSites{Function: s.Function})
+		}
+		fn := &f.Functions[len(f.Functions)-1]
+		fn.Sites = append(fn.Sites, s)
+	}
+	return sp, nil
 }
 
 func progressWord(action, hash string) string {

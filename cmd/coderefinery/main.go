@@ -92,7 +92,7 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "coderefinery: unknown command %q\n\n%s", args[0], usage)
 		return 1
 	}
-	return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine}, stdout, stderr)
+	return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine, Sites: mutantSites}, stdout, stderr)
 }
 
 // identify names the running binary's version and how it was built: the

@@ -59,7 +59,7 @@ Positional `path|filter`: crapper's rule (a path, else a substring filter). `--c
 | `--base REF`, `--changed` | off | impact mode (§4.4): reuse the base snapshot, run only impacted tests, mutate only changed functions |
 | `--base-bundle F\|URL` | – | import the base snapshot from a bundle (CI cache / R2) before impact mode |
 | `--fresh` | off | ignore reusable runs (input-hash reuse, carried mutants) |
-| `--plan` | off | print modules, commands, selected tests and mutant sites; run nothing (old `mutate --scan`) |
+| `--plan` | off | print modules, commands and reuse decisions; with `--mutants`, the mutation sites per file and function (counts; `--verbose` lists each site, `--json` every site with its byte span; `--lines` applies), before coverage picks which run; run nothing, write no store (old `mutate --scan`) |
 | `--test-command CMD` | – | `/bin/sh -c` in the root instead of the plan; must write JUnit or `go test -json` to `$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`; level 0 and `--mutants` only |
 | `--no-coverage` | off | results only (then `--mutants` needs `--include-uncovered`) |
 | `--max-workers N` | cores | parallel mutant workers per file |
@@ -502,7 +502,8 @@ phase that ran the site).
   CRAP `(ns, name) → (cc, coverage, crap)` at 4 dp over non-React-split rows (oracle passes
   `--set react.split=false`); dryer `{a|b} → score` at the variant's threshold/min-lines/min-nodes;
   mutator `(file, form, start, end, original, replacement) → outcome`, React operators filtered out
-  (comparing `--plan --json` sites with upstream `--scan` is not built). Exit/stdout/stderr/raw-bytes
+  (`measure --mutants --plan --json` names exactly the sites of upstream's `--no-coverage` values on
+  fixtures/python and fixtures/go: `TestMeasureMutantsPlanListsUpstreamsSites`). Exit/stdout/stderr/raw-bytes
   columns, normalisation and `textdiff` are deleted; `-float-tol`, `-live`, timeouts (`--min-timeout 300` /
   `--timeout-factor 1000`) stay. Variants are those that change values (crap coverage, upstream-coverage and
   no-coverage, dry default and loose, mutate full and include-uncovered) over the fixtures `oracle.txt`
