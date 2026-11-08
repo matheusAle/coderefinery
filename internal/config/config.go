@@ -1,0 +1,389 @@
+// Package config is `.coderefinery/config.json` (docs/design-cli.md §2.8):
+// the defaults, the committed file (decoded with DisallowUnknownFields, so a
+// typo is an error), `--set key=value` overrides addressing the same dotted
+// keys, and validation. Precedence: defaults < file < --set.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Config is every key of §2.8.
+type Config struct {
+	Thresholds Thresholds `json:"thresholds"`
+	Dry        Dry        `json:"dry"`
+	JSX        JSX        `json:"jsx"`
+	React      React      `json:"react"`
+	Refine     Refine     `json:"refine"`
+	Mutants    Mutants    `json:"mutants"`
+	Measure    Measure    `json:"measure"`
+	Impact     Impact     `json:"impact"`
+	Paths      Paths      `json:"paths"`
+	Diff       Diff       `json:"diff"`
+	Ratchet    Ratchet    `json:"ratchet"`
+	Gate       Gate       `json:"gate"`
+	Store      Store      `json:"store"`
+	Work       Work       `json:"work"`
+}
+
+// Thresholds: CRAP offends at ≥ Crap; a dup or JSX pair at ≥ its score.
+type Thresholds struct {
+	Crap float64 `json:"crap"`
+	Dry  float64 `json:"dry"`
+	JSX  float64 `json:"jsx"`
+}
+
+// Dry is the dryer candidate size.
+type Dry struct {
+	MinLines int `json:"min-lines"`
+	MinNodes int `json:"min-nodes"`
+}
+
+// JSX is the JSX subtree candidate size.
+type JSX struct {
+	MinElements int `json:"min-elements"`
+	MinNodes    int `json:"min-nodes"`
+}
+
+// React is the split switch and the per-metric limits of design-react §5:
+// a unit offends above a limit; null switches a metric off.
+type React struct {
+	Split           bool `json:"split"`
+	Props           *int `json:"props"`
+	BoolProps       *int `json:"bool-props"`
+	PassThrough     *int `json:"pass-through"`
+	State           *int `json:"state"`
+	Effects         *int `json:"effects"`
+	Deps            *int `json:"deps"`
+	SetterEffects   *int `json:"setter-effects"`
+	JSXDepth        *int `json:"jsx-depth"`
+	Nested          *int `json:"nested"`
+	Elements        *int `json:"elements"`
+	InlineFunctions *int `json:"inline-functions"`
+	InlineObjects   *int `json:"inline-objects"`
+}
+
+// Refine is the test-relevance ratios.
+type Refine struct {
+	OwnCoverage float64 `json:"own-coverage"`
+	OwnScore    float64 `json:"own-score"`
+	SamePath    float64 `json:"same-path"`
+}
+
+// Mutants is the mutation switches.
+type Mutants struct {
+	ConfirmSurvivors bool `json:"confirm-survivors"`
+	React            bool `json:"react"`
+}
+
+// Measure: extra root input files of every module's input hash, and a
+// test command per module dir (root-relative, "." the root).
+type Measure struct {
+	Inputs      []string          `json:"inputs"`
+	TestCommand map[string]string `json:"test-command"`
+}
+
+// Impact is the diff impact rules (Phase 4).
+type Impact struct {
+	Ignore    []string `json:"ignore"`
+	FullRunOn []string `json:"full-run-on"`
+}
+
+// Paths narrow the measured and assayed files.
+type Paths struct {
+	Include []string `json:"include"`
+	Exclude []string `json:"exclude"`
+}
+
+// Diff is the ratchet's base.
+type Diff struct {
+	Base string `json:"base"`
+}
+
+// Ratchet says what a worsened finding does: warn or fail.
+type Ratchet struct {
+	Worsened string `json:"worsened"`
+}
+
+// Gate lists layers whose absence is exit 4.
+type Gate struct {
+	Require []string `json:"require"`
+}
+
+// Store bounds the store.
+type Store struct {
+	Keep  int `json:"keep"`
+	MaxMB int `json:"max-mb"`
+}
+
+// Work bounds .coderefinery/work.
+type Work struct {
+	MaxMB int `json:"max-mb"`
+}
+
+func intp(n int) *int { return &n }
+
+// Default is the configuration with no file and no --set.
+func Default() Config {
+	return Config{
+		Thresholds: Thresholds{Crap: 10, Dry: 0.8, JSX: 0.8},
+		Dry:        Dry{MinLines: 4, MinNodes: 20},
+		JSX:        JSX{MinElements: 4, MinNodes: 40},
+		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
+			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
+		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
+		Mutants: Mutants{ConfirmSurvivors: true, React: true},
+		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}, TestCommand: map[string]string{}},
+		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
+			FullRunOn: []string{"go.mod", "go.sum", "go.work", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+				"pyproject.toml", "setup.cfg", "pytest.ini", "conftest.py", "tox.ini", "pom.xml", "build.gradle", "build.gradle.kts",
+				"Cargo.toml", "Cargo.lock", "deps.edn", "vitest.config.*", "jest.config.*", "tsconfig.json", "fixtures/**", "testdata/**"}},
+		Paths:   Paths{Include: []string{}, Exclude: []string{}},
+		Diff:    Diff{Base: "origin/main"},
+		Ratchet: Ratchet{Worsened: "warn"},
+		Gate:    Gate{Require: []string{}},
+		Store:   Store{Keep: 20, MaxMB: 1024},
+		Work:    Work{MaxMB: 4096},
+	}
+}
+
+// Path is the default config file of a root.
+func Path(root string) string { return filepath.Join(root, ".coderefinery", "config.json") }
+
+// Error is a config problem (exit 1); Source names the file or --set.
+type Error struct {
+	Source string
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Source + ": " + e.Msg }
+
+// Load is Default, then the file at path (absent: defaults, unless
+// required, i.e. passed with --config), then each "key=value" of sets, then
+// Validate.
+func Load(path string, required bool, sets []string) (Config, error) {
+	cfg := Default()
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := decode(raw, &cfg); err != nil {
+			return Config{}, &Error{path, err.Error()}
+		}
+	case errors.Is(err, os.ErrNotExist) && !required:
+	default:
+		return Config{}, &Error{path, "cannot read: " + unwrapPath(err)}
+	}
+	for _, kv := range sets {
+		if err := cfg.Set(kv); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, &Error{"config", err.Error()}
+	}
+	return cfg, nil
+}
+
+func unwrapPath(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// decode reads JSON into cfg over its current values; unknown keys and
+// trailing data are errors.
+func decode(raw []byte, cfg *Config) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return cleanJSONError(err)
+	}
+	if dec.More() {
+		return errors.New("trailing data after the JSON object")
+	}
+	return nil
+}
+
+// cleanJSONError says which key was wrong in the dotted form --set uses.
+func cleanJSONError(err error) error {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		return fmt.Errorf("%s: want %s, got %s", te.Field, jsonKind(te.Type.Kind().String()), te.Value)
+	}
+	msg := err.Error()
+	if rest, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
+		return fmt.Errorf("unknown key %s", rest)
+	}
+	return errors.New(strings.TrimPrefix(msg, "json: "))
+}
+
+func jsonKind(k string) string {
+	switch k {
+	case "float64", "int":
+		return "a number"
+	case "bool":
+		return "true or false"
+	case "slice":
+		return "a list"
+	case "map", "struct":
+		return "an object"
+	case "ptr":
+		return "a number or null"
+	}
+	return "a " + k
+}
+
+// Set applies one "dotted.key=value". The value is JSON when it parses as
+// JSON (8, 0.75, true, null, ["a"], {"svc":"make test"}); otherwise it is a
+// string, or for a list key a comma-separated list.
+func (c *Config) Set(kv string) error {
+	key, value, ok := strings.Cut(kv, "=")
+	src := "--set " + kv
+	if !ok || key == "" {
+		return &Error{src, "want key=value"}
+	}
+	tree, err := toTree(*c)
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(key, ".")
+	node := tree
+	for i, p := range parts[:len(parts)-1] {
+		next, ok := node[p].(map[string]any)
+		if !ok {
+			return &Error{src, "unknown key " + strings.Join(parts[:i+1], ".")}
+		}
+		node = next
+	}
+	last := parts[len(parts)-1]
+	old, exists := node[last]
+	_, parentIsMap := mapKeys[strings.Join(parts[:len(parts)-1], ".")]
+	if !exists && !parentIsMap {
+		return &Error{src, "unknown key " + key}
+	}
+	node[last] = parseValue(value, old)
+	raw, err := json.Marshal(tree)
+	if err != nil {
+		return err
+	}
+	next := Default()
+	if err := decode(raw, &next); err != nil {
+		return &Error{src, err.Error()}
+	}
+	*c = next
+	return nil
+}
+
+// mapKeys are the free-form objects: --set may add keys below them.
+var mapKeys = map[string]bool{"measure.test-command": true}
+
+func toTree(c Config) (map[string]any, error) {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	var tree map[string]any
+	return tree, json.Unmarshal(raw, &tree)
+}
+
+func parseValue(value string, old any) any {
+	var v any
+	if json.Unmarshal([]byte(value), &v) == nil {
+		return v
+	}
+	if _, isList := old.([]any); isList {
+		out := []any{}
+		for _, s := range strings.Split(value, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return value
+}
+
+// Layers a gate may require (store layers).
+var Layers = []string{"results", "coverage", "footprints", "mutants", "renders"}
+
+// Validate checks ranges and enumerations.
+func (c Config) Validate() error {
+	var errs []string
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
+	if c.Thresholds.Crap <= 0 {
+		bad("thresholds.crap must be > 0, got %v", c.Thresholds.Crap)
+	}
+	for k, v := range map[string]float64{"thresholds.dry": c.Thresholds.Dry, "thresholds.jsx": c.Thresholds.JSX,
+		"refine.own-coverage": c.Refine.OwnCoverage, "refine.own-score": c.Refine.OwnScore, "refine.same-path": c.Refine.SamePath} {
+		if v <= 0 || v > 1 {
+			bad("%s must be in (0, 1], got %v", k, v)
+		}
+	}
+	for k, v := range map[string]int{"dry.min-lines": c.Dry.MinLines, "dry.min-nodes": c.Dry.MinNodes,
+		"jsx.min-elements": c.JSX.MinElements, "jsx.min-nodes": c.JSX.MinNodes, "store.keep": c.Store.Keep,
+		"store.max-mb": c.Store.MaxMB, "work.max-mb": c.Work.MaxMB} {
+		if v < 1 {
+			bad("%s must be ≥ 1, got %d", k, v)
+		}
+	}
+	for k, v := range c.React.limits() {
+		if v != nil && *v < 0 {
+			bad("react.%s must be ≥ 0 or null (off), got %d", k, *v)
+		}
+	}
+	if c.Ratchet.Worsened != "warn" && c.Ratchet.Worsened != "fail" {
+		bad(`ratchet.worsened must be "warn" or "fail", got %q`, c.Ratchet.Worsened)
+	}
+	for _, l := range c.Gate.Require {
+		if !contains(Layers, l) {
+			bad("gate.require: unknown layer %q (one of %s)", l, strings.Join(Layers, ", "))
+		}
+	}
+	if c.Diff.Base == "" {
+		bad("diff.base must not be empty")
+	}
+	for dir, cmd := range c.Measure.TestCommand {
+		if strings.TrimSpace(cmd) == "" {
+			bad("measure.test-command.%s must not be empty", dir)
+		}
+		if filepath.IsAbs(dir) || dir == ".." || strings.HasPrefix(dir, "../") {
+			bad("measure.test-command: %q must be a dir relative to the root", dir)
+		}
+	}
+	for _, in := range c.Measure.Inputs {
+		if filepath.IsAbs(in) || strings.HasPrefix(in, "../") {
+			bad("measure.inputs: %q must be relative to the root", in)
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	sort.Strings(errs)
+	return errors.New(strings.Join(errs, "; "))
+}
+
+// limits is the React metric limits by key.
+func (r React) limits() map[string]*int {
+	return map[string]*int{"props": r.Props, "bool-props": r.BoolProps, "pass-through": r.PassThrough, "state": r.State,
+		"effects": r.Effects, "deps": r.Deps, "setter-effects": r.SetterEffects, "jsx-depth": r.JSXDepth, "nested": r.Nested,
+		"elements": r.Elements, "inline-functions": r.InlineFunctions, "inline-objects": r.InlineObjects}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
