@@ -136,7 +136,7 @@ func (z normalizer) call(n *syntax.Node) *Value {
 			out.append(z.norm(r, false))
 		}
 		// Upstream appends the callee without a None check and crashes in
-		// pr() when it is a comment (spec §4.6); coderefinery skips it (DEVIATIONS D1).
+		// pr() when it is a comment (spec §4.6); coderefinery skips the comment.
 		out.append(z.callee(rest[len(rest)-1]))
 	}
 	for _, t := range typeArgs {

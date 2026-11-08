@@ -55,7 +55,7 @@ func tsIsDecision(n *syntax.Node) bool {
 }
 
 // TypeScriptDecision is the decision predicate the TypeScript reader
-// counts; `coderefinery react` (an addition) scores its entries with it.
+// counts; the React analysis (assay --only react) scores its entries with it.
 func TypeScriptDecision(n *syntax.Node) bool { return tsIsDecision(n) }
 
 // tsGrammar is typescript._grammar.

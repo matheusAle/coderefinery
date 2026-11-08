@@ -251,7 +251,7 @@ const upstreamCoverageVariant = "upstream-coverage"
 const junitStub = `<testsuite name="upstream-coverage" tests="1"><testcase name="crapper coverage command"/></testsuite>`
 
 // upstreamCoverageCommand is crapper's JS/TS coverage command for the
-// fixture copy at root (internal/coverage/runners.go: vitest with lcov and
+// fixture copy at root (upstream crapper/runners.py: vitest with lcov and
 // one --coverage.include per source file when the project uses vitest,
 // else c8 around npm test), writing lcov.info to
 // $CODEREFINERY_COVERAGE_DIR and a JUnit stub to $CODEREFINERY_RESULTS.

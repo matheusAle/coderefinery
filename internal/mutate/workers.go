@@ -1,8 +1,7 @@
 package mutate
 
-// Run mutants in symlink overlays (upstream mutator/workers.py). Each worker
-// is a directory under target/mutation-workers with the project linked in
-// and a private copy of the file under test.
+// What the workers (workdir.go) leave out or keep, how many run, and where a
+// plan's cwd lands inside one (after upstream mutator/workers.py).
 
 import (
 	"os"
@@ -31,13 +30,12 @@ func workerCount(siteCount, requested int) int {
 
 // packageDirNames are the skipLink names that are also ordinary package
 // names (Go internal/coverage, a Python build package, a Java ...build
-// package). Upstream hides them at every depth of the overlay, so a mutant
-// in a sibling package fails to build and counts as killed (self-audit C1).
+// package). Upstream hides them at every depth of its worker copy, so a
+// mutant in a sibling package fails to build and counts as killed.
 var packageDirNames = map[string]bool{"target": true, "dist": true, "build": true, "out": true, "coverage": true}
 
-// packageDirs is --fix-overlay (DEVIATIONS.md M8): it keeps a skip-listed
-// directory in the overlay when it directly holds a source file of the
-// mutated file's language, which build output and coverage reports do not
+// packageDirs keeps a skip-listed directory in the worker when it directly
+// holds a source file of the mutated file's language, which build output and coverage reports do not
 // (Maven target/, Cargo target/, Gradle build/ hold only subdirectories and
 // artifacts). root/target is never linked: the worker tree lives in it.
 // typescript (TS and JS) is left alone: dist/ and coverage/ HTML reports

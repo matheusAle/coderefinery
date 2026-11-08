@@ -37,8 +37,8 @@ const (
 	mirrorRelink             // a symlink of the project recreated with the same target
 )
 
-// classify decides one entry. keep is packageDirs (the old --fix-overlay
-// rescue of a skip-listed name that holds the language's sources), always on.
+// classify decides one entry. keep is packageDirs (a skip-listed name that
+// holds the language's sources is still copied).
 func classify(dir string, e fs.DirEntry, keep func(dir, name string) bool) mirrorEntry {
 	name := e.Name()
 	switch {

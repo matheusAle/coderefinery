@@ -185,8 +185,9 @@ func goProfileUniverse(root, moduleDir, profile string) (goModule, map[string]*g
 // per repo-relative source file its blocks and derived else arms (the
 // footprint collector's units and ids) and what ran. Profile keys are
 // import paths; they map to files through the module path in go.mod, so a
-// module whose path does not mirror its directories is still covered (the
-// old opt-in --fix-go-coverage, DEVIATIONS.md M1, is the only behaviour).
+// module whose path does not mirror its directories is still covered
+// (upstream mutator finds no coverage there: docs/DEVIATIONS.md, oracle
+// deviations).
 func GoCoverage(root, moduleDir, profile string) (map[string]*File, map[string]*Covered, error) {
 	m, universe, blocks, err := goProfileUniverse(root, moduleDir, profile)
 	if err != nil {

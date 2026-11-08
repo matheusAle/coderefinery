@@ -1,7 +1,8 @@
-// Package react implements `coderefinery react` (an addition, not an
-// upstream port): static quality metrics for React function components and
-// custom hooks, read from the TSX/JSX tree the crap reader parses
-// (docs/design-react.md).
+// Package react is the React analysis behind assay --only react (an
+// addition, not an upstream port): static quality metrics for React
+// function components and custom hooks, read from the TSX/JSX tree the crap
+// reader parses (docs/design-react.md), and the render profiler measure
+// --renders installs.
 package react
 
 import (

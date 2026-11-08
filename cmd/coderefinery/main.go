@@ -53,7 +53,7 @@ func main() {
 		return
 	}
 	// The update notice goes to stderr after the command, only on a terminal
-	// and never under CI (docs/DEVIATIONS.md X11); it never changes the exit code.
+	// and never under CI; it never changes the exit code.
 	notice := selfupdate.StartNotice(selfupdate.NoticeConfig{
 		Binary: bin, Command: command, Getenv: os.Getenv, StderrIsTTY: isTerminal(os.Stderr),
 	})

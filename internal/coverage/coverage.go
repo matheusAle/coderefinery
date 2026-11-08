@@ -1,6 +1,6 @@
-// Package coverage is upstream crapper/coverage.py (loaders, report-key
-// matching, per-function percentages) plus runners.go (crapper/runners.py).
-// Mutator reuses NormalizePath, LoadBundle and the JaCoCo reader.
+// Package coverage is upstream crapper/coverage.py's report-key matching and
+// per-function percentages (Bundle, built by assay from the store's coverage
+// layer), the LCOV parser, Go cover-block statements and llvm-cov units.
 package coverage
 
 import (
