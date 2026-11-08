@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -111,7 +112,7 @@ func TestClassifyRenamesAndMoves(t *testing.T) {
 		crapAt(t, "n.go", "Moved", 20, 1, 9),
 		crapAt(t, "r.go", "Twin", 20, 1, 9), // two base candidates: not a move
 	}}
-	changes := &Changes{Files: map[string]*File{"new/x.go": {Path: "new/x.go", OldPath: "old/x.go"}},
+	changes := &change.Changes{Files: map[string]*change.File{"new/x.go": {Path: "new/x.go", OldPath: "old/x.go"}},
 		Deleted: map[string]bool{}, Renames: map[string]string{"old/x.go": "new/x.go"}}
 	o := Classify(Input{Base: base, Head: head, Changes: changes})
 	want(t, o, report.ExitGate,
@@ -197,7 +198,7 @@ func TestClassifyDecisions(t *testing.T) {
 	head := Side{Findings: []findings.Finding{
 		crapAt(t, "a.go", "New", 40, 1, 9), crapAt(t, "a.go", "Expired", 40, 10, 19), crapAt(t, "new.go", "Moved", 30, 1, 9),
 	}}
-	changes := &Changes{Files: map[string]*File{}, Deleted: map[string]bool{}, Renames: map[string]string{"old.go": "new.go"}}
+	changes := &change.Changes{Files: map[string]*change.File{}, Deleted: map[string]bool{}, Renames: map[string]string{"old.go": "new.go"}}
 	o := Classify(Input{Base: base, Head: head, Changes: changes, Decisions: set, Worsened: "fail"})
 	want(t, o, report.ExitGate,
 		"new crap:a.go#pkg/New accepted", "new crap:a.go#pkg/Expired gates",
@@ -223,7 +224,7 @@ func TestClassifySectionsNotJudged(t *testing.T) {
 	survivor := func(file string, line int) findings.Finding {
 		return finding(t, findings.MutantKey(findings.Survivor, file, "pkg", "F", "cmp", "<", "<=", 0), 0, file, line, "")
 	}
-	changes := &Changes{Files: map[string]*File{"a.go": {Path: "a.go", OldPath: "a.go", Hunks: []Hunk{{OldStart: 2, OldLines: 1, NewStart: 2, NewLines: 3}}}},
+	changes := &change.Changes{Files: map[string]*change.File{"a.go": {Path: "a.go", OldPath: "a.go", Hunks: []change.Hunk{{OldStart: 2, OldLines: 1, NewStart: 2, NewLines: 3}}}},
 		Deleted: map[string]bool{}, Renames: map[string]string{}}
 
 	// The base lacks mutants: head survivors in changed lines are new, the
@@ -256,8 +257,8 @@ func TestClassifySectionsNotJudged(t *testing.T) {
 }
 
 func TestInChangedCodeUsesSpansAndPairSides(t *testing.T) {
-	changes := &Changes{Files: map[string]*File{
-		"a.go": {Path: "a.go", Hunks: []Hunk{{OldStart: 10, OldLines: 1, NewStart: 10, NewLines: 1}}},
+	changes := &change.Changes{Files: map[string]*change.File{
+		"a.go": {Path: "a.go", Hunks: []change.Hunk{{OldStart: 10, OldLines: 1, NewStart: 10, NewLines: 1}}},
 		"n.go": {Path: "n.go", Whole: true},
 	}}
 	for _, c := range []struct {

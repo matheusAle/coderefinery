@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -63,7 +64,7 @@ func (s Side) reason(section string) string {
 // Input is one comparison.
 type Input struct {
 	Base, Head Side
-	Changes    *Changes                 // nil: nothing changed (no renames, no changed code)
+	Changes    *change.Changes          // nil: nothing changed (no renames, no changed code)
 	Decisions  *decisions.Set           // nil: none
 	Worsened   string                   // ratchet.worsened: "warn" (default) or "fail"
 	Require    []string                 // gate.require
@@ -184,7 +185,7 @@ func Classify(in Input) *Outcome {
 	}
 	changes := in.Changes
 	if changes == nil {
-		changes = &Changes{Files: map[string]*File{}, Deleted: map[string]bool{}, Renames: map[string]string{}}
+		changes = &change.Changes{Files: map[string]*change.File{}, Deleted: map[string]bool{}, Renames: map[string]string{}}
 	}
 	head := overGates(in.Head.Findings)
 	base := map[findings.Key]findings.Finding{}
@@ -361,7 +362,7 @@ func pairMoves(head, base map[findings.Key]findings.Finding, from map[findings.K
 }
 
 // testOf is the base test id of a test-kind head key (renames undone).
-func testOf(k findings.Key, c *Changes) string {
+func testOf(k findings.Key, c *change.Changes) string {
 	id := k.Subject()
 	for old, head := range c.Renames {
 		if rest, ok := strings.CutPrefix(id, head); ok && (rest == "" || rest[0] == ':' || rest[0] == '#') {
@@ -401,7 +402,7 @@ func spans(f findings.Finding) []span {
 
 // inChangedCode reports whether a head finding lies on code the change
 // added or modified (a whole changed file when it has no line).
-func inChangedCode(f findings.Finding, c *Changes) bool {
+func inChangedCode(f findings.Finding, c *change.Changes) bool {
 	for _, s := range spans(f) {
 		file := c.Changed(s.file)
 		switch {

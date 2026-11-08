@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/assay"
+	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -100,7 +101,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	root := discover.Resolve(opts.Root)
 	opts.Root = root
-	if inside, err := git(root, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(inside) != "true" {
+	if inside, err := change.Git(root, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(inside) != "true" {
 		return nil, &UsageError{"diff needs a git repository: " + root + " is not inside one"}
 	}
 	ref, commit, err := resolveBase(root, opts)
@@ -166,7 +167,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	changes, err := ReadChanges(root, commit)
+	changes, err := change.ReadChanges(root, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -196,9 +197,9 @@ func resolveBase(root string, opts Options) (string, string, error) {
 	if ref == "" {
 		ref = opts.Config.Diff.Base
 	}
-	commit, err := MergeBase(root, ref)
+	commit, err := change.MergeBase(root, ref)
 	if err != nil && !opts.BaseGiven && ref == "origin/main" {
-		if c, err2 := MergeBase(root, "main"); err2 == nil {
+		if c, err2 := change.MergeBase(root, "main"); err2 == nil {
 			return "main", c, nil
 		}
 	}
@@ -449,7 +450,7 @@ func (d *run) checkout(ctx context.Context, levels map[store.Layer]bool) (*baseS
 	if err := os.MkdirAll(filepath.Dir(wt), 0o777); err != nil {
 		return nil, err
 	}
-	if _, err := git(d.root, "worktree", "add", "--detach", "--quiet", wt, d.commit); err != nil {
+	if _, err := change.Git(d.root, "worktree", "add", "--detach", "--quiet", wt, d.commit); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -457,7 +458,7 @@ func (d *run) checkout(ctx context.Context, levels map[store.Layer]bool) (*baseS
 			fmt.Fprintf(d.opts.Stderr, "coderefinery: %v\n", err)
 		}
 	}()
-	prefix, err := git(d.root, "rev-parse", "--show-prefix")
+	prefix, err := change.Git(d.root, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, err
 	}
@@ -520,12 +521,12 @@ func (d *run) keepBase(ctx context.Context, wtRoot string) error {
 func (d *run) removeWorktree() error {
 	wt := store.Base.Path(d.root)
 	if _, err := os.Lstat(wt); err == nil {
-		_, _ = git(d.root, "worktree", "remove", "--force", "--force", wt)
+		_, _ = change.Git(d.root, "worktree", "remove", "--force", "--force", wt)
 	}
 	if err := store.ClearWork(d.root, store.Base); err != nil {
 		return err
 	}
-	_, err := git(d.root, "worktree", "prune")
+	_, err := change.Git(d.root, "worktree", "prune")
 	return err
 }
 

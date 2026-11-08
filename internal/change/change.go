@@ -1,9 +1,11 @@
-package diff
-
-// The change set of docs/design-cli.md §4.4 step 2: what changed between
-// the base commit and the working tree, read from git (`git diff -M -U0`
-// plus the untracked files), as per-file hunks, head-side changed lines,
-// a base→head line map and the rename map.
+// Package change is the change set of docs/design-cli.md §4.4 step 2:
+// what changed between the base commit and the working tree, read from git
+// (`git diff -M -U0` plus the untracked files), as per-file hunks,
+// head-side changed lines, a base→head line map and the rename map. The
+// ratchet (internal/diff) reads it to tell changed code apart; impact
+// selection (internal/impact) to pick the tests a change can affect and to
+// carry the others' footprints onto the head.
+package change
 
 import (
 	"bufio"
@@ -56,8 +58,8 @@ func (f *File) Touches(lo, hi int) bool {
 
 // MapLine maps a base-side line onto the head: ok is false when the line
 // was deleted or modified (it has no unchanged counterpart). It is the
-// line map of §4.4 step 2, which Phase 4's impact selection uses to carry
-// unselected tests' footprints onto the head.
+// line map of §4.4 step 2: impact selection carries unselected tests'
+// footprints onto the head through it.
 func (f *File) MapLine(old int) (int, bool) {
 	if f.Whole {
 		return 0, false
@@ -85,9 +87,9 @@ type Changes struct {
 // Changed is the head file of path (nil when unchanged).
 func (c *Changes) Changed(path string) *File { return c.Files[path] }
 
-// git runs git in root and returns stdout; the error carries git's first
+// Git runs git in root and returns stdout; the error carries git's first
 // stderr line.
-func git(root string, args ...string) (string, error) {
+func Git(root string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.quotePath=false"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -107,7 +109,7 @@ func git(root string, args ...string) (string, error) {
 
 // MergeBase is the commit a change is compared with: merge-base(HEAD, ref).
 func MergeBase(root, ref string) (string, error) {
-	out, err := git(root, "merge-base", "HEAD", ref)
+	out, err := Git(root, "merge-base", "HEAD", ref)
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +120,7 @@ func MergeBase(root, ref string) (string, error) {
 // staged or not, and untracked files) against base, limited to root, with
 // paths relative to root.
 func ReadChanges(root, base string) (*Changes, error) {
-	status, err := git(root, "diff", "--relative", "-M", "--name-status", "-z", "--no-ext-diff", base, "--", ".")
+	status, err := Git(root, "diff", "--relative", "-M", "--name-status", "-z", "--no-ext-diff", base, "--", ".")
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +155,7 @@ func ReadChanges(root, base string) (*Changes, error) {
 			c.Files[parts[i]] = &File{Path: parts[i], OldPath: parts[i]}
 		}
 	}
-	patch, err := git(root, "diff", "--relative", "-M", "-U0", "--no-color", "--no-ext-diff", base, "--", ".")
+	patch, err := Git(root, "diff", "--relative", "-M", "-U0", "--no-color", "--no-ext-diff", base, "--", ".")
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +168,7 @@ func ReadChanges(root, base string) (*Changes, error) {
 			f.Hunks = hs
 		}
 	}
-	untracked, err := git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+	untracked, err := Git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
 	if err != nil {
 		return nil, err
 	}
