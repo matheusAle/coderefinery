@@ -1,0 +1,20 @@
+{"schema":1,"tool":"crap","fixture":"python","variant":"coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"shop.pricing","name":"bucket_totals","cc":4,"coverage":100,"crap":4},
+  {"ns":"shop.pricing","name":"eligible","cc":3,"coverage":100,"crap":3},
+  {"ns":"shop.pricing","name":"parse_quantity","cc":4,"coverage":75,"crap":4.25},
+  {"ns":"shop.pricing","name":"shipping","cc":5,"coverage":87.5,"crap":5.0488},
+  {"ns":"shop.pricing.Cart","name":"__init__","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.pricing.Cart","name":"_discount","cc":4,"coverage":100,"crap":4},
+  {"ns":"shop.pricing.Cart","name":"add","cc":3,"coverage":100,"crap":3},
+  {"ns":"shop.pricing.Cart","name":"expensive","cc":2,"coverage":50,"crap":2.5},
+  {"ns":"shop.pricing.Cart","name":"subtotal","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.pricing.Cart","name":"total","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.reports","name":"_grade","cc":6,"coverage":10,"crap":32.244},
+  {"ns":"shop.reports","name":"format_line","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.reports","name":"summarize_orders","cc":3,"coverage":100,"crap":3},
+  {"ns":"shop.reports","name":"summarize_refunds","cc":3,"coverage":11.1111,"crap":9.321},
+  {"ns":"shop.reports.Ledger","name":"__init__","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.reports.Ledger","name":"balance","cc":2,"coverage":100,"crap":2},
+  {"ns":"shop.reports.Ledger","name":"record","cc":2,"coverage":100,"crap":2}
+]}

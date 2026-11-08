@@ -1,0 +1,8 @@
+{"schema":1,"tool":"crap","fixture":"go-footprints","variant":"coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"example.com/shop/pricing","name":"New","cc":1,"coverage":100,"crap":1},
+  {"ns":"example.com/shop/pricing.Service","name":"Price","cc":3,"coverage":100,"crap":3},
+  {"ns":"example.com/shop/pricing.Service","name":"Shipping","cc":2,"coverage":66.6667,"crap":2.1481},
+  {"ns":"example.com/shop/quote","name":"New","cc":1,"coverage":100,"crap":1},
+  {"ns":"example.com/shop/quote.Service","name":"Quote","cc":4,"coverage":77.7778,"crap":4.1756}
+]}

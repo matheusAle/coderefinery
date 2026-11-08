@@ -1,0 +1,10 @@
+{"schema":1,"tool":"mutate","fixture":"python-footprints","variant":"include-uncovered","argv":["<REPO_ROOT>/upstream/mutator/mutator","--no-coverage","--timeout-factor","1000"],
+"mutants": [
+  {"file":"src/shop/pricing.py","ns":"shop.pricing.PricingService","form":"defn/price","start":204,"end":205,"original":"<","replacement":"<=","outcome":"killed"},
+  {"file":"src/shop/pricing.py","ns":"shop.pricing.PricingService","form":"defn/price","start":206,"end":207,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/shop/pricing.py","ns":"shop.pricing.PricingService","form":"defn/price","start":315,"end":316,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"src/shop/pricing.py","ns":"shop.pricing.PricingService","form":"defn/shipping","start":405,"end":407,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/shop/pricing.py","ns":"shop.pricing.PricingService","form":"defn/shipping","start":432,"end":433,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/shop/quote.py","ns":"shop.quote.QuoteService","form":"defn/quote","start":187,"end":190,"original":"not","replacement":"","outcome":"killed"},
+  {"file":"src/shop/quote.py","ns":"shop.quote.QuoteService","form":"defn/quote","start":302,"end":303,"original":"+","replacement":"-","outcome":"survived"}
+]}

@@ -1,0 +1,13 @@
+{"schema":1,"tool":"mutate","fixture":"js-jest-tests","variant":"include-uncovered","argv":["<REPO_ROOT>/upstream/mutator/mutator","--no-coverage","--timeout-factor","1000"],
+"mutants": [
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/tierRate","start":41,"end":43,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/tierRate","start":84,"end":86,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/price","start":172,"end":174,"original":"<=","replacement":"<","outcome":"survived"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/price","start":175,"end":176,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/price","start":191,"end":192,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/price","start":213,"end":214,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/applyCoupon","start":288,"end":289,"original":"-","replacement":"+","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/applyCoupon","start":314,"end":315,"original":"<","replacement":"<=","outcome":"survived"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/applyCoupon","start":316,"end":317,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing","form":"defn/applyCoupon","start":332,"end":333,"original":"0","replacement":"1","outcome":"killed"}
+]}

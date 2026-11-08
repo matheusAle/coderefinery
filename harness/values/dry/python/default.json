@@ -1,0 +1,4 @@
+{"schema":1,"tool":"dry","fixture":"python","variant":"default","argv":["<REPO_ROOT>/upstream/dryer/dryer","--threshold","0.8"],
+"dry": [
+  {"a":{"file":"src/shop/reports.py","start":4,"end":12},"b":{"file":"src/shop/reports.py","start":15,"end":23},"score":1}
+]}

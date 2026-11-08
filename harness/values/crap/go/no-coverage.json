@@ -1,0 +1,12 @@
+{"schema":1,"tool":"crap","fixture":"go","variant":"no-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper","--no-coverage"],
+"crap": [
+  {"ns":"example.com/ubfix","name":"Grade","cc":7,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix","name":"Mean","cc":5,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix","name":"SumPositive","cc":3,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix","name":"SumWeights","cc":3,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix","name":"clampIndex","cc":3,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix/geometry","name":"Collect","cc":6,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix/geometry.Rect","name":"Area","cc":3,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix/geometry.Rect","name":"Scale","cc":2,"coverage":null,"crap":null},
+  {"ns":"example.com/ubfix/geometry.Rect","name":"square","cc":2,"coverage":null,"crap":null}
+]}

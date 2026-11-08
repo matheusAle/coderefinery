@@ -1,0 +1,17 @@
+{"schema":1,"tool":"mutate","fixture":"go-footprints","variant":"include-uncovered","argv":["<REPO_ROOT>/upstream/mutator/mutator","--no-coverage","--timeout-factor","1000"],
+"mutants": [
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Price","start":414,"end":415,"original":"<","replacement":"<=","outcome":"killed"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Price","start":416,"end":417,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Price","start":429,"end":430,"original":"0","replacement":"1","outcome":"survived"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Price","start":511,"end":512,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Price","start":521,"end":522,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Shipping","start":654,"end":656,"original":">=","replacement":">","outcome":"survived"},
+  {"file":"pricing/pricing.go","ns":"example.com/shop/pricing.Service","form":"defn/Shipping","start":672,"end":673,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":552,"end":554,"original":"==","replacement":"!=","outcome":"killed"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":555,"end":556,"original":"0","replacement":"1","outcome":"survived"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":577,"end":582,"original":"false","replacement":"true","outcome":"survived"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":709,"end":711,"original":"!=","replacement":"==","outcome":"killed"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":736,"end":741,"original":"false","replacement":"true","outcome":"survived"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":791,"end":792,"original":"+","replacement":"-","outcome":"survived"},
+  {"file":"quote/quote.go","ns":"example.com/shop/quote.Service","form":"defn/Quote","start":824,"end":828,"original":"true","replacement":"false","outcome":"survived"}
+]}

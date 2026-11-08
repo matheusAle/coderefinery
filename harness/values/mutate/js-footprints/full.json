@@ -1,0 +1,15 @@
+{"schema":1,"tool":"mutate","fixture":"js-footprints","variant":"full","argv":["<REPO_ROOT>/upstream/mutator/mutator","--timeout-factor","1000"],"notes":["uncovered sites = universe (the fixture's --no-coverage case) minus the sites that ran; checked against each form's :uncovered"],
+"mutants": [
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/price","start":172,"end":173,"original":"<","replacement":"<=","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/price","start":174,"end":175,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/price","start":283,"end":284,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/price","start":298,"end":299,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/price","start":305,"end":306,"original":"/","replacement":"*","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/shipping","start":375,"end":377,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"lib/pricing.js","ns":"lib.pricing.PricingService","form":"defn/shipping","start":398,"end":399,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/quote.js","ns":"lib.quote.QuoteService","form":"defn/quote","start":175,"end":178,"original":"===","replacement":"!==","outcome":"killed"},
+  {"file":"lib/quote.js","ns":"lib.quote.QuoteService","form":"defn/quote","start":179,"end":180,"original":"0","replacement":"1","outcome":"survived"},
+  {"file":"lib/quote.js","ns":"lib.quote.QuoteService","form":"defn/quote","start":262,"end":263,"original":"+","replacement":"-","outcome":"killed"},
+  {"file":"lib/quote.js","ns":"lib.quote.QuoteService","form":"defn/quote","start":270,"end":271,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"lib/quote.js","ns":"lib.quote.QuoteService","form":"defn/quote","start":326,"end":327,"original":"+","replacement":"-","outcome":"survived"}
+]}

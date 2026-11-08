@@ -1,0 +1,2 @@
+{"schema":1,"tool":"dry","fixture":"javascript","variant":"loose","argv":["<REPO_ROOT>/upstream/dryer/dryer","--min-lines","3","--min-nodes","5","--threshold","0.8"],"notes":["no .metrics/dry.edn and exit 0: no files of a dryer language"],
+"dry": []}

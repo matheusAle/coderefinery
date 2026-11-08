@@ -1,0 +1,2 @@
+{"schema":1,"tool":"dry","fixture":"react","variant":"default","argv":["<REPO_ROOT>/upstream/dryer/dryer","--threshold","0.8"],
+"dry": []}

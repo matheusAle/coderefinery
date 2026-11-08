@@ -1,0 +1,2 @@
+{"schema":1,"tool":"dry","fixture":"ts-tests","variant":"loose","argv":["<REPO_ROOT>/upstream/dryer/dryer","--min-lines","3","--min-nodes","5","--threshold","0.8"],
+"dry": []}

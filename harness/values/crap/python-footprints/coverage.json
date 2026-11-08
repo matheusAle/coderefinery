@@ -1,0 +1,8 @@
+{"schema":1,"tool":"crap","fixture":"python-footprints","variant":"coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"shop.pricing.PricingService","name":"__init__","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.pricing.PricingService","name":"price","cc":3,"coverage":100,"crap":3},
+  {"ns":"shop.pricing.PricingService","name":"shipping","cc":2,"coverage":100,"crap":2},
+  {"ns":"shop.quote.QuoteService","name":"__init__","cc":1,"coverage":100,"crap":1},
+  {"ns":"shop.quote.QuoteService","name":"quote","cc":2,"coverage":83.3333,"crap":2.0185}
+]}

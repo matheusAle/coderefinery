@@ -1,0 +1,6 @@
+{"schema":1,"tool":"crap","fixture":"java-footprints","variant":"no-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper","--no-coverage"],
+"crap": [
+  {"ns":"shop.pricing.PricingService","name":"price","cc":3,"coverage":null,"crap":null},
+  {"ns":"shop.pricing.PricingService","name":"shipping","cc":2,"coverage":null,"crap":null},
+  {"ns":"shop.quote.QuoteService","name":"quote","cc":3,"coverage":null,"crap":null}
+]}

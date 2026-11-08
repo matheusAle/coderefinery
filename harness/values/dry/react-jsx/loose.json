@@ -1,0 +1,4 @@
+{"schema":1,"tool":"dry","fixture":"react-jsx","variant":"loose","argv":["<REPO_ROOT>/upstream/dryer/dryer","--min-lines","3","--min-nodes","5","--threshold","0.8"],
+"dry": [
+  {"a":{"file":"src/Settings.tsx","start":24,"end":30},"b":{"file":"src/TeamCard.tsx","start":21,"end":27},"score":1}
+]}

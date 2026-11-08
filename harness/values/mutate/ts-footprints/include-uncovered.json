@@ -1,0 +1,15 @@
+{"schema":1,"tool":"mutate","fixture":"ts-footprints","variant":"include-uncovered","argv":["<REPO_ROOT>/upstream/mutator/mutator","--no-coverage","--timeout-factor","1000"],
+"mutants": [
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/price","start":190,"end":191,"original":"<","replacement":"<=","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/price","start":192,"end":193,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/price","start":301,"end":302,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/price","start":316,"end":317,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/price","start":323,"end":324,"original":"/","replacement":"*","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/shipping","start":409,"end":411,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing.PricingService","form":"defn/shipping","start":432,"end":433,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/quote.ts","ns":"quote.QuoteService","form":"defn/quote","start":316,"end":319,"original":"===","replacement":"!==","outcome":"killed"},
+  {"file":"src/quote.ts","ns":"quote.QuoteService","form":"defn/quote","start":320,"end":321,"original":"0","replacement":"1","outcome":"survived"},
+  {"file":"src/quote.ts","ns":"quote.QuoteService","form":"defn/quote","start":403,"end":404,"original":"+","replacement":"-","outcome":"killed"},
+  {"file":"src/quote.ts","ns":"quote.QuoteService","form":"defn/quote","start":411,"end":412,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/quote.ts","ns":"quote.QuoteService","form":"defn/quote","start":467,"end":468,"original":"+","replacement":"-","outcome":"survived"}
+]}

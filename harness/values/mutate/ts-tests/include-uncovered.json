@@ -1,0 +1,13 @@
+{"schema":1,"tool":"mutate","fixture":"ts-tests","variant":"include-uncovered","argv":["<REPO_ROOT>/upstream/mutator/mutator","--no-coverage","--timeout-factor","1000"],
+"mutants": [
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/tierRate","start":64,"end":66,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/tierRate","start":107,"end":109,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/price","start":226,"end":228,"original":"<=","replacement":"<","outcome":"survived"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/price","start":229,"end":230,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/price","start":245,"end":246,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/price","start":267,"end":268,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/applyCoupon","start":373,"end":374,"original":"-","replacement":"+","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/applyCoupon","start":399,"end":400,"original":"<","replacement":"<=","outcome":"survived"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/applyCoupon","start":401,"end":402,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/pricing.ts","ns":"pricing","form":"defn/applyCoupon","start":417,"end":418,"original":"0","replacement":"1","outcome":"killed"}
+]}

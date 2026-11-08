@@ -1,0 +1,13 @@
+{"schema":1,"tool":"mutate","fixture":"go-tests","variant":"full","argv":["<REPO_ROOT>/upstream/mutator/mutator","--timeout-factor","1000"],"notes":["uncovered sites = universe (the fixture's --no-coverage case) minus the sites that ran; checked against each form's :uncovered"],
+"mutants": [
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/TierRate","start":184,"end":186,"original":">=","replacement":">","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/TierRate","start":220,"end":222,"original":">=","replacement":">","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/Price","start":366,"end":368,"original":"<=","replacement":"<","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/Price","start":369,"end":370,"original":"0","replacement":"1","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/Price","start":382,"end":383,"original":"0","replacement":"1","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/Price","start":401,"end":402,"original":"*","replacement":"/","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/ApplyCoupon","start":538,"end":539,"original":"-","replacement":"+","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/ApplyCoupon","start":561,"end":562,"original":"<","replacement":"<=","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/ApplyCoupon","start":563,"end":564,"original":"0","replacement":"1","outcome":"uncovered"},
+  {"file":"pricing/pricing.go","ns":"example.com/gotests/pricing","form":"defn/ApplyCoupon","start":576,"end":577,"original":"0","replacement":"1","outcome":"uncovered"}
+]}

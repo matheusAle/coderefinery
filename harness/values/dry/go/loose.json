@@ -1,0 +1,4 @@
+{"schema":1,"tool":"dry","fixture":"go","variant":"loose","argv":["<REPO_ROOT>/upstream/dryer/dryer","--min-lines","3","--min-nodes","5","--threshold","0.8"],
+"dry": [
+  {"a":{"file":"calc.go","start":52,"end":62},"b":{"file":"calc.go","start":65,"end":75},"score":1}
+]}

@@ -1,0 +1,4 @@
+{"schema":1,"tool":"dry","fixture":"typescript","variant":"default","argv":["<REPO_ROOT>/upstream/dryer/dryer","--threshold","0.8"],
+"dry": [
+  {"a":{"file":"src/stats.ts","start":1,"end":11},"b":{"file":"src/stats.ts","start":13,"end":23},"score":0.821428571429}
+]}

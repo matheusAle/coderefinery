@@ -1,0 +1,7 @@
+{"schema":1,"tool":"dry","fixture":"typescript","variant":"loose","argv":["<REPO_ROOT>/upstream/dryer/dryer","--min-lines","3","--min-nodes","5","--threshold","0.8"],
+"dry": [
+  {"a":{"file":"src/router.ts","start":19,"end":21},"b":{"file":"src/router.ts","start":23,"end":25},"score":1},
+  {"a":{"file":"src/router.ts","start":19,"end":21},"b":{"file":"src/router.ts","start":27,"end":29},"score":1},
+  {"a":{"file":"src/router.ts","start":23,"end":25},"b":{"file":"src/router.ts","start":27,"end":29},"score":1},
+  {"a":{"file":"src/stats.ts","start":1,"end":11},"b":{"file":"src/stats.ts","start":13,"end":23},"score":0.821428571429}
+]}

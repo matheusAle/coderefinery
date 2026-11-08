@@ -1,0 +1,7 @@
+{"schema":1,"tool":"crap","fixture":"ts-tests","variant":"coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"checkout","name":"checkout","cc":2,"coverage":100,"crap":2},
+  {"ns":"pricing","name":"applyCoupon","cc":2,"coverage":100,"crap":2},
+  {"ns":"pricing","name":"price","cc":2,"coverage":100,"crap":2},
+  {"ns":"pricing","name":"tierRate","cc":3,"coverage":75,"crap":3.1406}
+]}

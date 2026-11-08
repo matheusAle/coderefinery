@@ -1,0 +1,13 @@
+{"schema":1,"tool":"crap","fixture":"react-jsx","variant":"no-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper","--no-coverage"],
+"crap": [
+  {"ns":"ArticleCard","name":"ArticleCard","cc":1,"coverage":null,"crap":null},
+  {"ns":"NavMenu","name":"Icon","cc":1,"coverage":null,"crap":null},
+  {"ns":"NavMenu","name":"NavMenu","cc":1,"coverage":null,"crap":null},
+  {"ns":"NavMenu","name":"QuickLinks","cc":2,"coverage":null,"crap":null},
+  {"ns":"ProfileCard","name":"ProfileCard","cc":1,"coverage":null,"crap":null},
+  {"ns":"Settings","name":"Badge","cc":1,"coverage":null,"crap":null},
+  {"ns":"Settings","name":"Settings","cc":1,"coverage":null,"crap":null},
+  {"ns":"Table","name":"Table","cc":1,"coverage":null,"crap":null},
+  {"ns":"TeamCard","name":"TeamBadge","cc":1,"coverage":null,"crap":null},
+  {"ns":"TeamCard","name":"TeamCard","cc":1,"coverage":null,"crap":null}
+]}

@@ -1,0 +1,7 @@
+{"schema":1,"tool":"crap","fixture":"go-tests","variant":"coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper"],
+"crap": [
+  {"ns":"example.com/gotests/pricing","name":"ApplyCoupon","cc":2,"coverage":100,"crap":2},
+  {"ns":"example.com/gotests/pricing","name":"Checkout","cc":2,"coverage":100,"crap":2},
+  {"ns":"example.com/gotests/pricing","name":"Price","cc":2,"coverage":100,"crap":2},
+  {"ns":"example.com/gotests/pricing","name":"TierRate","cc":3,"coverage":80,"crap":3.072}
+]}

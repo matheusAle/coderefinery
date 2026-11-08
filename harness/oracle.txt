@@ -1,0 +1,25 @@
+# Value-oracle matrix (cmd/oracle): <tool> <fixture|a,b|*> <variant> [upstream args...]
+# Only variants that change VALUES (docs/design-cli.md §7). Args are upstream's;
+# the metrics adapter passes them to the old coderefinery commands unchanged and
+# the store adapter translates them (cmd/oracle/store.go storeSteps).
+fixtures python typescript javascript go python-footprints go-footprints ts-footprints js-footprints python-tests go-tests ts-tests js-jest-tests
+
+# crapper: complexity, coverage %, CRAP per function. rust/java coverage needs
+# cargo-llvm-cov / mvn (upstream scores 0% without them), so only no-coverage there.
+crap   *                                       coverage
+crap   react,react-jsx                         coverage
+crap   *                                       no-coverage   --no-coverage
+crap   react,react-jsx,rust-footprints,java-footprints  no-coverage   --no-coverage
+
+# dryer: candidate pairs and scores at the new default threshold, 0.8
+# (upstream's own default is 0.82). .js/.mjs are not dryer languages: the
+# javascript fixtures pin an empty set.
+dry    *                                       default       --threshold 0.8
+dry    react,react-jsx,rust-footprints,java-footprints  default       --threshold 0.8
+dry    *                                       loose         --min-lines 3 --min-nodes 5 --threshold 0.8
+dry    react,react-jsx,rust-footprints,java-footprints  loose         --min-lines 3 --min-nodes 5 --threshold 0.8
+
+# mutator: per-site outcomes. include-uncovered runs every site and is the
+# universe the full case's uncovered sites are named from (keep it first).
+mutate *                                       include-uncovered  --no-coverage
+mutate *                                       full

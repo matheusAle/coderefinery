@@ -1,0 +1,2 @@
+{"schema":1,"tool":"dry","fixture":"js-jest-tests","variant":"default","argv":["<REPO_ROOT>/upstream/dryer/dryer","--threshold","0.8"],"notes":["no .metrics/dry.edn and exit 0: no files of a dryer language"],
+"dry": []}

@@ -1,0 +1,7 @@
+{"schema":1,"tool":"crap","fixture":"python-tests","variant":"no-coverage","argv":["<REPO_ROOT>/upstream/crapper/crapper","--no-coverage"],
+"crap": [
+  {"ns":"billing.checkout","name":"checkout","cc":1,"coverage":null,"crap":null},
+  {"ns":"billing.pricing","name":"apply_coupon","cc":2,"coverage":null,"crap":null},
+  {"ns":"billing.pricing","name":"price","cc":2,"coverage":null,"crap":null},
+  {"ns":"billing.pricing","name":"tier_rate","cc":3,"coverage":null,"crap":null}
+]}

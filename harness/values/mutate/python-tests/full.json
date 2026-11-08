@@ -1,0 +1,13 @@
+{"schema":1,"tool":"mutate","fixture":"python-tests","variant":"full","argv":["<REPO_ROOT>/upstream/mutator/mutator","--timeout-factor","1000"],"notes":["uncovered sites = universe (the fixture's --no-coverage case) minus the sites that ran; checked against each form's :uncovered"],
+"mutants": [
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/tier_rate","start":84,"end":86,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/tier_rate","start":125,"end":127,"original":">=","replacement":">","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/price","start":205,"end":207,"original":"<=","replacement":"<","outcome":"survived"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/price","start":208,"end":209,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/price","start":226,"end":227,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/price","start":251,"end":252,"original":"*","replacement":"/","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/apply_coupon","start":319,"end":320,"original":"-","replacement":"+","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/apply_coupon","start":345,"end":346,"original":"<","replacement":"<=","outcome":"survived"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/apply_coupon","start":347,"end":348,"original":"0","replacement":"1","outcome":"killed"},
+  {"file":"src/billing/pricing.py","ns":"billing.pricing","form":"defn/apply_coupon","start":365,"end":366,"original":"0","replacement":"1","outcome":"killed"}
+]}
