@@ -15,7 +15,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/syntax"
 )
 
-// Rust entries (upstream crapper/languages/rust.py). Decision points are
+// Rust entries (upstream crapper/languages/rust.py). Branch points are
 // if / if let, for, while / while let, loop, each match arm, `?`, and
 // && / ||. Free functions are namespaced by the module path
 // (crate::foo::bar), methods by the self type (crate::foo::Widget). Bodies
@@ -23,7 +23,7 @@ import (
 
 func init() { Readers["rust"] = RustFunctions }
 
-var rustDecisions = map[string]bool{
+var rustBranchPoints = map[string]bool{
 	"if_expression": true, "for_expression": true, "while_expression": true,
 	"loop_expression": true, "match_arm": true, "try_expression": true,
 }
@@ -33,7 +33,7 @@ var (
 	rustName         = regexp.MustCompile(`(?m)^name` + pyS + `*=` + pyS + `*"([^"]+)"`)
 )
 
-func rustIsDecision(n *syntax.Node) bool { return rustDecisions[n.Type] || BinaryLogic(n) }
+func rustIsBranchPoint(n *syntax.Node) bool { return rustBranchPoints[n.Type] || BinaryLogic(n) }
 
 func rustSkip(*syntax.Node) bool { return false }
 
@@ -231,7 +231,7 @@ func rustRecordFunction(src []byte, n *syntax.Node, modules []string, path strin
 	return model.Function{
 		Name:       ident.Text(src),
 		Namespace:  rustNamespace(modules, rustAncestorMods(src, n), rustImplOwner(src, n)),
-		Complexity: Complexity(n, rustIsDecision, rustSkip),
+		Complexity: Complexity(n, rustIsBranchPoint, rustSkip),
 		StartLine:  n.StartLine(),
 		EndLine:    n.EndLine(),
 		Path:       path,

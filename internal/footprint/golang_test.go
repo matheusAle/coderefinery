@@ -225,7 +225,7 @@ func TestBuildGoRefusesABrokenFootprintFile(t *testing.T) {
 	}
 }
 
-func TestGoArmsNameTheDecisionOfBlocksAndElses(t *testing.T) {
+func TestGoArmsNameTheBranchPointOfBlocksAndElses(t *testing.T) {
 	arms := Arms(goshop, []*Doc{buildGoshop(t)})
 	byUnit := map[string]Arm{}
 	for _, a := range arms {
@@ -241,7 +241,7 @@ func TestGoArmsNameTheDecisionOfBlocksAndElses(t *testing.T) {
 	}
 	for unit, w := range want {
 		a := byUnit[unit]
-		if [3]string{a.Function, a.Decision, a.Arm} != w || a.Granularity != GranBlock {
+		if [3]string{a.Function, a.BranchPoint, a.Arm} != w || a.Granularity != GranBlock {
 			t.Errorf("%s: %+v", unit, a)
 		}
 	}

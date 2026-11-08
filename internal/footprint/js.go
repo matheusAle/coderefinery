@@ -396,8 +396,8 @@ func (b *jsBuilder) universe(raw *JSRaw, abs string, st *jsStatics) error {
 	return nil
 }
 
-// JSArmID is an Istanbul arm's unit id: the decision's type and original
-// line, its rank among that type's decisions on the line (by column), and
+// JSArmID is an Istanbul arm's unit id: the branch point's type and original
+// line, its rank among that type's branch points on the line (by column), and
 // the arm index, e.g. "if@6#0.1". It names the arm by where it is, not by
 // Istanbul's counter ids, which differ between a hook's transpiled maps and
 // a report istanbul-lib-source-maps renumbered: the hook, a rerun's
@@ -435,15 +435,15 @@ func mapStatics(st *jsStatics) (map[string]int, []jsMappedArm, error) {
 			lines[id] = line
 		}
 	}
-	type decision struct {
+	type branchPoint struct {
 		id        string
 		br        jsBranch
 		line, col int
 	}
-	var decs []decision
+	var decs []branchPoint
 	for id, br := range st.BranchMap {
 		if line, col, ok := at(br.Loc.Start); ok {
-			decs = append(decs, decision{id, br, line, col})
+			decs = append(decs, branchPoint{id, br, line, col})
 		}
 	}
 	sort.Slice(decs, func(i, j int) bool {

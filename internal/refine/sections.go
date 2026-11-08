@@ -406,8 +406,8 @@ func granText(g map[string]string) string {
 	return strings.Join(parts, ", ")
 }
 
-// untested is one arm no test executed, of a decision some test reached.
-// A branch-count decision (JaCoCo) is one row for all its missed branches:
+// untested is one arm no test executed, of a branch point some test reached.
+// A branch-count branch point (JaCoCo) is one row for all its missed branches:
 // missed of of.
 type untested struct {
 	arm        footprint.Arm
@@ -424,13 +424,13 @@ type gapRow struct {
 
 func (u untested) row() (r gapRow) {
 	a := u.arm
-	subject := a.File + "#" + a.Function + "#" + a.Decision + "#" + a.Arm + "#" + strconv.Itoa(u.n)
+	subject := a.File + "#" + a.Function + "#" + a.BranchPoint + "#" + a.Arm + "#" + strconv.Itoa(u.n)
 	r.f = findings.Finding{Key: findings.AdviceKey(findings.Arm, subject), File: a.File, Line: a.Line, Over: true,
-		Detail: detail(map[string]any{"function": a.Function, "decision": a.Decision, "arm": a.Arm, "granularity": a.Granularity, "unit": a.Unit})}
+		Detail: detail(map[string]any{"function": a.Function, "decision": a.BranchPoint, "arm": a.Arm, "granularity": a.Granularity, "unit": a.Unit})}
 	r.where, r.fn = report.Loc(a.File, a.Line), a.Function
-	r.text = a.Decision + " · " + armText(a, u.unit)
+	r.text = a.BranchPoint + " · " + armText(a, u.unit)
 	if a.Arm == footprint.ArmCounted {
-		r.text = fmt.Sprintf("%s · %d of %d branches never taken", a.Decision, u.missed, u.of)
+		r.text = fmt.Sprintf("%s · %d of %d branches never taken", a.BranchPoint, u.missed, u.of)
 	}
 	return r
 }
@@ -450,9 +450,9 @@ func armText(a footprint.Arm, u store.Unit) string {
 	return branch.ArmText(branch.Arm{Label: a.Arm})
 }
 
-// untestedArms is every unit of the coverage layer located on a decision
-// arm that no test executed, when another arm of the same decision ran
-// (only executed decisions are reported; a decision on a line that never
+// untestedArms is every unit of the coverage layer located on a branch point
+// arm that no test executed, when another arm of the same branch point ran
+// (only executed branch points are reported; a branch point on a line that never
 // ran is plain uncovered code).
 func (j *judge) untestedArms(gran map[string]string) []untested {
 	var out []untested
@@ -491,19 +491,19 @@ func (j *judge) untestedArms(gran map[string]string) []untested {
 		}
 		all := footprint.Arms(j.root, []*footprint.Doc{doc})
 		reached := map[string]bool{}
-		decision := func(a footprint.Arm) string { return a.File + "\x00" + a.Function + "\x00" + a.Decision }
+		branchPoint := func(a footprint.Arm) string { return a.File + "\x00" + a.Function + "\x00" + a.BranchPoint }
 		for _, a := range all {
-			if a.Decision != "" && len(a.Tests) > 0 {
-				reached[decision(a)] = true
+			if a.BranchPoint != "" && len(a.Tests) > 0 {
+				reached[branchPoint(a)] = true
 			}
 		}
 		ord := map[string]int{}
-		counted := map[string]int{} // branch-count decision -> its row in out
+		counted := map[string]int{} // branch-count branch point -> its row in out
 		for _, a := range all {
-			if a.Decision == "" || len(a.Tests) > 0 || !reached[decision(a)] {
+			if a.BranchPoint == "" || len(a.Tests) > 0 || !reached[branchPoint(a)] {
 				continue
 			}
-			k := decision(a) + "\x00" + a.Arm
+			k := branchPoint(a) + "\x00" + a.Arm
 			if a.Arm == footprint.ArmCounted {
 				if i, ok := counted[k]; ok {
 					out[i].missed++

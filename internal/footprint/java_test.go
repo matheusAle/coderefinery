@@ -294,7 +294,7 @@ func TestJavaProbesLocateOnTheArmTheirEdgeOrChainTook(t *testing.T) {
 	arms := Arms(discover.Resolve(javashop), []*Doc{javashopDoc(t)})
 	got := map[string]string{}
 	for _, a := range arms {
-		got[a.Unit] = a.Function + " | " + a.Decision + " | " + a.Arm
+		got[a.Unit] = a.Function + " | " + a.BranchPoint + " | " + a.Arm
 	}
 	for unit, want := range map[string]string{
 		"67081dd04ad432fa:0": " |  | ", // the no-argument constructor: not a scored function
@@ -373,7 +373,7 @@ func TestJavaLocateProbeRules(t *testing.T) {
 		}
 	}
 	// anchoring: a for loop's update and back jump stay on its line but
-	// credit the body; a return below a decision is anchored on it
+	// credit the body; a return below a branch point is anchored on it
 	if line, to := sf.anchorProbe(11, 11, []int{11, 12}); line != 11 || to != 12 {
 		t.Errorf("back jump anchored at %d -> %d", line, to)
 	}
@@ -399,7 +399,7 @@ func TestJavaStraightLineProbesAreNotWeighty(t *testing.T) {
 		arms[fn.Label()] = n
 	}
 	if !reflect.DeepEqual(arms, map[string]int{"shop.pricing.PricingService/price": 5, "shop.pricing.PricingService/shipping": 2, "shop.quote.QuoteService/quote": 4}) {
-		t.Errorf("probes on a decision per function: %v", arms)
+		t.Errorf("probes on a branch point per function: %v", arms)
 	}
 }
 

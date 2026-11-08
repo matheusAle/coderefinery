@@ -2,7 +2,7 @@ package crap
 
 // Clojure entries (upstream crapper/languages/clojure.py, ported from
 // crap4clj). Text based, no tree: top-level defn/defn- forms, a regex count
-// of decision forms, and the clauses of cond-like forms. Indexes are code
+// of branch point forms, and the clauses of cond-like forms. Indexes are code
 // points, as in the Python.
 
 import (
@@ -17,12 +17,12 @@ import (
 const pyWS = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]`
 
 var (
-	cljDecision = regexp.MustCompile(`\((if-not|if-let|if-some|when-not|when-let|when-some|when-first|if|when|and|or|loop|catch)(?:` + pyWS + `|\))`)
-	cljCond     = regexp.MustCompile(`\((some->>|some->|cond->>|cond->|cond|condp|case)(?:` + pyWS + `|\))`)
-	cljNS       = regexp.MustCompile(`\(` + pyWS + `*ns` + pyWS + `+([A-Za-z0-9*+!_?.\-/]+)`)
-	cljInNS     = regexp.MustCompile(`\(` + pyWS + `*in-ns` + pyWS + `+'([A-Za-z0-9*+!_?.\-/]+)` + pyWS + `*\)`)
-	cljInNSQ    = regexp.MustCompile(`\(` + pyWS + `*in-ns` + pyWS + `+\(quote` + pyWS + `+([A-Za-z0-9*+!_?.\-/]+)\)` + pyWS + `*\)`)
-	cljSuffix   = regexp.MustCompile(`\.(?:clj[cs]?|bb)$`)
+	cljBranchPoint = regexp.MustCompile(`\((if-not|if-let|if-some|when-not|when-let|when-some|when-first|if|when|and|or|loop|catch)(?:` + pyWS + `|\))`)
+	cljCond        = regexp.MustCompile(`\((some->>|some->|cond->>|cond->|cond|condp|case)(?:` + pyWS + `|\))`)
+	cljNS          = regexp.MustCompile(`\(` + pyWS + `*ns` + pyWS + `+([A-Za-z0-9*+!_?.\-/]+)`)
+	cljInNS        = regexp.MustCompile(`\(` + pyWS + `*in-ns` + pyWS + `+'([A-Za-z0-9*+!_?.\-/]+)` + pyWS + `*\)`)
+	cljInNSQ       = regexp.MustCompile(`\(` + pyWS + `*in-ns` + pyWS + `+\(quote` + pyWS + `+([A-Za-z0-9*+!_?.\-/]+)\)` + pyWS + `*\)`)
+	cljSuffix      = regexp.MustCompile(`\.(?:clj[cs]?|bb)$`)
 )
 
 var cljFormSkip = map[string]int{"condp": 2, "case": 1, "cond->": 1, "cond->>": 1, "some->": 1, "some->>": 1}
@@ -272,7 +272,7 @@ func pyMod(a, b int) int { return a - pyFloorDiv(a, b)*b }
 // ClojureComplexity is clojure.cyclomatic_complexity.
 func ClojureComplexity(fnText string) int {
 	clean := WithoutStringsAndComments(fnText)
-	simple := len(cljDecision.FindAllStringIndex(clean, -1))
+	simple := len(cljBranchPoint.FindAllStringIndex(clean, -1))
 	runes := []rune(clean)
 	total := 0
 	for _, m := range cljCond.FindAllStringSubmatchIndex(clean, -1) {

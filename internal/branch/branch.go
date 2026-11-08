@@ -1,10 +1,10 @@
-// Package branch maps tool branch data (internal/coverage) onto the decision
-// nodes crap counts for cyclomatic complexity (internal/crap/decisions.go)
+// Package branch maps tool branch data (internal/coverage) onto the branch point
+// nodes crap counts for cyclomatic complexity (internal/crap/branchpoints.go)
 // (docs/design-tests.md §6): the footprint index locates each unit on its
-// decision and arm, and refine names the arms no test took.
+// branch point and arm, and refine names the arms no test took.
 package branch
 
-// Arm is one way out of a decision. A zero span (StartLine 0) is "the
+// Arm is one way out of a branch point. A zero span (StartLine 0) is "the
 // rest": an `if` without else, a loop exit, a case that did not match.
 // Columns are 1-based bytes; the end is exclusive.
 type Arm struct {
@@ -13,26 +13,15 @@ type Arm struct {
 	StartLine, StartColumn, EndLine, EndColumn int
 }
 
-// Decision is one node a complexity predicate counts, with its arms.
-// Reach is where execution proves the decision ran: the decision itself,
+// Point is one node a complexity predicate counts, with its arms.
+// Reach is where execution proves the branch point ran: the branch point itself,
 // or for a case its switch.
-type Decision struct {
+type Point struct {
 	Path                   string
 	Line, Column, EndLine  int
 	Kind, Header           string
 	Arms                   []Arm
 	ReachLine, ReachColumn int
-}
-
-// Finding is one untested arm, block, region or count.
-type Finding struct {
-	Path               string
-	Line, Column       int // the decision
-	Decision           string
-	Arm                string
-	Granularity        string
-	Text               string
-	SpanStart, SpanEnd int // lines of the untested code (arm, block or region); 0 when unknown
 }
 
 func (a Arm) spanned() bool { return a.StartLine > 0 }

@@ -218,7 +218,7 @@ func blockLines(units []Unit) []int {
 
 // derivedElses: every `if` without an else whose condition block and then
 // block are both measured.
-func derivedElses(decs []branch.Decision, blocks []Unit) []goElse {
+func derivedElses(decs []branch.Point, blocks []Unit) []goElse {
 	var out []goElse
 	for _, d := range decs {
 		if d.Kind != "if_statement" || len(d.Arms) != 2 || d.Arms[1].StartLine > 0 {
@@ -226,7 +226,7 @@ func derivedElses(decs []branch.Decision, blocks []Unit) []goElse {
 		}
 		cond, then := innermostBlock(blocks, d.ReachLine, d.ReachColumn), ""
 		for _, b := range blocks { // in line order: the first block in the then arm is its entry
-			if owner, arm, ok := branch.BlockArm([]branch.Decision{d}, b.Line, b.Column); ok && owner.Line == d.Line && arm.Label == d.Arms[0].Label {
+			if owner, arm, ok := branch.BlockArm([]branch.Point{d}, b.Line, b.Column); ok && owner.Line == d.Line && arm.Label == d.Arms[0].Label {
 				then = b.ID
 				break
 			}
@@ -347,17 +347,17 @@ func readGoRuns(dir string) ([]goPackageRun, error) {
 	return runs, nil
 }
 
-// onDecision: a unit (a Go block, a JaCoCo probe, an llvm region) lies in
-// an arm of a decision crap counts.
-func (sf *sourceFile) onDecision(u Unit) bool {
+// onBranchPoint: a unit (a Go block, a JaCoCo probe, an llvm region) lies in
+// an arm of a branch point crap counts.
+func (sf *sourceFile) onBranchPoint(u Unit) bool {
 	d, _ := sf.locate(u)
 	return d != ""
 }
 
-// locateGo maps a Go unit onto the decision and arm crap counts: a block by
+// locateGo maps a Go unit onto the branch point and arm crap counts: a block by
 // the arm holding its start (internal/branch), a derived else onto the
 // false arm of its if.
-func (sf *sourceFile) locateGo(u Unit) (decision, arm string) {
+func (sf *sourceFile) locateGo(u Unit) (branchPoint, arm string) {
 	switch u.Kind {
 	case KindBlock:
 		if d, a, ok := branch.BlockArm(sf.decs, u.Line, u.Column); ok {

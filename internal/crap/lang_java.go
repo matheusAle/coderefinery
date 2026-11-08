@@ -33,12 +33,12 @@ var javaNestedTypes = map[string]bool{
 	"record_declaration": true, "annotation_type_declaration": true,
 }
 
-var javaDecisions = map[string]bool{
+var javaBranchPoints = map[string]bool{
 	"if_statement": true, "for_statement": true, "enhanced_for_statement": true, "while_statement": true,
 	"do_statement": true, "catch_clause": true, "ternary_expression": true, "switch_label": true,
 }
 
-func javaIsDecision(n *syntax.Node) bool { return javaDecisions[n.Type] || BinaryLogic(n) }
+func javaIsBranchPoint(n *syntax.Node) bool { return javaBranchPoints[n.Type] || BinaryLogic(n) }
 
 func javaSkip(n *syntax.Node) bool { return javaNestedTypes[n.Type] || n.Type == "class_body" }
 
@@ -109,7 +109,7 @@ func JavaFunctions(source, path, projectRoot string) ([]model.Function, error) {
 				found = append(found, model.Function{
 					Name:        ident.Text(src),
 					Namespace:   javaQualify(pkg, names, "."),
-					Complexity:  Complexity(n, javaIsDecision, javaSkip),
+					Complexity:  Complexity(n, javaIsBranchPoint, javaSkip),
 					StartLine:   n.StartLine(),
 					EndLine:     n.EndLine(),
 					Path:        path,

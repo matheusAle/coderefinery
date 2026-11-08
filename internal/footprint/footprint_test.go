@@ -462,21 +462,21 @@ func TestOnlyGuardWithoutOwnTestsSaysSo(t *testing.T) {
 	}
 }
 
-func TestArmsIndexMapsEveryUnitOntoItsDecisionAndTests(t *testing.T) {
+func TestArmsIndexMapsEveryUnitOntoItsBranchPointAndTests(t *testing.T) {
 	arms := Arms(shopRoot, []*Doc{shopDoc()})
 	if len(arms) != 8 {
 		t.Fatalf("8 arms in the universe, got %d", len(arms))
 	}
-	want := Arm{File: pricingPy, Unit: "16>18", Granularity: GranBranch, Line: 16, Function: shipFn, Decision: "if total >= 100", Arm: "false",
+	want := Arm{File: pricingPy, Unit: "16>18", Granularity: GranBranch, Line: 16, Function: shipFn, BranchPoint: "if total >= 100", Arm: "false",
 		Tests: []string{quoteTest + "test_three_items_are_counted", quoteTest + "test_two_items_are_counted"}}
 	if !reflect.DeepEqual(arms[5], want) {
 		t.Errorf("arm 16>18:\n got %+v\nwant %+v", arms[5], want)
 	}
-	untested := Arm{File: "src/shop/quote.py", Unit: "9>10", Granularity: GranBranch, Line: 9, Function: quoteFn, Decision: "if not items", Arm: "true"}
+	untested := Arm{File: "src/shop/quote.py", Unit: "9>10", Granularity: GranBranch, Line: 9, Function: quoteFn, BranchPoint: "if not items", Arm: "true"}
 	found := false
 	for _, a := range arms {
 		if a.File == untested.File && a.Unit == untested.Unit {
-			found = len(a.Tests) == 0 && a.Decision == untested.Decision && a.Arm == untested.Arm && a.Function == untested.Function
+			found = len(a.Tests) == 0 && a.BranchPoint == untested.BranchPoint && a.Arm == untested.Arm && a.Function == untested.Function
 		}
 	}
 	if !found {
@@ -504,9 +504,9 @@ func TestLineFootprintsClaimNoArm(t *testing.T) {
 	}
 }
 
-// A JaCoCo branch count lands on its line's decision; its arm is "counted"
+// A JaCoCo branch count lands on its line's branch point; its arm is "counted"
 // (the tool says how many branches of the line ran, never which).
-func TestBranchCountUnitsLandOnTheirLinesDecision(t *testing.T) {
+func TestBranchCountUnitsLandOnTheirLinesBranchPoint(t *testing.T) {
 	root := t.TempDir()
 	src := "package a;\nclass A {\n  int f(int x) {\n    if (x > 0) {\n      return 1;\n    }\n    return 0;\n  }\n}\n"
 	if err := os.MkdirAll(filepath.Join(root, "src"), 0o777); err != nil {
@@ -519,8 +519,8 @@ func TestBranchCountUnitsLandOnTheirLinesDecision(t *testing.T) {
 		Lines: []int{4, 5, 7}, Units: []Unit{{ID: "4#1", Kind: GranBranchCount, Line: 4, Arm: 1, Of: 2}, {ID: "4#2", Kind: GranBranchCount, Line: 4, Arm: 2, Of: 2}}}},
 		Tests: map[string]*Test{"T": {Covered: map[string]*Covered{"src/A.java": {Lines: []int{4, 5}, Units: []string{"4#1"}}}}}}
 	arms := Arms(root, []*Doc{doc})
-	if len(arms) != 2 || arms[0].Decision != "if (x > 0)" || arms[0].Arm != ArmCounted || !reflect.DeepEqual(arms[0].Tests, []string{"T"}) ||
-		arms[1].Decision != "if (x > 0)" || len(arms[1].Tests) != 0 {
+	if len(arms) != 2 || arms[0].BranchPoint != "if (x > 0)" || arms[0].Arm != ArmCounted || !reflect.DeepEqual(arms[0].Tests, []string{"T"}) ||
+		arms[1].BranchPoint != "if (x > 0)" || len(arms[1].Tests) != 0 {
 		t.Fatalf("arms %+v", arms)
 	}
 }

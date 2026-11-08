@@ -18,7 +18,7 @@ import (
 
 func init() { Readers["typescript"] = TypeScriptFunctions }
 
-var tsDecisions = map[string]bool{
+var tsBranchPoints = map[string]bool{
 	"if_statement": true, "for_statement": true, "for_in_statement": true, "while_statement": true,
 	"do_statement": true, "catch_clause": true, "ternary_expression": true, "switch_case": true,
 	"switch_default": true,
@@ -39,8 +39,8 @@ var tsRouteMethods = map[string]bool{
 
 var tsCallbacks = map[string]bool{"arrow_function": true, "function_expression": true}
 
-func tsIsDecision(n *syntax.Node) bool {
-	if tsDecisions[n.Type] || BinaryLogic(n) {
+func tsIsBranchPoint(n *syntax.Node) bool {
+	if tsBranchPoints[n.Type] || BinaryLogic(n) {
 		return true
 	}
 	if n.Type == "binary_expression" && n.HasChildOfType("??") {
@@ -54,9 +54,9 @@ func tsIsDecision(n *syntax.Node) bool {
 	return n.Type == "?." && (n.Parent == nil || n.Parent.Type != "optional_chain")
 }
 
-// TypeScriptDecision is the decision predicate the TypeScript reader
+// TypeScriptBranchPoint is the branch point predicate the TypeScript reader
 // counts; the React analysis (assay --only react) scores its entries with it.
-func TypeScriptDecision(n *syntax.Node) bool { return tsIsDecision(n) }
+func TypeScriptBranchPoint(n *syntax.Node) bool { return tsIsBranchPoint(n) }
 
 // tsGrammar is typescript._grammar.
 func tsGrammar(path string) string {
@@ -249,7 +249,7 @@ func tsIsRouteCallback(src []byte, n *syntax.Node) bool {
 }
 
 func tsComplexity(src []byte, root *syntax.Node) int {
-	return Complexity(root, tsIsDecision, func(n *syntax.Node) bool {
+	return Complexity(root, tsIsBranchPoint, func(n *syntax.Node) bool {
 		if n == root {
 			return false
 		}

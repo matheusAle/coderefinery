@@ -135,12 +135,12 @@ proven differentially (`tools/treediff`, see `PARSERS.md`).
 | `internal/testresult` | JUnit XML (pytest, Vitest, jest-junit, Mocha, Surefire, Gradle, nextest, Kaocha, test2junit) and `go test -json` parsed into one `Run` of `Case`s with canonical, tool-stable test ids (`docs/design-tests.md` §1) |
 | `internal/coverage` | upstream crapper's `coverage.py`: LCOV, Go profile, JaCoCo, Cloverage, Istanbul and llvm-cov readers, report-key matching (`SelectKey`, `NormalizePath`), per-function percent (`Bundle`); measure parses reports once and assay rebuilds a bundle from the stored layer |
 | `internal/footprint` | per-test footprints (`docs/design-footprints.md`): the `Doc` every collector builds (Python plugin + helper, Go `-exec` wrapper and `GoExec`, Jest/Vitest hooks, the Java listener, the Rust runner), the arm index (`Arms`), and the analysis refine runs (re-tested dependency, only guard, same path, same assertion) |
-| `internal/branch` | maps tool branch data (arcs, Istanbul arms, Go blocks, llvm regions and branches, JaCoCo probes) onto the decision arms crap counts (`crap.Decisions`), and the arm texts refine prints |
+| `internal/branch` | maps tool branch data (arcs, Istanbul arms, Go blocks, llvm regions and branches, JaCoCo probes) onto the branch-point arms crap counts (`crap.BranchPoints`), and the arm texts refine prints |
 | `internal/mutate` | the mutants engine of `measure --mutants` (§2.2, §3.5, §3.7): mutator's site rules (tree rules, Clojure reader, React operators in `react_sites.go` on files with JSX or a `react` import, unless `mutants.react` is false), function digests and carried outcomes (`--mutants=changed`), a canary run per test command in an unmutated worker, narrowing to the tests whose footprint covers a site (`selectors.go`; survivors confirmed with the full suite unless `mutants.confirm-survivors` is false; Mocha never narrowed), kill attribution from the JUnit report (`attribute.go`), workers under `.coderefinery/work/workers/<n>` (`workdir.go`: copies, dependency dirs linked, `.coderefinery` never mirrored). One store transaction per module after the last test. End-to-end tests in `internal/mutate/e2e` |
 | `internal/assay` | `coderefinery assay` (§2.3): sections `crap`, `dry`, `jsx`, `react`; coverage from the store (`coverage.go`), React split rows (`react.split`), findings, text and JSON |
 | `internal/refine` | `coderefinery refine` (§2.4): sections `gaps`, `kills`, `footprints`, `dups`, `levels`; fuzz seeds folded per target, worker-unstable tests left out of the math, findings, text and JSON |
 | `internal/testreport` | the kill-matrix analysis refine runs: unique kills, greedy covering set, shadowed and zero-kill tests, test levels |
-| `internal/crap` | crapper: complexity readers per language (`lang_<lang>.go`, `crap.Readers`), decisions with their arms (`decisions.go`), file selection, `Score`, `RoundMetric` |
+| `internal/crap` | crapper: complexity readers per language (`lang_<lang>.go`, `crap.Readers`), branch points with their arms (`branchpoints.go`), file selection, `Score`, `RoundMetric` |
 | `internal/dry` | dryer: selection, per-language candidates, normalization, fingerprints, Jaccard pairing (`FindDuplicates`), the Clojure reader, duplicate JSX (`jsx.go`) |
 | `internal/react` | React function components and custom hooks (`docs/design-react.md`): units, hook callbacks and handlers as their own CRAP entries, render/logic complexity, props (with type resolution), hooks and render-cost metrics, limits; the render profiler (DevTools hook, generated Vitest/Jest setup) and the join of its output to units |
 | `internal/report` | the shared presentation layer (§2.5, §2.7): the `--json` envelope (`Doc`), text tables and sections, the not-judged model, the exit-code mapping |
@@ -262,8 +262,9 @@ crap's readers, dry's normalizer and mutate's site rules are line-by-line
 ports of the upstream Python over `*syntax.Node`.
 Example (`internal/crap/lang_python.go` vs upstream `languages/python.py`):
 `tree.Root.Descendants` ≙ `descendants(tree.root_node)`, `n.ChildOfType("identifier")`
-≙ `child_of_type(node, "identifier")`, `crap.Complexity(n, isDecision, skip)` ≙
-`complexity(node, _is_decision, _skip)`. Keep names and control flow close to
+≙ `child_of_type(node, "identifier")`, `crap.Complexity(n, isBranchPoint, skip)` ≙
+`complexity(node, _is_decision, _skip)` (our "branch point" is upstream's
+"decision": `decision` is a human's accepted finding here, `internal/decisions`). Keep names and control flow close to
 upstream so diffs against the Python stay reviewable.
 
 ## Tests

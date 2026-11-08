@@ -177,6 +177,6 @@ func TestPythonLines(t *testing.T) {
 	}
 	fns, _ := PythonFunctions("g = lambda x: 1 if x else 0\ndef f(x=1 if a else 2):\n    h = lambda y: y and 1\n    return h\n", "a.py", "/proj")
 	if len(fns) != 1 || fns[0].Complexity != 3 {
-		t.Errorf("lambda/default decisions: %+v", fns)
+		t.Errorf("lambda/default branch points: %+v", fns)
 	}
 }

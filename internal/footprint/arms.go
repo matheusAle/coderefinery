@@ -9,7 +9,7 @@ type Arm struct {
 	File, Unit, Granularity string
 	Line                    int
 	Function                string // namespace/name, "" outside any function
-	Decision                string // the decision's header, "" when the unit is not located on one
+	BranchPoint             string // the branch point's header, "" when the unit is not located on one
 	Arm                     string // the arm's label ("true", "body", "case 2", ...)
 	Tests                   []string
 }
@@ -45,7 +45,7 @@ func Arms(root string, docs []*Doc) []Arm {
 					if fn := sf.at(u.Line, false); fn != nil {
 						a.Function = fn.Label()
 					}
-					a.Decision, a.Arm = sf.locate(u)
+					a.BranchPoint, a.Arm = sf.locate(u)
 				}
 				out = append(out, a)
 			}

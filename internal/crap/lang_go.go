@@ -15,16 +15,16 @@ import (
 )
 
 // Go entries (upstream crapper/languages/golang.py), following crap4go:
-// decisions are if, for (incl. range), every switch / type-switch / select
+// branch points are if, for (incl. range), every switch / type-switch / select
 // case and default, and && / ||. The namespace is the package import path;
 // methods are namespaced by their receiver type.
 
-var goDecisions = map[string]bool{
+var goBranchPoints = map[string]bool{
 	"if_statement": true, "for_statement": true, "expression_case": true,
 	"type_case": true, "communication_case": true, "default_case": true,
 }
 
-func goIsDecision(n *syntax.Node) bool { return goDecisions[n.Type] || BinaryLogic(n) }
+func goIsBranchPoint(n *syntax.Node) bool { return goBranchPoints[n.Type] || BinaryLogic(n) }
 
 func goSkip(*syntax.Node) bool { return false }
 
@@ -170,7 +170,7 @@ func GoFunctions(source, path, projectRoot string) ([]model.Function, error) {
 		found = append(found, model.Function{
 			Name:       name,
 			Namespace:  namespace,
-			Complexity: Complexity(n, goIsDecision, goSkip),
+			Complexity: Complexity(n, goIsBranchPoint, goSkip),
 			StartLine:  n.StartLine(),
 			EndLine:    n.EndLine(),
 			Path:       path,

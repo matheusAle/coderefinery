@@ -55,8 +55,8 @@ type Unit struct {
 	Kind      string
 	Path      string
 	Line      int
-	Render    int // 1 + decisions in returned JSX, early returns, .map lists
-	Logic     int // 1 + the other decisions charged to the unit
+	Render    int // 1 + branch points in returned JSX, early returns, .map lists
+	Logic     int // 1 + the other branch points charged to the unit
 	Props     Props
 	Hooks     Hooks
 	Cost      Cost
@@ -140,9 +140,9 @@ func (a *analyzer) entry(span *syntax.Node, name, kind, unit string, complexity 
 }
 
 // subComplexity scores an extracted callback or handler like crap scores a
-// function: every decision in its subtree, nested callbacks included.
+// function: every branch point in its subtree, nested callbacks included.
 func subComplexity(fn *syntax.Node) int {
-	return crap.Complexity(fn, crap.TypeScriptDecision, func(*syntax.Node) bool { return false })
+	return crap.Complexity(fn, crap.TypeScriptBranchPoint, func(*syntax.Node) bool { return false })
 }
 
 // unitWalk holds the state of one unit's walk.
@@ -152,9 +152,9 @@ type unitWalk struct {
 	setters  map[string]bool
 	used     map[string]bool // claimed entry names
 	hookSeen map[string]int  // hook name -> callbacks numbered so far
-	cc       int             // crap decisions charged to the unit
-	render   int             // render decisions (crap decisions in render, plus .map lists)
-	logic    int             // crap decisions outside render
+	cc       int             // crap branch points charged to the unit
+	render   int             // render branch points (crap branch points in render, plus .map lists)
+	logic    int             // crap branch points outside render
 }
 
 func (a *analyzer) unit(d definition, name, kind string) {
@@ -226,7 +226,7 @@ func (w *unitWalk) visit(n *syntax.Node, inRender, owned bool, depth int) {
 			w.hook(n, hook)
 		}
 	}
-	if crap.TypeScriptDecision(n) {
+	if crap.TypeScriptBranchPoint(n) {
 		w.cc++
 		if inRender || early {
 			w.render++

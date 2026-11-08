@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// summary renders a decision as "line:col kind «header» reach=l:c [label@l:c-l:c ...]".
-func summary(d Decision) string {
+// summary renders a branch point as "line:col kind «header» reach=l:c [label@l:c-l:c ...]".
+func summary(d BranchPoint) string {
 	var arms []string
 	for _, a := range d.Arms {
 		s := a.Label
@@ -26,14 +26,14 @@ func summary(d Decision) string {
 		strings.Join(arms, " "))
 }
 
-func decisionsOf(t *testing.T, path, rel string) []string {
+func branchPointsOf(t *testing.T, path, rel string) []string {
 	t.Helper()
 	text, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root, _ := filepath.Abs(filepath.Dir(path))
-	decs, err := Decisions(string(text), rel, root)
+	decs, err := BranchPoints(string(text), rel, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +44,8 @@ func decisionsOf(t *testing.T, path, rel string) []string {
 	return out
 }
 
-func TestPythonDecisionsMatchComplexity(t *testing.T) {
-	got := decisionsOf(t, "testdata/branches_python/billing/pricing.py", "billing/pricing.py")
+func TestPythonBranchPointsMatchComplexity(t *testing.T) {
+	got := branchPointsOf(t, "testdata/branches_python/billing/pricing.py", "billing/pricing.py")
 	want := []string{
 		`5:5 if_statement «if tier == "gold"» reach=5:5 [true@6:9-6:19 false@7:5-8:19]`,
 		`7:5 elif_clause «elif tier == "silver"» reach=7:5 [true@8:9-8:19 false]`,
@@ -60,7 +60,7 @@ func TestPythonDecisionsMatchComplexity(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got\n%s", strings.Join(got, "\n"))
 	}
-	// one decision per complexity point: CC - 1 per function
+	// one branch point per complexity point: CC - 1 per function
 	text, _ := os.ReadFile("testdata/branches_python/billing/pricing.py")
 	fns, _ := PythonFunctions(string(text), "billing/pricing.py", "")
 	points := 0
@@ -68,12 +68,12 @@ func TestPythonDecisionsMatchComplexity(t *testing.T) {
 		points += fn.Complexity - 1
 	}
 	if points != len(want) {
-		t.Fatalf("complexity counts %d decisions, Decisions found %d", points, len(want))
+		t.Fatalf("complexity counts %d branch points, BranchPoints found %d", points, len(want))
 	}
 }
 
-func TestGoDecisionsCaseArmsStartAfterTheColon(t *testing.T) {
-	got := decisionsOf(t, "testdata/branches_go/calc.go", "calc.go")
+func TestGoBranchPointsCaseArmsStartAfterTheColon(t *testing.T) {
+	got := branchPointsOf(t, "testdata/branches_go/calc.go", "calc.go")
 	want := []string{
 		`6:2 if_statement «if v < lo» reach=6:2 [true@6:12-8:3 false]`,
 		`9:2 if_statement «if v > hi» reach=9:2 [true@9:12-11:3 false]`,
@@ -101,11 +101,11 @@ func writeTemp(t *testing.T, name, text string) string {
 	return p
 }
 
-func TestTypeScriptDecisionsFlattenLogicalChains(t *testing.T) {
+func TestTypeScriptBranchPointsFlattenLogicalChains(t *testing.T) {
 	p := writeTemp(t, "src/a.ts", "export function f(a: number, b: boolean, c: boolean) {\n"+
 		"  if (a > 0 && (b || c)) {\n    return 1;\n  } else {\n    return 2;\n  }\n}\n"+
 		"export function g(x: string) {\n  switch (x) {\n    case \"a\":\n      return x ? 1 : 2;\n    default:\n      return 0;\n  }\n}\n")
-	got := decisionsOf(t, p, "src/a.ts")
+	got := branchPointsOf(t, p, "src/a.ts")
 	want := []string{
 		`2:3 if_statement «if (a > 0 && (b || c))» reach=2:3 [true@2:26-4:4 false@4:5-6:4]`,
 		`2:7 binary_expression «a > 0 && (b || c)» reach=2:7 [operand 1@2:7-2:12(a > 0) operand 2@2:17-2:18(b) operand 3@2:22-2:23(c)]`,
@@ -119,8 +119,8 @@ func TestTypeScriptDecisionsFlattenLogicalChains(t *testing.T) {
 	}
 }
 
-func TestJavaRustClojureDecisions(t *testing.T) {
-	java := decisionsOf(t, "testdata/e2e_java/src/main/java/demo/Board.java", "src/main/java/demo/Board.java")
+func TestJavaRustClojureBranchPoints(t *testing.T) {
+	java := branchPointsOf(t, "testdata/e2e_java/src/main/java/demo/Board.java", "src/main/java/demo/Board.java")
 	wantJava := []string{
 		`11:13 if_statement «if (cells.isEmpty())» reach=11:13 [true@11:34-13:14 false]`,
 		`26:9 if_statement «if (x > 0 && x < cells.size())» reach=26:9 [true@26:40-28:10 false]`,
@@ -136,7 +136,7 @@ func TestJavaRustClojureDecisions(t *testing.T) {
 	if !reflect.DeepEqual(java, wantJava) {
 		t.Fatalf("java got\n%s", strings.Join(java, "\n"))
 	}
-	rust := decisionsOf(t, "testdata/e2e_rust/src/lib.rs", "src/lib.rs")
+	rust := branchPointsOf(t, "testdata/e2e_rust/src/lib.rs", "src/lib.rs")
 	wantRust := []string{
 		`4:5 if_expression «if x > 0 && x < 10» reach=4:5 [true@4:24-6:6 false]`,
 		`4:8 binary_expression «x > 0 && x < 10» reach=4:8 [operand 1@4:8-4:13(x > 0) operand 2@4:17-4:23(x < 10)]`,
@@ -147,7 +147,7 @@ func TestJavaRustClojureDecisions(t *testing.T) {
 	if !reflect.DeepEqual(rust, wantRust) {
 		t.Fatalf("rust got\n%s", strings.Join(rust, "\n"))
 	}
-	clj := decisionsOf(t, "../coverage/testdata/branches/clojure/core.clj", "src/demo/core.clj")
+	clj := branchPointsOf(t, "../coverage/testdata/branches/clojure/core.clj", "src/demo/core.clj")
 	wantClj := []string{
 		`4:3 if «(if (pos? x)» reach=4:3 []`,
 		`6:5 when «(when (neg? x) :negative)))» reach=6:5 []`,

@@ -176,7 +176,7 @@ func TestBuildJSLeavesOutArmsMissingFromTheUniverseAndRefusesEmptyRuns(t *testin
 	in.Fallback[0].Tests[0].Cov[abs].B["5"] = []int{1, 0}
 	doc, err := BuildJS(in)
 	if err != nil {
-		t.Fatalf("a copy with an extra decision: %v", err)
+		t.Fatalf("a copy with an extra branch point: %v", err)
 	}
 	if doc.Note != "2 branch arms of a rerun matched no arm of the hook's instrumentation and were left out" {
 		t.Errorf("note %q", doc.Note)
@@ -241,11 +241,11 @@ func TestJSAssertionsAreTheTestBodysAssertionsHoldingACall(t *testing.T) {
 	}
 }
 
-func TestIstanbulUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
+func TestIstanbulUnitsAreLocatedOnTheirBranchPointAndArm(t *testing.T) {
 	sf := newIndex(jsRoot).file("src/kitchen.ts")
 	for _, c := range []struct {
-		u              Unit
-		decision, wArm string
+		u                 Unit
+		branchPoint, wArm string
 	}{
 		{Unit{Line: 2, Column: 15, Arm: 2, Of: 2, Type: "cond-expr"}, `n > 10 ? "big" : "small"`, "false"},
 		{Unit{Line: 4, Column: 5, Arm: 1, Of: 2, Type: "switch"}, `case "x"`, "case 1"},
@@ -255,8 +255,8 @@ func TestIstanbulUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
 		{Unit{Line: 1, Column: 1, Arm: 1, Of: 1, Type: "default-arg"}, "", ""},
 	} {
 		c.u.Kind = "branch"
-		if d, a := sf.locate(c.u); d != c.decision || a != c.wArm {
-			t.Errorf("%+v: %q %q, want %q %q", c.u, d, a, c.decision, c.wArm)
+		if d, a := sf.locate(c.u); d != c.branchPoint || a != c.wArm {
+			t.Errorf("%+v: %q %q, want %q %q", c.u, d, a, c.branchPoint, c.wArm)
 		}
 	}
 }

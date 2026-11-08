@@ -702,33 +702,33 @@ func mergeInts(a, b []int) []int {
 }
 
 // anchorProbe is where a probe unit sits: its edge (from -> to) when it
-// leaves a decision's line for another line. A probe that stays on a
-// decision's line (a for loop's update and back jump) but credits lines
+// leaves a branch point's line for another line. A probe that stays on a
+// branch point's line (a for loop's update and back jump) but credits lines
 // below it is the edge into the deepest of them, the arm it ran. Else, when
-// the lines it credits alone pass a decision of its function above it
+// the lines it credits alone pass a branch point of its function above it
 // (JaCoCo credits the jump that led there), it is the edge from the nearest
-// such decision into the probe's line, so locate finds the arm the chain
+// such branch point into the probe's line, so locate finds the arm the chain
 // took. Else it is its edge.
 func (sf *sourceFile) anchorProbe(from, to int, credited []int) (line, target int) {
 	if sf == nil {
 		return from, to
 	}
-	onDecision := len(sf.decisionsAt(from)) > 0
-	if onDecision && to > 0 && to != from {
+	onBranchPoint := len(sf.branchPointsAt(from)) > 0
+	if onBranchPoint && to > 0 && to != from {
 		return from, to
 	}
 	fn := sf.at(from, false)
 	if fn == nil {
 		return from, to
 	}
-	if onDecision && to == from && len(credited) > 0 {
+	if onBranchPoint && to == from && len(credited) > 0 {
 		if deepest := credited[len(credited)-1]; deepest > from && deepest <= fn.EndLine {
 			return from, deepest
 		}
 	}
 	best := 0
 	for _, l := range credited {
-		if l > best && l < from && l >= fn.StartLine && len(sf.decisionsAt(l)) > 0 {
+		if l > best && l < from && l >= fn.StartLine && len(sf.branchPointsAt(l)) > 0 {
 			best = l
 		}
 	}
@@ -738,10 +738,10 @@ func (sf *sourceFile) anchorProbe(from, to int, credited []int) (line, target in
 	return best, from
 }
 
-// decisionsAt is the decisions on a line, and the cases of a switch on it,
+// branchPointsAt is the branch points on a line, and the cases of a switch on it,
 // by column.
-func (sf *sourceFile) decisionsAt(line int) []branch.Decision {
-	var out []branch.Decision
+func (sf *sourceFile) branchPointsAt(line int) []branch.Point {
+	var out []branch.Point
 	for _, d := range sf.decs {
 		if d.Line == line || d.ReachLine == line {
 			out = append(out, d)
@@ -751,15 +751,15 @@ func (sf *sourceFile) decisionsAt(line int) []branch.Decision {
 	return out
 }
 
-// locateProbe maps a probe unit (an edge Line -> To) onto the decision and
-// arm crap counts. An edge from a decision's line to another line takes the
+// locateProbe maps a probe unit (an edge Line -> To) onto the branch point and
+// arm crap counts. An edge from a branch point's line to another line takes the
 // arm holding To (the latest starting), else the first spanless arm (false,
-// exit) of a decision on the line; any other edge lies in the innermost arm
-// holding its line, except that an edge staying on a decision's line (a
-// loop's entry) is in none of that decision's arms. Lines only: two arms on
+// exit) of a branch point on the line; any other edge lies in the innermost arm
+// holding its line, except that an edge staying on a branch point's line (a
+// loop's entry) is in none of that branch point's arms. Lines only: two arms on
 // one line are not told apart.
-func (sf *sourceFile) locateProbe(u Unit) (decision, arm string) {
-	on := sf.decisionsAt(u.Line)
+func (sf *sourceFile) locateProbe(u Unit) (branchPoint, arm string) {
+	on := sf.branchPointsAt(u.Line)
 	if len(on) > 0 && u.To > 0 && u.To != u.Line {
 		if d, a, ok := innermostArm(on, u.To); ok {
 			return d.Header, a.Label
@@ -789,8 +789,8 @@ func (sf *sourceFile) locateProbe(u Unit) (decision, arm string) {
 }
 
 // innermostArm is the spanned arm holding line that starts last.
-func innermostArm(decs []branch.Decision, line int) (branch.Decision, branch.Arm, bool) {
-	var owner branch.Decision
+func innermostArm(decs []branch.Point, line int) (branch.Point, branch.Arm, bool) {
+	var owner branch.Point
 	var best *branch.Arm
 	for _, d := range decs {
 		for k := range d.Arms {
@@ -804,7 +804,7 @@ func innermostArm(decs []branch.Decision, line int) (branch.Decision, branch.Arm
 		}
 	}
 	if best == nil {
-		return branch.Decision{}, branch.Arm{}, false
+		return branch.Point{}, branch.Arm{}, false
 	}
 	return owner, *best, true
 }

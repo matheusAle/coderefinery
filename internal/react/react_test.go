@@ -107,7 +107,7 @@ export function Cart({ items, onPay }) {
 	}
 	u := unitNamed(t, f, "Cart")
 	if u.Render != 1 || u.Logic != 1 || u.Cost.InlineFunctions != 2 {
-		t.Fatalf("decisions of callbacks leaked into Cart: %+v", u)
+		t.Fatalf("branch points of callbacks leaked into Cart: %+v", u)
 	}
 	// smoke: entries are in source order with their own line spans
 	if f.Entries[0].Name != "Cart" || f.Entries[1].StartLine != 3 || f.Entries[len(f.Entries)-1].Name != "Cart.onClick#2" {
@@ -137,7 +137,7 @@ export function List({ items, user, loading }) {
 	if u.Render != 6 || u.Logic != 5 {
 		t.Fatalf("render/logic = %d/%d, want 6/5", u.Render, u.Logic)
 	}
-	// CC is crap's: every decision but .map (1 + 4 render + 4 logic)
+	// CC is crap's: every branch point but .map (1 + 4 render + 4 logic)
 	if got := entryCC(f)["List"]; got != "component 9" {
 		t.Fatalf("List = %s", got)
 	}

@@ -33,7 +33,7 @@ func goRows(t *testing.T, source, path, root string) []fnRow {
 }
 
 // Ported from upstream tests/test_go.py.
-func TestGoCountsTheSameDecisionsAsCrap4go(t *testing.T) {
+func TestGoCountsTheSameBranchPointsAsCrap4go(t *testing.T) {
 	source := "package sample\n\nfunc Branchy(x int, ch chan int) int {\n\tif x > 0 && x < 10 {\n\t\treturn 1\n\t}\n\tswitch x {\n\tcase 1, 2:\n\t\treturn 2\n\tdefault:\n\t\treturn 3\n\t}\n}\n"
 	expectRows(t, goRows(t, source, "sample.go", ""), fnRow{"sample", "Branchy", 5})
 }
@@ -67,7 +67,7 @@ func TestGoEdges(t *testing.T) {
 	expectRows(t, goRows(t, "package demo\nfunc Place() int { return 1 }\n", path, root), fnRow{"example.com/demo", "Place", 1})
 }
 
-func TestGoDecisionsLinesAndClosures(t *testing.T) {
+func TestGoBranchPointsLinesAndClosures(t *testing.T) {
 	source := `package p
 
 // Doc comments are not part of the entry.

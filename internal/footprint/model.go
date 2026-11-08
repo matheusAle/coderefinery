@@ -20,7 +20,7 @@ const Format = 1
 // FileName is the doc measure keeps under .coderefinery/work/raw/<slug>/ with --keep-raw.
 const FileName = "footprints.json"
 
-// Granularities: what a unit is. Only "branch" names an arm of a decision.
+// Granularities: what a unit is. Only "branch" names an arm of a branch point.
 const (
 	GranBranch      = "branch"       // coverage.py arcs, Istanbul arms, llvm-cov --branch
 	GranBlock       = "block"        // Go coverprofile blocks
@@ -69,7 +69,7 @@ type Unit struct {
 	To        int    `json:"to,omitempty"`  // arc: the target line; negative = leaves the code object starting at -to
 	Arm       int    `json:"arm,omitempty"` // typed branches: arm k (1-based) of Of
 	Of        int    `json:"of,omitempty"`
-	Type      string `json:"type,omitempty"` // typed branches: the tool's decision type (Istanbul: if, cond-expr, binary-expr, switch, default-arg)
+	Type      string `json:"type,omitempty"` // typed branches: the tool's branch point type (Istanbul: if, cond-expr, binary-expr, switch, default-arg)
 }
 
 // Test is one test's footprint.

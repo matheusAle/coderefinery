@@ -48,7 +48,7 @@ also charged to the unit.
 A name already taken in the unit gets `#2`, `#3`... (crap's `_claim`). Other nested functions
 (`.map`, `.filter`, `setTimeout` callbacks) stay charged to their enclosing entry, as in crap.
 
-**Complexity** is crap's TypeScript decision set (`crap.TypeScriptDecision`: if, loops, catch, case,
+**Complexity** is crap's TypeScript decision set (`crap.TypeScriptBranchPoint`: if, loops, catch, case,
 ternary, `&&`, `||`, `??`, `?.`) counted over the entry, so a split row and a crap row agree on
 whatever they both contain. **CRAP** = CC² × (1 − cov)³ + CC (`crap.Score`, rounded like crap), with
 coverage from `coverage.Bundle.PercentFor` over the entry's line span, the bundle built from the
@@ -166,7 +166,7 @@ and hook with its metrics: `render`, `logic`, `props`, `bool-props`, `optional-p
 
 ## 7. Shared code
 
-- `internal/crap/lang_typescript.go`: `TypeScriptDecision`, an exported alias of the reader's
+- `internal/crap/lang_typescript.go`: `TypeScriptBranchPoint`, an exported alias of the reader's
   predicate (no logic change).
 - Reused as is: `crap.FunctionsInFile`, `crap.TypeScriptModuleNamespace`, `crap.Complexity`,
   `crap.Score`, `crap.RoundMetric`, `coverage.Bundle` (built from the stored coverage layer),

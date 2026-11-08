@@ -424,7 +424,7 @@ into the measure plan), the upstream-quirk paths kept only for parity (C1 errno 
 default-off branches, `target/mutator-backup` restore), and in harness/ `internal/textdiff`, stdout/stderr
 normalisation and raw-equality.
 **Reuse unchanged**: `syntax`, `lang/*`, `source`, `discover` (selection, `Select`), `model`, crap
-readers + `Complexity/Score/RoundMetric` + `decisions.go`, coverage parsers and key matching
+readers + `Complexity/Score/RoundMetric` + `branchpoints.go`, coverage parsers and key matching
 (`ParseLcov/GoProfile/Jacoco/Istanbul/LlvmCov/CoveragePyJSON`, `SelectKey`; run once at measure time),
 `branch` mapping, dry engine (`Normalize/Fingerprints/FindDuplicates/JSXInFiles`), mutate engine (sites,
 `react_sites`, workers, runner, `functions.go` digests, attribute), `testplan`, `testresult`, testrun plans

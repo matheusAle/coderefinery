@@ -169,7 +169,7 @@ func TestClojureReaderFormsStayInsideOneForm(t *testing.T) {
 	}
 }
 
-func TestClojureReaderKeepsTheRealNamespaceAndDecisions(t *testing.T) {
+func TestClojureReaderKeepsTheRealNamespaceAndBranchPoints(t *testing.T) {
 	src := `;; (ns demo.wrong)
 (ns demo.core)
 #_(defn dropped [x]

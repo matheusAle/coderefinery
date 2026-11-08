@@ -1,6 +1,6 @@
 package crap
 
-// Decisions: the nodes the complexity predicates count, with their arms
+// Branch points: the nodes the complexity predicates count, with their arms
 // (docs/design-tests.md §6, B1). the footprint index and refine's untested arms
 // map tool branch data onto them (internal/branch).
 
@@ -18,55 +18,55 @@ import (
 )
 
 type (
-	// Decision is branch.Decision (branch owns the type so crap can import it).
-	Decision = branch.Decision
+	// BranchPoint is branch.Point (branch owns the type so crap can import it).
+	BranchPoint = branch.Point
 	// Arm is branch.Arm.
 	Arm = branch.Arm
 )
 
-// armsFunc returns a decision's arms, the byte where its header ends (-1 =
+// armsFunc returns a branch point's arms, the byte where its header ends (-1 =
 // the node's end) and the node whose execution proves it ran.
 type armsFunc func(n *syntax.Node, src []byte) (arms []Arm, headerEnd int, reach *syntax.Node)
 
-type decisionSpec struct {
-	grammar    func(path string) string
-	isDecision func(*syntax.Node) bool
-	arms       armsFunc
+type branchPointSpec struct {
+	grammar       func(path string) string
+	isBranchPoint func(*syntax.Node) bool
+	arms          armsFunc
 }
 
 func fixed(g string) func(string) string { return func(string) string { return g } }
 
-var decisionSpecs = map[string]decisionSpec{
-	"python":     {fixed("python"), pythonIsDecision, pythonArms},
-	"go":         {fixed("go"), goIsDecision, goArms},
-	"typescript": {tsGrammar, tsIsDecision, tsArms},
-	"java":       {fixed("java"), javaIsDecision, javaArms},
-	"rust":       {fixed("rust"), rustIsDecision, rustArms},
+var branchPointSpecs = map[string]branchPointSpec{
+	"python":     {fixed("python"), pythonIsBranchPoint, pythonArms},
+	"go":         {fixed("go"), goIsBranchPoint, goArms},
+	"typescript": {tsGrammar, tsIsBranchPoint, tsArms},
+	"java":       {fixed("java"), javaIsBranchPoint, javaArms},
+	"rust":       {fixed("rust"), rustIsBranchPoint, rustArms},
 }
 
-// Decisions returns the decisions of one file inside its scored functions,
+// BranchPoints returns the branch points of one file inside its scored functions,
 // in preorder (Clojure: in text order, located by form line).
-func Decisions(source, path, projectRoot string) ([]Decision, error) {
+func BranchPoints(source, path, projectRoot string) ([]BranchPoint, error) {
 	language := discover.LanguageOf(path)
 	fns, err := FunctionsInFile(language, source, path, projectRoot)
 	if err != nil {
 		return nil, err
 	}
-	var decs []Decision
+	var decs []BranchPoint
 	if language == "clojure" {
-		decs = clojureDecisions(source, path)
-	} else if spec, ok := decisionSpecs[language]; ok {
+		decs = clojureBranchPoints(source, path)
+	} else if spec, ok := branchPointSpecs[language]; ok {
 		tree, err := lang.ParseText(spec.grammar(path), source)
 		if err != nil {
 			return nil, err
 		}
-		decs = treeDecisions(tree, path, spec)
+		decs = treeBranchPoints(tree, path, spec)
 	}
 	return insideFunctions(decs, fns), nil
 }
 
-func insideFunctions(decs []Decision, fns []model.Function) []Decision {
-	var out []Decision
+func insideFunctions(decs []BranchPoint, fns []model.Function) []BranchPoint {
+	var out []BranchPoint
 	for _, d := range decs {
 		for _, fn := range fns {
 			if d.Line >= fn.StartLine && d.Line <= fn.EndLine {
@@ -78,11 +78,11 @@ func insideFunctions(decs []Decision, fns []model.Function) []Decision {
 	return out
 }
 
-func treeDecisions(tree *syntax.Tree, path string, spec decisionSpec) []Decision {
+func treeBranchPoints(tree *syntax.Tree, path string, spec branchPointSpec) []BranchPoint {
 	src := tree.Source
-	var out []Decision
+	var out []BranchPoint
 	tree.Root.Descendants(func(n *syntax.Node) bool {
-		if !spec.isDecision(n) {
+		if !spec.isBranchPoint(n) {
 			return true
 		}
 		arms, headerEnd, reach := spec.arms(n, src)
@@ -92,9 +92,9 @@ func treeDecisions(tree *syntax.Tree, path string, spec decisionSpec) []Decision
 		if headerEnd < 0 {
 			headerEnd = n.EndByte
 		}
-		out = append(out, Decision{
+		out = append(out, BranchPoint{
 			Path: path, Line: n.StartLine(), Column: n.StartPoint.Column + 1, EndLine: n.EndLine(),
-			Kind: n.Type, Header: decisionHeader(string(src[n.StartByte:headerEnd])), Arms: arms,
+			Kind: n.Type, Header: branchPointHeader(string(src[n.StartByte:headerEnd])), Arms: arms,
 			ReachLine: reach.StartLine(), ReachColumn: reach.StartPoint.Column + 1,
 		})
 		return true
@@ -102,9 +102,9 @@ func treeDecisions(tree *syntax.Tree, path string, spec decisionSpec) []Decision
 	return out
 }
 
-// decisionHeader is the header's first line up to ':'/'{', trimmed, at
+// branchPointHeader is the header's first line up to ':'/'{', trimmed, at
 // most 60 runes.
-func decisionHeader(text string) string {
+func branchPointHeader(text string) string {
 	text, _, _ = strings.Cut(text, "\n")
 	text = strings.TrimSpace(text)
 	text = strings.TrimSpace(strings.TrimRight(text, ":{"))
@@ -353,20 +353,20 @@ func rustArms(n *syntax.Node, src []byte) ([]Arm, int, *syntax.Node) {
 	return nil, -1, nil
 }
 
-// clojureDecisions locates the forms crap counts (cljDecision, cljCond) by
+// clojureBranchPoints locates the forms crap counts (cljBranchPoint, cljCond) by
 // line; Cloverage reports forms per line, so they carry no arms. The
 // cleaned text keeps every rune and newline of the source.
-func clojureDecisions(source, path string) []Decision {
+func clojureBranchPoints(source, path string) []BranchPoint {
 	clean := WithoutStringsAndComments(source)
 	runes := []rune(source)
-	var out []Decision
-	for _, re := range []*regexp.Regexp{cljDecision, cljCond} {
+	var out []BranchPoint
+	for _, re := range []*regexp.Regexp{cljBranchPoint, cljCond} {
 		for _, m := range re.FindAllStringSubmatchIndex(clean, -1) {
 			line := strings.Count(clean[:m[0]], "\n") + 1
 			col := utf8.RuneCountInString(clean[strings.LastIndexByte(clean[:m[0]], '\n')+1:m[0]]) + 1
 			at := min(utf8.RuneCountInString(clean[:m[0]]), len(runes))
-			out = append(out, Decision{Path: path, Line: line, Column: col, EndLine: line, Kind: clean[m[2]:m[3]],
-				Header: decisionHeader(string(runes[at:])), ReachLine: line, ReachColumn: col})
+			out = append(out, BranchPoint{Path: path, Line: line, Column: col, EndLine: line, Kind: clean[m[2]:m[3]],
+				Header: branchPointHeader(string(runes[at:])), ReachLine: line, ReachColumn: col})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {

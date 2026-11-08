@@ -147,7 +147,7 @@ func TestRustRelativePathAndATraitMethod(t *testing.T) {
 
 // Observed on upstream crapper (spec-crapper §8.5, re-run with the pinned
 // tree-sitter): a file x.rs without any Cargo.toml above it.
-func TestRustDecisionsMatchUpstream(t *testing.T) {
+func TestRustBranchPointsMatchUpstream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x.rs")
 	cases := []struct {

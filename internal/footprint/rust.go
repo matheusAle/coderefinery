@@ -295,12 +295,12 @@ func rustCovered(m rustModule, universe map[string]*rustUniverse, units map[stri
 	return out
 }
 
-// locateRust maps an llvm unit onto the decision and arm crap counts: a
+// locateRust maps an llvm unit onto the branch point and arm crap counts: a
 // region by the arm holding its start (internal/branch), except the
 // one-column region on the closing brace of an if without else, which llvm
 // counts when the condition is false; a branch outcome by LlvmArm (an
 // operand's arm label gets the outcome).
-func (sf *sourceFile) locateRust(u Unit) (decision, arm string) {
+func (sf *sourceFile) locateRust(u Unit) (branchPoint, arm string) {
 	if u.Kind == KindRegion {
 		d, a, ok := branch.BlockArm(sf.decs, u.Line, u.Column)
 		if !ok {

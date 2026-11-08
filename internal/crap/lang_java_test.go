@@ -100,7 +100,7 @@ class Sample {
 }
 `
 
-func TestJavaCountsTheSameDecisionsAsCrap4java(t *testing.T) {
+func TestJavaCountsTheSameBranchPointsAsCrap4java(t *testing.T) {
 	expectRows(t, javaRows(t, javaScoreSource, "Sample.java"), fnRow{"Sample", "score", 10})
 	expectRows(t, javaRows(t, javaNestedSource, "Sample.java"),
 		fnRow{"Sample", "nested", 13}, fnRow{"Sample", "switched", 4})
@@ -144,7 +144,7 @@ func TestJavaIgnoresConstructorsAndNamesTheClassForUmlViewer(t *testing.T) {
 	}
 }
 
-func TestJavaKeywordsInCommentsAndStringsAreNotDecisions(t *testing.T) {
+func TestJavaKeywordsInCommentsAndStringsAreNotBranchPoints(t *testing.T) {
 	source := `
     class Sample {
         int stable() {

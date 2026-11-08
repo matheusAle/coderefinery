@@ -10,13 +10,13 @@ import (
 
 // Python entries (upstream crapper/languages/python.py).
 
-var pythonDecisions = map[string]bool{
+var pythonBranchPoints = map[string]bool{
 	"if_statement": true, "elif_clause": true, "for_statement": true, "while_statement": true,
 	"except_clause": true, "conditional_expression": true, "case_clause": true, "if_clause": true,
 }
 
-func pythonIsDecision(n *syntax.Node) bool {
-	if pythonDecisions[n.Type] {
+func pythonIsBranchPoint(n *syntax.Node) bool {
+	if pythonBranchPoints[n.Type] {
 		return true
 	}
 	return n.Type == "boolean_operator" && n.HasChildOfType("and", "or")
@@ -120,7 +120,7 @@ func PythonFunctions(source, path, sourceRoot string) ([]model.Function, error) 
 		found = append(found, model.Function{
 			Name:       ident.Text(src),
 			Namespace:  namespace,
-			Complexity: Complexity(n, pythonIsDecision, pythonSkip),
+			Complexity: Complexity(n, pythonIsBranchPoint, pythonSkip),
 			StartLine:  n.StartLine(),
 			EndLine:    n.EndLine(),
 			Path:       path,

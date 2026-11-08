@@ -24,12 +24,12 @@ func (f *Func) Label() string {
 	return f.Namespace + "/" + f.Name
 }
 
-// sourceFile is one source file's functions and decisions, parsed once.
+// sourceFile is one source file's functions and branch points, parsed once.
 type sourceFile struct {
 	path  string // repo-relative
 	text  string
 	funcs []*Func
-	decs  []branch.Decision
+	decs  []branch.Point
 }
 
 // index loads source files lazily from the root.
@@ -57,7 +57,7 @@ func (ix *index) file(rel string) *sourceFile {
 			for _, fn := range fns {
 				sf.funcs = append(sf.funcs, &Func{File: rel, Namespace: fn.Namespace, Name: fn.Name, StartLine: fn.StartLine, EndLine: fn.EndLine})
 			}
-			sf.decs, _ = crap.Decisions(text, abs, ix.root)
+			sf.decs, _ = crap.BranchPoints(text, abs, ix.root)
 		}
 	}
 	ix.files[rel] = sf
@@ -116,12 +116,12 @@ func (sf *sourceFile) targets(t Target) []*Func {
 // branches (JaCoCo mb/cb), it never says which arm ran.
 const ArmCounted = "counted"
 
-// locate maps a unit onto the decision and arm crap counts (the
+// locate maps a unit onto the branch point and arm crap counts (the
 // internal/branch rules): an arc by ArcArm, Go units by
 // locateGo, an Istanbul arm by IstanbulArm, a JaCoCo probe by locateProbe,
 // llvm units by locateRust. Other kinds are located by the collector waves
 // that produce them.
-func (sf *sourceFile) locate(u Unit) (decision, arm string) {
+func (sf *sourceFile) locate(u Unit) (branchPoint, arm string) {
 	switch {
 	case u.Kind == "arc":
 		if d, a, ok := branch.ArcArm(sf.decs, u.Line, u.To); ok {
@@ -137,7 +137,7 @@ func (sf *sourceFile) locate(u Unit) (decision, arm string) {
 		if d, a, ok := branch.IstanbulArm(sf.decs, u.Type, u.Line, u.Column, u.Arm-1, u.Of); ok {
 			return d.Header, a.Label
 		}
-	case u.Kind == GranBranchCount: // a JaCoCo line count: the line's decision, never which arm
+	case u.Kind == GranBranchCount: // a JaCoCo line count: the line's branch point, never which arm
 		for _, d := range sf.decs {
 			if d.Line == u.Line {
 				return d.Header, ArmCounted

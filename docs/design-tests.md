@@ -218,12 +218,12 @@ the run took (§2.1 granularity column; unit ids are the footprint collectors', 
 Go blocks keyed by repo path through `go.mod`; Rust regions and branch outcomes
 (`coverage.ReadLlvmUnits`); Istanbul arms; coverage.py arcs; JaCoCo branch counts per line.
 
-**Decisions** (`internal/crap/decisions.go`): the same nodes the complexity predicates count, with
+**Branch points** (`internal/crap/branchpoints.go`; upstream calls them decisions): the same nodes the complexity predicates count, with
 their arms.
 ```go
 type Arm struct{ Label, Text string; StartLine, StartColumn, EndLine, EndColumn int } // "true" "false" "body" "exit" "case <n>" "default" "no match" "handler" "error" "operand <n>"
-type Decision struct{ Path string; Line, Column, EndLine int; Kind, Header string; Arms []Arm; ReachLine, ReachColumn int }
-func Decisions(source, path, projectRoot string) ([]Decision, error) // per-language, preorder; Clojure via its scanner (form lines)
+type Point struct{ Path string; Line, Column, EndLine int; Kind, Header string; Arms []Arm; ReachLine, ReachColumn int } // branch.Point = crap.BranchPoint
+func BranchPoints(source, path, projectRoot string) ([]BranchPoint, error) // per-language, preorder; Clojure via its scanner (form lines)
 ```
 **Mapping** (`internal/branch`, used by `internal/footprint`'s index):
 - An arc (from, to) belongs to the decision on line `from`, and to the arm whose span contains `to`.

@@ -366,7 +366,7 @@ func TestRustAssertionsNeedACallAndStayInTheTestBody(t *testing.T) {
 	}
 }
 
-func TestRustUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
+func TestRustUnitsAreLocatedOnTheirBranchPointAndArm(t *testing.T) {
 	root := rustCrate(t)
 	sf := newIndex(root).file("src/pricing.rs")
 	branchUnit := func(line, col, endCol, arm int) Unit {
@@ -376,8 +376,8 @@ func TestRustUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
 		return Unit{Kind: KindRegion, Line: line, Column: col, EndLine: line, EndColumn: endCol}
 	}
 	for _, c := range []struct {
-		u             Unit
-		decision, arm string
+		u                Unit
+		branchPoint, arm string
 	}{
 		{branchUnit(13, 8, 13, 1), "p > 1 && p < 9", "operand 1 true"},
 		{branchUnit(13, 17, 22, 2), "p > 1 && p < 9", "operand 2 false"},
@@ -385,7 +385,7 @@ func TestRustUnitsAreLocatedOnTheirDecisionAndArm(t *testing.T) {
 		{region(13, 39, 40), "if p > 1 && p < 9", "false"},
 		{region(12, 1, 30), "", ""},
 	} {
-		if d, a := sf.locate(c.u); d != c.decision || a != c.arm {
+		if d, a := sf.locate(c.u); d != c.branchPoint || a != c.arm {
 			t.Errorf("%+v: %q %q", c.u, d, a)
 		}
 	}
