@@ -61,7 +61,7 @@ func TestTypescriptModuleOfLeavesAFileWithoutPackageJSONUnmeasured(t *testing.T)
 		t.Fatalf("the old plan's hint changed: %q", old.Hint)
 	}
 	dir, note := typescript{}.ModuleOf(root, stray)
-	if dir != "" || note != "no package.json above src/site/resources/diagrams.js: not measured" {
+	if dir != "" || note != "no package.json above it" {
 		t.Errorf("stray: %q %q", dir, note)
 	}
 	if dir, note := (typescript{}).ModuleOf(root, web); dir != filepath.Join(root, "web") || note != "" {

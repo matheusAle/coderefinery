@@ -38,7 +38,7 @@ func (typescript) ModuleOf(root, file string) (string, string) {
 	if dir := testplan.Nearest(file, "package.json", root); dir != "" {
 		return dir, ""
 	}
-	return "", "no package.json above " + discover.RelativeOrSelf(file, root) + ": not measured"
+	return "", "no package.json above it"
 }
 
 // jsIgnore is the glob of coderefinery's own dir for the runners' discovery.
