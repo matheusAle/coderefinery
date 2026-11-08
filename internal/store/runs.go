@@ -134,6 +134,16 @@ func (tx *Tx) Module(dir, lang, tool string) (Module, error) {
 	return Module{ID: id, Dir: dir, Lang: lang, Tool: tool}, err
 }
 
+// FindModule is the module (dir, lang) (ok = false when none was stored).
+func (s *Store) FindModule(ctx context.Context, dir, lang string) (Module, bool, error) {
+	m := Module{Dir: dir, Lang: lang}
+	err := s.r.QueryRowContext(ctx, "SELECT id, tool FROM module WHERE dir = ? AND lang = ?", dir, lang).Scan(&m.ID, &m.Tool)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Module{}, false, nil
+	}
+	return m, err == nil, err
+}
+
 // NewRun starts a run of key, linked to the snapshot, and returns its
 // writer. The run stays invisible to readers (complete = 0) until Finish,
 // and Update rolls everything back when a started run is not finished.

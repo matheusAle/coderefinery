@@ -515,3 +515,23 @@ func TestCanonicalJSON(t *testing.T) {
 	must(t, err)
 	eq(t, "nil", got, "{}")
 }
+
+func TestFindModuleReadsWhatModuleWrote(t *testing.T) {
+	s := openTest(t, "")
+	ctx := context.Background()
+	_, ok, err := s.FindModule(ctx, "svc", "go")
+	must(t, err)
+	eq(t, "absent module found", ok, false)
+	var made Module
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		var err error
+		made, err = tx.Module("svc", "go", "go")
+		return err
+	}))
+	got, ok, err := s.FindModule(ctx, "svc", "go")
+	must(t, err)
+	eq(t, "found", ok, true)
+	eq(t, "module", got, made)
+	_, ok, _ = s.FindModule(ctx, "svc", "python")
+	eq(t, "other language found", ok, false)
+}
