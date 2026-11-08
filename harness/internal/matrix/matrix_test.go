@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestTemplatesNameTheUpstreamProgramOfEachTool(t *testing.T) {
+	for tool, want := range map[string]string{"crap": "/r/upstream/crapper/crapper", "dry": "/r/upstream/dryer/dryer", "mutate": "/r/upstream/mutator/mutator"} {
+		argv, err := ExpandTemplate("{upstream}/{upstream_tool}/{upstream_tool} {args}", Case{Tool: tool, Args: []string{"-x"}}, "/r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(argv, []string{want, "-x"}) {
+			t.Errorf("%s: argv %q, want [%q -x]", tool, argv, want)
+		}
+	}
+}
+
 func TestMutateArgsReachOnlyMutateCasesAndLeaveTheMatrixRowAlone(t *testing.T) {
 	row := Case{Tool: "mutate", Fixture: "go", Variant: "no-coverage", Args: []string{"--no-coverage"}}
 	argv, err := ExpandTemplate("bin/coderefinery {tool} {args}", row.WithMutateArgs([]string{"--min-timeout", "300"}), "/r")
@@ -44,13 +56,5 @@ func TestLoadExpandsStarAndCommaListsInRowOrder(t *testing.T) {
 	}
 	if got := Filter(cases, "crap,mutate", "go", "all"); len(got) != 2 || got[0].Name() != "crap/go/default" || got[1].Name() != "mutate/go/full" {
 		t.Fatalf("filter crap,mutate on go: %v", got)
-	}
-}
-
-func TestUpstreamToolNamesTheThreeUpstreamPrograms(t *testing.T) {
-	for tool, want := range map[string]string{"crap": "crapper", "dry": "dryer", "mutate": "mutator", "test": ""} {
-		if got := UpstreamTool(tool); got != want {
-			t.Errorf("UpstreamTool(%q) = %q, want %q", tool, got, want)
-		}
 	}
 }

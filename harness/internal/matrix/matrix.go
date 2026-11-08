@@ -32,10 +32,6 @@ func (c Case) WithMutateArgs(extra []string) Case {
 
 var upstreamNames = map[string]string{"crap": "crapper", "dry": "dryer", "mutate": "mutator"}
 
-// UpstreamTool is the upstream program behind a coderefinery tool name
-// (crap → crapper, dry → dryer, mutate → mutator); "" for an unknown tool.
-func UpstreamTool(tool string) string { return upstreamNames[tool] }
-
 // Load reads a matrix file. Syntax, one entry per line:
 //
 //	fixtures <name> <name> ...               names that "*" expands to
@@ -180,15 +176,15 @@ func ExpandTemplate(tmpl string, c Case, repoRoot string) ([]string, error) {
 func Filter(cases []Case, tools, fixtures, variants string) []Case {
 	var out []Case
 	for _, c := range cases {
-		if InList(tools, c.Tool) && InList(fixtures, c.Fixture) && InList(variants, c.Variant) {
+		if inList(tools, c.Tool) && inList(fixtures, c.Fixture) && inList(variants, c.Variant) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// InList reports whether v is in the comma list ("" or "all" matches anything).
-func InList(list, v string) bool {
+// inList reports whether v is in the comma list ("" or "all" matches anything).
+func inList(list, v string) bool {
 	if list == "" || list == "all" {
 		return true
 	}
