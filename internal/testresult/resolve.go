@@ -4,8 +4,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // resolver maps report names (paths, dotted modules, FQCNs, namespaces,
@@ -136,17 +138,68 @@ func (r *resolver) rustTestFile(binary string) string {
 	return RustTestFile(r.root, binary)
 }
 
-// RustTestFile is tests/<x>.rs (relative to the crate dir) for a nextest
-// integration-test binary id (crate::x); "" for lib/bin binaries.
+// RustTestFile is tests/<x>.rs (relative to dir, the crate or the cargo
+// workspace) for a nextest integration-test binary id (package::x); "" for
+// lib/bin binaries. In a workspace the package's dir is found by its name.
 func RustTestFile(dir, binary string) string {
-	_, kind, ok := strings.Cut(binary, "::")
+	pkg, kind, ok := strings.Cut(binary, "::")
 	if !ok || strings.Contains(kind, "/") {
 		return ""
 	}
 	if cand := "tests/" + kind + ".rs"; isFile(filepath.Join(dir, cand)) {
 		return cand
 	}
+	if member := RustPackageDirs(dir)[pkg]; member != "" && member != "." {
+		if cand := member + "/tests/" + kind + ".rs"; isFile(filepath.Join(dir, filepath.FromSlash(cand))) {
+			return cand
+		}
+	}
 	return ""
+}
+
+var (
+	rustPackagesMu sync.Mutex
+	rustPackages   = map[string]map[string]string{}
+	cargoPackage   = regexp.MustCompile(`(?ms)^\[package\]\s*$.*?^\s*name\s*=\s*"([^"]+)"`)
+)
+
+// RustPackageDirs maps each cargo package name under dir (a crate or a
+// workspace) to its dir relative to dir ("." for dir itself), from the
+// Cargo.toml files outside target/ and dot dirs. Cached per dir.
+func RustPackageDirs(dir string) map[string]string {
+	rustPackagesMu.Lock()
+	defer rustPackagesMu.Unlock()
+	if m, ok := rustPackages[dir]; ok {
+		return m
+	}
+	m := map[string]string{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != dir && (d.Name() == "target" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "Cargo.toml" {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		if sub := cargoPackage.FindSubmatch(raw); sub != nil {
+			rel, _ := filepath.Rel(dir, filepath.Dir(p))
+			if _, seen := m[string(sub[1])]; !seen {
+				m[string(sub[1])] = filepath.ToSlash(rel)
+			}
+		}
+		return nil
+	})
+	rustPackages[dir] = m
+	return m
 }
 
 // clojureFile resolves a test namespace (- becomes _) under the usual test

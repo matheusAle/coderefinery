@@ -116,7 +116,16 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := newRustTargets(ix, root, m.rel)
+	byCrate := map[string]*rustTargets{}
+	targetsOf := func(binary, name string) []Target {
+		rel := rustCrateRel(root, m.rel, binary)
+		t := byCrate[rel]
+		if t == nil {
+			t = newRustTargets(ix, root, rel)
+			byCrate[rel] = t
+		}
+		return t.of(binary, name)
+	}
 	var mu sync.Mutex
 	err = eachProfile(profiles, func(p *rustProfile) error {
 		units, err := r.Tools.units(p)
@@ -131,11 +140,55 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, name := range names {
-			doc.Tests[m.testID(p.binary, name)] = &Test{Covered: covered, Targets: targets.of(p.binary, name)}
+			doc.Tests[m.testID(p.binary, name)] = &Test{Covered: covered, Targets: targetsOf(p.binary, name)}
 		}
 		return nil
 	})
 	return doc, err
+}
+
+// rustCrateRel is the dir (repo-relative) of the crate a nextest binary id
+// names: in a cargo workspace module, the member package's dir.
+func rustCrateRel(root, moduleRel, binary string) string {
+	pkg, _, _ := strings.Cut(binary, "::")
+	member := testresult.RustPackageDirs(filepath.Join(root, filepath.FromSlash(moduleRel)))[pkg]
+	if member == "" || member == "." {
+		return moduleRel
+	}
+	if moduleRel == "." || moduleRel == "" {
+		return member
+	}
+	return moduleRel + "/" + member
+}
+
+// RustCoverage reads a module's merged llvm-cov JSON export as the coverage
+// layer: per repo-relative source file its regions and branch outcomes (the
+// footprint collector's units and ids; test files and `mod tests` left
+// out) and what ran. The module may be a cargo workspace.
+func RustCoverage(root, moduleDir, report string) (map[string]*File, map[string]*Covered, error) {
+	m := newRustModule(root, moduleDir)
+	in, err := os.Open(report)
+	if err != nil {
+		return nil, nil, err
+	}
+	all, err := coverage.ReadLlvmUnits(in)
+	in.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	universe := map[string]*rustUniverse{}
+	files := map[string]*File{}
+	for abs, units := range all {
+		rel, ok := m.fileOf(abs)
+		if !ok {
+			continue
+		}
+		if u := rustFileUniverse(root, rel, units); u != nil {
+			universe[abs] = u
+			files[rel] = u.file
+		}
+	}
+	return files, rustCovered(m, universe, all), nil
 }
 
 // rustFileUniverse is a file's units: its regions, and both outcomes of

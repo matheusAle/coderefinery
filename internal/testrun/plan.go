@@ -62,6 +62,9 @@ func modules(root string, files []string) []module {
 			continue
 		}
 		dir := testplan.NearestMarker(f, root, markers(lang)...)
+		if lang == "rust" {
+			dir = RustWorkspaceRoot(dir, root)
+		}
 		k := lang + "\x00" + dir
 		m := byKey[k]
 		if m == nil {
