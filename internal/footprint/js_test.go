@@ -431,3 +431,12 @@ func TestReadIstanbulReportUsesTheHooksArmIDs(t *testing.T) {
 		t.Errorf("hook units %v %v", doc, err)
 	}
 }
+
+func TestJSSourceLeavesOutGeneratedFiles(t *testing.T) {
+	for rel, want := range map[string]bool{"src/a.ts": true, ".coderefinery/work/raw/typescript/footprints/setup.vitest.mjs": false,
+		".metrics/tests/typescript/footprints/setup.jest.cjs": false, "node_modules/x/i.js": false, "test/a.test.ts": false, "README.md": false} {
+		if got := jsSource(rel); got != want {
+			t.Errorf("jsSource(%q) = %v", rel, got)
+		}
+	}
+}

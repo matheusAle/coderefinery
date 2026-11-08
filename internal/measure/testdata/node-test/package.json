@@ -1,0 +1,1 @@
+{"name":"node-test","private":true,"scripts":{"test":"node --test test/calc.test.js"}}

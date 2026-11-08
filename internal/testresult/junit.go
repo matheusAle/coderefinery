@@ -281,6 +281,15 @@ func (p *junitParser) convert(tc testcase) (Case, bool) {
 			c.Suite = splitTrim(classname, "›")
 		}
 		c.Name = name
+	case "node": // node --test --test-reporter=junit: describe blocks are nested <testsuite>s
+		c.File = p.res.rel(n.attr("file"))
+		c.Locator = c.File
+		for _, s := range tc.suites {
+			if title := s.attr("name"); title != "" {
+				c.Suite = append(c.Suite, title)
+			}
+		}
+		c.Name = name
 	case "mocha":
 		var file, suiteName string
 		for _, s := range tc.suites {

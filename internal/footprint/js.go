@@ -331,6 +331,14 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
+// jsSource is whether a root-relative path is a measured source file: not
+// a test file, a dependency, or a file coderefinery generated (its hooks
+// and configs live under .coderefinery/ or the old .metrics/).
+func jsSource(rel string) bool {
+	return rel != "" && !discover.IsTestFile(rel) && !strings.Contains("/"+rel, "/node_modules/") && discover.LanguageOf(rel) != "" &&
+		!strings.HasPrefix(rel, ".coderefinery/") && !strings.HasPrefix(rel, ".metrics/")
+}
+
 // jsMappedArm is one arm of a statics, in original coordinates.
 type jsMappedArm struct {
 	id   string // "branch.k"
@@ -352,7 +360,7 @@ func (b *jsBuilder) universe(raw *JSRaw, abs string, st *jsStatics) error {
 		path = abs
 	}
 	rel, ok := discover.RelativeTo(discover.Resolve(path), b.rootAbs)
-	if !ok || rel == "" || discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") || discover.LanguageOf(rel) == "" {
+	if !ok || !jsSource(rel) {
 		return nil
 	}
 	lines, arms, err := mapStatics(st)
@@ -666,7 +674,7 @@ func ReadIstanbulReport(path, root string) (map[string]*File, map[string]*Covere
 			p = key
 		}
 		rel, ok := discover.RelativeTo(discover.Resolve(p), rootAbs)
-		if !ok || rel == "" || discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") || discover.LanguageOf(rel) == "" {
+		if !ok || !jsSource(rel) {
 			continue
 		}
 		lines, arms, err := mapStatics(&rec.jsStatics)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="grade" time="0.002630" disabled="0" errors="0" tests="2" failures="0" skipped="0" hostname="host">
+		<testcase name="big" time="0.000341" classname="test" file="test/calc.test.js"/>
+		<testsuite name="nested" time="0.000113" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="host">
+			<testcase name="mid $' x" time="0.000058" classname="test" file="test/calc.test.js"/>
+		</testsuite>
+	</testsuite>
+	<testcase name="top" time="0.000105" classname="test" file="test/calc.test.js"/>
+	<!-- tests 3 -->
+	<!-- suites 2 -->
+	<!-- pass 3 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 75.66775 -->
+</testsuites>

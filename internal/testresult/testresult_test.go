@@ -400,3 +400,11 @@ func TestGoJSONFuzzSeedsShareTheirTargetAsBase(t *testing.T) {
 		t.Error("the fuzz target is a parent, never credited")
 	}
 }
+
+// node --test --test-reporter=junit (Node 24) nests describe blocks as
+// <testsuite>s and puts the test file on each case.
+func TestNodeTestJunitNestsDescribes(t *testing.T) {
+	r := load(t, "node-test-junit.xml", "", "node")
+	expectIDs(t, r, "test/calc.test.js::grade::big", "test/calc.test.js::grade::nested::mid $' x", "test/calc.test.js::top")
+	expectCase(t, get(t, r, "test/calc.test.js::grade::nested::mid $' x"), "test/calc.test.js", []string{"grade", "nested"}, "mid $' x", "test/calc.test.js::grade::nested::mid $' x", Pass)
+}

@@ -14,7 +14,7 @@ var __crReady = __crPost("Profiler.enable").then(function () { return __crPost("
 function __crKeep(url) {
   if (!url.startsWith("file://")) return false;
   var p = decodeURIComponent(url.slice(7));
-  return p.startsWith(ROOT + "/") && p.indexOf("/node_modules/") < 0 && p.indexOf("/.metrics/") < 0;
+  return p.startsWith(ROOT + "/") && p.indexOf("/node_modules/") < 0 && p.indexOf("/.metrics/") < 0 && p.indexOf("/.coderefinery/") < 0;
 }
 async function __crTake() {
   await __crReady;
