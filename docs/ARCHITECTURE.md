@@ -102,7 +102,7 @@ crap, coverage`; `mutate -> testplan, testresult, testrun, branch, store`;
 `react -> crap, coverage, lang`.
 `testresult` and `findings` import nothing internal; `store -> findings`.
 New surface: `cmd -> cli -> measure, config`; `measure -> store, footprint, testresult, testplan, coverage, crap, discover`
-(measure never imports mutate: `cmd` wires the mutate engine into `measure.Options.Mutator`).
+(measure never imports mutate: `cmd` wires the mutate engine into `measure.Options.Mutator`, `cmd/coderefinery/mutator.go`).
 
 ## Test-relevance data flow (additions)
 

@@ -120,8 +120,14 @@ reused 4f1c…`); `--fresh` re-runs. Other flags: `--repeat N` (status changes
 mark tests flaky), `--test-command CMD` (writes JUnit or `go test -json` to
 `$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`),
 `--no-coverage`, `--keep-raw` (raw reports under `.coderefinery/work/raw/`).
-`--mutants[=changed|all]` is wired to the mutation engine as it moves onto
-the store. Global flags: `--root`, `--config FILE`, `--set key=value`
+`--mutants[=changed|all]` stores the kill matrix: every mutant runs in a copy
+of the project under `.coderefinery/work/workers/` (removed when measure
+ends), after a canary run of the unmutated copy whose failing tests are
+reported and never credited with a kill; with `--per-test` each mutant runs
+only the tests that execute it (survivors are confirmed with the full
+suite). `changed` (the default) keeps the kills of functions unchanged since
+the last mutants run; `all` re-runs every site. Tools that watch the tree
+(tsc, eslint, IDE indexers) should exclude `.coderefinery/`. Global flags: `--root`, `--config FILE`, `--set key=value`
 (repeatable), `--json`, `--verbose`, `--quiet`. Exit status: 0 ok, 1 usage /
 config / git / internal error, 2 cannot measure (a test or build failed, no
 results, a tool missing; the other modules are still stored).
