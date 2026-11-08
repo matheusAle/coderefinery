@@ -148,6 +148,41 @@ Plans per language live in `internal/measure/plan_<lang>.go` (Python today;
 the other languages are being ported from `coderefinery test`, which keeps
 working meanwhile, as do every command below).
 
+## Refine
+
+`coderefinery refine` judges the tests from what `measure` stored; it runs
+no test (it replaces `tests` and `dry --tests`, which keep working until the
+v0.2.0 cut):
+
+```bash
+coderefinery measure --per-test --mutants   # once: results, coverage, footprints, kill matrix
+coderefinery refine                         # every section
+coderefinery refine --only kills,dups       # some sections; a named one whose layer is missing exits 4
+coderefinery refine --group                 # one row per parametrized test
+coderefinery refine --changed               # list findings in changed files only (the math covers every test)
+coderefinery --json refine                  # {"schema":1,"command":"refine","snapshot","sections","findings","not_judged"}
+```
+
+| section | what it judges | layers | gates |
+|---|---|---|---|
+| `gaps` | surviving mutants; uncovered mutants and untested arms of decisions a test reached (`if total >= 100 · false arm never taken`, `block 13-15 never executed`) | coverage, mutants | survivors |
+| `kills` | kills, unique kills, the greedy covering set; tests that kill nothing and tests shadowed by the ones the suite keeps | results, mutants | zero-kill, shadowed |
+| `footprints` | re-tested dependency, only guard, same path, same assertion (`docs/design-footprints.md`) | footprints (+ mutants) | advice |
+| `dups` | test functions with the same structure (dry over test files; empty and `@Disabled`/`#[ignore]`/skipped stubs left out) | none | pairs at `thresholds.dry` |
+| `levels` | the same function killed at several test levels: keep the lower one, or push a test down | results, mutants | advice |
+
+A section whose layer was not measured prints `not judged: missing mutants:
+run coderefinery measure --mutants`. Go fuzz seeds fold onto their fuzz target
+(one row per target); tests the mutation canary found worker-unstable,
+failing or skipped tests are listed apart and left out of the math. Code a
+test's pytest fixtures ran in setup is not a dependency the test re-tests.
+Every finding has a stable key and an 8-character id; findings are stored on
+the working tree's snapshot. Thresholds: `refine.own-coverage`,
+`refine.own-score`, `refine.same-path` (0.8 / 0.8 / 0.9), `thresholds.dry`
+(0.8), set with `--set`. Exit status: 0 clean, 3 an unaccepted gate finding,
+4 a section named in `--only` (or a `gate.require` layer) was not judged;
+`--report-only` exits 0.
+
 ## Usage
 
 Run from the project root. Each command takes `--help`.

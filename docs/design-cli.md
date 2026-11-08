@@ -106,7 +106,9 @@ parametrized test. Covering set, unique and shadowing are always computed over t
 | renders | react table without `Runtime renders` | – |
 
 A section that is not judged is printed with its reason and never counts as clean in `diff`
-(§4.3). `gate.require` (config) turns "not judged" into exit 4.
+(§4.3). `gate.require` (config) turns "not judged" into exit 4; so does naming the section in
+`--only` (its layers join `gate.require`: `refine --only kills` on a store without mutants exits
+4, plain `refine` prints the reason and exits 0 or 3).
 
 ### 2.6 diff, history, decide, export, update, version
 
@@ -240,7 +242,7 @@ test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, locator TEX
      parent INT, status TEXT, duration REAL, flaky INT, failure TEXT, UNIQUE(run_id, key))
 cov(run_id INT, fv_id INT, granularity TEXT, exec BLOB, hit BLOB, units BLOB, taken BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID
 cov_method(run_id INT, fv_id INT, name TEXT, line INT, covered INT, missed INT)            -- JaCoCo instr.; Cloverage forms alike
-footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID
+footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, setup_lines BLOB, setup_units BLOB /*schema 2*/, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID
 target(test_id INT, fv_id INT, line INT /*0 = whole file*/, name TEXT, func_id INT NULL, PRIMARY KEY(test_id, fv_id, line)) WITHOUT ROWID
 mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, start_byte INT, end_byte INT,
        op TEXT, original TEXT, replacement TEXT, label TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
@@ -448,6 +450,22 @@ footprint must keep setup lines (a mutant there is killed by the test, and narro
 coverage.py contexts already split `|setup` from `|run`; telling setup-only functions apart needs a
 setup bitset per footprint (a schema migration) and the refine rule that a function reached only in
 setup is not "re-tested". **Phase 2 (refine)**, together with the schema change.
+
+Phase 2 status (refine, `internal/refine`):
+
+| noise class | fix | proof |
+|---|---|---|
+| Go fuzz seeds | refine folds a case whose base is a `Fuzz*` target onto that target by default (one row, kills = union, `cases` = seeds); `--group` folds every case | `TestFuzzSeedsAreOneRowPerFuzzTarget` (three seeds: one shadowed `FuzzMatch` row, no seed row) |
+| pytest fixture setup (flask re-tested / only-guard rows) | schema 2 (`002_footprint_setup.sql`): `footprint.setup_lines`/`setup_units`, what only `\|setup`/`\|teardown` contexts ran; the Python helper and `BuildPython` fill them (`ProducerFootprints` 2); the footprint analysis leaves setup-only code out of a test's dependencies and its same-path Jaccard | `TestFixtureOnlyCodeIsNotADependencyOfTheTest`; `fixtures/python-setup` e2e (`TestRefineLeavesFixtureSetupOutOfReTests`): 0 re-tested rows, 2 with the setup bitsets cleared |
+| flask "same path through a constructor" | the same rule: two tests sharing an app fixture no longer share its setup units in the Jaccard | as above (the analysis' Jaccard reads run-phase units only) |
+| commons-cli empty `@Disabled` overrides in dup tests | refine's `dups` drops empty bodies and disabled tests (`@Disabled`, `@Ignore`, `#[ignore]`, pytest/unittest skip) before pairing | `TestDupsSkipEmptyAndDisabledStubs`, `TestIsStubShapes` |
+| worker-only failures (bug 5) | the canary's worker-unstable tests, and failing or skipped tests, are listed apart ("Left out of the math") and are no row | `TestWorkerUnstableTestsAreListedApartAndLeftOutOfTheMath` |
+
+Still open: a kill that reached the mutant only through a fixture still counts in `kills` (on
+`fixtures/python-setup` the route's own unit test is shadowed by a request test whose fixture
+routes `/`); excluding fixture-only kills from the covering set changes what "shadowed" means and
+needs per-test phase data in the kill matrix (Phase 4 narrowing knows the footprints, not the
+phase that ran the site).
 
 ## 7. Testing
 

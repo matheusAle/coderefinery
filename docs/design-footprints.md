@@ -188,7 +188,11 @@ COVERAGE_CORE=ctrace COVERAGE_FILE=D CODEREFINERY_TARGETS_DIR=<out>/coverage/tar
   research) must not be used with contexts.
 - **Helper** (`internal/footprint/python/coderefinery_footprints.py`, stdlib, embedded, run by the
   project's interpreter with `-I`): merges `|setup|run|teardown` per node id (fixture-reached code
-  belongs to the test); drops context `""` (import time). Readers, first that works: `sqlite`
+  belongs to the test's footprint, so mutant narrowing keeps it); what only `|setup`/`|teardown`
+  ran is also listed as `setup_lines`/`setup_arcs` (`Covered.SetupLines`/`SetupUnits`, store schema
+  2), and the analysis (§2) leaves it out of the test's dependencies and same-path Jaccard: a
+  function only a fixture reaches is not re-tested by the test (flask's app fixtures,
+  `docs/design-cli.md` §6); drops context `""` (import time). Readers, first that works: `sqlite`
   reads `arc`/`file`/`context`/`meta` (or `line_bits` numbits without arcs) when
   `coverage_schema.version` is 7 (every coverage.py from 5.0 to 7.17 writes 7); `api` uses the
   public `CoverageData` API (`set_query_context`, exact). Neither: `contexts.json` is
