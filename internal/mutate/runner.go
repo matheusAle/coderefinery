@@ -52,12 +52,13 @@ type CommandRunner struct {
 func (r *CommandRunner) IsVerbose() bool { return r.Verbose }
 
 // workerHome is runner._worker_home: the worker-N dir when cwd is inside
-// target/mutation-workers/run-*/.
+// target/mutation-workers/run-*/, or the worker when cwd is inside
+// .coderefinery/work/workers/<n>/ (workdir.go).
 func workerHome(cwd string) string {
 	for cand := cwd; ; {
 		parent := filepath.Dir(cand)
 		if strings.HasPrefix(filepath.Base(cand), "worker-") && strings.HasPrefix(filepath.Base(parent), "run-") &&
-			filepath.Base(filepath.Dir(parent)) == "mutation-workers" {
+			filepath.Base(filepath.Dir(parent)) == "mutation-workers" || isWorkerHome(cand) {
 			return cand
 		}
 		if parent == cand {
