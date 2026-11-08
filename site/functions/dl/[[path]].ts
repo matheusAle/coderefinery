@@ -4,6 +4,13 @@
 // vX.Y.Z/SHA256SUMS, vX.Y.Z/SHA256SUMS.sig. Read-only: GET and HEAD, with
 // conditional requests (ETag); no ranges.
 //
+// The same bucket holds CI's private store bundles under stores/ (ci.yml:
+// stores/<commit>.bundle, stores/main/latest, stores/main/index). They are
+// never served: a key under stores/ is a 404 before the bucket is read
+// (PRIVATE), and the KEY allowlist rejects it too. tests/dl_test.mjs checks
+// GET and HEAD with string and segment params (a mocked R2 binding that
+// records reads); site.yml runs it before every build and deploy.
+//
 // Types are declared here, not imported, so the site needs no extra package.
 
 interface R2Object {
@@ -37,6 +44,9 @@ interface Context {
 // without touching the bucket.
 const KEY = /^(latest\.json|v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\/[0-9A-Za-z._-]+)$/;
 
+// CI's store bundles: private, whatever KEY allows in the future.
+const PRIVATE = /^\/*stores(\/|$)/i;
+
 function contentType(key: string): string {
   if (key.endsWith(".json")) return "application/json; charset=utf-8";
   if (key.endsWith(".tar.gz")) return "application/gzip";
@@ -60,7 +70,7 @@ export async function onRequest({ request, env, params }: Context): Promise<Resp
     return new Response("method not allowed\n", { status: 405, headers: { allow: "GET, HEAD" } });
   }
   const key = Array.isArray(params.path) ? params.path.join("/") : params.path ?? "";
-  if (!KEY.test(key)) return notFound();
+  if (PRIVATE.test(key) || !KEY.test(key)) return notFound();
 
   const object =
     request.method === "HEAD"
