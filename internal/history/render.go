@@ -3,6 +3,7 @@ package history
 import (
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,8 +43,9 @@ func when(at string) string {
 	return s
 }
 
-// WriteTable prints rows (newest first) as one table and, under it, the
-// trend of every column from the oldest row shown to the newest.
+// WriteTable prints rows (newest first) as one table and, under it (two
+// rows or more), the trend of every column from the oldest row shown to
+// the newest.
 func WriteTable(w io.Writer, rows []Row) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "history: no runs recorded yet (measure, assay and refine each add a line)")
@@ -72,6 +74,9 @@ func WriteTable(w io.Writer, rows []Row) {
 	}
 	fmt.Fprintf(w, "history: %d %s, newest first\n\n", len(rows), plural(len(rows), "snapshot", "snapshots"))
 	tb.Write(w)
+	if len(rows) < 2 {
+		return
+	}
 	if trend := trendLine(rows, shown); trend != "" {
 		fmt.Fprintf(w, "\ntrend %s → %s: %s\n", short(rows[len(rows)-1].Commit), short(rows[0].Commit), trend)
 	}
@@ -125,7 +130,10 @@ func ends(rows []Row, key string) (from, to float64, ok bool) {
 	return from, to, n > 1
 }
 
+// delta is a signed change, rounded to 4 places so float noise
+// (100 - 85.7) prints as +14.3.
 func delta(d float64) string {
+	d = math.Round(d*1e4) / 1e4
 	if d > 0 {
 		return "+" + num(d)
 	}

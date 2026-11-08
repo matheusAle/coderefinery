@@ -80,17 +80,18 @@ func TestWriteTableShowsTheTotalsAndTheTrend(t *testing.T) {
 	rows := Fold([]store.HistoryLine{
 		line("2026-11-01T10:00:00Z", "1111111111111", Assay, map[string]float64{"crap_over": 290, "dup_pairs": 41}),
 		line("2026-11-02T10:00:00Z", "2222222222222", Assay, map[string]float64{"crap_over": 288, "dup_pairs": 41}),
-		line("2026-11-02T10:01:00Z", "2222222222222", Measure, map[string]float64{"score": 87.5}, "mutants"),
+		line("2026-11-01T10:01:00Z", "1111111111111", Measure, map[string]float64{"score": 85.7}, "mutants"),
+		line("2026-11-02T10:01:00Z", "2222222222222", Measure, map[string]float64{"score": 100}, "mutants"),
 	})
 	var b bytes.Buffer
 	WriteTable(&b, rows)
 	want := `history: 2 snapshots, newest first
 
 When              Commit        Branch  CRAP≥  Dups  Score%  Layers
-2026-11-02 10:01  222222222222            288    41    87.5  mutants
-2026-11-01 10:00  111111111111            290    41       –
+2026-11-02 10:01  222222222222            288    41     100  mutants
+2026-11-01 10:01  111111111111            290    41    85.7  mutants
 
-trend 111111111111 → 222222222222: CRAP≥ 290 → 288 (-2)
+trend 111111111111 → 222222222222: CRAP≥ 290 → 288 (-2) · Score% 85.7 → 100 (+14.3)
 `
 	eq(t, "table", b.String(), want)
 	b.Reset()
@@ -101,10 +102,15 @@ trend 111111111111 → 222222222222: CRAP≥ 290 → 288 (-2)
 
 When              Commit        crap_over  Change
 2026-11-02 10:01  222222222222        288      -2
-2026-11-01 10:00  111111111111        290
+2026-11-01 10:01  111111111111        290
 `)
 	err := WriteSeries(&b, rows, "nope")
 	eq(t, "unknown metric", err.Error(), "--metric nope: no history line has it (recorded: crap_over, dup_pairs, score)")
+	b.Reset()
+	WriteTable(&b, rows[1:])
+	if strings.Contains(b.String(), "trend") {
+		t.Errorf("one row has no trend:\n%s", b.String())
+	}
 	b.Reset()
 	WriteTable(&b, nil)
 	eq(t, "empty", b.String(), "history: no runs recorded yet (measure, assay and refine each add a line)\n")
