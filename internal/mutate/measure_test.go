@@ -1,0 +1,476 @@
+package mutate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+// demoTests stand in for pytest on addSource: test_pos is add(1, 2) == 3
+// (lines 2-3), test_neg add(-1, 2) == 1 (lines 2 and 4), test_path checks
+// its own path and fails in any copy of the project (bug 5's flask test).
+type demoSuite struct {
+	mu     sync.Mutex
+	runs   [][]string // the tests each run selected (nil = all)
+	cwds   []string
+	cancel func() // called on the run numbered cancelAt
+	at     int
+}
+
+const demoFile = "tests/test_demo.py"
+
+func demoID(name string) string { return demoFile + "::" + name }
+
+func (d *demoSuite) IsVerbose() bool { return false }
+
+func (d *demoSuite) Run(c Command, cwd string, _ time.Duration) CommandResult {
+	d.mu.Lock()
+	d.runs = append(d.runs, c.Argv[2:])
+	d.cwds = append(d.cwds, cwd)
+	n := len(d.runs)
+	d.mu.Unlock()
+	if d.cancel != nil && n == d.at {
+		d.cancel()
+	}
+	src, _ := os.ReadFile(filepath.Join(cwd, "src", "demo.py"))
+	lines := strings.Split(string(src), "\n")
+	fails := map[string]bool{
+		"test_pos":  strings.Contains(lines[2], "a - b"),
+		"test_neg":  strings.Contains(lines[3], "a - b"),
+		"test_path": strings.Contains(cwd, "/.coderefinery/"),
+	}
+	selected := map[string]bool{}
+	for _, id := range c.Argv[2:] {
+		selected[strings.TrimPrefix(id, demoFile+"::")] = true
+	}
+	var b strings.Builder
+	b.WriteString(`<testsuites name="pytest tests"><testsuite name="pytest">`)
+	code := 0
+	for _, name := range []string{"test_neg", "test_path", "test_pos"} {
+		if len(selected) > 0 && !selected[name] {
+			continue
+		}
+		b.WriteString(`<testcase classname="tests.test_demo" name="` + name + `" file="` + demoFile + `" time="0.01">`)
+		if fails[name] {
+			b.WriteString(`<failure message="assert">boom</failure>`)
+			code = 1
+		}
+		b.WriteString(`</testcase>`)
+	}
+	b.WriteString(`</testsuite></testsuites>`)
+	_ = os.MkdirAll(filepath.Dir(c.Argv[1]), 0o777)
+	_ = os.WriteFile(c.Argv[1], []byte(b.String()), 0o666)
+	return CommandResult{Code: code, Seconds: 0.01}
+}
+
+// demoCommand is a plan whose argv is ["fake", results, tests...].
+var demoCommand = &TestCommand{Tool: "pytest", Selects: true, Command: func(_, results string, tests []string) Command {
+	return Command{Argv: append([]string{"fake", results}, tests...)}
+}}
+
+type demoStore struct {
+	s                 *store.Store
+	root              string
+	snap              int64
+	mod               int64
+	results, cov, fps int64
+}
+
+// newDemoStore writes the project and the level 0/1 layers measure would
+// have stored: every test passes in the real tree, lines 1-4 covered,
+// footprints per test.
+func newDemoStore(t *testing.T, footprints bool) *demoStore {
+	t.Helper()
+	root := tempRoot(t)
+	writeFile(t, filepath.Join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n")
+	writeFile(t, filepath.Join(root, "src", "demo.py"), addSource)
+	writeFile(t, filepath.Join(root, demoFile), "def test_pos(): pass\n")
+	s, err := store.Open(context.Background(), root, store.Options{Tool: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	d := &demoStore{s: s, root: root}
+	d.layers(t, addSource, footprints)
+	return d
+}
+
+// layers stores a snapshot of source with its results, coverage and
+// (optionally) footprints runs.
+func (d *demoStore) layers(t *testing.T, source string, footprints bool) {
+	t.Helper()
+	ctx := context.Background()
+	writeFile(t, filepath.Join(d.root, "src", "demo.py"), source)
+	blob := gitBlob([]byte(source))
+	lines := strings.Count(source, "\n")
+	var tests []store.Test
+	for _, name := range []string{"test_neg", "test_path", "test_pos"} {
+		tests = append(tests, store.Test{Key: demoID(name), Locator: demoFile, File: demoFile, Name: name, Base: demoID(name), Status: store.TestPass})
+	}
+	err := d.s.Update(ctx, func(tx *store.Tx) error {
+		snap, err := tx.Snapshot("c", blob, false)
+		if err != nil {
+			return err
+		}
+		d.snap = snap.ID
+		mod, err := tx.Module(".", "python", "pytest")
+		if err != nil {
+			return err
+		}
+		d.mod = mod.ID
+		fv, err := tx.FileVersion("src/demo.py", blob, lines)
+		if err != nil {
+			return err
+		}
+		key := func(l store.Layer) store.RunKey {
+			return store.RunKey{Module: mod.ID, Layer: l, InputHash: blob, Producer: 1}
+		}
+		rw, err := tx.NewRun(snap.ID, key(store.Results))
+		if err == nil {
+			err = rw.Tests(tests)
+		}
+		if err == nil {
+			err = rw.Finish(store.RunOK, "", 1)
+		}
+		if err != nil {
+			return err
+		}
+		d.results = rw.ID()
+		if rw, err = tx.NewRun(snap.ID, key(store.Coverage)); err == nil {
+			err = rw.Coverage([]store.FileCoverage{{FileVersion: fv, Exec: store.BitsRange(1, lines), Hit: store.BitsRange(1, lines)}})
+		}
+		if err == nil {
+			err = rw.Finish(store.RunOK, "", 1)
+		}
+		if err != nil {
+			return err
+		}
+		d.cov = rw.ID()
+		d.fps = 0
+		if !footprints {
+			return nil
+		}
+		if rw, err = tx.NewRun(snap.ID, key(store.Footprints)); err == nil {
+			err = rw.Tests(tests)
+		}
+		if err == nil {
+			err = rw.Footprints([]store.Footprint{
+				{Test: demoID("test_pos"), FileVersion: fv, Lines: store.BitsOf(1, 2, 3)},
+				{Test: demoID("test_neg"), FileVersion: fv, Lines: store.BitsOf(1, 2, 4)},
+			})
+		}
+		if err == nil {
+			err = rw.Finish(store.RunOK, "", 1)
+		}
+		d.fps = rw.ID()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (d *demoStore) request(runner Runner, mode Mode) Request {
+	return Request{Root: d.root, Snapshot: d.snap, Key: store.RunKey{Module: d.mod, InputHash: "in"}, Lang: "python",
+		ModuleDir: d.root, Files: []File{{Path: "src/demo.py"}}, Mode: mode, Coverage: d.cov, Footprints: d.fps,
+		Results: d.results, Command: demoCommand, MaxWorkers: 2, Runner: runner, Stderr: &strings.Builder{}}
+}
+
+// outcomesByLine is "<line> <description>" -> "<outcome> <killers or sentinel>".
+func outcomesByLine(ms []Mutant) map[string]string {
+	out := map[string]string{}
+	for _, m := range ms {
+		site := Site{Original: m.Original, Mutant: m.Replacement, Label: m.Label}
+		v := string(m.Outcome)
+		if m.Sentinel != "" {
+			v += " " + m.Sentinel
+		}
+		if len(m.KilledBy) > 0 {
+			v += " " + strings.Join(m.KilledBy, ",")
+		}
+		out[fmt.Sprint(m.Line)+" "+site.Description()] = v
+	}
+	return out
+}
+
+var demoWant = map[string]string{
+	"2 > -> >=": "survived",
+	"2 0 -> 1":  "survived",
+	"3 + -> -":  "killed " + demoID("test_pos"),
+	"4 + -> -":  "killed " + demoID("test_neg"),
+}
+
+func TestMeasureCreditsKillersAndExcludesWorkerUnstableTests(t *testing.T) {
+	d := newDemoStore(t, false)
+	suite := &demoSuite{}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v", got)
+	}
+	if !reflect.DeepEqual(rep.Unstable, []string{demoID("test_path")}) || rep.Failing != nil || rep.Status != store.RunOK {
+		t.Fatalf("unstable %v failing %v status %s", rep.Unstable, rep.Failing, rep.Status)
+	}
+	if !strings.Contains(rep.Note, "1 worker-unstable test(s) not credited: "+demoID("test_path")) {
+		t.Fatalf("note %q", rep.Note)
+	}
+	if rep.Ran != 4 || rep.Killed != 2 || rep.Survived != 2 || rep.Carried != 0 || rep.Uncovered != 0 {
+		t.Fatalf("counts %+v", rep)
+	}
+	// canary + one full run per mutant, every one inside a worker
+	if len(suite.runs) != 5 {
+		t.Fatalf("runs %d", len(suite.runs))
+	}
+	for _, cwd := range suite.cwds {
+		if !strings.HasPrefix(cwd, filepath.Join(d.root, ".coderefinery", "work", "workers")+"/") {
+			t.Fatalf("a run outside the workers: %s", cwd)
+		}
+	}
+	if discover.Exists(filepath.Join(d.root, ".coderefinery", "work", "workers")) {
+		t.Error("workers are removed when the run ends")
+	}
+	if src := readFile(t, filepath.Join(d.root, "src", "demo.py")); src != addSource {
+		t.Errorf("the real source is never written: %q", src)
+	}
+
+	// what was stored equals the report
+	stored, err := d.s.Mutants(context.Background(), rep.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := make([]store.Mutant, len(rep.Mutants))
+	for i, m := range rep.Mutants {
+		reported[i] = m.Mutant
+	}
+	sort.Slice(stored, func(i, j int) bool { return stored[i].StartByte < stored[j].StartByte })
+	if !reflect.DeepEqual(stored, reported) {
+		t.Fatalf("stored %+v\nreported %+v", stored, reported)
+	}
+	tests, _ := d.s.Tests(context.Background(), rep.Run)
+	if len(tests) != 1 || tests[0].Key != demoID("test_path") || tests[0].Failure != "worker-unstable: assert\nboom" || tests[0].Status != store.TestFail {
+		t.Fatalf("worker-unstable rows %+v", tests)
+	}
+	funcs, _ := d.s.MutantFuncs(context.Background(), rep.Run)
+	if len(funcs) != 1 {
+		t.Fatalf("funcs %+v", funcs)
+	}
+	for _, f := range funcs {
+		if f.Path != "src/demo.py" || f.Namespace != "demo" || f.Form != "defn/add" || f.Name != "add" || len(f.Digest) != 64 {
+			t.Fatalf("func %+v", f)
+		}
+	}
+	runs, _ := d.s.Runs(context.Background(), d.snap)
+	var layers []string
+	for _, r := range runs {
+		layers = append(layers, string(r.Key.Layer))
+	}
+	if !reflect.DeepEqual(layers, []string{"coverage", "mutants", "results"}) {
+		t.Fatalf("snapshot runs %v", layers)
+	}
+}
+
+// Without the canary every mutant would be "killed" by test_path: the
+// counterfactual, so the exclusion is what keeps line 2's survivors.
+func TestWithoutTheCanaryAWorkerOnlyFailureKillsEverything(t *testing.T) {
+	d := newDemoStore(t, false)
+	g := &groupPlan{tc: *demoCommand, cwd: d.root, moduleRel: ".", canary: &canary{clean: true, excluded: map[string]bool{}}}
+	e := &engine{root: d.root, runner: &demoSuite{}}
+	worker := filepath.Join(d.root, ".coderefinery", "work", "workers", "0")
+	if err := mirror(worker, d.root, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer store.ClearWork(d.root, store.Workers)
+	if o := e.decide(g, worker, nil, time.Second); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
+		t.Fatalf("unmutated worker: %+v", o)
+	}
+	g.canary.excluded[demoID("test_path")] = true
+	g.canary.clean = false
+	if o := e.decide(g, worker, nil, time.Second); o.status != store.Survived {
+		t.Fatalf("excluded: %+v", o)
+	}
+}
+
+func TestNarrowingRunsCoveringTestsAndMatchesTheFullSuite(t *testing.T) {
+	full := newDemoStore(t, false)
+	fullRep, err := Measure(context.Background(), full.s, full.request(&demoSuite{}, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDemoStore(t, true)
+	suite := &demoSuite{}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := outcomesByLine(rep.Mutants), outcomesByLine(fullRep.Mutants); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("narrowed %v\nfull %v", got, want)
+	}
+	selections := map[string]int{}
+	for _, sel := range suite.runs {
+		selections[strings.Join(sel, " ")]++
+	}
+	// canary + 2 confirmations of line 2's survivors run everything; line 2's
+	// narrowed runs select both tests, line 3 test_pos, line 4 test_neg
+	want := map[string]int{"": 3, demoID("test_neg") + " " + demoID("test_pos"): 2, demoID("test_pos"): 1, demoID("test_neg"): 1}
+	if !reflect.DeepEqual(selections, want) {
+		t.Fatalf("selections %v", selections)
+	}
+	for _, m := range rep.Mutants {
+		if m.Narrowed != (m.Outcome == store.Killed) {
+			t.Errorf("narrowed flag of %d %s: %v", m.Line, m.Outcome, m.Narrowed)
+		}
+	}
+}
+
+func TestChangedModeCarriesKillsOfUnchangedFunctions(t *testing.T) {
+	d := newDemoStore(t, false)
+	first, err := Measure(context.Background(), d.s, d.request(&demoSuite{}, ModeChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Carried != 0 || first.Ran != 4 {
+		t.Fatalf("first %+v", first)
+	}
+	suite := &demoSuite{}
+	again, err := Measure(context.Background(), d.s, d.request(suite, ModeChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(again.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v", got)
+	}
+	// the two kills are carried from the first run's rows; the survivors re-run (canary + 2)
+	ids := map[int64]bool{}
+	for _, m := range first.Mutants {
+		if m.Outcome == store.Killed {
+			ids[m.ID] = true
+		}
+	}
+	for _, m := range again.Mutants {
+		if (m.CarriedFrom != 0) != (m.Outcome == store.Killed) || m.CarriedFrom != 0 && !ids[m.CarriedFrom] {
+			t.Errorf("line %d %s carried from %d", m.Line, m.Outcome, m.CarriedFrom)
+		}
+	}
+	if again.Carried != 2 || again.Ran != 2 || len(suite.runs) != 3 {
+		t.Fatalf("carried %d ran %d runs %d", again.Carried, again.Ran, len(suite.runs))
+	}
+
+	// a line added above moves every byte offset, the digest stays: still carried
+	shifted := "import os\n" + addSource
+	d.layers(t, shifted, false)
+	suite = &demoSuite{}
+	moved, err := Measure(context.Background(), d.s, d.request(suite, ModeChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Carried != 2 {
+		t.Fatalf("an edit outside the function keeps its kills: %+v", moved.Mutants)
+	}
+
+	// editing the function re-runs all of it
+	edited := strings.Replace(shifted, "return a + b\n    return", "return a + b  # x\n    return", 1)
+	d.layers(t, edited, false)
+	suite = &demoSuite{}
+	changed, err := Measure(context.Background(), d.s, d.request(suite, ModeChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Carried != 0 || changed.Ran != 4 {
+		t.Fatalf("a changed function re-runs: carried %d ran %d", changed.Carried, changed.Ran)
+	}
+
+	// --mutants=all never carries
+	all, err := Measure(context.Background(), d.s, d.request(&demoSuite{}, ModeAll))
+	if err != nil || all.Carried != 0 {
+		t.Fatalf("all carried %d %v", all.Carried, err)
+	}
+}
+
+func TestACarriedKillNeedsItsKillerToStillExist(t *testing.T) {
+	d := newDemoStore(t, false)
+	if _, err := Measure(context.Background(), d.s, d.request(&demoSuite{}, ModeChanged)); err != nil {
+		t.Fatal(err)
+	}
+	e := &engine{req: Request{Results: 1}, results: map[string]store.Test{demoID("test_pos"): {}}}
+	if !e.killersExist(store.Mutant{KilledBy: []string{demoID("test_pos")}}) ||
+		e.killersExist(store.Mutant{KilledBy: []string{demoID("test_gone")}}) {
+		t.Fatal("killers")
+	}
+}
+
+func TestAnInterruptedRunWritesNothing(t *testing.T) {
+	d := newDemoStore(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	suite := &demoSuite{cancel: cancel, at: 2} // canary, then the first mutant cancels
+	req := d.request(suite, ModeAll)
+	req.MaxWorkers = 1
+	_, err := Measure(ctx, d.s, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	if _, ok, err := d.s.LatestRun(context.Background(), d.mod, store.Mutants); ok || err != nil {
+		t.Fatalf("a mutants run was written: %v %v", ok, err)
+	}
+	if discover.Exists(filepath.Join(d.root, ".coderefinery", "work", "workers")) {
+		t.Error("workers are removed on an interrupted run too")
+	}
+	// the next run starts from a clean slate and stores everything
+	rep, err := Measure(context.Background(), d.s, d.request(&demoSuite{}, ModeChanged))
+	if err != nil || len(rep.Mutants) != 4 || rep.Carried != 0 {
+		t.Fatalf("after interruption: %v %+v", err, rep)
+	}
+}
+
+func TestUncoveredAndLinesFollowTheCoverageLayer(t *testing.T) {
+	d := newDemoStore(t, false)
+	req := d.request(&demoSuite{}, ModeAll)
+	req.Coverage = 0
+	rep, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Uncovered != 4 || rep.Ran != 0 || !strings.Contains(rep.Note, "no coverage layer") {
+		t.Fatalf("no coverage: %+v", rep)
+	}
+	req.IncludeUncovered = true
+	req.Lines = map[int]bool{3: true}
+	rep, err = Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, map[string]string{"3 + -> -": "killed " + demoID("test_pos")}) {
+		t.Fatalf("--lines 3: %v", got)
+	}
+	// a file whose blob differs from the measured version is uncovered
+	writeFile(t, filepath.Join(d.root, "src", "demo.py"), addSource+"\n")
+	req = d.request(&demoSuite{}, ModeAll)
+	rep, err = Measure(context.Background(), d.s, req)
+	if err != nil || rep.Uncovered != 4 || !strings.Contains(rep.Note, "src/demo.py: no coverage for this version") {
+		t.Fatalf("stale coverage: %v %+v", err, rep)
+	}
+}
+
+func TestACanaryWithNoReportIsAModuleError(t *testing.T) {
+	d := newDemoStore(t, false)
+	req := d.request(runnerFunc(func(Command, string, time.Duration) CommandResult { return CommandResult{Code: 2} }), ModeAll)
+	rep, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Status != store.RunError || !strings.Contains(rep.Note, "canary (module) wrote no test report") || rep.Ran != 0 {
+		t.Fatalf("%+v", rep)
+	}
+}

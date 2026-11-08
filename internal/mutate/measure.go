@@ -1,0 +1,848 @@
+package mutate
+
+// The store-backed engine of `measure --mutants` (docs/design-cli.md §2.2,
+// §3.5, §3.7): one module's mutants layer. Coverage, footprints and test ids
+// are read from the store; every test runs in a worker under
+// .coderefinery/work/workers/ (workdir.go) after a canary run (bug 5); the
+// whole layer is written in one store transaction once every test has run,
+// so an interrupted run leaves the previous state.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/matheusAle/coderefinery/internal/testrun"
+)
+
+// Mode is which sites run (§2.2 --mutants[=changed|all]).
+type Mode string
+
+// Modes. Changed carries the killed outcomes of functions whose digest is
+// unchanged since the module's previous mutants run (their killers still
+// exist); everything else runs. All runs every covered site.
+const (
+	ModeChanged Mode = "changed"
+	ModeAll     Mode = "all"
+)
+
+// Producer is the mutants layer's producer version (store.RunKey.Producer):
+// bumped when sites, outcomes or attribution change meaning.
+const Producer = 1
+
+// File is one source file of the module.
+type File struct {
+	Path string // repo-relative POSIX path
+	Blob string // the blob its file version is stored under; "" = the git blob sha1 of the content
+}
+
+// TestCommand is how one module's tests run in a worker with a per-test
+// report: the shape of measure.MutateCommand (cmd/coderefinery copies one
+// into the other; measure does not import mutate).
+type TestCommand struct {
+	Tool string // testresult.Load's format hint
+	// Command runs in dir (the worker's mirror of the module dir); results is
+	// the report path inside the worker, unused with GoJSON, ReportFile or
+	// ReportDir. tests narrows the run to those canonical ids when Selects.
+	Command    func(dir, results string, tests []string) Command
+	GoJSON     bool   // the report is go test -json on stdout
+	ReportFile string // the tool's JUnit file, relative to dir (nextest)
+	ReportDir  string // the tool's TEST-*.xml dir, relative to dir (Surefire)
+	Selects    bool   // Command honours tests
+}
+
+// Request is one module's mutants run.
+type Request struct {
+	Root      string       // absolute project root
+	Snapshot  int64        // snapshot the run is linked to
+	Key       store.RunKey // Module, InputHash, Options; Layer and Producer are set here
+	Lang      string       // discover language of the module
+	ModuleDir string       // absolute module dir: where the tests run (mapped into each worker)
+	Files     []File       // the module's source files; sites outside them are not judged
+	Mode      Mode         // "" = ModeChanged
+	Lines     map[int]bool // --lines; nil = every line
+	// IncludeUncovered runs sites no test covers (old mutate --no-coverage).
+	IncludeUncovered bool
+	// Run ids of this snapshot's layers; 0 = not measured. Coverage gates
+	// sites, Footprints narrows each mutant to its covering tests, Results
+	// tells worker-only canary failures from tests failing anyway.
+	Coverage, Footprints, Results int64
+	TestCommand                   string       // --test-command (shell; JUnit to $CODEREFINERY_RESULTS)
+	Command                       *TestCommand // the language plan's command; nil = the built-in plan per file
+	MaxWorkers                    int          // 0 = cores
+	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds)
+	WorkMaxMB                     int          // work.max-mb: workers' copies cap; 0 = none
+	Runner                        Runner       // nil = CommandRunner
+	Stderr                        io.Writer    // nil = io.Discard
+	Verbose                       bool         // print each command and mutant
+}
+
+// Mutant is one stored mutant with the names a report prints.
+type Mutant struct {
+	store.Mutant
+	Path, Namespace, Form string
+}
+
+// Report is what Measure wrote.
+type Report struct {
+	Run                                       int64 // the mutants run (0 when nothing was written)
+	Status                                    store.RunStatus
+	Note                                      string
+	Mutants                                   []Mutant // by path and byte offset
+	Ran, Carried, Killed, Survived, Uncovered int
+	Unstable                                  []string // canary failures the stored results pass (or lack): worker-unstable
+	Failing                                   []string // canary failures the stored results fail too
+	Seconds                                   float64
+}
+
+// unstablePrefix marks a worker-unstable test row of a mutants run.
+const unstablePrefix = "worker-unstable: "
+
+// Measure runs one module's mutants and writes its mutants run: every
+// site of req.Files, killed / survived / uncovered with the killing test
+// ids, timeouts and build failures as sentinels. Tests run with no store
+// transaction open; the run is written in one Update at the end.
+func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
+	started := time.Now()
+	e, err := newEngine(ctx, s, req)
+	if err != nil {
+		return Report{}, err
+	}
+	defer func() { _ = e.pool.close() }() // the pool exists once a site runs
+	for _, f := range req.Files {
+		if err := e.addFile(f); err != nil {
+			return Report{}, err
+		}
+	}
+	if err := e.carryAndSelect(); err != nil {
+		return Report{}, err
+	}
+	if err := e.runAll(ctx); err != nil {
+		return Report{}, err
+	}
+	rep := e.report(time.Since(started).Seconds())
+	if err := e.write(ctx, &rep); err != nil {
+		return Report{}, err
+	}
+	return rep, nil
+}
+
+// fileSites is one source file: its unit, sites and per-site decisions.
+type fileSites struct {
+	File
+	abs     string
+	data    []byte
+	unit    *fileUnit
+	sites   []Site
+	digests map[formKey]string
+	covered []bool
+	ident   []string
+	plan    *groupPlan // nil: the file cannot be tested (note says why)
+}
+
+// siteOutcome is one site's result.
+type siteOutcome struct {
+	status   store.Outcome
+	sentinel string
+	by       []string
+	narrowed bool
+	carried  int64
+	set      bool
+}
+
+// groupPlan is one test command: the files it tests share a canary.
+type groupPlan struct {
+	key       string
+	tc        TestCommand
+	cwd       string // real cwd (the module dir)
+	moduleRel string
+	canary    *canary
+	failed    string // the canary could not run: why
+}
+
+type canary struct {
+	seconds  float64
+	clean    bool            // exit 0: a failing exit with no failing test is a build failure
+	excluded map[string]bool // every canary failure: never credited with a kill
+}
+
+type siteRef struct{ file, site int }
+
+type engine struct {
+	ctx      context.Context
+	s        *store.Store
+	req      Request
+	root     string
+	stderr   io.Writer
+	runner   Runner
+	cov      map[string]store.FileCoverage
+	covered  map[string]bool // paths whose coverage row matches the file's blob
+	fps      map[string][]store.Footprint
+	results  map[string]store.Test
+	prev     map[string]store.Mutant
+	prevForm map[string]string // identity -> previous digest
+	files    []*fileSites
+	out      map[siteRef]*siteOutcome
+	toRun    []siteRef
+	groups   map[string]*groupPlan
+	pool     *workerPool
+	notes    []string
+	unstable map[string]testresult.Case // worker-only failures
+	failing  map[string]bool
+	status   store.RunStatus
+	lock     sync.Mutex
+}
+
+func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error) {
+	if !filepath.IsAbs(req.Root) {
+		return nil, fmt.Errorf("mutate: root %q is not absolute", req.Root)
+	}
+	if req.Mode == "" {
+		req.Mode = ModeChanged
+	}
+	if req.Mode != ModeChanged && req.Mode != ModeAll {
+		return nil, fmt.Errorf("mutate: unknown mode %q", req.Mode)
+	}
+	if req.TimeoutFactor == 0 {
+		req.TimeoutFactor = 10
+	}
+	if req.MinTimeout == 0 {
+		req.MinTimeout = 2
+	}
+	e := &engine{ctx: ctx, s: s, req: req, root: discover.Resolve(req.Root), stderr: req.Stderr, runner: req.Runner,
+		cov: map[string]store.FileCoverage{}, covered: map[string]bool{}, fps: map[string][]store.Footprint{},
+		results: map[string]store.Test{}, prev: map[string]store.Mutant{}, prevForm: map[string]string{},
+		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
+		failing: map[string]bool{}, status: store.RunOK}
+	if e.stderr == nil {
+		e.stderr = io.Discard
+	}
+	if e.runner == nil {
+		e.runner = &CommandRunner{Verbose: req.Verbose, Stderr: e.stderr}
+	}
+	if req.Coverage != 0 {
+		rows, err := s.Coverage(ctx, req.Coverage)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range rows {
+			e.cov[c.Path] = c
+		}
+	} else if !req.IncludeUncovered {
+		e.note("no coverage layer: every site is uncovered (--include-uncovered runs them)")
+	}
+	if req.Footprints != 0 {
+		rows, err := s.Footprints(ctx, req.Footprints)
+		if err != nil {
+			return nil, err
+		}
+		for _, fp := range rows {
+			e.fps[fp.Path] = append(e.fps[fp.Path], fp)
+		}
+	}
+	if req.Results != 0 {
+		tests, err := s.Tests(ctx, req.Results)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tests {
+			e.results[t.Key] = t
+		}
+	}
+	if req.Mode == ModeChanged {
+		if err := e.loadPrevious(); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
+}
+
+func (e *engine) note(format string, args ...any) {
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	e.notes = append(e.notes, fmt.Sprintf(format, args...))
+}
+
+// identity is a site's line-free name (the §4.3 mutant key without its
+// kind): it survives edits elsewhere in the file, so outcomes carry across
+// runs whose byte offsets moved.
+func identity(path, ns, form, op, original, replacement string, n int) string {
+	return strings.Join([]string{path, ns, form, op, original, replacement, fmt.Sprint(n)}, "\x00")
+}
+
+// loadPrevious reads the module's previous mutants run (any key).
+func (e *engine) loadPrevious() error {
+	run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, store.Mutants)
+	if err != nil || !ok {
+		return err
+	}
+	ms, err := e.s.Mutants(e.ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	funcs, err := e.s.MutantFuncs(e.ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(ms, func(i, j int) bool {
+		a, b := funcs[ms[i].Func], funcs[ms[j].Func]
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return ms[i].StartByte < ms[j].StartByte
+	})
+	seen := map[string]int{}
+	for _, m := range ms {
+		f := funcs[m.Func]
+		base := identity(f.Path, f.Namespace, f.Form, m.Op, m.Original, m.Replacement, 0)
+		id := identity(f.Path, f.Namespace, f.Form, m.Op, m.Original, m.Replacement, seen[base])
+		seen[base]++
+		e.prev[id] = m
+		e.prevForm[id] = f.Digest
+	}
+	return nil
+}
+
+// gitBlob is `git hash-object` of content: what measure stores file
+// versions under inside git.
+func gitBlob(data []byte) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", len(data))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (e *engine) addFile(f File) error {
+	abs := filepath.Join(e.root, filepath.FromSlash(f.Path))
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return err
+	}
+	if f.Blob == "" {
+		f.Blob = gitBlob(data)
+	}
+	fs := &fileSites{File: f, abs: abs, data: data}
+	e.files = append(e.files, fs)
+	language := discover.LanguageOf(abs)
+	if language == "" {
+		e.note("%s: no mutation operators for this file", f.Path)
+		return nil
+	}
+	if !utf8.Valid(data) {
+		e.note("%s: not UTF-8, not mutated", f.Path)
+		return nil
+	}
+	fs.unit = newFileUnit(string(data), abs, e.root, f.Path)
+	fs.unit.react = true // React operators apply to files that import react (§2.2); others have no JSX
+	fs.sites = fs.unit.sites()
+	fs.digests = fs.unit.digests()
+	fs.covered = make([]bool, len(fs.sites))
+	fs.ident = make([]string, len(fs.sites))
+	hit, measured := e.hitLines(f)
+	if !measured && !e.req.IncludeUncovered && e.req.Coverage != 0 && len(fs.sites) > 0 {
+		e.note("%s: no coverage for this version; its sites are uncovered", f.Path)
+	}
+	seen := map[string]int{}
+	for i, s := range fs.sites {
+		fs.covered[i] = e.req.IncludeUncovered || hit.Has(s.Line) || hit.Has(s.AnchorLine)
+		base := identity(f.Path, s.Namespace, s.FormID, s.Category, s.Original, s.Mutant, 0)
+		fs.ident[i] = identity(f.Path, s.Namespace, s.FormID, s.Category, s.Original, s.Mutant, seen[base])
+		seen[base]++
+	}
+	return nil
+}
+
+// hitLines is the file's executed lines when the coverage run measured
+// this version of it.
+func (e *engine) hitLines(f File) (store.Bits, bool) {
+	c, ok := e.cov[f.Path]
+	if !ok {
+		return nil, false
+	}
+	fv, found, err := e.s.FindFileVersion(e.ctx, f.Path, f.Blob)
+	if err != nil || !found || fv.ID != c.FileVersion {
+		return nil, false
+	}
+	return c.Hit, true
+}
+
+// carryAndSelect decides each site: uncovered, carried, or to run.
+func (e *engine) carryAndSelect() error {
+	for fi, f := range e.files {
+		for si, s := range f.sites {
+			ref := siteRef{fi, si}
+			if !f.covered[si] {
+				e.out[ref] = &siteOutcome{status: store.Uncovered, set: true}
+				continue
+			}
+			prev, had := e.prev[f.ident[si]]
+			same := had && e.prevForm[f.ident[si]] == f.digests[formKey{s.Namespace, s.FormID}]
+			if e.req.Lines != nil && !e.req.Lines[s.Line] {
+				if same && prev.Outcome != store.Uncovered {
+					e.out[ref] = carriedOutcome(prev)
+				}
+				continue // not judged in this run
+			}
+			if same && prev.Outcome == store.Killed && e.killersExist(prev) {
+				e.out[ref] = carriedOutcome(prev)
+				continue
+			}
+			e.toRun = append(e.toRun, ref)
+		}
+	}
+	return nil
+}
+
+func carriedOutcome(m store.Mutant) *siteOutcome {
+	return &siteOutcome{status: m.Outcome, sentinel: m.Sentinel, by: m.KilledBy, narrowed: m.Narrowed, carried: m.ID, set: true}
+}
+
+// killersExist: a carried kill needs every killing test to still exist
+// (§3.5); without a results layer the killers cannot be checked and are
+// trusted.
+func (e *engine) killersExist(m store.Mutant) bool {
+	if e.req.Results == 0 {
+		return true
+	}
+	for _, k := range m.KilledBy {
+		if _, ok := e.results[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// planFor is the test command of a file: the module's, or the built-in
+// per-file plan (testplan + attribute.go).
+func (e *engine) planFor(f *fileSites) (*groupPlan, string) {
+	if c := e.req.Command; c != nil {
+		key := "module"
+		if g := e.groups[key]; g != nil {
+			return g, ""
+		}
+		cwd := discover.Resolve(e.req.ModuleDir)
+		g := &groupPlan{key: key, tc: *c, cwd: cwd, moduleRel: testrun.ModuleRel(e.root, cwd)}
+		e.groups[key] = g
+		return g, ""
+	}
+	cmd, cwd := testplan.Plan(e.root, f.abs, f.unit.language, e.req.TestCommand)
+	key := cmd.Key(cwd)
+	if g := e.groups[key]; g != nil {
+		return g, ""
+	}
+	a, hint := newAttribution(e.root, f.abs, f.unit.language, cmd, cwd, e.req.TestCommand)
+	if hint != "" {
+		return nil, hint
+	}
+	g := &groupPlan{key: key, cwd: cwd, moduleRel: a.moduleRel, tc: TestCommand{
+		Tool: a.tool, GoJSON: a.goOutput, ReportFile: a.reportFile, ReportDir: a.reportDir, Selects: a.selects,
+		Command: func(_, results string, tests []string) Command { return a.build(results, tests) },
+	}}
+	e.groups[key] = g
+	return g, ""
+}
+
+// runAll runs every selected site, file group by file group.
+func (e *engine) runAll(ctx context.Context) error {
+	if len(e.toRun) == 0 {
+		return nil
+	}
+	pool, err := newWorkerPool(e.root, e.req.Lang, e.req.MaxWorkers, len(e.toRun), e.req.WorkMaxMB, e.stderr)
+	if err != nil {
+		return err
+	}
+	e.pool = pool
+	byGroup := map[*groupPlan][]siteRef{}
+	var order []*groupPlan
+	for _, ref := range e.toRun {
+		f := e.files[ref.file]
+		if f.plan == nil {
+			g, hint := e.planFor(f)
+			if hint != "" {
+				e.note("%s: %s", f.Path, hint)
+				e.status = store.RunError
+				continue
+			}
+			f.plan = g
+		}
+		if _, ok := byGroup[f.plan]; !ok {
+			order = append(order, f.plan)
+		}
+		byGroup[f.plan] = append(byGroup[f.plan], ref)
+	}
+	for _, g := range order {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := e.runCanary(g); err != nil {
+			return err
+		}
+		if g.failed != "" {
+			e.note("%s", g.failed)
+			e.status = store.RunError
+			continue
+		}
+		if err := e.runGroup(ctx, g, byGroup[g]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resultsPath is where a run in worker writes its report.
+func (g *groupPlan) resultsPath(worker, dir string) string {
+	switch {
+	case g.tc.GoJSON:
+		return ""
+	case g.tc.ReportDir != "":
+		return filepath.Join(dir, g.tc.ReportDir)
+	case g.tc.ReportFile != "":
+		return filepath.Join(dir, g.tc.ReportFile)
+	}
+	return filepath.Join(worker, store.DirName, "results.xml")
+}
+
+// once runs the group's tests (nil = all) in a worker and parses the report.
+func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.Duration) (CommandResult, *testresult.Run, error) {
+	dir := mappedCwd(worker, e.root, g.cwd)
+	results := g.resultsPath(worker, dir)
+	if results != "" {
+		if g.tc.ReportDir != "" {
+			matches, _ := filepath.Glob(filepath.Join(results, "TEST-*.xml"))
+			for _, m := range matches {
+				_ = os.Remove(m)
+			}
+		} else {
+			_ = os.Remove(results)
+			_ = os.MkdirAll(filepath.Dir(results), 0o777)
+		}
+	}
+	cmd := g.tc.Command(dir, results, tests)
+	res := e.runner.Run(cmd, dir, timeout)
+	var run *testresult.Run
+	var err error
+	if g.tc.GoJSON {
+		run, err = testresult.ParseGoJSON(strings.NewReader(res.Output), dir)
+		if err == nil && len(run.Cases) == 0 && !run.BuildFailed {
+			err = errors.New("no test events")
+		}
+	} else {
+		run, err = testresult.Load(results, dir, g.tc.Tool)
+	}
+	if err != nil {
+		return res, nil, err
+	}
+	run.Rebase(g.moduleRel)
+	return res, run, nil
+}
+
+// runCanary is bug 5's canary: the suite in one unmutated worker. Its
+// failing tests are excluded from attribution; those the stored results
+// pass (or lack) are worker-unstable and reported, so a test that fails
+// only because it runs in a copy can never turn every mutant into a kill.
+func (e *engine) runCanary(g *groupPlan) error {
+	if g.canary != nil || g.failed != "" {
+		return nil
+	}
+	worker, err := e.pool.worker(0)
+	if err != nil {
+		return err
+	}
+	res, run, perr := e.once(g, worker, nil, 0)
+	switch {
+	case perr != nil:
+		g.failed = fmt.Sprintf("canary (%s) wrote no test report: %v", g.key, perr)
+	case run.BuildFailed:
+		g.failed = fmt.Sprintf("canary (%s) failed to build or collect:\n%s", g.key, lastLines(res.Output, 20))
+	}
+	if g.failed != "" {
+		return nil
+	}
+	c := &canary{seconds: res.Seconds, clean: res.Code == 0, excluded: map[string]bool{}}
+	byID := map[string]testresult.Case{}
+	for _, tc := range run.Cases {
+		byID[tc.ID] = tc
+	}
+	for _, id := range run.Failing() {
+		c.excluded[id] = true
+		if t, ok := e.results[id]; ok && (t.Status == store.TestFail || t.Status == store.TestError) {
+			e.failing[id] = true
+		} else {
+			e.unstable[id] = byID[id]
+		}
+	}
+	if n := len(c.excluded); n > 0 {
+		fmt.Fprintf(e.stderr, "coderefinery: %d test(s) fail in an unmutated worker and are not credited with kills: %s\n",
+			n, strings.Join(sortedSet(c.excluded), " "))
+	}
+	passed := 0
+	for _, tc := range run.Cases {
+		if tc.Status == testresult.Pass {
+			passed++
+		}
+	}
+	if len(c.excluded) > 0 && passed == 0 {
+		g.failed = fmt.Sprintf("canary (%s): every test fails in an unmutated worker", g.key)
+		return nil
+	}
+	g.canary = c
+	return nil
+}
+
+// runGroup runs one group's sites on the pool's workers in parallel.
+func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) error {
+	timeout := time.Duration(max(e.req.MinTimeout, g.canary.seconds*e.req.TimeoutFactor) * float64(time.Second))
+	count := min(len(refs), e.pool.limit)
+	workers := make([]string, count)
+	for i := range workers {
+		w, err := e.pool.worker(i)
+		if err != nil {
+			return err
+		}
+		workers[i] = w
+	}
+	pending := make(chan siteRef, len(refs))
+	for _, r := range refs {
+		pending <- r
+	}
+	close(pending)
+	var wg sync.WaitGroup
+	errs := make([]error, count)
+	for i, w := range workers {
+		wg.Add(1)
+		go func(i int, worker string) {
+			defer wg.Done()
+			for ref := range pending {
+				if ctx.Err() != nil {
+					errs[i] = ctx.Err()
+					return
+				}
+				o, err := e.runSite(g, worker, ref, timeout)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				e.lock.Lock()
+				e.out[ref] = o
+				e.lock.Unlock()
+			}
+		}(i, w)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// covering is the tests whose footprint executes the site, minus the
+// canary's failures; nil when the run cannot be narrowed.
+func (e *engine) covering(g *groupPlan, f *fileSites, s Site) []string {
+	if !g.tc.Selects || e.req.Footprints == 0 {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, fp := range e.fps[f.Path] {
+		if (fp.Lines.Has(s.Line) || fp.Lines.Has(s.AnchorLine)) && !g.canary.excluded[fp.Test] {
+			set[fp.Test] = true
+		}
+	}
+	if len(set) == 0 || len(set) > maxSelected {
+		return nil
+	}
+	return sortedSet(set)
+}
+
+// runSite applies one mutant in the worker's copy, runs its covering tests
+// (a survivor is confirmed with the full suite) and puts the file back.
+func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, timeout time.Duration) (*siteOutcome, error) {
+	f := e.files[ref.file]
+	s := f.sites[ref.site]
+	if !bytes.Equal(f.data[s.Start:s.End], []byte(s.Original)) {
+		fmt.Fprintf(e.stderr, "Skipped %s:%d %s; source bytes moved\n", f.Path, s.Line, s.Description())
+		return &siteOutcome{status: store.Survived, set: true}, nil
+	}
+	dest := filepath.Join(worker, filepath.FromSlash(f.Path))
+	if err := os.WriteFile(dest, applySite(f.data, s.Start, s.End, s.Mutant), 0o666); err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.WriteFile(dest, f.data, 0o666) }()
+	if e.runner.IsVerbose() {
+		e.lock.Lock()
+		fmt.Fprintf(e.stderr, "%s:%d %s\n", f.Path, s.Line, s.Description())
+		e.lock.Unlock()
+	}
+	tests := e.covering(g, f, s)
+	o := e.decide(g, worker, tests, timeout)
+	if tests != nil {
+		if o.status == store.Killed {
+			o.narrowed = true
+		} else {
+			o = e.decide(g, worker, nil, timeout)
+		}
+	}
+	return o, nil
+}
+
+// decide runs once and classifies: a timeout kills (<timeout>); exit 0
+// survives; failing tests outside the canary's kill; a run with no report or
+// a build failure kills (<build>); a failing exit the canary also had, with
+// only canary failures failing, survives (bug 5).
+func (e *engine) decide(g *groupPlan, worker string, tests []string, timeout time.Duration) *siteOutcome {
+	res, run, err := e.once(g, worker, tests, timeout)
+	switch {
+	case res.TimedOut:
+		return &siteOutcome{status: store.Killed, sentinel: store.SentinelTimeout, set: true}
+	case res.Code == 0:
+		return &siteOutcome{status: store.Survived, set: true}
+	case err != nil:
+		return &siteOutcome{status: store.Killed, sentinel: store.SentinelBuild, set: true}
+	}
+	var by []string
+	for _, id := range run.Failing() {
+		if !g.canary.excluded[id] {
+			by = append(by, id)
+		}
+	}
+	switch {
+	case len(by) > 0:
+		return &siteOutcome{status: store.Killed, by: by, set: true}
+	case run.BuildFailed || g.canary.clean:
+		return &siteOutcome{status: store.Killed, sentinel: store.SentinelBuild, set: true}
+	}
+	return &siteOutcome{status: store.Survived, set: true}
+}
+
+func (e *engine) report(seconds float64) Report {
+	rep := Report{Status: e.status, Seconds: seconds}
+	for fi, f := range e.files {
+		for si, s := range f.sites {
+			o := e.out[siteRef{fi, si}]
+			if o == nil || !o.set {
+				continue
+			}
+			m := Mutant{Path: f.Path, Namespace: s.Namespace, Form: s.FormID, Mutant: store.Mutant{
+				Site: s.ID, Line: s.Line, StartByte: s.Start, EndByte: s.End, Op: s.Category, Original: s.Original,
+				Replacement: s.Mutant, Label: s.Label, Outcome: o.status, Sentinel: o.sentinel, Narrowed: o.narrowed,
+				CarriedFrom: o.carried, KilledBy: o.by,
+			}}
+			rep.Mutants = append(rep.Mutants, m)
+			switch {
+			case o.carried != 0:
+				rep.Carried++
+			case o.status != store.Uncovered:
+				rep.Ran++
+			}
+			switch o.status {
+			case store.Killed:
+				rep.Killed++
+			case store.Survived:
+				rep.Survived++
+			default:
+				rep.Uncovered++
+			}
+		}
+	}
+	for id := range e.unstable {
+		rep.Unstable = append(rep.Unstable, id)
+	}
+	sort.Strings(rep.Unstable)
+	if len(e.failing) > 0 {
+		rep.Failing = sortedSet(e.failing)
+	}
+	notes := append([]string(nil), e.notes...)
+	if len(rep.Unstable) > 0 {
+		notes = append(notes, fmt.Sprintf("%d worker-unstable test(s) not credited: %s", len(rep.Unstable), strings.Join(rep.Unstable, " ")))
+	}
+	if len(rep.Failing) > 0 {
+		notes = append(notes, fmt.Sprintf("%d test(s) failing before mutation not credited", len(rep.Failing)))
+	}
+	rep.Note = strings.Join(notes, "; ")
+	return rep
+}
+
+// write stores the run in one transaction: file versions, functions (with
+// the mutate form id and digest), the canary's worker-unstable tests, the
+// mutants and their killers, then Finish.
+func (e *engine) write(ctx context.Context, rep *Report) error {
+	key := e.req.Key
+	key.Layer, key.Producer = store.Mutants, Producer
+	idx := 0
+	return e.s.Update(ctx, func(tx *store.Tx) error {
+		for fi, f := range e.files {
+			if f.unit == nil {
+				continue
+			}
+			fv, err := tx.FileVersion(f.Path, f.Blob, len(f.unit.lines))
+			if err != nil {
+				return err
+			}
+			funcs := f.unit.storeFuncs(fv, f.digests)
+			if err := tx.Funcs(funcs); err != nil {
+				return err
+			}
+			for si, s := range f.sites {
+				o := e.out[siteRef{fi, si}]
+				if o == nil || !o.set {
+					continue
+				}
+				rep.Mutants[idx].Func = funcs[owner(f.unit.functions, s.Line, s.Start)].ID
+				idx++
+			}
+		}
+		rw, err := tx.NewRun(e.req.Snapshot, key)
+		if err != nil {
+			return err
+		}
+		var unstable []store.Test
+		for _, id := range rep.Unstable {
+			c := e.unstable[id]
+			unstable = append(unstable, store.Test{Key: id, Locator: c.Locator, File: c.File, Suite: c.Suite, Name: c.Name,
+				Base: c.Base, Parent: c.Parent, Status: store.TestStatus(c.Status), Duration: c.Duration,
+				Failure: unstablePrefix + c.Failure})
+		}
+		if err := rw.Tests(unstable); err != nil {
+			return err
+		}
+		ms := make([]store.Mutant, len(rep.Mutants))
+		for i := range rep.Mutants {
+			ms[i] = rep.Mutants[i].Mutant
+		}
+		if err := rw.Mutants(ms); err != nil {
+			return err
+		}
+		for i := range ms {
+			rep.Mutants[i].ID = ms[i].ID
+		}
+		if err := rw.Finish(e.status, rep.Note, rep.Seconds); err != nil {
+			return err
+		}
+		rep.Run = rw.ID()
+		return nil
+	})
+}
+
+// storeFuncs is the unit's functions as store rows of file version fv:
+// Form is the mutate form id, Digest the form digest differential runs
+// compare (functions.go).
+func (u *fileUnit) storeFuncs(fv int64, digests map[formKey]string) []store.Func {
+	out := make([]store.Func, len(u.functions))
+	for i, fn := range u.functions {
+		k := u.formKey(i)
+		out[i] = store.Func{FileVersion: fv, Namespace: fn.Namespace, Name: fn.Name, Form: k.ID, StartLine: fn.StartLine,
+			EndLine: fn.EndLine, StartByte: fn.StartByte, EndByte: fn.EndByte, Complexity: fn.Complexity, Digest: digests[k]}
+	}
+	return out
+}
