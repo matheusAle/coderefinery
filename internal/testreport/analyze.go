@@ -36,6 +36,9 @@ type Row struct {
 	namespaces         map[string]bool
 }
 
+// KillIndices is the row's kills: ascending indices into Matrix.Mutants.
+func (r Row) KillIndices() []int { return r.kills }
+
 // Offender is a zero-kill or shadowed row (exit 3).
 func (r Row) Offender() bool { return !r.Flaky && (r.Kills == 0 || len(r.ShadowedBy) > 0) }
 

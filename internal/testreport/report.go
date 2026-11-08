@@ -162,7 +162,7 @@ func Run(opts Options, stdout, stderr io.Writer) (int, error) {
 		}
 	}
 	sortRows(shown)
-	levels := sameFunction(view, rows)
+	levels := SameFunction(view, rows)
 	fp := footprints(root, m, opts, shown, stderr)
 	section, ednFP := "", ""
 	if fp != nil {
@@ -234,7 +234,9 @@ func (g LevelGroup) Recommendation() string {
 	return "keep-both"
 }
 
-func sameFunction(m *Matrix, rows []Row) []LevelGroup {
+// SameFunction is every form killed by rows at two or more levels, by
+// namespace and form (flaky rows left out).
+func SameFunction(m *Matrix, rows []Row) []LevelGroup {
 	type key struct{ ns, form string }
 	byForm := map[key]map[Level]map[string]bool{}
 	kills := map[key]map[Level]map[int]bool{}

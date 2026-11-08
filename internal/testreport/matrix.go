@@ -240,6 +240,15 @@ func readContexts(report, module string, m *Matrix) {
 
 // ByBase collapses cases onto their Base (kills = union, durations summed).
 func (m *Matrix) ByBase() *Matrix {
+	return m.Fold(func(c testresult.Case) string { return c.Base })
+}
+
+// Fold collapses cases onto the row rowOf names ("" = the case's own ID):
+// kills are the union, durations summed (unknown when one is), a row is
+// flaky when one of its cases is, and Runs is the union of the functions.
+// ByBase folds every case onto its Base; refine folds only Go fuzz seeds
+// by default (docs/design-cli.md §6).
+func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix {
 	out := *m
 	out.Kills = map[string][]int{}
 	out.Tests = nil
@@ -252,7 +261,7 @@ func (m *Matrix) ByBase() *Matrix {
 	var order []string
 	counts := map[string]int{}
 	for _, c := range m.Tests {
-		base := c.Base
+		base := rowOf(c)
 		if base == "" {
 			base = c.ID
 		}

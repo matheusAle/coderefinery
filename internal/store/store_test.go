@@ -304,8 +304,8 @@ func TestEveryLayerRoundTrips(t *testing.T) {
 	targets, err := s.Targets(ctx, fx.fp)
 	must(t, err)
 	eq(t, "targets", targets, []Target{
-		{Test: "tests/test_calc.py::Rates::test_rate[gold]", FileVersion: fx.fvUtil},
-		{Test: "tests/test_calc.py::test_add", FileVersion: fx.fvCalc, Line: 1, Name: "add", Func: fx.funcs[0].ID},
+		{Test: "tests/test_calc.py::Rates::test_rate[gold]", FileVersion: fx.fvUtil, Path: "src/util.py"},
+		{Test: "tests/test_calc.py::test_add", FileVersion: fx.fvCalc, Path: "src/calc.py", Line: 1, Name: "add", Func: fx.funcs[0].ID},
 	})
 
 	funcs, err := s.Funcs(ctx, fx.fvCalc)

@@ -42,8 +42,9 @@ type Input struct {
 
 // Report is the four findings plus what they were computed over.
 type Report struct {
-	Granularity   map[string]string // language -> granularity
-	Tests         int               // tests with a footprint
+	Granularity   map[string]string   // language -> granularity
+	Tests         int                 // tests with a footprint
+	Runs          map[string][]string // test id -> the functions its body executes (file#namespace/name, sorted)
 	Thresholds    Thresholds
 	Retested      []Retested
 	OnlyGuard     []OnlyGuard
@@ -131,6 +132,15 @@ func Analyze(in Input) *Report {
 		}
 	}
 	rep.Tests = len(a.tests)
+	rep.Runs = map[string][]string{}
+	for _, t := range a.tests {
+		fns := []string{}
+		for fn := range t.covered {
+			fns = append(fns, fn.File+"#"+fn.Label())
+		}
+		sort.Strings(fns)
+		rep.Runs[t.c.ID] = fns
+	}
 	rep.Retested, rep.OnlyGuard = a.dependencies()
 	rep.SamePath = a.samePath()
 	rep.SameAssertion = a.sameAssertion()

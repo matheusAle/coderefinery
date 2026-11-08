@@ -461,6 +461,7 @@ func (s *Store) TestsTouching(ctx context.Context, runID, fileVersion int64, lo,
 type Target struct {
 	Test        string // test key, stored by Tests in the same run
 	FileVersion int64
+	Path        string // set by reads
 	Line        int
 	Name        string
 	Func        int64 // func id once resolved, 0 when not
@@ -487,8 +488,9 @@ func (w *RunWriter) Targets(ts []Target) error {
 
 // Targets is a run's direct targets, by test key, file version and line.
 func (s *Store) Targets(ctx context.Context, runID int64) ([]Target, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT t.key, g.fv_id, g.line, g.name, coalesce(g.func_id, 0) FROM target g
-		JOIN test t ON t.id = g.test_id WHERE t.run_id = ? ORDER BY t.key, g.fv_id, g.line`, runID)
+	rows, err := s.r.QueryContext(ctx, `SELECT t.key, g.fv_id, f.path, g.line, g.name, coalesce(g.func_id, 0) FROM target g
+		JOIN test t ON t.id = g.test_id JOIN file_version v ON v.id = g.fv_id JOIN file f ON f.id = v.file_id
+		WHERE t.run_id = ? ORDER BY t.key, g.fv_id, g.line`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +498,7 @@ func (s *Store) Targets(ctx context.Context, runID int64) ([]Target, error) {
 	var out []Target
 	for rows.Next() {
 		var t Target
-		if err := rows.Scan(&t.Test, &t.FileVersion, &t.Line, &t.Name, &t.Func); err != nil {
+		if err := rows.Scan(&t.Test, &t.FileVersion, &t.Path, &t.Line, &t.Name, &t.Func); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

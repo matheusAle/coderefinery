@@ -94,48 +94,71 @@ func granularityText(g map[string]string) string {
 // Section is the text the `tests` report adds when footprints exist.
 func (r *Report) Section() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nTest footprints (%s): %d %s, %d %s\n", granularityText(r.Granularity), r.Tests, plural(r.Tests, "test", "tests"),
+	fmt.Fprintf(&b, "\nTest footprints (%s): %d %s, %d %s\n", r.GranularityText(), r.Tests, plural(r.Tests, "test", "tests"),
 		r.Findings(), plural(r.Findings(), "finding", "findings"))
 	if len(r.Retested) > 0 {
 		b.WriteString("\nRe-tested dependencies: assert the test's own behaviour, or stub the dependency\n")
 		for _, f := range r.Retested {
-			fmt.Fprintf(&b, "%s re-tests %s · %d %s there, all also made by its own tests (%s; %s covered, %d/%d mutants killed)\n",
-				f.Test, f.Function, f.Kills, plural(f.Kills, "kill", "kills"), someOf(f.Own, true), percent(f.OwnCoverage), f.OwnKilled, f.Mutants)
+			b.WriteString(f.Line() + "\n")
 		}
 	}
 	if len(r.OnlyGuard) > 0 {
 		b.WriteString("\nOnly guard of a dependency: move the check down into the dependency's unit tests\n")
 		for _, f := range r.OnlyGuard {
-			own := "no test targets it"
-			if len(f.Own) > 0 {
-				own = "its own tests: " + someOf(f.Own, true)
-			}
-			labels := f.Labels
-			if len(labels) > 3 {
-				labels = append(append([]string(nil), labels[:3]...), fmt.Sprintf("+%d", len(f.Labels)-3))
-			}
-			fmt.Fprintf(&b, "%s is the only guard of %s for %d %s: %s · %s\n", f.Test, f.Function, len(f.Mutants),
-				plural(len(f.Mutants), "mutant", "mutants"), strings.Join(labels, ", "), own)
+			b.WriteString(f.Line() + "\n")
 		}
 	}
 	if len(r.SamePath) > 0 {
 		b.WriteString("\nSame path, same checks: merge or parametrize\n")
 		for _, f := range r.SamePath {
-			fmt.Fprintf(&b, "%s ~ %s · footprint %.2f · same %d %s · target %s\n", f.A, f.B, f.Jaccard, f.Kills,
-				plural(f.Kills, "kill", "kills"), someOf(f.Targets, false))
+			b.WriteString(f.Line() + "\n")
 		}
 	}
 	if len(r.SameAssertion) > 0 {
 		b.WriteString("\nSame assertion in tests sharing a target: parametrize, or keep one\n")
 		for _, f := range r.SameAssertion {
-			sites := make([]string, len(f.Sites))
-			for i, s := range f.Sites {
-				sites[i] = fmt.Sprintf("%s:%d %s", s.File, s.Line, shortName(s.Test))
-			}
-			fmt.Fprintf(&b, "%s · %s · target %s\n", f.Text, strings.Join(sites, ", "), someOf(f.Targets, false))
+			b.WriteString(f.Line() + "\n")
 		}
 	}
 	return b.String()
+}
+
+// GranularityText is "python branch, go block": each language's granularity.
+func (r *Report) GranularityText() string { return granularityText(r.Granularity) }
+
+// Line is the finding's report line.
+func (f Retested) Line() string {
+	return fmt.Sprintf("%s re-tests %s · %d %s there, all also made by its own tests (%s; %s covered, %d/%d mutants killed)",
+		f.Test, f.Function, f.Kills, plural(f.Kills, "kill", "kills"), someOf(f.Own, true), percent(f.OwnCoverage), f.OwnKilled, f.Mutants)
+}
+
+// Line is the finding's report line.
+func (f OnlyGuard) Line() string {
+	own := "no test targets it"
+	if len(f.Own) > 0 {
+		own = "its own tests: " + someOf(f.Own, true)
+	}
+	labels := f.Labels
+	if len(labels) > 3 {
+		labels = append(append([]string(nil), labels[:3]...), fmt.Sprintf("+%d", len(f.Labels)-3))
+	}
+	return fmt.Sprintf("%s is the only guard of %s for %d %s: %s · %s", f.Test, f.Function, len(f.Mutants),
+		plural(len(f.Mutants), "mutant", "mutants"), strings.Join(labels, ", "), own)
+}
+
+// Line is the finding's report line.
+func (f SamePath) Line() string {
+	return fmt.Sprintf("%s ~ %s · footprint %.2f · same %d %s · target %s", f.A, f.B, f.Jaccard, f.Kills,
+		plural(f.Kills, "kill", "kills"), someOf(f.Targets, false))
+}
+
+// Line is the finding's report line.
+func (f SameAssertion) Line() string {
+	sites := make([]string, len(f.Sites))
+	for i, s := range f.Sites {
+		sites[i] = fmt.Sprintf("%s:%d %s", s.File, s.Line, shortName(s.Test))
+	}
+	return fmt.Sprintf("%s · %s · target %s", f.Text, strings.Join(sites, ", "), someOf(f.Targets, false))
 }
 
 func ednStrings(list []string) string {

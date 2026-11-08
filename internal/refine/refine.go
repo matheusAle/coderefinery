@@ -1,0 +1,555 @@
+// Package refine is `coderefinery refine` (docs/design-cli.md §2.4): test
+// relevance over the store. It reads one snapshot's results, coverage,
+// per-test footprints and mutants (it never runs a test) and judges:
+//
+//   - gaps: surviving and uncovered mutants, untested branch arms;
+//   - kills: zero-kill and shadowed tests over the kill matrix (unique
+//     kills, the greedy covering set; internal/testreport);
+//   - footprints: re-tested dependency, only guard, same path, same
+//     assertion (internal/footprint; advice);
+//   - dups: duplicated test functions (the dry engine over test files);
+//   - levels: the same function killed at several test levels (advice).
+//
+// Findings get stable keys (internal/findings), are written to the
+// working tree's snapshot in one transaction, and render through
+// internal/report. A section whose layer was not measured is "not judged".
+package refine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testreport"
+	"github.com/matheusAle/coderefinery/internal/testresult"
+)
+
+// Sections, in print order (the --only names).
+const (
+	Gaps       = "gaps"
+	Kills      = "kills"
+	Footprints = "footprints"
+	Dups       = "dups"
+	Levels     = "levels"
+)
+
+// SectionNames is every section in print order.
+var SectionNames = []string{Gaps, Kills, Footprints, Dups, Levels}
+
+// needs is the store layers each section reads (dups reads none).
+var needs = map[string][]store.Layer{
+	Gaps:       {store.Coverage, store.Mutants},
+	Kills:      {store.Results, store.Mutants},
+	Footprints: {store.Footprints, store.Mutants},
+	Levels:     {store.Results, store.Mutants},
+}
+
+// Options is a parsed `coderefinery refine`.
+type Options struct {
+	Root        string // absolute
+	Config      config.Config
+	Positionals []string        // path or substring filters on what is listed
+	Only        map[string]bool // nil = every section; named sections are required (report.Exit)
+	Group       bool            // one row per parametrized test (cases fold onto their base)
+	Changed     bool            // list only findings in changed files (math over everything)
+	ReportOnly  bool
+	Tool        string
+	Stderr      io.Writer
+	Now         func() time.Time
+}
+
+func (o Options) wants(section string) bool { return o.Only == nil || o.Only[section] }
+
+// Result is what refine judged.
+type Result struct {
+	Snapshot  *report.Snapshot
+	Findings  []findings.Finding // every finding (written to the store), worst first
+	Shown     []findings.Finding // the ones listed (--changed, filters)
+	NotJudged []report.NotJudged
+	Sections  map[string]any // JSON section data
+	Text      []report.Section
+	Notes     []string // stderr lines
+	Exit      int
+}
+
+// Run judges the snapshot of the working tree and stores the findings.
+func Run(ctx context.Context, opts Options) (*Result, error) {
+	if opts.Stderr == nil {
+		opts.Stderr = io.Discard
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	tree, err := measure.ReadTree(opts.Root)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Sections: map[string]any{}}
+	var s *store.Store
+	var d *data
+	if discover.IsFile(store.DBPath(opts.Root)) {
+		if s, err = store.Open(ctx, opts.Root, store.Options{Tool: opts.Tool}); err != nil {
+			return nil, err
+		}
+		defer s.Close()
+		if d, err = readSnapshot(ctx, s, tree, res); err != nil {
+			return nil, err
+		}
+	}
+	j := &judge{opts: opts, root: opts.Root, d: d, res: res, byKey: map[findings.Key]bool{}, extraFiles: map[findings.Key][]string{},
+		tableRows: map[*report.Table][]rowRef{}}
+	if err := j.all(); err != nil {
+		return nil, err
+	}
+	if s != nil {
+		if err := j.decide(ctx, s); err != nil {
+			return nil, err
+		}
+		if err := s.Update(ctx, func(tx *store.Tx) error {
+			snap, err := tx.Snapshot(tree.Commit, tree.Hash, tree.Dirty)
+			if err != nil {
+				return err
+			}
+			if res.Snapshot == nil {
+				res.Snapshot = report.SnapshotOf(snap)
+			}
+			return tx.WriteFindings(snap.ID, findings.Refine, res.Findings, report.ToStore(res.NotJudged))
+		}); err != nil {
+			return nil, err
+		}
+	}
+	findings.Sort(res.Findings)
+	if res.Shown, err = j.shown(); err != nil {
+		return nil, err
+	}
+	require := append([]string(nil), opts.Config.Gate.Require...)
+	for name := range opts.Only {
+		for _, l := range needs[name] {
+			require = append(require, string(l))
+		}
+	}
+	res.Exit = report.Exit(res.Findings, res.NotJudged, require, opts.ReportOnly)
+	return res, nil
+}
+
+// readSnapshot is the working tree's snapshot, else the newest complete one
+// (its files that changed since are left out, each section notes it).
+func readSnapshot(ctx context.Context, s *store.Store, tree *measure.Tree, res *Result) (*data, error) {
+	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || !snap.Complete {
+		snaps, err := s.Snapshots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		for _, c := range snaps {
+			if c.Complete {
+				res.Notes = append(res.Notes, fmt.Sprintf("refine: reading snapshot %d (tree %s): the working tree was not measured; files changed since are left out",
+					c.ID, report.ShortHash(c.Tree)))
+				snap, found = c, true
+				break
+			}
+		}
+		if !found {
+			return nil, nil
+		}
+	}
+	res.Snapshot = report.SnapshotOf(snap)
+	d, err := load(ctx, s, snap, tree.Blobs)
+	if err != nil {
+		return nil, err
+	}
+	if n := len(d.stale); n > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("refine: %d %s changed since measure: their arms and footprints are left out", n, plural(n, "file", "files")))
+	}
+	for _, l := range []store.Layer{store.Footprints, store.Mutants} {
+		if d.has[l] && len(d.partial[l]) > 0 {
+			res.Notes = append(res.Notes, fmt.Sprintf("refine: no %s layer for %s: their tests and functions are judged without it",
+				l, strings.Join(d.partial[l], ", ")))
+		}
+	}
+	res.Notes = append(res.Notes, d.notes...)
+	return d, nil
+}
+
+// judge computes every wanted section.
+type judge struct {
+	opts Options
+	root string
+	d    *data
+	res  *Result
+
+	m       *testreport.Matrix // per case: footprints and the math
+	view    *testreport.Matrix // the rows: fuzz seeds (or every case with --group) folded
+	rows    []testreport.Row
+	fp      *footprint.Report
+	leftOut map[string][]string // why -> test ids left out of the math
+	byKey   map[findings.Key]bool
+	// extraFiles is the other files a finding names (the second side of a
+	// pair, the tests of a footprint finding), for --changed and filters.
+	extraFiles map[findings.Key][]string
+	// rows is each table row's subject, so --changed and filters list the
+	// same rows as findings.
+	tableRows map[*report.Table][]rowRef
+	testFile  map[string]string // row/case id -> its file
+	rowKills  map[string][]int
+}
+
+// rowRef is what a table row is about: a finding, or files (a kept test).
+type rowRef struct {
+	key   findings.Key
+	files []string
+}
+
+// row adds a table row about the finding key (or, without one, the files).
+func (j *judge) row(tb *report.Table, key findings.Key, files []string, cells ...string) {
+	tb.Add(cells...)
+	j.tableRows[tb] = append(j.tableRows[tb], rowRef{key, files})
+}
+
+// narrow drops the rows whose subject keep refuses.
+func (j *judge) narrow(keep func(files []string) bool) {
+	index := findings.Index(j.res.Findings)
+	for tb, refs := range j.tableRows {
+		var rows [][]string
+		for i, r := range refs {
+			files := r.files
+			if r.key != "" {
+				files = j.filesOf(index[r.key])
+			}
+			if keep(files) {
+				rows = append(rows, tb.Rows[i])
+			}
+		}
+		tb.Rows = rows
+	}
+}
+
+func (j *judge) missing(section string, layers ...store.Layer) {
+	j.res.NotJudged = append(j.res.NotJudged, report.Missing(findings.Refine, section, layers...))
+}
+
+// lacks is the layers of section the snapshot has no run of.
+func (j *judge) lacks(section string) []store.Layer {
+	var out []store.Layer
+	for _, l := range needs[section] {
+		if j.d == nil || !j.d.has[l] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (j *judge) add(f findings.Finding) error {
+	if err := f.Fill(); err != nil {
+		return err
+	}
+	if _, dup := j.byKey[f.Key]; dup { // the same subject twice: keep the first
+		return nil
+	}
+	j.byKey[f.Key] = true
+	j.res.Findings = append(j.res.Findings, f)
+	return nil
+}
+
+func (j *judge) all() error {
+	if j.d != nil && j.d.has[store.Results] && j.d.has[store.Mutants] {
+		j.matrix()
+	}
+	for _, name := range SectionNames {
+		if !j.opts.wants(name) {
+			continue
+		}
+		var err error
+		switch name {
+		case Gaps:
+			err = j.gaps()
+		case Kills:
+			err = j.kills()
+		case Footprints:
+			err = j.footprints()
+		case Dups:
+			err = j.dups()
+		case Levels:
+			err = j.levels()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isFuzzSeed is a Go fuzz corpus entry (FuzzX/seed#N, a testdata/fuzz file
+// name): a subtest of a Fuzz target. Refine folds seeds onto their target
+// by default (docs/design-cli.md §6): measure keeps one row per seed so
+// kills stay per seed, but a seed is data of its target, not a test to
+// keep or delete on its own.
+func isFuzzSeed(c testresult.Case) bool {
+	if c.Base == "" || c.Base == c.ID {
+		return false
+	}
+	leaf := c.Base
+	if i := strings.LastIndex(leaf, "::"); i >= 0 {
+		leaf = leaf[i+2:]
+	}
+	return strings.HasPrefix(leaf, "Fuzz")
+}
+
+// matrix builds the kill matrix of the snapshot: every passing case of the
+// results (skipped, failing and worker-unstable ones are left out of the
+// math and listed apart, flaky ones stay flagged as testreport has them),
+// every mutant with its real killers.
+func (j *judge) matrix() {
+	d := j.d
+	m := &testreport.Matrix{Kills: map[string][]int{}, Unattributed: map[string]int{}, Flaky: map[string]bool{}}
+	j.leftOut = map[string][]string{}
+	j.testFile = map[string]string{}
+	known := map[string]bool{}
+	for _, t := range d.tests {
+		c := testresult.Case{ID: t.Key, Locator: t.Locator, File: t.File, Suite: t.Suite, Name: t.Name, Base: t.Base,
+			Status: testresult.Status(t.Status), Duration: t.Duration, Failure: t.Failure}
+		switch {
+		case d.unstable[t.Key].Key != "":
+			j.leftOut["worker-unstable"] = append(j.leftOut["worker-unstable"], t.Key)
+			continue
+		case t.Flaky:
+			m.Flaky[t.Key] = true
+		case t.Status == store.TestSkip:
+			j.leftOut["skipped"] = append(j.leftOut["skipped"], t.Key)
+			continue
+		case t.Status != store.TestPass:
+			j.leftOut["failing"] = append(j.leftOut["failing"], t.Key)
+			continue
+		}
+		known[t.Key] = true
+		m.Tests = append(m.Tests, c)
+		j.testFile[t.Key] = t.File
+		if t.File == "" {
+			j.testFile[t.Key] = t.Locator
+		}
+	}
+	for id, t := range d.unstable {
+		if !known[id] && !contains(j.leftOut["worker-unstable"], id) {
+			j.leftOut["worker-unstable"] = append(j.leftOut["worker-unstable"], t.Key)
+		}
+	}
+	for k := range j.leftOut {
+		sort.Strings(j.leftOut[k])
+	}
+	sort.Slice(m.Tests, func(a, b int) bool { return m.Tests[a].ID < m.Tests[b].ID })
+	sort.SliceStable(d.mutants, func(a, b int) bool {
+		x, y := d.mutants[a], d.mutants[b]
+		if x.Path != y.Path {
+			return x.Path < y.Path
+		}
+		if x.StartByte != y.StartByte {
+			return x.StartByte < y.StartByte
+		}
+		return x.Site < y.Site
+	})
+	stale := map[string]bool{}
+	for i, mu := range d.mutants {
+		tm := testreport.Mutant{ID: mu.Site, File: mu.Path, Namespace: mu.Namespace, Form: mu.Form, Original: mu.Original,
+			Mutant: mu.Replacement, Start: mu.StartByte, End: mu.EndByte, Killed: mu.Outcome == store.Killed, Sentinel: mu.Sentinel}
+		for _, id := range mu.KilledBy {
+			switch {
+			case known[id]:
+				tm.KilledBy = append(tm.KilledBy, id)
+				m.Kills[id] = append(m.Kills[id], i)
+			case d.unstable[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id):
+			default:
+				stale[id] = true
+			}
+		}
+		if len(mu.KilledBy) > 0 {
+			m.Attributed = true
+		}
+		if tm.Killed && len(tm.KilledBy) == 0 && tm.Sentinel != "" {
+			m.Unattributed[tm.Sentinel]++
+		}
+		m.Mutants = append(m.Mutants, tm)
+	}
+	for id := range stale {
+		m.Stale = append(m.Stale, id)
+	}
+	sort.Strings(m.Stale)
+	for _, id := range m.Stale {
+		j.res.Notes = append(j.res.Notes, "refine: stale test id "+id+" (it kills a mutant but is not in the results): dropped")
+	}
+	j.m = m
+	j.footprintReport()
+	if j.fp != nil {
+		m.Runs = map[string]map[string]bool{}
+		for id, fns := range j.fp.Runs {
+			m.Runs[id] = map[string]bool{}
+			for _, f := range fns {
+				m.Runs[id][f] = true
+			}
+		}
+	}
+	j.view = m.Fold(func(c testresult.Case) string {
+		if j.opts.Group || isFuzzSeed(c) {
+			return c.Base
+		}
+		return c.ID
+	})
+	durations := map[string]float64{}
+	for _, c := range j.view.Tests {
+		if c.Duration >= 0 {
+			durations[c.ID] = c.Duration
+		}
+	}
+	j.rows = testreport.Analyze(j.view, durations)
+	j.rowKills = map[string][]int{}
+	for _, c := range j.view.Tests {
+		if _, ok := j.testFile[c.ID]; !ok {
+			j.testFile[c.ID] = c.File
+		}
+	}
+	for _, r := range j.rows {
+		j.rowKills[r.ID] = r.KillIndices()
+	}
+}
+
+// footprintReport runs the footprint analysis over the case matrix (per
+// case, never folded; docs/design-footprints.md §2).
+func (j *judge) footprintReport() {
+	if len(j.d.docs) == 0 {
+		return
+	}
+	in := footprint.Input{Root: j.root, Docs: j.d.docs, Cases: []footprint.Case{}, Kills: j.m.Kills,
+		Thresholds: footprint.Thresholds{OwnCoverage: j.opts.Config.Refine.OwnCoverage, OwnScore: j.opts.Config.Refine.OwnScore,
+			SamePath: j.opts.Config.Refine.SamePath}}
+	for _, c := range j.m.Tests {
+		if !j.m.Flaky[c.ID] {
+			in.Cases = append(in.Cases, footprint.Case{ID: c.ID, Base: c.Base, File: c.File, Suite: c.Suite, Name: c.Name})
+		}
+	}
+	for _, mu := range j.m.Mutants {
+		in.Mutants = append(in.Mutants, footprint.Mutant{ID: mu.ID, File: mu.File, Namespace: mu.Namespace, Form: mu.Form,
+			Original: mu.Original, Mutant: mu.Mutant, Start: mu.Start})
+	}
+	j.fp = footprint.Analyze(in)
+}
+
+// decide marks findings an active decision accepts (§4.2).
+func (j *judge) decide(ctx context.Context, s *store.Store) error {
+	events, err := s.Decisions(ctx)
+	if err != nil {
+		return err
+	}
+	state := store.DecisionState(events)
+	now := j.opts.Now()
+	for i := range j.res.Findings {
+		if dec, ok := state[j.res.Findings[i].Key]; ok && dec.Verdict == store.Accept && dec.Active(now) {
+			j.res.Findings[i].Status = findings.Accepted
+		}
+	}
+	return nil
+}
+
+// shown is the findings listed: --changed keeps those in changed files (a
+// test row also when it kills a mutant in a changed source file), and path
+// or substring filters keep those whose file matches.
+func (j *judge) shown() ([]findings.Finding, error) {
+	var changed map[string]bool
+	if j.opts.Changed {
+		files, err := discover.ChangedFiles(j.root)
+		if err != nil {
+			return nil, err
+		}
+		changed = map[string]bool{}
+		for _, p := range files {
+			if rel, ok := discover.RelativeTo(p, j.root); ok {
+				changed[rel] = true
+			}
+		}
+	}
+	keep := func(files []string) bool {
+		if changed != nil && !anyIn(files, func(p string) bool { return changed[p] }) {
+			return false
+		}
+		return len(j.opts.Positionals) == 0 || anyIn(files, j.matches)
+	}
+	var out []findings.Finding
+	for _, f := range j.res.Findings {
+		if keep(j.filesOf(f)) {
+			out = append(out, f)
+		}
+	}
+	if changed != nil || len(j.opts.Positionals) > 0 {
+		j.narrow(keep)
+	}
+	return out, nil
+}
+
+// filesOf is every file a finding concerns: its own, and for a test row
+// the files of the mutants it kills.
+func (j *judge) filesOf(f findings.Finding) []string {
+	files := []string{f.File}
+	if f.Kind == findings.ZeroKill || f.Kind == findings.Shadowed {
+		for _, k := range j.rowKills[f.Key.Subject()] {
+			files = append(files, j.view.Mutants[k].File)
+		}
+	}
+	return append(files, j.extraFiles[f.Key]...)
+}
+
+func (j *judge) matches(file string) bool {
+	for _, p := range j.opts.Positionals {
+		abs := p
+		if !filepath.IsAbs(abs) {
+			if wd, err := os.Getwd(); err == nil {
+				abs = filepath.Join(wd, p)
+			}
+		}
+		if rel, ok := discover.RelativeTo(discover.Resolve(abs), j.root); ok && (rel == "." || file == rel || strings.HasPrefix(file, rel+"/")) {
+			return true
+		}
+		if strings.Contains(file, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyIn(list []string, keep func(string) bool) bool {
+	for _, s := range list {
+		if s != "" && keep(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

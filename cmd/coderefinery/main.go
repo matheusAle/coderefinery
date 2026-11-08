@@ -24,9 +24,10 @@ const usage = `Usage: coderefinery <command> [options] [path-or-filter ...]
 
 Commands:
   measure  run each module's tests once: results, coverage, footprints -> .coderefinery/coderefinery.db
+  refine   judge the tests from the store: gaps, kills, footprints, duplicated tests, levels
   export   the store as JSON (--json [FILE|-]), a SQLite copy (--sqlite FILE) or a
            single-snapshot bundle (--bundle FILE|URL)
-           (global flags of both: --root --config --set --json --verbose --quiet)
+           (global flags of these: --root --config --set --json --verbose --quiet)
 
 Commands of the current surface (replaced by measure, assay and refine in v0.2.0):
   crap     CRAP metric (crapper): complexity x coverage, .metrics/crap.edn

@@ -1,0 +1,622 @@
+package refine
+
+// The sections over the kill matrix, the coverage universe and the
+// footprints: their findings, JSON data and text tables.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/matheusAle/coderefinery/internal/branch"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testreport"
+)
+
+func detail(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // plain maps and structs of strings and numbers
+	}
+	return raw
+}
+
+// notJudged records a section the snapshot cannot judge and prints its heading.
+func (j *judge) notJudged(name, title string) bool {
+	l := j.lacks(name)
+	if len(l) == 0 {
+		return false
+	}
+	j.missing(name, l...)
+	j.res.Text = append(j.res.Text, report.Section{Name: name, Title: title})
+	return true
+}
+
+// ---- kills -----------------------------------------------------------------
+
+// killRow is a kills row in JSON.
+type killRow struct {
+	ID            string   `json:"id"`
+	File          string   `json:"file"`
+	Level         string   `json:"level"`
+	LevelInferred bool     `json:"level_inferred"`
+	Kills         int      `json:"kills"`
+	Unique        int      `json:"unique"`
+	Fns           int      `json:"fns"`
+	Runs          int      `json:"runs"` // functions its body executes (footprints); -1 when unknown
+	Cases         int      `json:"cases"`
+	InCover       bool     `json:"in_cover"`
+	ShadowedBy    []string `json:"shadowed_by"`
+	Flaky         bool     `json:"flaky"`
+	Duration      *float64 `json:"duration"`
+}
+
+func levelText(r testreport.Row) string {
+	if r.LevelInferred {
+		return string(r.Level) + "~"
+	}
+	return string(r.Level)
+}
+
+func shadowText(r testreport.Row) string {
+	switch {
+	case r.Flaky:
+		return "(flaky; left out)"
+	case r.Kills == 0 && r.Runs >= 0:
+		return fmt.Sprintf("(no kills; runs %d %s)", r.Runs, plural(r.Runs, "fn", "fns"))
+	case r.Kills == 0:
+		return "(no kills)"
+	case len(r.ShadowedBy) == 0:
+		return "-"
+	}
+	shown := r.ShadowedBy
+	if len(shown) > 2 {
+		shown = shown[:2]
+	}
+	text := strings.Join(shown, ", ")
+	if extra := len(r.ShadowedBy) - len(shown); extra > 0 {
+		text += fmt.Sprintf(" +%d", extra)
+	}
+	return text
+}
+
+func (j *judge) kills() error {
+	if j.notJudged(Kills, "Kills") {
+		return nil
+	}
+	rows := append([]testreport.Row(nil), j.rows...)
+	short := map[string]findings.Short{}
+	zero, shadowed := 0, 0
+	data := []killRow{}
+	for _, r := range rows {
+		kr := killRow{ID: r.ID, File: r.File, Level: string(r.Level), LevelInferred: r.LevelInferred, Kills: r.Kills, Unique: r.Unique,
+			Fns: r.Fns, Runs: r.Runs, Cases: r.Cases, InCover: r.InCover, ShadowedBy: append([]string{}, r.ShadowedBy...), Flaky: r.Flaky}
+		if !math.IsInf(r.Duration, 1) {
+			d := r.Duration
+			kr.Duration = &d
+		}
+		data = append(data, kr)
+		if !r.Offender() {
+			continue
+		}
+		f := findings.Finding{File: r.File, Over: true}
+		if r.Kills == 0 {
+			zero++
+			f.Key = findings.TestKey(findings.ZeroKill, r.ID)
+			f.Detail = detail(map[string]any{"level": r.Level, "runs": r.Runs, "cases": r.Cases})
+		} else {
+			shadowed++
+			f.Key = findings.TestKey(findings.Shadowed, r.ID)
+			f.Detail = detail(map[string]any{"level": r.Level, "kills": r.Kills, "shadowed_by": r.ShadowedBy, "cases": r.Cases})
+		}
+		if err := j.add(f); err != nil {
+			return err
+		}
+		short[r.ID] = f.Key.Short()
+	}
+	// offenders first (by id), then the tests the suite keeps: most unique kills first
+	sort.SliceStable(rows, func(a, b int) bool {
+		x, y := rows[a], rows[b]
+		if x.Flaky != y.Flaky {
+			return !x.Flaky
+		}
+		if x.Offender() != y.Offender() {
+			return x.Offender()
+		}
+		if x.Unique != y.Unique {
+			return x.Unique > y.Unique
+		}
+		if x.Kills != y.Kills {
+			return x.Kills > y.Kills
+		}
+		return x.ID < y.ID
+	})
+	tb := report.NewTable("ID", "Test", "Kills", "Unique", "Fns", "Level", "Shadowed by")
+	for _, i := range []int{2, 3, 4} {
+		tb.Columns[i].Right = true
+	}
+	for _, r := range rows {
+		files := []string{j.testFile[r.ID]}
+		for _, k := range r.KillIndices() {
+			files = append(files, j.view.Mutants[k].File)
+		}
+		j.row(tb, "", files, string(short[r.ID]), r.ID, strconv.Itoa(r.Kills), strconv.Itoa(r.Unique), strconv.Itoa(r.Fns), levelText(r), shadowText(r))
+	}
+	killed, attributed := 0, 0
+	for _, mu := range j.view.Mutants {
+		if mu.Killed {
+			killed++
+			if len(mu.KilledBy) > 0 {
+				attributed++
+			}
+		}
+	}
+	summary := fmt.Sprintf("%d %s, %d killed %s (%d attributed)", len(rows), plural(len(rows), "test", "tests"), killed,
+		plural(killed, "mutant", "mutants"), attributed)
+	if zero+shadowed > 0 {
+		summary += fmt.Sprintf(" · %d %s nothing, %d shadowed", zero, plural(zero, "kills", "kill"), shadowed)
+	}
+	rowsKind := "case"
+	if j.opts.Group {
+		rowsKind = "test"
+	}
+	leftOut := map[string][]string{}
+	for why, ids := range j.leftOut {
+		leftOut[why] = ids
+	}
+	j.res.Sections[Kills] = map[string]any{"rows": rowsKind, "tests": data, "killed": killed, "attributed": attributed,
+		"zero_kill": zero, "shadowed": shadowed, "unattributed": map[string]int{"timeout": j.view.Unattributed[store.SentinelTimeout],
+			"build": j.view.Unattributed[store.SentinelBuild]}, "left_out": leftOut}
+	j.res.Text = append(j.res.Text, report.Section{Name: Kills, Title: "Kills", Summary: summary, Table: tb})
+	if t, b := j.view.Unattributed[store.SentinelTimeout], j.view.Unattributed[store.SentinelBuild]; t+b > 0 {
+		j.res.Notes = append(j.res.Notes, fmt.Sprintf("refine: unattributed kills: %d <timeout>, %d <build>", t, b))
+	}
+	j.leftOutSection()
+	return nil
+}
+
+// leftOutSection lists the tests left out of the math: worker-unstable
+// (they fail in an unmutated mutation worker, so mutate credited them with
+// nothing; docs/design-cli.md §6 bug 5), failing, skipped. Fix them, do
+// not delete them.
+func (j *judge) leftOutSection() {
+	tb := report.NewTable("ID", "Test", "Left out")
+	n := 0
+	for _, why := range []string{"worker-unstable", "failing", "skipped"} {
+		for _, id := range j.leftOut[why] {
+			text := why
+			if why == "worker-unstable" {
+				text = "worker-unstable: fails in an unmutated mutation worker (" + firstLine(j.d.unstable[id].Failure) + ")"
+			}
+			j.row(tb, "", []string{j.caseFile(id)}, "", id, text)
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	j.res.Text = append(j.res.Text, report.Section{Name: "left-out", Title: "Left out of the math",
+		Summary: fmt.Sprintf("%d %s; fix %s, do not delete %s", n, plural(n, "test", "tests"), plural(n, "it", "them"), plural(n, "it", "them")), Table: tb})
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return report.Elide(line, 80)
+}
+
+// ---- levels ----------------------------------------------------------------
+
+func (j *judge) levels() error {
+	if j.notJudged(Levels, "Levels") {
+		return nil
+	}
+	groups := testreport.SameFunction(j.view, j.rows)
+	fileOf := map[string]string{}
+	for _, mu := range j.view.Mutants {
+		if k := mu.Namespace + "\x00" + mu.Form; fileOf[k] == "" {
+			fileOf[k] = mu.File
+		}
+	}
+	tb := report.NewTable("ID", "Function", "Levels", "Advice")
+	var data []map[string]any
+	for _, g := range groups {
+		file := fileOf[g.Namespace+"\x00"+g.Form]
+		var parts []string
+		byLevel := map[string][]string{}
+		for _, l := range []testreport.Level{testreport.Unit, testreport.Integration, testreport.API, testreport.E2E} {
+			ids, ok := g.ByLevel[l]
+			if !ok {
+				continue
+			}
+			byLevel[string(l)] = ids
+			names := []string{}
+			for _, id := range ids[:min(2, len(ids))] {
+				names = append(names, leaf(id))
+			}
+			text := strings.Join(names, ", ")
+			if len(ids) > 2 {
+				text += fmt.Sprintf(" +%d", len(ids)-2)
+			}
+			parts = append(parts, fmt.Sprintf("%s %d (%s)", l, g.KillsAt[l], text))
+		}
+		advice := fmt.Sprintf("keep %s; %s adds no kills here", g.Lower, g.Higher)
+		if g.Extra > 0 {
+			advice = fmt.Sprintf("keep both; %s kills %d here that %s tests miss: push a %s test down", g.Higher, g.Extra, g.Lower, g.Lower)
+		}
+		f := findings.Finding{Key: findings.AdviceKey(findings.Level, findings.Ref(file, g.Namespace, g.Form)), File: file, Over: true,
+			Detail: detail(map[string]any{"namespace": g.Namespace, "form": g.Form, "by_level": byLevel, "recommendation": g.Recommendation(),
+				"extra": g.Extra})}
+		if err := j.add(f); err != nil {
+			return err
+		}
+		for _, ids := range byLevel {
+			j.extraFiles[f.Key] = append(j.extraFiles[f.Key], j.filesOfTests(ids)...)
+		}
+		j.row(tb, f.Key, nil, string(f.Key.Short()), g.Namespace+" "+g.Form, strings.Join(parts, " · "), advice)
+		data = append(data, map[string]any{"key": f.Key, "namespace": g.Namespace, "form": g.Form, "recommendation": g.Recommendation()})
+	}
+	summary := "none"
+	if len(groups) > 0 {
+		summary = fmt.Sprintf("%d %s tested at several levels", len(groups), plural(len(groups), "function", "functions"))
+	}
+	j.res.Sections[Levels] = map[string]any{"functions": len(groups)}
+	j.res.Text = append(j.res.Text, report.Section{Name: Levels, Title: "Same function, different levels", Summary: summary, Table: tb})
+	return nil
+}
+
+func (j *judge) filesOfTests(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if f := j.testFile[id]; f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// leaf is a test id's last "::" part.
+func leaf(id string) string {
+	if i := strings.LastIndex(id, "::"); i >= 0 {
+		return id[i+2:]
+	}
+	return id
+}
+
+// ---- gaps ------------------------------------------------------------------
+
+func (j *judge) gaps() error {
+	lacks := j.lacks(Gaps)
+	if len(lacks) == len(needs[Gaps]) {
+		j.notJudged(Gaps, "Gaps")
+		return nil
+	}
+	if len(lacks) > 0 {
+		j.missing(Gaps, lacks...)
+	}
+	tb := report.NewTable("ID", "Where", "Function", "Gap")
+	survived, uncovered, arms := 0, 0, 0
+	var rows []gapRow
+	if j.d.has[store.Mutants] {
+		ord := map[string]int{}
+		ms := append([]mutant(nil), j.d.mutants...)
+		sort.SliceStable(ms, func(a, b int) bool {
+			if ms[a].Path != ms[b].Path {
+				return ms[a].Path < ms[b].Path
+			}
+			return ms[a].StartByte < ms[b].StartByte
+		})
+		for _, mu := range ms {
+			id := strings.Join([]string{mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement}, "\x00")
+			n := ord[id]
+			ord[id]++
+			var kind findings.Kind
+			switch mu.Outcome {
+			case store.Survived:
+				kind = findings.Survivor
+				survived++
+			case store.Uncovered:
+				kind = findings.Uncovered
+				uncovered++
+			default:
+				continue
+			}
+			f := findings.Finding{Key: findings.MutantKey(kind, mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement, n),
+				File: mu.Path, Line: mu.Line, Over: true, Detail: detail(map[string]any{"function": mu.Namespace + "/" + mu.Name,
+					"op": mu.Op, "original": mu.Original, "replacement": mu.Replacement, "label": mu.Label})}
+			text := "survived: " + change(mu)
+			if kind == findings.Uncovered {
+				text = "uncovered: " + change(mu) + " · line never executed"
+			}
+			rows = append(rows, gapRow{f, report.Loc(mu.Path, mu.Line), mu.Namespace + "/" + mu.Name, text})
+		}
+	}
+	gran := map[string]string{}
+	if j.d.has[store.Coverage] {
+		for _, a := range j.untestedArms(gran) {
+			arms++
+			rows = append(rows, a.row())
+		}
+	}
+	for _, r := range rows {
+		if err := j.add(r.f); err != nil {
+			return err
+		}
+	}
+	// gate first (survivors), then advice; by key within each (findings.Sort)
+	sort.SliceStable(rows, func(a, b int) bool {
+		x, y := rows[a].f, rows[b].f
+		if (x.Key.Kind() == findings.Survivor) != (y.Key.Kind() == findings.Survivor) {
+			return x.Key.Kind() == findings.Survivor
+		}
+		if x.File != y.File {
+			return x.File < y.File
+		}
+		return x.Line < y.Line
+	})
+	for _, r := range rows {
+		j.row(tb, r.f.Key, nil, string(r.f.Key.Short()), r.where, r.fn, r.text)
+	}
+	var parts []string
+	if j.d.has[store.Mutants] {
+		parts = append(parts, fmt.Sprintf("%d %s", survived, plural(survived, "survivor", "survivors")),
+			fmt.Sprintf("%d uncovered", uncovered))
+	}
+	if j.d.has[store.Coverage] {
+		parts = append(parts, fmt.Sprintf("%d untested %s (%s)", arms, plural(arms, "arm", "arms"), granText(gran)))
+	}
+	j.res.Sections[Gaps] = map[string]any{"survived": survived, "uncovered": uncovered, "arms": arms, "granularity": gran}
+	j.res.Text = append(j.res.Text, report.Section{Name: Gaps, Title: "Gaps", Summary: strings.Join(parts, ", "), Table: tb})
+	return nil
+}
+
+func change(mu mutant) string {
+	if mu.Label != "" {
+		return mu.Label
+	}
+	if mu.Replacement == "" {
+		return "delete " + oneLine(mu.Original)
+	}
+	return oneLine(mu.Original) + " -> " + oneLine(mu.Replacement)
+}
+
+func oneLine(s string) string { return report.Elide(strings.Join(strings.Fields(s), " "), 40) }
+
+func granText(g map[string]string) string {
+	var parts []string
+	for l, v := range g {
+		parts = append(parts, l+" "+v)
+	}
+	sort.Strings(parts)
+	if len(parts) == 0 {
+		return "no units"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// untested is one arm no test executed, of a decision some test reached.
+type untested struct {
+	arm  footprint.Arm
+	unit store.Unit
+	n    int
+}
+
+// gapRow is one gaps finding and its table cells.
+type gapRow struct {
+	f               findings.Finding
+	where, fn, text string
+}
+
+func (u untested) row() (r gapRow) {
+	a := u.arm
+	subject := a.File + "#" + a.Function + "#" + a.Decision + "#" + a.Arm + "#" + strconv.Itoa(u.n)
+	r.f = findings.Finding{Key: findings.AdviceKey(findings.Arm, subject), File: a.File, Line: a.Line, Over: true,
+		Detail: detail(map[string]any{"function": a.Function, "decision": a.Decision, "arm": a.Arm, "granularity": a.Granularity, "unit": a.Unit})}
+	r.where, r.fn = report.Loc(a.File, a.Line), a.Function
+	r.text = a.Decision + " · " + armText(a, u.unit)
+	return r
+}
+
+// armText is design-tests §6's text per granularity (block and region are
+// never called a branch).
+func armText(a footprint.Arm, u store.Unit) string {
+	switch a.Granularity {
+	case footprint.GranBlock:
+		if u.EndLine > u.Line {
+			return fmt.Sprintf("block %d-%d never executed", u.Line, u.EndLine)
+		}
+		return fmt.Sprintf("block %d never executed", u.Line)
+	case footprint.GranRegion:
+		return fmt.Sprintf("region %d:%d-%d:%d never executed", u.Line, u.Column, u.EndLine, u.EndColumn)
+	}
+	return branch.ArmText(branch.Arm{Label: a.Arm})
+}
+
+// untestedArms is every unit of the coverage layer located on a decision
+// arm that no test executed, when another arm of the same decision ran
+// (only executed decisions are reported; a decision on a line that never
+// ran is plain uncovered code).
+func (j *judge) untestedArms(gran map[string]string) []untested {
+	var out []untested
+	byLang := map[string][]fileCov{}
+	for _, c := range j.d.coverage {
+		byLang[c.lang] = append(byLang[c.lang], c)
+	}
+	langs := make([]string, 0, len(byLang))
+	for l := range byLang {
+		langs = append(langs, l)
+	}
+	sort.Strings(langs)
+	for _, lang := range langs {
+		doc := &footprint.Doc{Language: lang, Files: map[string]*footprint.File{}, Tests: map[string]*footprint.Test{}}
+		run := &footprint.Test{Covered: map[string]*footprint.Covered{}}
+		doc.Tests["coverage"] = run
+		units := map[string]map[string]store.Unit{}
+		for _, c := range byLang[lang] {
+			if len(c.units) == 0 {
+				continue
+			}
+			f := &footprint.File{Granularity: c.gran, Lines: c.exec.Ints()}
+			units[c.path] = map[string]store.Unit{}
+			cov := &footprint.Covered{}
+			for _, u := range c.units {
+				f.Units = append(f.Units, footprint.Unit{ID: u.UID, Kind: u.Kind, Line: u.Line, Column: u.Column, EndLine: u.EndLine,
+					EndColumn: u.EndColumn, To: u.To, Arm: u.Arm, Of: u.Of, Type: u.Type})
+				units[c.path][u.UID] = u
+				if c.taken.Has(u.Ord) {
+					cov.Units = append(cov.Units, u.UID)
+				}
+			}
+			doc.Files[c.path] = f
+			run.Covered[c.path] = cov
+			gran[lang] = joinGran(gran[lang], c.gran)
+		}
+		all := footprint.Arms(j.root, []*footprint.Doc{doc})
+		reached := map[string]bool{}
+		decision := func(a footprint.Arm) string { return a.File + "\x00" + a.Function + "\x00" + a.Decision }
+		for _, a := range all {
+			if a.Decision != "" && len(a.Tests) > 0 {
+				reached[decision(a)] = true
+			}
+		}
+		ord := map[string]int{}
+		for _, a := range all {
+			if a.Decision == "" || len(a.Tests) > 0 || !reached[decision(a)] {
+				continue
+			}
+			k := decision(a) + "\x00" + a.Arm
+			out = append(out, untested{arm: a, unit: units[a.File][a.Unit], n: ord[k]})
+			ord[k]++
+		}
+	}
+	return out
+}
+
+func joinGran(have, add string) string {
+	if have == "" || have == add {
+		return add
+	}
+	parts := strings.Split(have, "+")
+	for _, p := range parts {
+		if p == add {
+			return have
+		}
+	}
+	parts = append(parts, add)
+	sort.Strings(parts)
+	return strings.Join(parts, "+")
+}
+
+// ---- footprints ------------------------------------------------------------
+
+func (j *judge) footprints() error {
+	lacks := j.lacks(Footprints)
+	if j.d == nil || !j.d.has[store.Footprints] {
+		j.notJudged(Footprints, "Footprints")
+		return nil
+	}
+	if len(lacks) > 0 { // footprints without mutants: only same assertion can be judged
+		j.missing(Footprints, lacks...)
+	}
+	rep := j.fp
+	if rep == nil {
+		in := footprint.Input{Root: j.root, Docs: j.d.docs, Cases: []footprint.Case{}, Kills: map[string][]int{},
+			Thresholds: footprint.Thresholds{OwnCoverage: j.opts.Config.Refine.OwnCoverage, OwnScore: j.opts.Config.Refine.OwnScore,
+				SamePath: j.opts.Config.Refine.SamePath}}
+		for _, t := range j.d.tests {
+			if t.Status == store.TestPass && !t.Flaky && j.d.unstable[t.Key].Key == "" {
+				in.Cases = append(in.Cases, footprint.Case{ID: t.Key, Base: t.Base, File: t.File, Suite: t.Suite, Name: t.Name})
+			}
+		}
+		rep = footprint.Analyze(in)
+	}
+	tb := report.NewTable("ID", "Finding", "Detail")
+	add := func(key findings.Key, file string, tests []string, what string, line string, d any) error {
+		f := findings.Finding{Key: key, File: file, Over: true, Detail: detail(d)}
+		if err := j.add(f); err != nil {
+			return err
+		}
+		j.extraFiles[key] = append(j.extraFiles[key], j.caseFiles(tests)...)
+		j.row(tb, key, nil, string(key.Short()), what, line)
+		return nil
+	}
+	for _, f := range rep.Retested {
+		if err := add(findings.AdviceKey(findings.Retested, f.Test+"|"+f.File+"#"+f.Function), f.File, []string{f.Test},
+			"re-tested dependency", f.Line(), f); err != nil {
+			return err
+		}
+	}
+	for _, f := range rep.OnlyGuard {
+		if err := add(findings.AdviceKey(findings.OnlyGuard, f.Test+"|"+f.File+"#"+f.Function), f.File, []string{f.Test},
+			"only guard", f.Line(), f); err != nil {
+			return err
+		}
+	}
+	for _, f := range rep.SamePath {
+		a, b := f.A, f.B
+		if b < a {
+			a, b = b, a
+		}
+		if err := add(findings.AdviceKey(findings.SamePath, a+"|"+b), j.caseFile(f.A), []string{f.A, f.B}, "same path", f.Line(), f); err != nil {
+			return err
+		}
+	}
+	for _, f := range rep.SameAssertion {
+		sum := sha256.Sum256([]byte(f.Fingerprint))
+		target := ""
+		if len(f.Targets) > 0 {
+			target = f.Targets[0]
+		}
+		var tests []string
+		file := ""
+		for _, s := range f.Sites {
+			tests = append(tests, s.Test)
+			if file == "" {
+				file = s.File
+			}
+		}
+		if err := add(findings.AdviceKey(findings.SameAssertion, target+"#"+hex.EncodeToString(sum[:4])), file, tests, "same assertion",
+			f.Line(), f); err != nil {
+			return err
+		}
+	}
+	summary := fmt.Sprintf("%s: %d %s, %d %s", rep.GranularityText(), rep.Tests, plural(rep.Tests, "test", "tests"), rep.Findings(),
+		plural(rep.Findings(), "finding", "findings"))
+	j.res.Sections[Footprints] = map[string]any{"granularity": rep.Granularity, "tests": rep.Tests, "thresholds": map[string]float64{
+		"own-coverage": rep.Thresholds.OwnCoverage, "own-score": rep.Thresholds.OwnScore, "same-path": rep.Thresholds.SamePath},
+		"retested": len(rep.Retested), "only_guard": len(rep.OnlyGuard), "same_path": len(rep.SamePath), "same_assertion": len(rep.SameAssertion)}
+	j.res.Text = append(j.res.Text, report.Section{Name: Footprints, Title: "Footprints", Summary: summary, Table: tb})
+	return nil
+}
+
+func (j *judge) caseFile(id string) string {
+	if f := j.testFile[id]; f != "" {
+		return f
+	}
+	for _, t := range j.d.tests {
+		if t.Key == id {
+			if t.File != "" {
+				return t.File
+			}
+			return t.Locator
+		}
+	}
+	return ""
+}
+
+func (j *judge) caseFiles(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if f := j.caseFile(id); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
