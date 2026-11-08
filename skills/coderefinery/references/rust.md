@@ -17,6 +17,8 @@ Namespace: `crate::module`; methods are `crate::module::Type`.
 
 - `cargo llvm-cov nextest --no-report --no-fail-fast` with a generated nextest
   profile, then `cargo llvm-cov report --json` and `--lcov`.
+- A crate in a cargo workspace runs from the workspace root (the nearest
+  `[workspace]` manifest that does not exclude it): one run for every member.
 - Needs cargo-nextest and cargo-llvm-cov:
   `install cargo-nextest: cargo install cargo-nextest --locked`,
   `install cargo-llvm-cov: cargo install cargo-llvm-cov --locked`.
@@ -26,7 +28,8 @@ Namespace: `crate::module`; methods are `crate::module::Type`.
 - nextest runs no doctests: under `mutate --attribute`, a mutant only a doctest
   kills survives.
 - Test ids start with the nextest binary id (`crate`, `crate::bin/x`), plus the
-  file for a `tests/<x>.rs` binary.
+  file for a `tests/<x>.rs` binary (in a workspace, the member's file:
+  `crates/x/tests/y.rs`).
 - Status: sample-only (`--footprints` live-tested on `fixtures/rust-footprints`).
 - `mutate --attribute` with a shared `CARGO_TARGET_DIR` gives each worker its
   own target dir.

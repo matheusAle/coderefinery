@@ -30,6 +30,9 @@ Namespace: `package.Class`, the function name is the method name.
 
 - Maven: the same JaCoCo goals plus `-Dmaven.test.failure.ignore=true
   -Dsurefire.skipAfterFailureCount=0`; results from `target/surefire-reports/TEST-*.xml`.
+  When the effective POM already binds JaCoCo's `prepare-agent` (e.g. Apache
+  Commons' `jacoco` profile), that agent is reused: no second agent, the report
+  goal at the project's JaCoCo version, no `-P!jacoco` needed.
 - Gradle: `./gradlew test jacocoTestReport --continue`, results from
   `build/test-results/test/`. Without the jacoco plugin:
   `apply the jacoco plugin to get coverage, or pass --no-coverage`.

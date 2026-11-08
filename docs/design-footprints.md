@@ -97,7 +97,7 @@ id, with the module prefix `Rebase` adds); test files never appear in `files`.
 
 Lists are sorted and empty lists are `[]`; `footprint.Write` makes the bytes deterministic,
 `footprint.Read` refuses another `format`. Unit id conventions: Python arc `from>to` (`9>11`,
-`13>-8`); Go block `l.c-l.c` and derived implicit else `l.c!else` (the `if`'s position); Istanbul `b<branchId>.<k>` / `s<id>`; JaCoCo `<classId>:<probe>`;
+`13>-8`); Go block `l.c-l.c` and derived implicit else `l.c!else` (the `if`'s position); Istanbul `<type>@<line>#<rank>.<k>` (the decision's mapped line, its rank among that type's decisions on the line, the arm); JaCoCo `<classId>:<probe>`;
 llvm-cov region `l1:c1-l2:c2` (kind `region`), branch outcome `l1:c1-l2:c2#t|f` (kind `branch`,
 type `condition`, arm 1 true / 2 false of 2).
 
@@ -313,9 +313,12 @@ never edited (the `design-react.md` §11 pattern, sharing its config/`--showConf
 | Jest (babel-plugin-istanbul, the default provider) | `setup.jest.cjs` in `setupFilesAfterEnv` (the user's entries from `jest --showConfig` first, ours last: the CLI list replaces the config's) snapshots `globalThis.__coverage__` in `beforeEach`/`afterEach` and keeps the sparse difference; the test id is the jest-circus suite chain (read from the state symbol `JEST_STATE_SYMBOL`) | the normal `npm test -- … --coverageProvider=babel --setupFilesAfterEnv …` |
 | Vitest + `@vitest/coverage-istanbul` | `setup.vitest.mjs` (first in `test.setupFiles` of a generated `vitest.config.mjs` that imports the user's) diffs `globalThis.__VITEST_COVERAGE__`; raw maps are in esbuild coordinates and are moved back with the file's `inputSourceMap` by a stdlib VLQ decoder (greatest lower bound on the generated line) | one: `vitest run --config <generated> --root <pkg>` with the JUnit reporter and `--coverage.provider=istanbul` |
 | Vitest + `@vitest/coverage-v8` only (≥ 3.2) | the setup file takes V8 precise coverage (`node:inspector`, `takePreciseCoverage` resets the counters, so each take is a delta) of the scripts under the package; `v8_convert.mjs` converts every (test, script) take with the `ast-v8-to-istanbul` inside the project's `@vitest/coverage-v8` and Vitest's `parseAstAsync`, parsing again for every conversion (a reused AST silently loses the `&&`/`||`/`??` arms), with Vitest's own SSR-plumbing filter; wrapper length from the `=>{{` marker (fails loudly if absent), map from the inline `sourceMappingURL` | two: the normal run (Vitest's own report would be starved by our takes), then `vitest run --config <generated> --coverage.enabled=false --reporter=dot` and the converter (both optional steps: the exit code is the normal run's) |
-| Mocha + c8, node:test | not built (`no footprints: mocha has no per-test collector yet`; `test` has no node:test runner) | — |
+| Mocha + c8, node:test | not built (`no footprints: mocha has no per-test collector yet`; `measure` runs node:test with its junit and lcov reporters, level 0 only) | — |
 
-- **Units**: every Istanbul branch arm, `b<branchId>.<k>`, kind `branch`, `arm`/`of`, `type`;
+- **Units**: every Istanbul branch arm, `<type>@<line>#<rank>.<k>` (`if@6#0.1`: named by its mapped
+  location, not Istanbul's counter id, which differs between a hook's transpiled maps and a report
+  istanbul-lib-source-maps renumbered; every copy of a file's maps goes through one mapping function
+  and a view onto the first copy's universe, design-cli §6 bug 6), kind `branch`, `arm`/`of`, `type`;
   `line`/`col` are the branch's start in the original source (a `switch` arm: its `case`). Lines are
   statement start lines. `sourceFile.locate` names the decision and arm with `branch.IstanbulArm`
   (the `crap --branches` rule: same type, same line, nearest column). Files outside the package,
