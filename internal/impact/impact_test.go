@@ -399,3 +399,34 @@ func TestJavaProbesSharingALineCarryByTheirIndex(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// commons-cli Option.java (2026-11-09 impact demo, after the probe fix):
+// two constructors whose field initializers start on line 390 are both
+// `<init>` at 390 (73 and 32 instructions). The base counter was the first
+// `<init>` at 390, so the 32-instruction one "mixed selected and carried
+// tests" and the whole module ran. Same-line methods pair by their size,
+// and a method's range ends before the next line holding another method.
+func TestSameLineConstructorsPairWithTheirOwnBaseCounter(t *testing.T) {
+	base := []store.Method{{FileVersion: 1, Name: "<init>", Line: 390, Covered: 73}, {FileVersion: 1, Name: "<init>", Line: 390, Covered: 32},
+		{FileVersion: 1, Name: "<init>", Line: 466, Covered: 7}}
+	c := &carrier{in: Input{Changes: &change.Changes{Files: map[string]*change.File{}, Deleted: map[string]bool{}, Renames: map[string]string{}}}}
+	baseFV := map[int64]string{1: "Option.java"}
+	used := map[int]bool{}
+	for _, m := range []Method{{File: "Option.java", Name: "<init>", Line: 390, Covered: 10, Missed: 22}, {File: "Option.java", Name: "<init>", Line: 390, Missed: 73}} {
+		b, ok := c.baseMethod(base, baseFV, "Option.java", m, used)
+		if !ok || b.Covered+b.Missed != m.Covered+m.Missed {
+			t.Errorf("%+v paired with %+v (%v)", m, b, ok)
+		}
+	}
+	if _, ok := c.baseMethod(base, baseFV, "Option.java", Method{File: "Option.java", Name: "<init>", Line: 390, Covered: 32}, used); ok {
+		t.Error("each base counter pairs once")
+	}
+	// smoke: the range of a method ends before the next line holding another method
+	ms := []Method{{Line: 390}, {Line: 390}, {Line: 466}}
+	if hi := rangeEnd(ms, 0); hi != 465 {
+		t.Errorf("range end %d", hi)
+	}
+	if hi := rangeEnd(ms, 2); hi != 1<<30 {
+		t.Errorf("last range end %d", hi)
+	}
+}

@@ -568,17 +568,15 @@ func (c *carrier) methods() error {
 		byFile[m.File] = append(byFile[m.File], m)
 	}
 	for head, ms := range byFile {
-		sort.Slice(ms, func(i, j int) bool { return ms[i].Line < ms[j].Line })
+		sort.SliceStable(ms, func(i, j int) bool { return ms[i].Line < ms[j].Line })
+		used := map[int]bool{} // base counters already paired
 		for i, m := range ms {
-			hi := 1 << 30
-			if i+1 < len(ms) {
-				hi = ms[i+1].Line - 1
-			}
+			hi := rangeEnd(ms, i)
 			if !anyIn(carriedLines[head], m.Line, hi) {
 				c.out.Methods = append(c.out.Methods, m)
 				continue
 			}
-			b, ok := c.baseMethod(base, baseFV, head, m)
+			b, ok := c.baseMethod(base, baseFV, head, m, used)
 			if !ok || b.Covered+b.Missed != m.Covered+m.Missed || !c.sameLines(head, m.Line, hi) {
 				c.unresolved("the JaCoCo counter of %s#%s mixes selected and carried tests", head, m.Name)
 				c.out.Methods = append(c.out.Methods, m)
@@ -597,9 +595,29 @@ func (c *carrier) methods() error {
 	return nil
 }
 
-// baseMethod is the base counter of a head method (same name, mapped line).
-func (c *carrier) baseMethod(base []store.Method, baseFV map[int64]string, head string, m Method) (store.Method, bool) {
-	for _, b := range base {
+// rangeEnd is the last line of ms[i]'s range: before the next line that
+// holds another method (methods on one line, such as two constructors
+// whose field initializers come first, share the range).
+func rangeEnd(ms []Method, i int) int {
+	for _, n := range ms[i+1:] {
+		if n.Line > ms[i].Line {
+			return n.Line - 1
+		}
+	}
+	return 1 << 30
+}
+
+// baseMethod is the base counter of a head method (same name, mapped
+// line) not yet paired (used, by index into base). Methods sharing name
+// and line (overloaded constructors starting at the same field
+// initializer: JaCoCo names both <init>) pair with the counter of the same
+// size (covered + missed), else the first one left.
+func (c *carrier) baseMethod(base []store.Method, baseFV map[int64]string, head string, m Method, used map[int]bool) (store.Method, bool) {
+	first := -1
+	for i, b := range base {
+		if used[i] {
+			continue
+		}
 		old := baseFV[b.FileVersion]
 		h, f := c.headPath(old)
 		if h != head || b.Name != m.Name {
@@ -612,11 +630,22 @@ func (c *carrier) baseMethod(base []store.Method, baseFV map[int64]string, head 
 				continue
 			}
 		}
-		if line == m.Line {
+		if line != m.Line {
+			continue
+		}
+		if b.Covered+b.Missed == m.Covered+m.Missed {
+			used[i] = true
 			return b, true
 		}
+		if first < 0 {
+			first = i
+		}
 	}
-	return store.Method{}, false
+	if first < 0 {
+		return store.Method{}, false
+	}
+	used[first] = true
+	return base[first], true
 }
 
 // sameLines reports whether the merged head lines executed in lo..hi are
