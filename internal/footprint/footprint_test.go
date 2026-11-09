@@ -546,6 +546,21 @@ func TestSetupCodeIsNeitherReTestedNorASharedTarget(t *testing.T) {
 	if want := []string{pricingPy + "#" + priceFn, quotePy + "#shop.quote.QuoteService/__init__", quotePy + "#" + quoteFn}; !reflect.DeepEqual(rep.Setup, want) {
 		t.Errorf("setup %v, want %v", rep.Setup, want)
 	}
+	// a same-path pair whose kills reach past the setup code is kept: here price is not setup code
+	in2 := shopInput(t)
+	for i := range 7 {
+		id := "tests/test_views.py::test_view_" + itoa(i)
+		in2.Docs[0].Tests[id] = &Test{Covered: map[string]*Covered{quotePy: quoteFixture}}
+		in2.Cases = append(in2.Cases, Case{ID: id, Base: id, File: "tests/test_views.py", Name: "test_view_" + itoa(i)})
+	}
+	if rep := Analyze(in2); len(rep.SamePath) != 0 {
+		t.Errorf("both kill only quote's mutant, quote is setup code: %+v", rep.SamePath)
+	}
+	in2.Kills[quoteTest+"test_two_items_are_counted"] = []int{2, 5}
+	in2.Kills[quoteTest+"test_three_items_are_counted"] = []int{2, 5}
+	if rep := Analyze(in2); len(rep.SamePath) != 1 || rep.SamePath[0].Kills != 2 {
+		t.Errorf("a kill in price (not setup code): the pair stays: %+v", rep.SamePath)
+	}
 	// smoke: with 6 such tests, fixtures run price for 6 of its 13 tests and quote for 6 of 10
 	delete(in.Docs[0].Tests, "tests/test_views.py::test_view_6")
 	rep = Analyze(in)

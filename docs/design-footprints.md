@@ -67,8 +67,9 @@ rules of design-tests §6 (`internal/branch`; arcs via `branch.ArcArm`).
   the results are left out. Code a test reached only in
   pytest fixture setup is not one of its dependencies (§6). **Setup code** is a function the fixtures run for at
   least half of the tests that run it (`Report.Setup`): a test that runs it in its body (flask's
-  `app = Flask(__name__)`) reaches it as the fixtures do, so it is no re-tested dependency, no shared
-  target of a same-path pair, and refine's levels leave it out (2026-11-09: 103 of flask's 109
+  `app = Flask(__name__)`) reaches it as the fixtures do, so it is no re-tested dependency, two tests
+  whose shared targets and kills are all setup code are no same-path pair, and refine's levels leave
+  it out (2026-11-09: 103 of flask's 109
   re-tested rows were `get_debug_flag` reached this way). Same-label targets (Rust `impl From<A> for
   T` and `impl From<B> for T`, both `T/from`) are narrowed to the ones the test's footprint ran. Everything is per case over the whole
   matrix; `--changed` only narrows what is shown (a finding stays when one of its tests is shown),

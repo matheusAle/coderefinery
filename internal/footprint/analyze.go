@@ -54,8 +54,9 @@ type Report struct {
 	// Setup is the setup code (file#namespace/name, sorted): functions the
 	// suite's fixtures run for at least half of the tests that run them.
 	// A test that runs one in its body (flask: `app = Flask(__name__)`)
-	// reaches it as the fixtures do, so it is not a re-tested dependency,
-	// a shared target or a level finding.
+	// reaches it as the fixtures do, so it is not a re-tested dependency
+	// or a level finding, and two tests sharing only setup code (targets
+	// and kills) are not a same-path pair.
 	Setup []string
 }
 
@@ -488,12 +489,11 @@ func (a *analysis) weighty(fn *Func) bool {
 	return a.funcArms[fn] > 0 || len(a.mutantsOf[fn]) > 0
 }
 
-// shared is the weighty targets of every test in ts, heaviest first;
-// setup code is no shared subject.
+// shared is the weighty targets of every test in ts, heaviest first.
 func (a *analysis) shared(ts ...*testPrint) []string {
 	var fns []*Func
 	for fn := range ts[0].targets {
-		ok := a.weighty(fn) && !a.setupCode[fn]
+		ok := a.weighty(fn)
 		for _, t := range ts[1:] {
 			ok = ok && t.targets[fn]
 		}
@@ -536,7 +536,7 @@ func (a *analysis) samePath() []SamePath {
 					continue
 				}
 				targets := a.shared(x, y)
-				if len(targets) == 0 {
+				if len(targets) == 0 || a.onlySetup(x, y) {
 					continue
 				}
 				jac := jaccard(x.units, y.units)
@@ -556,6 +556,25 @@ func (a *analysis) samePath() []SamePath {
 		return out[i].B < out[j].B
 	})
 	return out
+}
+
+// onlySetup: the pair shares nothing but the setup path, every shared
+// target and every kill in setup code (flask: test_app_freed_on_zero_refcount
+// and test_open_resource[r] build an app and kill the same 7 Flask.__init__
+// mutants). A pair whose kills reach past it (Flask(static_url_path=...)
+// then a request) is kept.
+func (a *analysis) onlySetup(x, y *testPrint) bool {
+	for fn := range x.targets {
+		if y.targets[fn] && a.weighty(fn) && !a.setupCode[fn] {
+			return false
+		}
+	}
+	for _, k := range x.all {
+		if k < 0 || k >= len(a.mutantFn) || a.mutantFn[k] == nil || !a.setupCode[a.mutantFn[k]] {
+			return false
+		}
+	}
+	return true
 }
 
 func jaccard(x, y map[string]bool) float64 {
