@@ -225,6 +225,41 @@ runs for hours), reading the tests for false positives, and the website
 numbers (`bench/results/tests-elimination.json`), which are assembled by hand
 from `tests-summary.json`.
 
+### Rerun notes (2026-11-08 run)
+
+The 2026-11-08 rerun (docs/benchmarks.md, History) used the `tests` phase
+unchanged, one repo per invocation (`TESTS_REPOS=<name> OUT=<dir>`, two
+lanes in parallel), and added around it, from
+`.local/bench-tests/scripts-2026-11-08/` (gitignored, with the run):
+
+* `lane.sh <repo>...`: `bench/run.sh tests` with `MAX_LOAD=10 LOAD_WAIT=60s
+  RUNS=3 WARMUP=1 TESTS_MUTANTS_TIMEOUT=90m TESTS_MUTANT_ARGS="--min-timeout
+  300 --max-workers 3"`, then `--json assay --report-only` (timed once), `export
+  --json`, and the **impact demo**: `impact_change.py` renames one local
+  variable in one sampled function (fixed line range of the pinned SHA, the
+  replacement count checked), commits it in the clone, runs `measure --per-test
+  --mutants --base HEAD~1 --plan --verbose <sample>` and then the same without
+  `--plan` (timed, `--json`), `refine`, and resets the clone to the pinned SHA.
+* `pairs.py 3 <repo>...`: the footprint overhead as back-to-back pairs
+  (`measure`, then `measure --per-test`, each from an empty store; one warm-up
+  pair), wall and rusage CPU, after every mutation run (it replaces the store).
+* `assemble.py <generated_at>`: writes `bench/results/tests-elimination.json`
+  from `tests-summary.json`, `results.jsonl`, the impact outputs, `pairs.jsonl`
+  and the hand-checked `examples.json` / `extra.json` (each example is looked
+  up by its finding's short id, so its `detail` is the tool's own data).
+
+Repo specifics: `ripgrep` has a `#tests` line now (sample
+`crates/globset/src/glob.rs`) but no `tests-deps` recipe (`cargo fetch` in the
+clone by hand). Measuring the ripgrep root also measures `fuzz/`, which has no
+tests (exit 2), and cargo rewrites upstream's stale `fuzz/Cargo.lock`: restore
+it (`git checkout -- fuzz/Cargo.lock`) before a run whose snapshot must be
+clean (impact mode needs a clean base). Old tool outputs left in a clone
+(`.metrics/`, `target/mutation-workers`, `target/coverage`) were moved out
+before the run: Jest would collect old worker copies. After a mutation run,
+check for leftover test processes (`ps -Ao ppid,args | grep
+'.coderefinery/work/workers'`, PPID 1): a mutant that hangs is reported as
+`<timeout>` but its test binary keeps running (docs/benchmarks.md, bugs).
+
 ## Profile
 
 `bench/run.sh profile` (`PROFILE_CASE="<workload> <repo>"`, default

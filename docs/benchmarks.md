@@ -932,3 +932,243 @@ test), +84% (Rust, a profile and an export per test). Dry: 2024 test pairs,
   coverage.
 * Rerun on an idle machine: mutation times here are 2–6× what fzf took at
   low load.
+
+### 2026-11-09: Test elimination with measure/assay/refine (coderefinery `5e72790`)
+
+* **Change under test:** the command surface of docs/design-cli.md (the
+  2026-11-07 run used `test --footprints`, `mutate --attribute`, `tests`,
+  `dry --tests`): `measure --per-test --mutants`, `assay`, `refine`, impact
+  mode (`measure --base`), the eight fixes of design-cli §6 and refine's noise
+  rules (setup bitsets, fuzz-seed folding, stub-free dups, the canary).
+  Machine-readable results: [`bench/results/tests-elimination.json`](../bench/results/tests-elimination.json)
+  (same schema, plus `impact`, `compared_to`, `examples[].short` and
+  `status_vs_2026_11_07`); the 2026-11-07 file is kept as
+  [`tests-elimination-2026-11-07.json`](../bench/results/tests-elimination-2026-11-07.json).
+  Raw data: `.local/bench-tests/runs-2026-11-08/<repo>/` (`results.jsonl`,
+  `tests/<repo>/{refine,refine-group,refine-dups,assay,export}.json`,
+  `impact/`, `out/`), scripts in `.local/bench-tests/scripts-2026-11-08/`.
+* **Run:** 2026-11-09 01:23–03:26 UTC (the outputs are named `2026-11-08`,
+  the local date), on the shared M4 (10 cores, 32 GiB, macOS 26.6.1). Two
+  lanes ran in parallel (flask → fzf → ts-pattern; commons-cli → bytes →
+  ripgrep). The 1-minute load went from 1.7 to 117: other agents' jobs, and
+  20 test processes that bytes' mutation run left behind (bug 1 below; each
+  ~32% CPU, 01:47–03:13 UTC, killed by hand), so the fzf, ts-pattern and
+  ripgrep mutation walls and every impact wall after 01:47 are inflated.
+  Every timing records its load; the footprint-overhead pairs were run last,
+  at load 8–25.
+
+#### Method
+
+* **Binary:** `bench/run.sh build` (a `git archive` of `main` `5e72790`,
+  `.local/bench/bin/coderefinery`, `v0.1.1-0.20261109005850-5e72790db392+dirty`:
+  the stamp sees the checkout's uncommitted `site/` and `designs/` files, not
+  the Go module). No code changed.
+* **Toolchains:** the 2026-11-07 ones (Python 3.12.3 + pytest 9.2.0,
+  coverage 7.17.2, pytest-cov 7.1.0; Go 1.26.1; Temurin 21.0.13 + Maven
+  3.9.9; Node 24.13.0 + Jest 30.1.3, ts-jest, jest-junit 17.0.0; Rust 1.99.1
+  + cargo-nextest 0.9.151 + cargo-llvm-cov 0.9.1), the same clones and
+  dependency installs. Old tool outputs in the clones (`.metrics/`,
+  `target/mutation-workers`, `target/coverage`) were moved to
+  `runs/<repo>/clone-1107/` first.
+* **Repos and samples:** the five pinned repos and the **same mutation
+  samples and scopes** as 2026-11-07 (`bench/repos.txt`, `#tests`), plus
+  ripgrep `91f5d22` (sample `crates/globset/src/glob.rs`, scope `glob`), now
+  that workspaces are measured (design-cli §6, bug 4).
+* **Per repo** (`scripts-2026-11-08/lane.sh`): `bench/run.sh tests` with
+  `RUNS=3 WARMUP=1 MAX_LOAD=10 LOAD_WAIT=60s TESTS_MUTANTS_TIMEOUT=90m`
+  (`measure` ×4, `measure --per-test` ×4, each from an empty store;
+  `measure --per-test --mutants=all --min-timeout 300 --max-workers 3
+  <sample>` once from an empty store; `refine`, `refine --group`,
+  `refine --only dups` with `--json --report-only`; `bench tests`), then
+  `--json assay --report-only`, `export --json`, and the impact demo. No time
+  box was hit (the longest mutation run took 55.8 min).
+* **Impact demo:** `impact_change.py` renames one local variable inside one
+  sampled function (a fixed line range of the pinned SHA; the number of
+  replacements is checked), commits it in the clone, runs `measure --per-test
+  --mutants --base HEAD~1 --plan --verbose <sample>` (the selection and why),
+  then the same without `--plan` (timed), `refine`, and resets the clone to
+  the pinned SHA. Its base is the full run's snapshot in the store.
+* **Footprint overhead:** `pairs.py` after all mutation runs: per repo one
+  warm-up pair and 3 back-to-back pairs (`measure`, then `measure
+  --per-test`, each from an empty store), wall and rusage CPU of the process
+  tree; overhead = median over the pairs of per-test / plain − 1 (the
+  2026-11-07 method). The runner's own figure (median of 3 consecutive runs
+  each, under the run's load) is in the JSON as `footprint_overhead_pct_runner`.
+* **Definitions** are the 2026-11-07 ones, with refine as the source: rows
+  are refine's kill-matrix rows (passed tests; skipped, failing and
+  worker-unstable tests are "left out"); Go fuzz seeds are folded onto their
+  fuzz target by refine; dup test pairs are `refine --only dups` (empty and
+  disabled bodies dropped). The JSON is assembled by `assemble.py` from
+  `tests-summary.json`, `results.jsonl`, the impact outputs and `pairs.jsonl`;
+  each hand-checked example is looked up by its finding's short id, so its
+  `detail` is the tool's own data.
+
+#### Results
+
+| repo (sha) | tests (rows) | in scope | mutants run (killed / survived; uncovered) | mutation wall (load) | zero-kill | shadowed | offenders | `--group` offenders | re-tested / only-guard / same path / same assertion | dup test pairs | footprint overhead (wall; CPU) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| flask `49943b5` | 494 | 494 | 303 (231 / 72; 47) | 7.4 min (1.7–17.8) | 1 (0.2%) | 418 (84.6%) | 84.8% | 80.1% (298/372) | 109 / 3422 / 43 / 21 | 44 | +31.7% (+28.2 … +31.9); +31.5% |
+| commons-cli `e3db284` | 941 (+61 left out) | 227 | 193 (174 / 19; 1) | 9.9 min (1.7–9.8) | 2 (0.9%) | 204 (89.9%) | 90.7% | 77.1% (74/96) | 328 / 2510 / 117 / 185 | 104 | +20.3% (+19.4 … +55.3); +14.1% |
+| fzf `99bfd5a` | 175 (+2 left out) | 48 | 1096 (835 / 261; 245) | 55.8 min (8.1–61.9) | 5 (10.4%) | 9 (18.8%) | 29.2% | 29.2% (14/48) | 4 / 241 / 0 / 3 | 1 | +38.1% (+37.2 … +44.3); +56.7% |
+| bytes `6220790` | 1057 | 1007 | 107 (89 / 18; 16) | 13.6 min (9.2–47.3) | 733 (72.8%) | 250 (24.8%) | 97.6% | 97.6% | 10 / 390 / 3 / 32 | 45 | +60.4% (+58.1 … +61.6); +157.5% |
+| ts-pattern `f11be73` | 467 | 467 | 202 (165 / 37; 15) | 16.4 min (53.9–90.0) | 177 (37.9%) | 257 (55.0%) | 92.9% | 92.8% (423/456) | 11 / 1172 / 22 / 21 | 0 | +18.8% (+14.9 … +23.8); +5.2% |
+| ripgrep `91f5d22` | 437 (of 1208) | – | 97 (70 / 27; 24), rerun 97 (75 / 22; 24) | 18.0 / 7.0 min (45–54) | – | – | – | – | 0 / 0 / 0 / 0 | 13 | +19.7% (+6.3 … +30.5); +62.2% |
+
+Killed counts include `<timeout>` / `<build>` (flask 2/4, commons-cli 0/4,
+fzf 7/10, bytes 2/0, ts-pattern 0/55: a TypeScript mutant that does not
+type-check). Unique-kill distribution in scope (0 / 1 / 2–5 / 6+): flask
+447/34/12/1, commons-cli 218/6/3/0, fzf 15/8/8/17, bytes 996/8/3/0,
+ts-pattern 446/16/5/0. Same function at several levels: flask 6 (5
+keep-lower), ripgrep 8 (2), none elsewhere. Suite seconds (JUnit, from the
+per-test run inside the mutants step) / offender seconds: flask 4.94 / 4.25,
+commons-cli 0.49 / 0.08, fzf 7.03 / 0.08, bytes 38.61 / 36.84, ts-pattern
+1.84 / 1.75, ripgrep 28.29. `assay --report-only` over each store took
+0.1–0.6 s (ripgrep 3.7 s).
+
+**Cross-repo.** The four repos with kill data both times: 1776 tests in
+scope, 741 zero-kill (41.7%), 881 shadowed (49.6%), offenders 91.3%
+(2026-11-07: 1880, 40.6%, 51.2%, 91.8%); the drop in scope is fzf's folded
+fuzz seeds. With ts-pattern: 2243 in scope, 40.9% zero-kill, 50.7%
+shadowed, 91.7% offenders; per-repo median offenders 90.7% (2026-11-07:
+87.9% over four), median shadowed 55.0% (71.8%). 1901 mutants ran in 103.1
+min of mutation wall over five repos (2026-11-07: 1695 in 207.2 min over
+four); on the four shared repos 86.7 min against 207.2. Footprint overhead,
+median over the six repos: +26.0%. Dup test pairs: 207 (2026-11-07: 2024, or
+194 without commons-cli's empty stubs).
+
+#### Side by side with 2026-11-07
+
+| repo | what changed | why |
+|---|---|---|
+| flask | Kill matrix the same within one mutant (231 / 72 vs 230 / 73 after the 11-07 hand correction; 418 shadowed either way); re-tested 803 → 109, only-guard 4307 → 3422 ("no test targets it" 4199 → 3327), same path 44 → 43; mutation 43.9 → 7.4 min | Worker overlay copies `tests/`, so `test_run_cert_path` passes in workers and nothing needs correcting by hand; setup bitsets leave fixture-only code out of footprints; per-test narrowing runs only the covering tests per mutant |
+| commons-cli | Identical kill matrix and footprint findings (227 / 2 / 204; 328 / 2510 / 117 / 185); dup pairs 1934 → 104; overhead +45.7% → +20.3%; mutation 67.3 → 9.9 min | No `-P!jacoco` workaround (the project's agent is reused); stubs dropped before pairing; 11-07's wall included a file the time box cut |
+| fzf | 284 cases → 175 rows, in scope 153 → 48; offenders 76.5% → 29.2% (11-07 `--group`: 25.0%); kill matrix 824 / 268 → 835 / 261; mutation 10.6 → 55.8 min | Fuzz seeds folded onto their target; more kills: 4 more mutants run; the wall is load (8–62) and the orphans of bug 1, against 11-07's run at load 4–26 |
+| bytes | Same kill matrix (89 / 18, 733 / 250); footprint findings measured (null on 11-07); overhead +84.2% → +60.4%; mutation 85.4 → 13.6 min | Targets resolve through `pub use`; one uninterrupted run (11-07: two coverage runs and a cut file) |
+| ts-pattern | First kill data (202 mutants, 92.9% offenders) and footprints (346 of 467 tests); 11-07 had `test` and `dry` only | Workers excluded from Jest's discovery; mapped statics (bug 6) |
+| ripgrep | New: measured from the workspace root, 97 mutants | Bug 4's fix; but see bugs 2–4 below |
+
+What regressed: nothing in the four repos' figures. fzf's mutation wall is
+5× the 11-07 low-load run, an effect of load and of bug 1, not of the tool's
+work (the same 1096-site sample, narrowed).
+
+#### Impact demo (`measure --per-test --mutants --base HEAD~1 <sample>`)
+
+| repo | changed function (local renamed) | tests selected / base tests | tests run | mutants run (carried) | wall (load) | full mutants run | share |
+|---|---|---:|---:|---:|---:|---:|---:|
+| flask | `helpers.get_flashed_messages` | 3 / 494 | 3 (491 carried) | 3 (300) | 3.1 s (8.5) | 444.6 s | 0.7% |
+| commons-cli | `CommandLine.getOptionValues(Option)` | 288 / 1002 planned | 1002: whole-module fallback | 4 (189) | 29.9 s (8.5) | 594.0 s | 5.0% |
+| fzf | `(*History).append` | 1 / 286 | 1 (293 carried) | 6 (1090) | 49.7 s (60.3) | 3345.2 s | 1.5% |
+| bytes | `Bytes::slice` | 12 / 1057 | 12 (1045 carried) | 2 (105) | 61.7 s (44.7) | 817.0 s | 7.6% |
+| ts-pattern | `isMatching` | 185 / 467 | 207 (260 carried) | 3 (199) | 35.0 s (120.0) | 985.2 s | 3.6% |
+| ripgrep | `Glob::literal` | 323 / 437 | 323; no footprints stored | 0: 121 sites "uncovered" | 16.4 s (52.1) | 419.3 s | – |
+
+"Full mutants run" is the `measure --per-test --mutants=all <sample>` wall
+from an empty store that the impact run replaces (ripgrep: the clean rerun).
+The flask, fzf, bytes and ts-pattern head snapshots have the base's mutant
+counts (killed / survived / uncovered unchanged, as a rename should leave
+them); refine on them gives the same offenders, except ts-pattern's one test
+that ended up skipped (bug 7). fzf's report says "ran 1 test, carried 293"
+for 286 base tests (subtest rows counted differently; not investigated).
+commons-cli fell back to a whole-module run (bug 5) and ripgrep's head
+snapshot lost its footprints and mutants (bug 6).
+
+#### Noise classes of 2026-11-07, re-checked
+
+| class (2026-11-07) | 2026-11-07 | now | status |
+|---|---|---|---|
+| flask app-setup re-tests | 803 re-tested rows (797 `get_debug_flag` / `Flask.__init__` through fixtures), 4199 "no test targets it" | 109 (103 `get_debug_flag`, all in tests that call `Flask(...)` in their body), 3327 | fixed for fixtures; the in-body case and `levels` (434 integration kills of `get_debug_flag` → keep-lower) remain |
+| flask worker-unstable test (`test_run_cert_path`) | failed in every worker; all 303 mutants credited; hand-corrected | passes in workers; left out 0; the tool's own output is the reported number | fixed |
+| fzf fuzz seeds | 85 of 90 shadowed and 22 of 27 zero-kill were seeds | one row per fuzz target: 9 shadowed, 5 zero-kill of 48 | fixed |
+| commons-cli empty `@Disabled` dup stubs | 1830 of 1934 pairs | 104 pairs, 61 stub tests skipped | fixed |
+| bytes unresolved targets | targets for 2 of 1057 tests; footprint findings null | re-tested 10, only-guard 390 (377 "no test targets it": the macro-generated `test_buf.rs` cases), same path 3, same assertion 32 | partly fixed; a new false-positive class in same assertion (below) |
+| ts-pattern failure | no footprints; mutate baseline failed | 467 tests, 346 with footprints, 202 mutants | fixed |
+
+#### False positives, re-checked by reading the tests
+
+34 examples (JSON `examples`, each with `status_vs_2026_11_07`): 11 real, 11
+plausible, **12 false positives (35%; 2026-11-07: 8 of 22, 36%)**. Of the
+2026-11-07 false positives, two are gone (flask's fixture re-test of
+`get_debug_flag`, fzf's per-seed shadowing), one changed form (bytes'
+allocator duplicate: the greedy cover now shadows the `test_bytes_vec_alloc.rs`
+copy instead of the `test_bytes.rs` one), five are unchanged and are limits
+of sampling or of the method (three zero-kills with no sampled site on their
+path, commons-cli's private-helper only-guard, flask's same path through a
+`Flask(...)` built in the test body). New classes:
+
+* **Type-level tests (ts-pattern):** 168 of the 177 zero-kill cases run no
+  source function; they assert types (`Expect<Equal<…>>`), which runtime
+  mutants cannot reach (the 55 `<build>` kills are attributed to no test).
+* **Rust macro fingerprints (bytes):** same assertion groups
+  `assert!(a.is_empty())` with `assert!(b.is_unique())`: identifiers inside
+  the macro's token tree are dropped, and three `impl From for Bytes` share
+  one target name.
+* **Local helper names (ts-pattern):** `expect(f({})).toBe(…)` in three
+  tests whose `f` are different local matches.
+* **Helpers in test files (ripgrep):** 10 of 13 dup test pairs are the
+  `unwrap_*` accessors of `tests/json.rs`, not tests.
+* **ripgrep's kill matrix** (bug 2): kills credited by tests that pass with
+  the mutant.
+
+Shadowed still means "no sampled mutant needs it", not "the test checks
+nothing".
+
+#### Bugs found (not fixed; this run changed no code)
+
+1. **Timed-out mutants leave their test process running** (Rust/nextest).
+   After bytes' run, 20 `test_buf-… --exact …get_int_*_zero` processes ran on
+   with PPID 1 for 85 min at ~32% CPU each. Repro (`scratch-2026-11-08/spin`):
+   a crate with `while i < n { i += 1 }` and one test; `measure --per-test
+   --mutants=all --min-timeout 5 --timeout-factor 1` → the `+=`→`-=` mutant is
+   credited `<timeout>`, measure exits, `spin-… --exact tests::counts` keeps
+   running at 98% CPU with PPID 1.
+2. **Parallel mutation workers share `$TMPDIR`**: ripgrep's tests use
+   `$TMPDIR/ripgrep-tests/<test name>/<per-process id>`, and every nextest
+   process starts at id 0, so workers running the same test delete each
+   other's directory. Two identical runs gave 70 / 27 and 75 / 22 with 33
+   survivor keys differing; the mutant `backslash_escape: !is_separator('\\')`
+   → `is_separator(…)` (glob.rs:251) is credited to 14 integration tests that
+   all pass with it applied (checked by hand; globset's own
+   `glob::tests::matchbackslash7` kills it).
+3. **A Rust workspace whose root is a package runs only the root package's
+   tests**: ripgrep `measure` stores 437 results, `cargo nextest list
+   --workspace` has 1208 (globset 302); the rows carry no file, so no scope
+   rule applies. Bug 4's fix is incomplete.
+4. **A cargo workspace without tests fails measure**: ripgrep `fuzz/` →
+   nextest "no tests to run", coverage and footprints errors, exit 2.
+5. **Impact mode, Java: JaCoCo probes cannot be carried through an edited
+   file.** Probe units share `(kind, line)` keys (CommandLine.java: 262
+   units, 231 distinct keys), so `keyOf` finds 2+ candidates
+   (`internal/impact/carry.go`, `len(index[k]) != 1`) and a line-preserving
+   rename falls back to the whole module ("does not map onto the head (and 54
+   more)").
+6. **Impact mode, ripgrep: the head snapshot loses footprints and mutants
+   with exit 0**: "no footprints: the coverage report maps no source file
+   under <root>", mutants "0 killed, 0 survived, 121 uncovered".
+7. **Impact mode, Jest: a test with an empty title** (`it('')`, ts-pattern
+   `helpers::IntersectObjects`) is selected but stored as skipped.
+8. **`measure <file>` drops JaCoCo coverage of the other files, and assay
+   scores them 0%**, not N/A: commons-cli `measure CommandLine.java` → "33
+   source files of the JaCoCo report are not among the module's sources",
+   `assay --only crap` 75 offenders, `HelpFormatter.appendOptions` coverage 0
+   / CRAP 420; after a plain `measure`: 14 offenders, 98.3% / 20.0.
+9. **assay's crap section is "not judged: missing coverage: run coderefinery
+   measure"** after a full commons-cli measure, because of the two
+   `src/site/*.js` files measure already reported as unmeasurable (design-cli
+   §2.5: the stored reason should be named).
+10. **Rust same-assertion fingerprints drop identifiers inside macro token
+    trees** (the bytes false positive above).
+
+Also seen, not bugs: `measure` at the ts-pattern root exits 2 because
+`benchmarks/` and `examples/*` are packages whose `npm test` takes no JUnit
+reporter (one has no test script); cargo rewrites ripgrep's stale upstream
+`fuzz/Cargo.lock`, which makes the snapshot dirty (the impact demo used a
+clean rerun); ripgrep's tests write under the system `$TMPDIR` by design.
+
+#### Notes / next
+
+* Rerun the fzf, ts-pattern and ripgrep mutation walls on an idle machine
+  (and after bug 1): they ran next to the orphans.
+* ripgrep's kill figures need bugs 2 and 3 fixed before they mean anything.
+* Total runtime: 2 h 03 min wall (01:23–03:26 UTC: build, two lanes, the
+  ripgrep rerun, the hand checks, the overhead pairs); the mutation runs
+  summed 103 min (five repos) plus 25 min for ripgrep's two runs.
