@@ -220,15 +220,26 @@ func unitIDsOf(us []footprint.Unit) []string {
 	return out
 }
 
-// requireTools skips when a command is missing.
+// requireTools skips when a command is missing, or is only a version
+// manager's shim with no version selected for the test's directory (asdf
+// exits 126 with "No version is set for command"), which is as good as
+// missing.
 func requireTools(t *testing.T, names ...string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("runs a real test suite")
 	}
+	dir := t.TempDir()
 	for _, n := range names {
-		if _, err := exec.LookPath(n); err != nil {
+		path, err := exec.LookPath(n)
+		if err != nil {
 			t.Skipf("no %s on PATH", n)
+		}
+		probe := exec.Command(path, "--version")
+		probe.Dir = dir
+		out, _ := probe.CombinedOutput()
+		if strings.Contains(string(out), "No version is set for command") {
+			t.Skipf("%s is a version-manager shim with no version selected", n)
 		}
 	}
 }
