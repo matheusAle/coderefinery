@@ -34,7 +34,7 @@ func demoID(name string) string { return demoFile + "::" + name }
 
 func (d *demoSuite) IsVerbose() bool { return false }
 
-func (d *demoSuite) Run(c Command, cwd string, _ time.Duration) CommandResult {
+func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duration) CommandResult {
 	d.mu.Lock()
 	d.runs = append(d.runs, c.Argv[2:])
 	d.cwds = append(d.cwds, cwd)

@@ -734,6 +734,9 @@ func (e *engine) runAll(ctx context.Context) error {
 		if err := e.runCanary(g); err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err // an interrupted canary is no verdict
+		}
 		if g.failed != "" {
 			e.note("%s", g.failed)
 			e.status = store.RunError
@@ -743,7 +746,7 @@ func (e *engine) runAll(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // resultsPath is where a run in worker writes its report.
@@ -775,7 +778,7 @@ func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.
 		}
 	}
 	cmd := g.tc.Command(dir, results, tests)
-	res := e.runner.Run(cmd, dir, timeout)
+	res := e.runner.Run(e.ctx, cmd, dir, timeout)
 	var run *testresult.Run
 	var err error
 	if g.tc.GoJSON {
@@ -875,6 +878,9 @@ func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) err
 					return
 				}
 				o, err := e.runSite(g, worker, ref, timeout)
+				if err == nil {
+					err = ctx.Err() // an interrupted run is no verdict
+				}
 				if err != nil {
 					errs[i] = err
 					return
@@ -886,6 +892,9 @@ func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) err
 		}(i, w)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err // once, not once per worker
+	}
 	return errors.Join(errs...)
 }
 

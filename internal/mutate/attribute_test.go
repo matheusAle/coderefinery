@@ -1,6 +1,7 @@
 package mutate
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,8 +12,10 @@ import (
 
 type runnerFunc func(Command, string, time.Duration) CommandResult
 
-func (f runnerFunc) Run(c Command, cwd string, t time.Duration) CommandResult { return f(c, cwd, t) }
-func (f runnerFunc) IsVerbose() bool                                          { return false }
+func (f runnerFunc) Run(_ context.Context, c Command, cwd string, t time.Duration) CommandResult {
+	return f(c, cwd, t)
+}
+func (f runnerFunc) IsVerbose() bool { return false }
 
 func TestAttributionPlansPerLanguage(t *testing.T) {
 	root := tempRoot(t)

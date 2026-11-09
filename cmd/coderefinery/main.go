@@ -5,10 +5,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/cli"
@@ -92,7 +96,53 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "coderefinery: unknown command %q\n\n%s", args[0], usage)
 		return 1
 	}
-	return cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine, Sites: mutantSites}, stdout, stderr)
+	ctx, interrupted, release := interruptible(stderr)
+	defer release()
+	code := cli.Main(args, cli.Env{Version: bin.Version, Mutator: mutantsEngine, Sites: mutantSites, Context: ctx}, stdout, stderr)
+	if sig := interrupted(); sig != 0 {
+		return 128 + int(sig)
+	}
+	return code
+}
+
+// interruptGrace is how long an interrupted command has to kill its test
+// runs and remove its workers before the process exits anyway.
+const interruptGrace = 10 * time.Second
+
+// interruptible is a context the first SIGINT or SIGTERM cancels: the
+// command stops, killing the test runs in flight (mutants run each in its
+// own process group, which a signal to coderefinery does not reach), and
+// exits 128+signal. A second signal, or no return within interruptGrace,
+// exits at once. interrupted is the signal received (0 = none); release
+// stops listening.
+func interruptible(stderr io.Writer) (ctx context.Context, interrupted func() syscall.Signal, release func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	var got atomic.Int32
+	go func() {
+		select {
+		case sig := <-signals:
+			got.Store(int32(sig.(syscall.Signal)))
+			fmt.Fprintf(stderr, "coderefinery: %v: stopping\n", sig)
+			cancel()
+		case <-done:
+			return
+		}
+		select {
+		case <-signals:
+		case <-time.After(interruptGrace):
+		case <-done:
+			return
+		}
+		os.Exit(128 + int(got.Load()))
+	}()
+	return ctx, func() syscall.Signal { return syscall.Signal(got.Load()) }, func() {
+		signal.Stop(signals)
+		close(done)
+		cancel()
+	}
 }
 
 // identify names the running binary's version and how it was built: the

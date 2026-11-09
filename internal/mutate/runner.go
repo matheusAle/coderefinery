@@ -5,6 +5,7 @@ package mutate
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -36,8 +37,9 @@ type CommandResult struct {
 }
 
 // Runner runs a command; CommandRunner is the real one, tests use fakes.
+// A canceled ctx ends the run: what it returns then is not a verdict.
 type Runner interface {
-	Run(command Command, cwd string, timeout time.Duration) CommandResult
+	Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult
 	IsVerbose() bool
 }
 
@@ -115,14 +117,20 @@ func spawnError(err error, argv0, cwd string) string {
 }
 
 // Run is CommandRunner.run: merged stdout+stderr captured as text, its own
-// session, SIGKILL to the process group on timeout (code 124).
-func (r *CommandRunner) Run(command Command, cwd string, timeout time.Duration) CommandResult {
+// session, SIGKILL to the process group on timeout (code 124) and when ctx
+// is canceled (measure interrupted): a test run in a worker is its own
+// process group, which no signal to coderefinery's group reaches, so it is
+// killed here or it outlives the run.
+func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult {
 	if r.Verbose {
 		r.mu.Lock()
 		fmt.Fprintf(r.Stderr, "+ (%s) %s\n", cwd, command.Display())
 		r.mu.Unlock()
 	}
 	started := time.Now()
+	if err := ctx.Err(); err != nil {
+		return CommandResult{Code: 1, Output: err.Error()}
+	}
 	var cmd *exec.Cmd
 	argv0 := "/bin/sh"
 	if command.Argv == nil {
@@ -140,15 +148,18 @@ func (r *CommandRunner) Run(command Command, cwd string, timeout time.Duration) 
 	if err := cmd.Start(); err != nil {
 		return CommandResult{Code: 127, Seconds: time.Since(started).Seconds(), Output: spawnError(err, argv0, cwd)}
 	}
+	group := -cmd.Process.Pid // Setsid: the session's process group is the child's pid
+	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(group, syscall.SIGKILL) })
 	var timedOut atomic.Bool
 	var timer *time.Timer
 	if timeout > 0 {
 		timer = time.AfterFunc(timeout, func() {
 			timedOut.Store(true)
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = syscall.Kill(group, syscall.SIGKILL)
 		})
 	}
 	err := cmd.Wait()
+	stop()
 	if timer != nil {
 		timer.Stop()
 	}

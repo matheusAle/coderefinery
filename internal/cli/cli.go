@@ -27,6 +27,9 @@ type Env struct {
 	Mutator measure.Mutator    // the mutate engine, nil until wired
 	Sites   measure.SiteLister // the mutation sites for measure --mutants --plan, nil until wired
 	Getwd   func() (string, error)
+	// Context is the commands' context: main cancels it on SIGINT or
+	// SIGTERM, which kills the test runs in flight. nil = Background.
+	Context context.Context
 }
 
 // Globals are the global flags.
@@ -230,7 +233,11 @@ func Main(args []string, env Env, stdout, stderr io.Writer) int {
 	}
 	g.Sets = sets
 	warnUnignored(g.Root, stderr)
-	return cmd.run(context.Background(), &Context{Globals: g, Env: env, Config: cfg, Flags: flags, Positionals: pos,
+	ctx := env.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return cmd.run(ctx, &Context{Globals: g, Env: env, Config: cfg, Flags: flags, Positionals: pos,
 		Stdout: stdout, Stderr: stderr})
 }
 
