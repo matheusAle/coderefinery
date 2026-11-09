@@ -1172,3 +1172,43 @@ clean rerun); ripgrep's tests write under the system `$TMPDIR` by design.
 * Total runtime: 2 h 03 min wall (01:23–03:26 UTC: build, two lanes, the
   ripgrep rerun, the hand checks, the overhead pairs); the mutation runs
   summed 103 min (five repos) plus 25 min for ripgrep's two runs.
+
+### 2026-11-09: Noise fixes, re-checked on the stored scopes (coderefinery `wt/fix-noise`)
+
+* **Change under test:** the false-positive classes and bug 5 of the entry above: Rust assertion
+  fingerprints keep the macro and the methods called in it, same-label targets (`impl From<_> for
+  Bytes`, Java overloads) narrow to the ones the test ran (bug 10); `refine --only dups` pairs only
+  what the runner runs as a test (`it()`/`test()` cases included, helpers never); type-only TS tests
+  are left out of the kill math and listed apart; setup code (fixtures run it for at least half of the
+  tests that run it) is no re-tested dependency or level, and a same-path pair sharing only setup
+  code is dropped; a TS assertion on a local function fingerprints its definition; Java impact carries
+  probes by their index in the class and pairs same-line `<init>` counters by size (bug 5).
+* **Run:** the stores of 2026-11-09 were replaced by the overhead pairs, so flask, commons-cli, bytes
+  and ts-pattern were re-measured (`measure --per-test --mutants=all --min-timeout 300 --max-workers 3
+  <sample>`, same samples, scratch clones under `.local/fix-noise-scratch/`, load 60–150) and refined
+  with `main` (`1ec71d1`) and with the branch; dups were run on clean clones of all six repos. fzf was
+  not re-measured: none of its examples is touched (no setup bitsets, overloads or dup changes there).
+  The re-measured kill matrices equal the benchmark's (flask 231 / 72 / 47, commons-cli 174 / 19 / 1,
+  ts-pattern 177 zero-kill / 257 shadowed under `main`); bytes' greedy cover broke one tie the other
+  way (770 / 260 over all 1057 rows).
+* **Results** (main → branch, same stores): flask re-tested 109 → 6 (the 103 `get_debug_flag` rows),
+  levels 6 → 5, 21 setup functions; ts-pattern 208 type-only cases left out, zero-kill 177 → 19,
+  shadowed 257 → 207, same assertion 21 → 3; bytes same assertion 32 → 37 (the macro groups split by
+  method); commons-cli same path 117 → 115, same assertion 185 → 182 (overloads narrowed); dup test
+  pairs ripgrep 13 → 2, bytes 45 → 44, commons-cli 104 → 102, fzf 1 → 0 (helpers), ts-pattern 0 → 25
+  (`it()`/`test()` twins). Impact demo, commons-cli: whole-module fallback → ran 401 tests, carried
+  601, mutants 4 run / 189 carried, refine on the head equal to the base's (91.7 s at load 115).
+* **False positives over the 34 examples: 12 → 6 (35% → 18%).** Fixed: flask `get_debug_flag`
+  re-test (9) and level (10), bytes macro same assertion (27), ts-pattern type-level zero-kill (29) and
+  local-helper same assertion (32), ripgrep helper dup pair (33). ts-pattern's same path (31,
+  plausible) is now a type-only test, not judged. Remaining, and why: flask
+  `test_url_generation_without_context_fails` (7), fzf `TestNormalizedKeysAreFlagged` (22) and bytes
+  `slice_oob_1` (26) have no sampled site on their path (a limit of sampling); commons-cli
+  `handleLongOption` only-guard (15) is a private helper reachable only through `parse()`; bytes'
+  allocator duplicate (24) is a deliberate copy under another `#[global_allocator]` the matrix cannot
+  tell apart (the re-measure shadows the `test_bytes.rs` copy again); flask
+  `test_app_freed_on_zero_refcount ~ test_open_resource[r]` (6) shares 6 setup kills and one
+  `_CollectErrors.__exit__` kill from app-context teardown, which no fixture setup bitset records.
+* **Notes / next:** setup bitsets for fixture teardown would close (6); flask's only-guard rows on
+  setup code (3327 "no test targets it") are unchanged on purpose: a mutant only a setup path kills
+  still has no direct test.
