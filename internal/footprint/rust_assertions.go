@@ -3,11 +3,13 @@ package footprint
 import (
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/dry"
 	"github.com/matheusAle/coderefinery/internal/syntax"
 )
 
 func init() {
 	assertionFinders["rust"] = rustAssertions
+	assertionPrints["rust"] = rustAssertionPrint
 	caseFiles["rust"] = rustCaseFile
 }
 
@@ -70,4 +72,48 @@ func rustMods(n *syntax.Node, src []byte) []string {
 // endsWith: suffix is the tail of list.
 func endsWith(list, suffix []string) bool {
 	return len(suffix) <= len(list) && sameStrings(list[len(list)-len(suffix):], suffix)
+}
+
+// rustAssertionPrint fingerprints an assertion macro. A macro's arguments
+// are a flat token tree, which dry's normalizer turns into bare symbols:
+// `assert!(a.is_empty())` and `assert_eq!(b.is_unique(), x)` would print
+// alike. Here the macro's name and every name written as a call or a path
+// head (`f(`, `.m(`, `Type::`, `matches!`) keep their spelling; other names
+// are :symbol and literals :literal, as dry has them.
+func rustAssertionPrint(n *syntax.Node, src []byte) string {
+	out := dry.List(dry.K(n.Type))
+	if m := n.ChildByFieldName("macro"); m != nil {
+		out.Items = append(out.Items, dry.List(dry.K("symbol"), dry.Str(strings.Join(rustPath(m, src), "::"))))
+	}
+	if tree := n.ChildOfType("token_tree"); tree != nil {
+		out.Items = append(out.Items, rustTokenPrint(tree, src))
+	}
+	return dry.Pr(out)
+}
+
+func rustTokenPrint(tree *syntax.Node, src []byte) *dry.Value {
+	out := dry.List(dry.K("token_tree"))
+	kids := tree.Children
+	for i, k := range kids {
+		switch {
+		case k.Type == "token_tree":
+			out.Items = append(out.Items, rustTokenPrint(k, src))
+		case k.Type == "identifier":
+			next := ""
+			if i+1 < len(kids) {
+				next = kids[i+1].Text(src)
+			}
+			if strings.HasPrefix(next, "(") && kids[i+1].Type == "token_tree" || next == "::" || next == "!" {
+				out.Items = append(out.Items, dry.List(dry.K("symbol"), dry.Str(k.Text(src))))
+			} else {
+				out.Items = append(out.Items, dry.K("symbol"))
+			}
+		case strings.HasSuffix(k.Type, "_literal") || k.Type == "true" || k.Type == "false":
+			out.Items = append(out.Items, dry.K("literal"))
+		case k.Type == "(" || k.Type == ")" || k.Type == "[" || k.Type == "]" || k.Type == "{" || k.Type == "}":
+		default:
+			out.Items = append(out.Items, dry.Str(k.Text(src)))
+		}
+	}
+	return out
 }

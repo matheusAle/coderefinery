@@ -480,3 +480,99 @@ func TestBuildRustAcceptsAReportOfTheModulesTestFilesOnly(t *testing.T) {
 		t.Errorf("a report of another copy of the crate is still refused: %v", err)
 	}
 }
+
+func TestRustAssertionFingerprintsKeepTheMethodsCalledInTheMacro(t *testing.T) {
+	root := t.TempDir()
+	// minimised from bytes tests/test_bytes.rs: len, box_slice_empty, vec_is_unique (2026-11-09 false positive)
+	writeFile(t, filepath.Join(root, "tests/t.rs"), `use bytes::Bytes;
+
+#[test]
+fn len() {
+    let a = Bytes::from(&b""[..]);
+    assert!(a.is_empty());
+}
+
+#[test]
+fn box_slice_empty() {
+    let b = Bytes::from(empty);
+    assert!(b.is_empty());
+}
+
+#[test]
+fn vec_is_unique() {
+    let b = Bytes::from(v);
+    assert!(b.is_unique());
+}
+
+#[test]
+fn eq_len() {
+    assert_eq!(Bytes::from(x).len(), 7);
+    assert_eq!(Bytes::from(y).len(), 8);
+    assert_eq!(Bytes::from(z).capacity(), 7);
+}
+`, 0o666)
+	print := func(name string) []string {
+		var out []string
+		for _, a := range assertions(root, Case{File: "tests/t.rs", Name: name}) {
+			out = append(out, a.fingerprint)
+		}
+		return out
+	}
+	empty, boxed, unique, eq := print("len"), print("box_slice_empty"), print("vec_is_unique"), print("eq_len")
+	if len(empty) != 1 || len(boxed) != 1 || len(unique) != 1 || len(eq) != 3 {
+		t.Fatalf("assertions: %q %q %q %q", empty, boxed, unique, eq)
+	}
+	if empty[0] != boxed[0] {
+		t.Errorf("the same method under another local name must fingerprint alike: %q vs %q", empty[0], boxed[0])
+	}
+	if empty[0] == unique[0] {
+		t.Errorf("is_empty and is_unique must fingerprint apart: %q", empty[0])
+	}
+	if eq[0] != eq[1] || eq[0] == eq[2] {
+		t.Errorf("literals and arguments are abstracted, called names kept: %q", eq)
+	}
+	// smoke: the kept names are in the printed form
+	if !strings.Contains(empty[0], `"is_empty"`) || !strings.Contains(unique[0], `"is_unique"`) || !strings.Contains(eq[0], `"from"`) {
+		t.Errorf("fingerprints %q %q %q", empty[0], unique[0], eq[0])
+	}
+}
+
+func TestSameNamedTargetsAreNarrowedToTheOnesTheTestRan(t *testing.T) {
+	root := t.TempDir()
+	// minimised from bytes: three `impl From<_> for Bytes` share the label bytes::Bytes/from,
+	// so every test calling Bytes::from targeted all three (2026-11-09 false positive)
+	writeFile(t, filepath.Join(root, "src/lib.rs"), `pub struct Bytes;
+
+impl From<&'static [u8]> for Bytes {
+    fn from(s: &'static [u8]) -> Bytes {
+        if s.is_empty() { Bytes } else { Bytes }
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(v: Vec<u8>) -> Bytes {
+        if v.is_empty() { Bytes } else { Bytes }
+    }
+}
+`, 0o666)
+	writeFile(t, filepath.Join(root, "tests/t.rs"), "use x::Bytes;\n\n#[test]\nfn slice() {\n    assert!(Bytes::from(s).is_empty());\n}\n\n#[test]\nfn vec() {\n    assert!(Bytes::from(v).is_empty());\n}\n", 0o666)
+	both := []Target{{File: "src/lib.rs", Line: 4, Name: "from"}, {File: "src/lib.rs", Line: 10, Name: "from"}}
+	region := func(line int) Unit { return Unit{ID: itoa(line), Kind: KindRegion, Line: line, Column: 26} } // in the if's true arm
+	doc := &Doc{Format: Format, Language: "rust", Module: ".", Granularity: GranRegion, Targets: TargetFunction,
+		Files: map[string]*File{"src/lib.rs": {Lines: []int{4, 5, 10, 11}, Units: []Unit{region(5), region(11)}}},
+		Tests: map[string]*Test{
+			"x::t::slice": {Covered: map[string]*Covered{"src/lib.rs": {Lines: []int{4, 5}, Units: []string{"5"}}}, Targets: both},
+			"x::t::vec":   {Covered: map[string]*Covered{"src/lib.rs": {Lines: []int{10, 11}, Units: []string{"11"}}}, Targets: both},
+		}}
+	in := Input{Root: root, Docs: []*Doc{doc}, Thresholds: Defaults,
+		Cases: []Case{{ID: "x::t::slice", Base: "x::t::slice", File: "tests/t.rs", Name: "slice"}, {ID: "x::t::vec", Base: "x::t::vec", File: "tests/t.rs", Name: "vec"}}}
+	if rep := Analyze(in); len(rep.SameAssertion) != 0 {
+		t.Errorf("each test runs another From impl: no shared target, no finding: %+v", rep.SameAssertion)
+	}
+	// smoke: when both run the same impl, the assertion is shared
+	doc.Tests["x::t::vec"].Covered = doc.Tests["x::t::slice"].Covered
+	rep := Analyze(in)
+	if len(rep.SameAssertion) != 1 || !reflect.DeepEqual(rep.SameAssertion[0].Targets, []string{"crate::Bytes/from"}) || len(rep.SameAssertion[0].Sites) != 2 {
+		t.Errorf("same impl: %+v", rep.SameAssertion)
+	}
+}

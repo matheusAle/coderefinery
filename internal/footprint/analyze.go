@@ -1,6 +1,7 @@
 package footprint
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -260,6 +261,28 @@ func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 		if sf := a.ix.file(target.File); sf != nil {
 			for _, fn := range sf.targets(target) {
 				tp.targets[fn] = true
+			}
+		}
+	}
+	narrowOverloads(tp)
+}
+
+// narrowOverloads keeps, of targets sharing one label (Rust's `impl From<A>
+// for T` and `impl From<B> for T` are both T/from; Java overloads), the ones
+// the test ran. A static reader resolves a call by name and cannot tell
+// them apart; the footprint can. When the test ran none of them, all stay.
+func narrowOverloads(tp *testPrint) {
+	byLabel := map[string][]*Func{}
+	for fn := range tp.targets {
+		byLabel[fn.File+"#"+fn.Label()] = append(byLabel[fn.File+"#"+fn.Label()], fn)
+	}
+	for _, fns := range byLabel {
+		if len(fns) < 2 || !slices.ContainsFunc(fns, func(fn *Func) bool { return tp.covered[fn] }) {
+			continue
+		}
+		for _, fn := range fns {
+			if !tp.covered[fn] {
+				delete(tp.targets, fn)
 			}
 		}
 	}

@@ -26,6 +26,10 @@ type assertionFinder func(root *syntax.Node, src []byte, c Case) []*syntax.Node
 
 var assertionFinders = map[string]assertionFinder{"python": pythonAssertions}
 
+// assertionPrints fingerprint an assertion node where dry's normalizer
+// loses what matters (Rust macro token trees); the default is dry's.
+var assertionPrints = map[string]func(n *syntax.Node, src []byte) string{}
+
 // caseFiles find the source file of a test whose results name none (Rust
 // unit tests: nextest names their binary), by its footprints' language;
 // module is the footprints' module dir.
@@ -52,10 +56,14 @@ func assertions(root string, c Case) []assertion {
 	if err != nil {
 		return nil
 	}
+	print := assertionPrints[language]
+	if print == nil {
+		print = func(n *syntax.Node, src []byte) string { return dry.Pr(dry.Normalize(n, src)) }
+	}
 	var out []assertion
 	for _, n := range find(tree.Root, tree.Source, c) {
 		first, _, _ := strings.Cut(n.Text(tree.Source), "\n")
-		out = append(out, assertion{fingerprint: dry.Pr(dry.Normalize(n, tree.Source)), text: shorten(strings.TrimSpace(first), 60), line: n.StartLine()})
+		out = append(out, assertion{fingerprint: print(n, tree.Source), text: shorten(strings.TrimSpace(first), 60), line: n.StartLine()})
 	}
 	return out
 }
