@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/footprint"
@@ -309,12 +310,17 @@ func (c *carrier) headIndex(head string) map[unitKey][]string {
 	return idx
 }
 
-// unitKey is a unit's structure: everything but its id, lines mapped.
+// unitKey is a unit's structure: everything but its id, lines mapped. A
+// JaCoCo probe also keeps its index in the class (probe: the id's part
+// after the class id, which any edit of the class changes): probes of one
+// line share everything else, and the index tells them apart as long as
+// the class's probes keep their numbers.
 type unitKey struct {
 	kind                     string
 	line, col, endLine, endC int
 	to, arm, of              int
 	typ                      string
+	probe                    string
 }
 
 // keyOf is u's structure with its lines mapped through f (ok false: a line changed).
@@ -336,7 +342,11 @@ func keyOf(u footprint.Unit, f *change.File) (unitKey, bool) {
 		n, ok3 = m(-u.To)
 		to = -n
 	}
-	return unitKey{kind: u.Kind, line: line, col: u.Column, endLine: end, endC: u.EndColumn, to: to, arm: u.Arm, of: u.Of, typ: u.Type},
+	probe := ""
+	if u.Kind == footprint.KindProbe {
+		probe = u.ID[strings.LastIndexByte(u.ID, ':')+1:]
+	}
+	return unitKey{kind: u.Kind, line: line, col: u.Column, endLine: end, endC: u.EndColumn, to: to, arm: u.Arm, of: u.Of, typ: u.Type, probe: probe},
 		ok1 && ok2 && ok3
 }
 

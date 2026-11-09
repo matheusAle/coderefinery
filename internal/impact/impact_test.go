@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -357,3 +358,44 @@ func TestLocateTakesABundleOfTheMergeBaseOrOfAnAncestor(t *testing.T) {
 		t.Fatalf("no snapshot and no bundle: %v %v", none, err)
 	}
 }
+
+// 2026-11-09 re-benchmark, bug 5 (commons-cli): JaCoCo probes share
+// (kind, line, to) keys (CommandLine.java: 262 probes, 231 distinct keys)
+// and their ids embed the class id, which any edit changes. A carried
+// footprint over two probes of one line found two head candidates, so even
+// a line-preserving rename ran the whole module. A probe is carried by its
+// index in the class (with its mapped line and edge); when the class's
+// probes are renumbered, nothing matches and the fallback stays.
+func TestJavaProbesSharingALineCarryByTheirIndex(t *testing.T) {
+	const fv = 7
+	probe := func(class string, index, line, to int) store.Unit {
+		return store.Unit{Ord: index, UID: class + ":" + itoa(index), Kind: footprint.KindProbe, Line: line, To: to}
+	}
+	head := func(class string, index, line, to int) footprint.Unit {
+		u := probe(class, index, line, to)
+		return footprint.Unit{ID: u.UID, Kind: u.Kind, Line: u.Line, To: u.To}
+	}
+	// one edited line (12) of a method the carried test never runs; lines keep their numbers
+	f := &change.File{Path: "Cli.java", Hunks: []change.Hunk{{OldStart: 12, OldLines: 1, NewStart: 12, NewLines: 1}}}
+	carrier := func(heads ...footprint.Unit) *carrier {
+		return &carrier{units: map[int64][]store.Unit{fv: {probe("00000000000000aa", 0, 5, 0), probe("00000000000000aa", 1, 5, 0),
+			probe("00000000000000aa", 2, 9, 10)}}, heads: map[string]map[unitKey][]string{},
+			fresh: &Fresh{Files: map[string]*FileCov{"Cli.java": {Granularity: "probe", Units: heads}}}}
+	}
+	c := carrier(head("00000000000000bb", 0, 5, 0), head("00000000000000bb", 1, 5, 0), head("00000000000000bb", 2, 9, 10))
+	got, ok, err := c.mapUnits(fv, store.BitsOf(0, 1, 2), "Cli.java", "Cli.java", f)
+	if err != nil || !ok || !reflect.DeepEqual(got, []string{"00000000000000bb:0", "00000000000000bb:1", "00000000000000bb:2"}) {
+		t.Fatalf("probes of one line: %v %v %v", got, ok, err)
+	}
+	// renumbered probes (a probe added before them): identity changed, not carried
+	c = carrier(head("00000000000000cc", 1, 5, 0), head("00000000000000cc", 2, 5, 0), head("00000000000000cc", 3, 9, 10), head("00000000000000cc", 0, 3, 0))
+	if got, ok, _ := c.mapUnits(fv, store.BitsOf(0, 1), "Cli.java", "Cli.java", f); ok {
+		t.Errorf("renumbered probes must not carry: %v", got)
+	}
+	// smoke: an arc keeps its structural key (no index in its id)
+	if k, _ := keyOf(footprint.Unit{ID: "2>3", Kind: "arc", Line: 2, To: 3}, nil); k != (unitKey{kind: "arc", line: 2, to: 3}) {
+		t.Errorf("arc key %+v", k)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
