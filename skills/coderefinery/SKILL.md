@@ -213,6 +213,7 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * Read: `ratchet: FAIL · 1 new · 1 worsened · 2 fixed · 1 unchanged`, then `Totals (base → head)` (`CRAP ≥ 10 functions  290 → 291  (+1)`), then one table per class with the ID, the key, the value before and after.
 * `New` (exit 3): a finding over its threshold that the base did not have. Fix every one before you push; the actions per kind are in Assay and Refine.
 * `Worsened`: over on both sides, worse here (CRAP up, a function's mutation score down, a test the base had now shadowed). It passes by default; `ratchet.worsened=fail` makes it fail. Fix it when the change touched that code; otherwise report it to the user.
+* `Newly judged` (warns, never fails): a finding in a function the base never judged (e.g. never mutation-tested), on a line this change did not touch — old debt seen for the first time. A survivor on a line the change did touch is `New` instead. When you are already working in that function, add the missing assertion; otherwise report it to the user.
 * `Fixed` and `Improved`: the change paid down debt. Report them; once merged, the base holds the floor.
 * `Unchanged`: old debt, not this change's. Do not fix it inside an unrelated change unless the user asks.
 * `Accepted`: a decision covers it (see Decisions). It never fails.
