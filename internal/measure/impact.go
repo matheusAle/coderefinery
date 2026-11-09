@@ -236,7 +236,8 @@ func (im *impactMode) guardLayers(opts Options, rep *Report, jobs []*job) {
 
 // mutants fills a mutants request's impact fields: changed functions by
 // the change set, the base's mutants run, and the changed tests: those the
-// base did not have, or living in a new or changed test file.
+// base did not have, or living in a new or changed test file (a Rust unit
+// test: in a source file whose change touches its inline test code).
 func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *ModuleReport, req *MutantsRequest) error {
 	ch := im.changes
 	req.Changed = func(p string, lo, hi int) bool {
@@ -272,11 +273,21 @@ func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *M
 			inBase[t.Key] = true
 		}
 	}
+	// a Rust unit test lives in a source file: it changed when the file's
+	// change touches its inline test code, not when a source line changed
+	testCode := map[string]bool{}
+	if j.env.Module.Lang == "rust" {
+		for p, f := range ch.Files {
+			if strings.HasSuffix(p, ".rs") && !discover.IsTestFile(p) {
+				testCode[p] = impact.RustTestChange(j.env.Root, im.base.Commit, p, f)
+			}
+		}
+	}
 	for _, t := range head {
 		changed := !inBase[t.Key] || t.File != "" && ch.Files[t.File] != nil
 		if t.File == "" && j.env.Module.Lang == "rust" {
-			for p := range ch.Files {
-				changed = changed || strings.HasSuffix(p, ".rs") && impact.RustUnitTestIn(t.Key, strings.TrimPrefix(p, modulePrefix(j.env.Module.Rel)))
+			for p, touched := range testCode {
+				changed = changed || touched && impact.RustUnitTestIn(t.Key, strings.TrimPrefix(p, modulePrefix(j.env.Module.Rel)))
 			}
 		}
 		if changed {

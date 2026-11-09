@@ -249,42 +249,14 @@ func RustUnitTestIn(key, rel string) bool {
 	return mod == "" || strings.HasPrefix(testPath, mod+"::")
 }
 
-// isTestChange: a test file, or a Rust source file whose change reaches
-// its inline #[cfg(test)] module (by convention at the end of the file).
+// isTestChange: a test file, or a Rust source file whose change touches
+// its inline test code (RustTestChange); a change to the source lines of
+// such a file is selected by footprints like any other.
 func (s *Selection) isTestChange(in Input, p string, f *change.File) bool {
 	if discover.IsTestFile(p) {
 		return true
 	}
-	if in.Lang != "rust" {
-		return false
-	}
-	head := firstLineWith(readHead(in.Root, p), "#[cfg(test)]")
-	if head > 0 && touchesFrom(f, head, false) {
-		return true
-	}
-	if f.OldPath == "" {
-		return false
-	}
-	base := firstLineWith(showBase(in.Root, in.Base.Commit, f.OldPath), "#[cfg(test)]")
-	return base > 0 && touchesFrom(f, base, true)
-}
-
-// touchesFrom reports whether a hunk changes a line at or after from (base
-// side when old, else head side).
-func touchesFrom(f *change.File, from int, old bool) bool {
-	if f.Whole {
-		return true
-	}
-	for _, h := range f.Hunks {
-		start, n := h.NewStart, h.NewLines
-		if old {
-			start, n = h.OldStart, h.OldLines
-		}
-		if start+n-1 >= from || n == 0 && start >= from {
-			return true
-		}
-	}
-	return false
+	return in.Lang == "rust" && RustTestChange(in.Root, in.Base.Commit, p, f)
 }
 
 // sources picks the tests touching changed or deleted source code.
@@ -516,15 +488,6 @@ func readHead(root, p string) string {
 		return ""
 	}
 	return text
-}
-
-// firstLineWith is the 1-based line of the first occurrence of s (0: none).
-func firstLineWith(text, s string) int {
-	i := strings.Index(text, s)
-	if i < 0 {
-		return 0
-	}
-	return strings.Count(text[:i], "\n") + 1
 }
 
 func sortedKeys(set map[string]bool) []string {

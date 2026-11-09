@@ -29,29 +29,72 @@ def bar(y):
     return 4
 `
 
-// fixture is a git repo with calc.py and tests/test_calc.py committed, and
-// a store whose base snapshot of that commit holds three tests:
-// test_foo runs foo (lines 1-3, arc 2>3), test_bar runs bar (lines 6-8,
-// arc 7>8), test_none has no footprint. Line 5 is executed at import
-// (def lines are 1 and 6: coverage hit 1, 5?, 6 here: 1 and 6 are the
-// import-time lines no test owns).
+// fixture is a git repo whose base commit a store snapshot measured (one
+// module, one footprinted source file).
 type fixture struct {
 	root   string
 	commit string
+	lang   string
 	s      *store.Store
 	base   *Base
 	runs   ModuleRuns
 }
 
+// seed is what a fixture's repo and base snapshot hold: the committed
+// files, the module's language and tool, and the layers of one source file
+// (path, its line count, units; coverage, footprints and targets built from
+// its file version and the units' ordinals; nil: none).
+type seed struct {
+	files      map[string]string
+	lang, tool string
+	path       string
+	lines      int
+	units      []store.Unit
+	tests      []store.Test
+	coverage   func(fv int64, ords map[string]int) []store.FileCoverage
+	footprints func(fv int64, ords map[string]int) []store.Footprint
+	targets    func(fv int64) []store.Target
+}
+
+// newFixture: calc.py and tests/test_calc.py committed, and a base
+// snapshot of that commit holding three tests: test_foo runs foo (lines
+// 1-3, arc 2>3), test_bar runs bar (lines 6-8, arc 7>8), test_none has no
+// footprint. Line 5 is executed at import (def lines are 1 and 6: coverage
+// hit 1, 5?, 6 here: 1 and 6 are the import-time lines no test owns).
 func newFixture(t *testing.T) *fixture {
+	return seedFixture(t, seed{
+		files: map[string]string{"calc.py": calcBase, "tests/test_calc.py": "def test_foo():\n    pass\n"},
+		lang:  "python", tool: "pytest", path: "calc.py", lines: 9,
+		units: []store.Unit{{UID: "2>3", Kind: "arc", Line: 2, To: 3}, {UID: "2>4", Kind: "arc", Line: 2, To: 4},
+			{UID: "7>8", Kind: "arc", Line: 7, To: 8}, {UID: "7>9", Kind: "arc", Line: 7, To: 9}},
+		tests: []store.Test{{Key: "tests/test_calc.py::test_foo", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.2},
+			{Key: "tests/test_calc.py::test_bar", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.1},
+			{Key: "tests/other.py::test_none", File: "tests/other.py", Status: store.TestPass, Duration: 0.3}},
+		coverage: func(fv int64, ords map[string]int) []store.FileCoverage {
+			return []store.FileCoverage{{FileVersion: fv, Granularity: "branch", Exec: store.BitsOf(1, 2, 3, 4, 6, 7, 8, 9),
+				Hit: store.BitsOf(1, 2, 3, 6, 7, 8), Units: store.BitsOf(0, 1, 2, 3), Taken: store.BitsOf(ords["2>3"], ords["7>8"])}}
+		},
+		footprints: func(fv int64, ords map[string]int) []store.Footprint {
+			return []store.Footprint{
+				{Test: "tests/test_calc.py::test_foo", FileVersion: fv, Lines: store.BitsOf(2, 3), Units: store.BitsOf(ords["2>3"])},
+				{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Lines: store.BitsOf(7, 8), Units: store.BitsOf(ords["7>8"])}}
+		},
+		targets: func(fv int64) []store.Target {
+			return []store.Target{{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Line: 6, Name: "bar"}}
+		},
+	})
+}
+
+func seedFixture(t *testing.T, sd seed) *fixture {
 	t.Helper()
 	root := filepath.Join(discover.Resolve(t.TempDir()), "proj")
 	if err := os.MkdirAll(root, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	testutil.InitRepo(t, root)
-	testutil.WriteFile(t, filepath.Join(root, "calc.py"), calcBase)
-	testutil.WriteFile(t, filepath.Join(root, "tests", "test_calc.py"), "def test_foo():\n    pass\n")
+	for rel, text := range sd.files {
+		testutil.WriteFile(t, filepath.Join(root, filepath.FromSlash(rel)), text)
+	}
 	testutil.WriteFile(t, filepath.Join(root, ".gitignore"), "/.coderefinery/\n")
 	testutil.Git(t, root, "add", "-A")
 	testutil.Git(t, root, "commit", "-q", "-m", "base")
@@ -62,68 +105,54 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	units := []store.Unit{{UID: "2>3", Kind: "arc", Line: 2, To: 3}, {UID: "2>4", Kind: "arc", Line: 2, To: 4},
-		{UID: "7>8", Kind: "arc", Line: 7, To: 8}, {UID: "7>9", Kind: "arc", Line: 7, To: 9}}
 	err = s.Update(ctx, func(tx *store.Tx) error {
 		snap, err := tx.Snapshot(commit, "tree", false)
 		if err != nil {
 			return err
 		}
-		mod, err := tx.Module(".", "python", "pytest")
+		mod, err := tx.Module(".", sd.lang, sd.tool)
 		if err != nil {
 			return err
 		}
-		fv, err := tx.FileVersion("calc.py", "blob", 9)
+		fv, err := tx.FileVersion(sd.path, "blob", sd.lines)
 		if err != nil {
 			return err
 		}
-		ords, err := tx.Units(fv, units)
+		ords, err := tx.Units(fv, sd.units)
 		if err != nil {
 			return err
 		}
-		key := func(l store.Layer) store.RunKey {
-			return store.RunKey{Module: mod.ID, Layer: l, InputHash: "h", Producer: 1, Options: "{}"}
+		run := func(l store.Layer, write func(*store.RunWriter) error) error {
+			rw, err := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: l, InputHash: "h", Producer: 1, Options: "{}"})
+			if err != nil {
+				return err
+			}
+			if err := write(rw); err != nil {
+				return err
+			}
+			return rw.Finish(store.RunOK, "", 1)
 		}
-		tests := []store.Test{{Key: "tests/test_calc.py::test_foo", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.2},
-			{Key: "tests/test_calc.py::test_bar", File: "tests/test_calc.py", Status: store.TestPass, Duration: 0.1},
-			{Key: "tests/other.py::test_none", File: "tests/other.py", Status: store.TestPass, Duration: 0.3}}
-		res, err := tx.NewRun(snap.ID, key(store.Results))
+		if err := run(store.Results, func(rw *store.RunWriter) error { return rw.Tests(sd.tests) }); err != nil {
+			return err
+		}
+		if sd.coverage != nil {
+			if err := run(store.Coverage, func(rw *store.RunWriter) error { return rw.Coverage(sd.coverage(fv, ords)) }); err != nil {
+				return err
+			}
+		}
+		err = run(store.Footprints, func(rw *store.RunWriter) error {
+			if err := rw.Tests(sd.tests); err != nil {
+				return err
+			}
+			if err := rw.Footprints(sd.footprints(fv, ords)); err != nil {
+				return err
+			}
+			if sd.targets == nil {
+				return nil
+			}
+			return rw.Targets(sd.targets(fv))
+		})
 		if err != nil {
-			return err
-		}
-		if err := res.Tests(tests); err != nil {
-			return err
-		}
-		if err := res.Finish(store.RunOK, "", 1); err != nil {
-			return err
-		}
-		cov, err := tx.NewRun(snap.ID, key(store.Coverage))
-		if err != nil {
-			return err
-		}
-		if err := cov.Coverage([]store.FileCoverage{{FileVersion: fv, Granularity: "branch", Exec: store.BitsOf(1, 2, 3, 4, 6, 7, 8, 9),
-			Hit: store.BitsOf(1, 2, 3, 6, 7, 8), Units: store.BitsOf(0, 1, 2, 3), Taken: store.BitsOf(ords["2>3"], ords["7>8"])}}); err != nil {
-			return err
-		}
-		if err := cov.Finish(store.RunOK, "", 1); err != nil {
-			return err
-		}
-		fps, err := tx.NewRun(snap.ID, key(store.Footprints))
-		if err != nil {
-			return err
-		}
-		if err := fps.Tests(tests); err != nil {
-			return err
-		}
-		if err := fps.Footprints([]store.Footprint{
-			{Test: "tests/test_calc.py::test_foo", FileVersion: fv, Lines: store.BitsOf(2, 3), Units: store.BitsOf(ords["2>3"])},
-			{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Lines: store.BitsOf(7, 8), Units: store.BitsOf(ords["7>8"])}}); err != nil {
-			return err
-		}
-		if err := fps.Targets([]store.Target{{Test: "tests/test_calc.py::test_bar", FileVersion: fv, Line: 6, Name: "bar"}}); err != nil {
-			return err
-		}
-		if err := fps.Finish(store.RunOK, "", 1); err != nil {
 			return err
 		}
 		return tx.CompleteSnapshot(snap.ID)
@@ -135,11 +164,11 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil || base == nil {
 		t.Fatalf("locate: %v %v", base, err)
 	}
-	runs, ok := base.Module(".", "python")
+	runs, ok := base.Module(".", sd.lang)
 	if !ok || !runs.Has(store.Footprints) || runs.Has(store.Mutants) {
 		t.Fatalf("module runs %+v", runs)
 	}
-	return &fixture{root: root, commit: commit, s: s, base: base, runs: runs}
+	return &fixture{root: root, commit: commit, lang: sd.lang, s: s, base: base, runs: runs}
 }
 
 func (f *fixture) input(t *testing.T) Input {
@@ -148,7 +177,7 @@ func (f *fixture) input(t *testing.T) Input {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Input{Root: f.root, Base: f.base, Runs: f.runs, Changes: ch, Module: ".", Lang: "python",
+	return Input{Root: f.root, Base: f.base, Runs: f.runs, Changes: ch, Module: ".", Lang: f.lang,
 		Owns: func(string) bool { return true }, Ignore: []string{"**/*.md"}, FullRunOn: []string{"pyproject.toml"}}
 }
 
