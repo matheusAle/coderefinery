@@ -1,8 +1,9 @@
 package diff
 
 // The diff's text report: PR-friendly, the verdict first, then the totals
-// before → after, then one table per class (new, worsened, fixed,
-// improved, accepted; unchanged as a count), then what was not judged.
+// before → after, then one table per class (new, newly judged, worsened,
+// fixed, improved, accepted; unchanged as a count), then what was not
+// judged.
 
 import (
 	"fmt"
@@ -59,6 +60,7 @@ func (r *Result) WriteText(w io.Writer, verbose bool) {
 		title string
 	}{
 		{findings.New, "New: fails the ratchet"},
+		{findings.NewlyJudged, "Newly judged: never judged on the base, on lines this change did not touch; reported, passes"},
 		{findings.Worsened, "Worsened: " + worsened},
 		{findings.Fixed, "Fixed: the floor moves when this merges"},
 		{findings.Improved, "Improved: still over, but better"},
@@ -118,9 +120,10 @@ func verdict(exit int, o *Outcome) string {
 
 func counts(o *Outcome) string {
 	var parts []string
-	for _, c := range []findings.Status{findings.New, findings.Worsened, findings.Fixed, findings.Improved, findings.Unchanged} {
+	for _, c := range []findings.Status{findings.New, findings.NewlyJudged, findings.Worsened, findings.Fixed, findings.Improved,
+		findings.Unchanged} {
 		if n := o.Count(c); n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, c))
+			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ReplaceAll(string(c), "-", " ")))
 		}
 	}
 	if accepted := o.Count(findings.Accepted); accepted > 0 {

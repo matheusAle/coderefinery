@@ -627,7 +627,7 @@ func appendHistory(ctx context.Context, s *store.Store, snap store.Snapshot, too
 			totals[key] = *t.After
 		}
 	}
-	for _, c := range []findings.Status{findings.New, findings.Worsened, findings.Improved, findings.Fixed} {
+	for _, c := range []findings.Status{findings.New, findings.NewlyJudged, findings.Worsened, findings.Improved, findings.Fixed} {
 		totals[string(c)] = float64(o.Count(c))
 	}
 	return history.Append(ctx, s, history.Entry{Event: history.Diff, Commit: snap.Commit, Tree: snap.Tree, Snapshot: snap.ID,

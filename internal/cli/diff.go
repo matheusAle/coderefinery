@@ -20,6 +20,9 @@ REF; default diff.base, origin/main, else main), finding by finding, and fail on
 on what this change made worse. Old debt never blocks; every fix becomes the floor.
 
   new        over a threshold here, absent or under on the base    fails (exit 3)
+  newly      a survivor in a function the base never mutation-     reported; never fails
+  judged     tested, on a line this change did not touch (on a
+             line it changed: new)
   worsened   over on both, worse here (CRAP up, mutation score of a
              function down, an existing test now shadowed)          reported; fails
                                                                     with ratchet.worsened=fail

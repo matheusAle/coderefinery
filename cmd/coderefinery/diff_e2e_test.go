@@ -3,8 +3,9 @@ package main
 // End to end: `coderefinery diff` on scripted git repositories of a small
 // Go module (docs/design-cli.md §7, diff cases): the base measured in the
 // store, from a bundle or in a temporary checkout; new, worsened, fixed,
-// improved, unchanged, renamed, moved and accepted findings; a missing
-// layer.
+// improved, unchanged, renamed, moved and accepted findings; survivors of
+// a function the base never mutation-tested (new or newly judged); a
+// missing layer.
 
 import (
 	"encoding/json"
@@ -89,6 +90,8 @@ type diffed struct {
 				Class    findings.Status `json:"class"`
 				Key      findings.Key    `json:"key"`
 				From     findings.Key    `json:"from"`
+				Line     int             `json:"line"`
+				Note     string          `json:"note"`
 				Before   *float64        `json:"before"`
 				After    *float64        `json:"after"`
 				Gates    bool            `json:"gates"`
@@ -448,6 +451,17 @@ func TestDiffAppendsAHistoryLine(t *testing.T) {
 	writeCalc(t, dir, "calc.go", branchy("Grade", 9), branchy("Late", 12))
 	wantExit(t, diffRun(t, dir, "--base", "main"), 3)
 
+	last := lastDiffLine(t, dir)
+	totals, _ := last["totals"].(map[string]any)
+	if totals["regressions"] != 1.0 || totals["crap_over"] != 2.0 || totals["new"] != 1.0 || last["branch"] != "feature" ||
+		last["tool"] != "v0.0.0-test" {
+		t.Fatalf("history line %v", last)
+	}
+}
+
+// lastDiffLine is the last diff line of the history.
+func lastDiffLine(t *testing.T, dir string) map[string]any {
+	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(dir, ".coderefinery", "history", "*.jsonl"))
 	var last map[string]any
 	for _, f := range files {
@@ -461,9 +475,199 @@ func TestDiffAppendsAHistoryLine(t *testing.T) {
 	if last == nil {
 		t.Fatalf("no diff line in %v", files)
 	}
-	totals, _ := last["totals"].(map[string]any)
-	if totals["regressions"] != 1.0 || totals["crap_over"] != 2.0 || totals["new"] != 1.0 || last["branch"] != "feature" ||
-		last["tool"] != "v0.0.0-test" {
-		t.Fatalf("history line %v", last)
+	return last
+}
+
+// lastDiffTotals is the totals of the history's last diff line.
+func lastDiffTotals(t *testing.T, dir string) map[string]float64 {
+	t.Helper()
+	raw, _ := lastDiffLine(t, dir)["totals"].(map[string]any)
+	out := map[string]float64{}
+	for k, v := range raw {
+		out[k], _ = v.(float64)
+	}
+	return out
+}
+
+// versionCalc is calc.go of the never-judged scenario: Valid on line 4
+// (the only line the base mutates), Version's condition on line 8, its
+// early return on line 9, its sum on line 11, then Grade.
+func versionCalc(cond, early string, gradeCases int) string {
+	return "package calc\n\n// Valid reports whether v is a version number.\nfunc Valid(v int) bool { return v > 0 }\n\n" +
+		"// Version is major.minor as one number, -1 when either is negative.\nfunc Version(major, minor int) int {\n" +
+		"\t" + cond + " {\n\t\t" + early + "\n\t}\n\treturn major*100 + minor\n}\n\n" + branchy("Grade", gradeCases)
+}
+
+// versionTests checks Version with a negative pair and, when sum, the
+// exact sum (weak: only that it is not 0).
+func versionTests(sum bool) string {
+	check := "Version(1, 2) != 102"
+	if !sum {
+		check = "Version(1, 2) == 0"
+	}
+	return "package calc\n\nimport \"testing\"\n\nfunc TestValid(t *testing.T) {\n\tif !Valid(1) || Valid(0) {\n\t\tt.Fatal(\"valid\")\n\t}\n}\n\n" +
+		"func TestVersion(t *testing.T) {\n\tif Version(-1, -1) != -1 || " + check + " {\n\t\tt.Fatal(\"version\")\n\t}\n}\n"
+}
+
+const (
+	versionCond  = "if major < 0 || minor < 0"
+	versionEarly = "return -1"
+	versionFn    = "survivor:calc.go#example.com/proj/defn/Version#"
+	versionOr    = versionFn + "logical:||→&&#0" // Version(-1, -1) and Version(1, 2) cannot tell || from &&
+)
+
+// versionSurvivors is "<class> line <n>" of each Version survivor entry
+// (its key's mutation sites), and whether one is the || → && site.
+func (d diffed) versionSurvivors() (classes map[string]int, or bool) {
+	classes = map[string]int{}
+	for _, e := range d.r.Ratchet.Entries {
+		if strings.HasPrefix(string(e.Key), versionFn) {
+			classes[fmt.Sprintf("%s line %d gates=%v", e.Class, e.Line, e.Gates)]++
+			or = or || e.Key == versionOr
+		}
+	}
+	return classes, or
+}
+
+// otherClasses is classes() without Version's survivors.
+func (d diffed) otherClasses() []string {
+	var out []string
+	for _, c := range d.classes() {
+		if !strings.Contains(c, versionFn) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs mutants on the base and each change")
+	}
+	dir := filepath.Join(discover.Resolve(t.TempDir()), "proj")
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InitRepo(t, dir)
+	testutil.WriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/proj\n\ngo 1.21\n")
+	testutil.WriteFile(t, filepath.Join(dir, ".gitignore"), "/.coderefinery/*\n!/.coderefinery/history/\n")
+	testutil.WriteFile(t, filepath.Join(dir, "calc.go"), versionCalc(versionCond, versionEarly, 9))
+	testutil.WriteFile(t, filepath.Join(dir, "calc_test.go"), versionTests(true))
+	commitAll(t, dir, "base")
+	testutil.Git(t, dir, "branch", "-M", "main")
+	// The base mutates Valid only (line 4): Version was never mutation-tested there.
+	measureOK(t, dir, "--mutants=all", "--lines", "4")
+	for _, cmd := range []string{"assay", "refine"} {
+		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
+		}
+	}
+	setCalc := func(cond, early string, gradeCases int) {
+		testutil.WriteFile(t, filepath.Join(dir, "calc.go"), versionCalc(cond, early, gradeCases))
+	}
+
+	// (a) The change rewrites the condition line: its survivors are new.
+	testutil.Git(t, dir, "checkout", "-q", "-b", "swap")
+	setCalc("if minor < 0 || major < 0", versionEarly, 9)
+	d := diffRun(t, dir, "--base", "main")
+	wantExit(t, d, 3)
+	got, or := d.versionSurvivors()
+	if n := got["new line 8 gates=true"]; n == 0 || len(got) != 1 || !or {
+		t.Fatalf("Version survivors %v (|| → && among them: %v), want every one new on line 8 and gating\nstderr:\n%s", got, or, d.stderr)
+	}
+	for _, e := range d.r.Ratchet.Entries {
+		if e.Key == versionOr && e.Note != "not mutation-tested on the base; on a changed line" {
+			t.Fatalf("new survivor note %q", e.Note)
+		}
+	}
+	if others := d.otherClasses(); !slices.Equal(others, []string{"fixed zero-kill:example.com/proj::TestVersion", "unchanged " + crapGrade}) {
+		t.Fatalf("other entries %q", others)
+	}
+
+	// (b) The change edits another line of Version (and makes Grade worse):
+	// Version's survivors are newly judged and pass; Grade is worsened.
+	testutil.Git(t, dir, "checkout", "-q", "-f", "main")
+	testutil.Git(t, dir, "checkout", "-q", "-b", "feature")
+	setCalc(versionCond, versionEarly+" // either is negative", 11)
+	d = diffRun(t, dir, "--base", "main")
+	wantExit(t, d, 0)
+	got, or = d.versionSurvivors()
+	judged := got["newly-judged line 8 gates=false"]
+	if judged == 0 || len(got) != 1 || !or {
+		t.Fatalf("Version survivors %v (|| → && among them: %v), want every one newly judged on line 8, not gating\nstderr:\n%s", got, or, d.stderr)
+	}
+	if others := d.otherClasses(); !slices.Equal(others, []string{"fixed zero-kill:example.com/proj::TestVersion", "worsened " + crapGrade}) {
+		t.Fatalf("other entries %q", others)
+	}
+	if d.r.Ratchet.Regressions != 0 || d.total("survivor") != fmt.Sprintf("0 → %d", judged) {
+		t.Fatalf("regressions %d, survivors %s", d.r.Ratchet.Regressions, d.total("survivor"))
+	}
+	code, stdout, _ := runCapture([]string{"diff", "--root", dir, "--base", "main", "--no-measure"}, "v0.0.0-test")
+	for _, want := range []string{fmt.Sprintf("ratchet: PASS · %d newly judged · 1 worsened · 1 fixed", judged),
+		fmt.Sprintf("Newly judged: never judged on the base, on lines this change did not touch; reported, passes (%d)", judged),
+		string(findings.Key(versionOr).Short()), "not mutation-tested on the base"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text report lacks %q:\n%s", want, stdout)
+		}
+	}
+	if code != 0 {
+		t.Fatalf("text diff exit %d, want 0", code)
+	}
+	if totals := lastDiffTotals(t, dir); totals["newly-judged"] != float64(judged) || totals["new"] != 0 || totals["regressions"] != 0 {
+		t.Fatalf("history line totals %v, want %d newly judged, no new", totals, judged)
+	}
+	// ratchet.worsened=fail fails on Grade only: newly judged never fails.
+	d = diffRun(t, dir, "--base", "main", "--no-measure", "--set", "ratchet.worsened=fail")
+	wantExit(t, d, 3)
+	var gating []string
+	for _, e := range d.r.Ratchet.Entries {
+		if e.Gates {
+			gating = append(gating, string(e.Class)+" "+string(e.Key))
+		}
+	}
+	if !slices.Equal(gating, []string{"worsened " + crapGrade}) || d.r.Ratchet.Regressions != 1 {
+		t.Fatalf("with ratchet.worsened=fail, gating %q (regressions %d)", gating, d.r.Ratchet.Regressions)
+	}
+
+	// (c) Merged, and main mutation-tested in full: the next change that
+	// edits Version finds its survivors unchanged.
+	commitAll(t, dir, "comment, Grade")
+	testutil.Git(t, dir, "checkout", "-q", "main")
+	testutil.Git(t, dir, "merge", "-q", "--ff-only", "feature")
+	measureOK(t, dir, "--mutants=all")
+	for _, cmd := range []string{"assay", "refine"} {
+		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
+		}
+	}
+	testutil.Git(t, dir, "checkout", "-q", "-b", "next")
+	setCalc(versionCond, versionEarly+" // a negative part", 11)
+	d = diffRun(t, dir, "--base", "main")
+	wantExit(t, d, 0)
+	if got, or = d.versionSurvivors(); got["unchanged line 8 gates=false"] != judged || len(got) != 1 || !or {
+		t.Fatalf("Version survivors %v, want the %d of (b) unchanged\nstderr:\n%s", got, judged, d.stderr)
+	}
+	if others := d.otherClasses(); !slices.Equal(others, []string{"unchanged " + crapGrade}) {
+		t.Fatalf("other entries %q", others)
+	}
+
+	// (d) A weaker test: Version's sum line, untouched by the change, now
+	// has survivors. The base judged Version, so they are new (not newly
+	// judged) and its mutation score is worsened.
+	testutil.WriteFile(t, filepath.Join(dir, "calc_test.go"), versionTests(false))
+	d = diffRun(t, dir, "--base", "main")
+	wantExit(t, d, 3)
+	got, _ = d.versionSurvivors()
+	if got["new line 11 gates=true"] == 0 || got["unchanged line 8 gates=false"] != judged || len(got) != 2 {
+		t.Fatalf("Version survivors %v, want the sum line's new and the condition's %d unchanged\nstderr:\n%s", got, judged, d.stderr)
+	}
+	worse := false
+	for _, e := range d.r.Ratchet.Entries {
+		if e.Key == "survivor:calc.go#example.com/proj/defn/Version" {
+			worse = e.Class == findings.Worsened && *e.After < *e.Before && !e.Gates
+		}
+	}
+	if !worse {
+		t.Fatalf("no worsened Version mutation score: %q", d.classes())
 	}
 }
