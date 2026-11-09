@@ -341,6 +341,7 @@ func (j *judge) matrix() {
 	j.leftOut = map[string][]string{}
 	j.testFile = map[string]string{}
 	known := map[string]bool{}
+	typeOnly := j.typeOnly()
 	for _, t := range d.tests {
 		c := testresult.Case{ID: t.Key, Locator: t.Locator, File: t.File, Suite: t.Suite, Name: t.Name, Base: t.Base,
 			Status: testresult.Status(t.Status), Duration: t.Duration, Failure: t.Failure}
@@ -355,6 +356,9 @@ func (j *judge) matrix() {
 			continue
 		case t.Status != store.TestPass:
 			j.leftOut["failing"] = append(j.leftOut["failing"], t.Key)
+			continue
+		case typeOnly[t.Key]:
+			j.leftOut[typeOnlyWhy] = append(j.leftOut[typeOnlyWhy], t.Key)
 			continue
 		}
 		known[t.Key] = true
@@ -392,7 +396,7 @@ func (j *judge) matrix() {
 			case known[id]:
 				tm.KilledBy = append(tm.KilledBy, id)
 				m.Kills[id] = append(m.Kills[id], i)
-			case d.unstable[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id):
+			case d.unstable[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id]:
 			default:
 				stale[id] = true
 			}
@@ -445,6 +449,22 @@ func (j *judge) matrix() {
 	for _, r := range j.rows {
 		j.rowKills[r.ID] = r.KillIndices()
 	}
+}
+
+// typeOnlyWhy is the left-out reason of the tests that assert types only.
+const typeOnlyWhy = "type-only"
+
+// typeOnly is the passing tests that assert types and nothing at run time
+// (footprint.TypeOnly): mutation cannot judge them, so they are left out
+// of the math and listed apart.
+func (j *judge) typeOnly() map[string]bool {
+	var cases []footprint.Case
+	for _, t := range j.d.tests {
+		if t.Status == store.TestPass {
+			cases = append(cases, footprint.Case{ID: t.Key, Base: t.Base, File: t.File, Suite: t.Suite, Name: t.Name})
+		}
+	}
+	return footprint.TypeOnly(j.root, cases)
 }
 
 // footprintReport runs the footprint analysis over the case matrix (per

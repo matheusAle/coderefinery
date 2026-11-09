@@ -191,7 +191,8 @@ func (j *judge) kills() error {
 // leftOutSection lists the tests left out of the math: worker-unstable
 // (they fail in an unmutated mutation worker, so mutate credited them with
 // nothing; docs/design-cli.md §6 bug 5), failing, skipped. Fix them, do
-// not delete them.
+// not delete them. Type-only tests are listed in their own section: not
+// judged by mutation, nothing to fix.
 func (j *judge) leftOutSection() {
 	tb := report.NewTable("ID", "Test", "Left out")
 	n := 0
@@ -205,11 +206,20 @@ func (j *judge) leftOutSection() {
 			n++
 		}
 	}
-	if n == 0 {
-		return
+	if n > 0 {
+		j.res.Text = append(j.res.Text, report.Section{Name: "left-out", Title: "Left out of the math",
+			Summary: fmt.Sprintf("%d %s; fix %s, do not delete %s", n, plural(n, "test", "tests"), plural(n, "it", "them"), plural(n, "it", "them")), Table: tb})
 	}
-	j.res.Text = append(j.res.Text, report.Section{Name: "left-out", Title: "Left out of the math",
-		Summary: fmt.Sprintf("%d %s; fix %s, do not delete %s", n, plural(n, "test", "tests"), plural(n, "it", "them"), plural(n, "it", "them")), Table: tb})
+	if types := j.leftOut[typeOnlyWhy]; len(types) > 0 {
+		tb := report.NewTable("ID", "Test", "Not judged")
+		for _, id := range types {
+			j.row(tb, "", []string{j.caseFile(id)}, "", id, "asserts types only")
+		}
+		n := len(types)
+		j.res.Text = append(j.res.Text, report.Section{Name: typeOnlyWhy, Title: "Type-only tests",
+			Summary: fmt.Sprintf("%d %s %s types only; mutation cannot judge %s (the type checker does)", n, plural(n, "test", "tests"),
+				plural(n, "asserts", "assert"), plural(n, "it", "them")), Table: tb})
+	}
 }
 
 func firstLine(s string) string {

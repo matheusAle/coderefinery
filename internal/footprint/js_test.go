@@ -467,3 +467,39 @@ func TestJSTargetsFollowBarrelReExports(t *testing.T) {
 		t.Errorf("targets\n got %+v\nwant %+v", got, want)
 	}
 }
+
+func TestTypeOnlyTestsAssertTypesAndNothingAtRunTime(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "test/a.test.ts"), `test('satisfies', () => {
+  const x = f() satisfies number;
+});
+test('ts-expect-error', () => {
+  // @ts-expect-error
+  f('wrong');
+});
+test('tsd', () => {
+  expectType<number>(f());
+  expectError(f('x'));
+});
+test('runtime', () => {
+  expect(f()).toBe(1);
+});
+test('nothing', () => {
+  f();
+});
+describe('d', () => {
+  it('assert and type', () => {
+    assertType<number>(f());
+    assert.equal(f(), 1);
+  });
+});
+`, 0o666)
+	c := func(suite []string, name string) Case {
+		return Case{ID: name, File: "test/a.test.ts", Suite: suite, Name: name}
+	}
+	got := TypeOnly(root, []Case{c(nil, "satisfies"), c(nil, "ts-expect-error"), c(nil, "tsd"), c(nil, "runtime"), c(nil, "nothing"),
+		c([]string{"d"}, "assert and type"), {ID: "py", File: "tests/test_a.py", Name: "test_a"}})
+	if want := map[string]bool{"satisfies": true, "ts-expect-error": true, "tsd": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("type-only %v, want %v", got, want)
+	}
+}

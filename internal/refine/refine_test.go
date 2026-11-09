@@ -429,3 +429,62 @@ func TestFiltersNarrowWhatIsListed(t *testing.T) {
 		t.Errorf("shown %v, want %v", got, want)
 	}
 }
+
+// ts-pattern (2026-11-09 re-benchmark): 168 of 177 zero-kill cases assert
+// types only (`type t = Expect<Equal<…>>`); runtime mutants cannot judge
+// them. They are listed apart, out of the zero-kill and shadowed math.
+const typesTest = `import { match } from '../src';
+
+describe('types', () => {
+  it('infers the narrowed type', () => {
+    const f = (x: 1 | 2) => match(x).with(1, (v) => v).otherwise(() => 0);
+    type t = Expect<Equal<ReturnType<typeof f>, 0 | 1>>;
+  });
+
+  it('checks with expectTypeOf', () => {
+    expectTypeOf(match(1).with(1, () => 'a').exhaustive()).toEqualTypeOf<string>();
+  });
+
+  it('runs and checks a type', () => {
+    type t = Expect<Equal<1, 1>>;
+    expect(match(1).with(1, () => 'a').exhaustive()).toBe('a');
+  });
+});
+`
+
+func TestTypeOnlyTestsAreListedApartAndLeftOutOfTheMath(t *testing.T) {
+	w := newWorld(t)
+	write(t, w.root, "tests/types.test.ts", typesTest)
+	m := algoMeasured()
+	ts := func(name string) store.Test {
+		return store.Test{Key: "tests/types.test.ts::types::" + name, Locator: "tests/types.test.ts", File: "tests/types.test.ts",
+			Suite: []string{"types"}, Name: name, Base: "tests/types.test.ts::types::" + name, Status: store.TestPass, Duration: 0.01}
+	}
+	m.tests = append(m.tests, ts("infers the narrowed type"), ts("checks with expectTypeOf"), ts("runs and checks a type"))
+	w.store(t, m)
+	res := run(t, w, nil)
+	rows := killRows(t, res)
+	for _, name := range []string{"infers the narrowed type", "checks with expectTypeOf"} {
+		if _, ok := rows["tests/types.test.ts::types::"+name]; ok {
+			t.Errorf("a type-only test is no row: %s", name)
+		}
+	}
+	sec := res.Sections[Kills].(map[string]any)
+	if lo := sec["left_out"].(map[string][]string); !reflect.DeepEqual(lo["type-only"],
+		[]string{"tests/types.test.ts::types::checks with expectTypeOf", "tests/types.test.ts::types::infers the narrowed type"}) {
+		t.Errorf("left out: %v", lo)
+	}
+	got := keys(res.Findings)
+	want := []string{"shadowed:" + pkg + "FuzzMatch", "survivor:algo/algo.go#algo/defn/Match#comparison:len(a)→len(b)#0",
+		"zero-kill:" + pkg + "TestShort", "zero-kill:tests/types.test.ts::types::runs and checks a type"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("findings:\n got %v\nwant %v", got, want)
+	}
+	var out bytes.Buffer
+	report.Text{Sections: res.Text}.Write(&out)
+	if !strings.Contains(out.String(), "Type-only tests: 2 tests assert types only; mutation cannot judge them (the type checker does)\n") ||
+		!strings.Contains(out.String(), "tests/types.test.ts::types::infers the narrowed type") ||
+		strings.Contains(out.String(), "Left out of the math: 3") {
+		t.Errorf("text:\n%s", out.String())
+	}
+}

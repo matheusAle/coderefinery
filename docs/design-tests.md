@@ -175,7 +175,10 @@ kills>0) = the same greedy algorithm run over that row's kills using only cover 
 printed, then `+N`. Deleting every shadowed row keeps the killed set. A zero-unique row in the cover is
 reported but is not an offender, because the cover needs it. Flaky rows (`measure --repeat`),
 worker-unstable, failing and skipped tests are left out of the math and listed apart ("Left out of the
-math": fix them, don't delete them). Sentinel kills are counted only in a note. A killer id missing from
+math": fix them, don't delete them). **Type-only** tests (TS/JS cases holding a type assertion, `type t = Expect<…>`,
+`expectTypeOf`, `assertType`, tsd's `expectType`/`expectError`, `satisfies`, `// @ts-expect-error`, and no
+runtime `expect`/`assert`/`should`) are left out too and listed in their own section: the type
+checker judges them, runtime mutants cannot (ts-pattern 2026-11-09: 168 of 177 zero-kill cases). Sentinel kills are counted only in a note. A killer id missing from
 the results gets a note `refine: stale test id <id> …` and is dropped.
 
 **Level**, first match on the test file's lowercased path segments, then its name:
