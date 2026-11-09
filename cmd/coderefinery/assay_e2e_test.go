@@ -455,3 +455,32 @@ func TestAFileScopedMeasureKeepsTheCoverageOfTheModulesOtherFiles(t *testing.T) 
 		t.Fatalf("smoke: QuoteService has covered functions: %v", full.crapRows(t))
 	}
 }
+
+// 2026-11-09 re-benchmark, bug 9 (commons-cli): after a full measure, the
+// crap section was "not judged: missing coverage: run coderefinery measure"
+// because of src/site/*.js, which measure lists as not measured (no
+// package.json above them). Running measure again changes nothing: the
+// reason names measure's own, per file (design-cli §2.5).
+func TestAssayNamesWhyMeasureLeftAFileOut(t *testing.T) {
+	root := copyFixture(t, "go")
+	testutil.WriteFile(t, filepath.Join(root, "site", "a.js"), "function a(x) {\n  return x ? 1 : 2;\n}\n")
+	testutil.WriteFile(t, filepath.Join(root, "site", "b.js"), "function b(x) {\n  return x ? 3 : 4;\n}\n")
+	m := measureRun(t, root)
+	if m.code != 0 || len(m.doc.Sections.Unmeasured) != 2 {
+		t.Fatalf("measure exit %d, unmeasured %+v\n%s", m.code, m.doc.Sections.Unmeasured, m.stderr)
+	}
+	a := assayRun(t, root, oracle...) // every function a row
+	want := "missing coverage: not measured (no package.json above it): site/a.js, site/b.js"
+	if len(a.doc.NotJudged) != 1 || a.doc.NotJudged[0].Reason != want {
+		t.Fatalf("not judged %+v, want %q", a.doc.NotJudged, want)
+	}
+	judged := 0
+	for _, row := range a.crapRows(t) {
+		if !strings.Contains(row, "cov=nil") {
+			judged++
+		}
+	}
+	if judged == 0 {
+		t.Errorf("smoke: the Go files are judged: %v", a.crapRows(t))
+	}
+}

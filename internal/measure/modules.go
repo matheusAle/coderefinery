@@ -77,6 +77,33 @@ func moduleOf(root, file string, l Language) (string, string) {
 	return testplan.NearestMarker(file, root, l.Markers()...), ""
 }
 
+// placeOf is a file's language and module dir, or (dir "") why measure
+// leaves it out: no plan for its language, or its plan finds no module.
+// lang is "" for a file of no language.
+func placeOf(root, file string) (lang, dir, note string) {
+	lang = discover.LanguageOf(file)
+	if lang == "" {
+		return "", "", ""
+	}
+	l, ok := Lookup(lang)
+	if !ok {
+		return lang, "", "no measure plan for " + lang + " yet: pass --test-command"
+	}
+	dir, note = moduleOf(root, file, l)
+	return lang, dir, note
+}
+
+// Unmeasurable is why measure leaves a source file (absolute) out of every
+// module, as it lists it under "not measured"; "" when a module holds it.
+// assay names it instead of asking for a measure that would change nothing
+// (2026-11-09 re-benchmark, bug 9).
+func Unmeasurable(root, file string) string {
+	if lang, dir, note := placeOf(root, file); lang != "" && dir == "" {
+		return note
+	}
+	return ""
+}
+
 // group puts files into modules by (language, module dir), sorted by
 // language then dir; files of languages with no plan, or that their plan
 // leaves out, are Unmeasured.
@@ -84,16 +111,10 @@ func group(root string, files []string) ([]Module, []Unmeasured) {
 	byKey := map[string]*Module{}
 	var unmeasured []Unmeasured
 	for _, f := range files {
-		lang := discover.LanguageOf(f)
+		lang, dir, note := placeOf(root, f)
 		if lang == "" {
 			continue
 		}
-		l, ok := Lookup(lang)
-		if !ok {
-			unmeasured = append(unmeasured, Unmeasured{File: rel(root, f), Note: "no measure plan for " + lang + " yet: pass --test-command"})
-			continue
-		}
-		dir, note := moduleOf(root, f, l)
 		if dir == "" {
 			unmeasured = append(unmeasured, Unmeasured{File: rel(root, f), Note: note})
 			continue
