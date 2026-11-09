@@ -180,13 +180,35 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 		}
 		return whole(ctx, s, tree, opts, j, mr, stderr, why)
 	}
-	mr.Impact.Ran = len(fresh.Tests)
-	mr.Impact.Carried = len(merged.Tests)
+	mr.Impact.Ran, mr.Impact.Carried = impactCounts(o.results, fresh.Tests, merged.Tests)
 	merge(&o, doc, merged)
 	j.plan.Footprints = func() (*footprint.Doc, error) { return doc, nil }
 	mr.Note = joinNotes(mr.Note, fmt.Sprintf("impact: ran %d %s, carried %d from the base %s", mr.Impact.Ran,
 		plural(mr.Impact.Ran, "test", "tests"), mr.Impact.Carried, impact.Short(mr.Impact.Base)))
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+}
+
+// impactCounts is the tests the selected run reported and those carried
+// from the base, parent rows (Go tests holding subtests) left out as the
+// base's Total leaves them out (final benchmark 2026-11-09, bug 3: fzf
+// "ran 1, carried 293" of 286).
+func impactCounts(run *testresult.Run, fresh map[string]bool, carried []store.Test) (int, int) {
+	parents := map[string]bool{}
+	for _, c := range run.Cases {
+		parents[c.ID] = parents[c.ID] || c.Parent
+	}
+	ran, kept := 0, 0
+	for id := range fresh {
+		if !parents[id] {
+			ran++
+		}
+	}
+	for _, t := range carried {
+		if !t.Parent {
+			kept++
+		}
+	}
+	return ran, kept
 }
 
 // whole measures the module in full instead of the selection (why: what

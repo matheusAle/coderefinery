@@ -12,6 +12,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -116,5 +117,20 @@ func TestImpactFailsWhenTheHeadLacksALayerTheBaseHad(t *testing.T) {
 	}
 	if m.Tests != (Counts{Pass: 2}) {
 		t.Errorf("smoke: the whole module still ran: %+v", m.Tests)
+	}
+}
+
+// Final benchmark 2026-11-09, bug 3: a Go parent row (a test holding
+// subtests) is neither a ran nor a carried test, as it is not in Total.
+func TestImpactCountsLeaveParentRowsOutAsTheTotalDoes(t *testing.T) {
+	run := &testresult.Run{Cases: []testresult.Case{{ID: "pkg/TestTable", Parent: true}, {ID: "pkg/TestTable/a"}}}
+	fresh := map[string]bool{"pkg/TestTable": true, "pkg/TestTable/a": true}
+	carried := []store.Test{{Key: "pkg/TestOther", Parent: true}, {Key: "pkg/TestOther/x"}, {Key: "pkg/TestOther/y"}, {Key: "pkg/TestPlain"}}
+	ran, kept := impactCounts(run, fresh, carried)
+	if ran != 1 || kept != 3 {
+		t.Fatalf("ran %d carried %d; want 1 (TestTable/a) and 3 (TestOther/x, TestOther/y, TestPlain)", ran, kept)
+	}
+	if ran, kept := impactCounts(&testresult.Run{}, map[string]bool{}, nil); ran != 0 || kept != 0 {
+		t.Errorf("smoke: nothing ran or carried: %d %d", ran, kept)
 	}
 }
