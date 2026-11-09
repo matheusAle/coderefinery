@@ -416,11 +416,12 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
    published snapshot tightens it as improvements merge.
 
 CI (coderefinery's own, built: `ci.yml` job `ratchet`, docs/release.md "Store bundles"): main runs
-`measure --per-test` + assay + refine and `export --bundle`; wrangler (API token) uploads it to
+`measure --per-test` (with main's previous bundle: `--base <latest> --base-bundle <file> --mutants`,
+impact mode) + assay + refine and `export --bundle`; wrangler (API token) uploads it to
 `coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`, `stores/main/index`, last 30
-kept); PRs download the merge-base bundle the same way and run `diff --base-bundle <file>`. `--mutants=changed`
-joins once impact mode mutates only changed functions (today it re-runs every survivor; with no earlier
-mutants run, all 14k sites); then a weekly `--fresh --mutants=all` bounds drift.
+kept); PRs download the merge-base bundle the same way and run `diff --base-bundle <file>`. Mutants run only in
+functions a push or pull request changed (a first publish without a previous bundle has none: all 14k
+sites would run); a weekly `--fresh --mutants=all` bounding drift is still to add.
 **Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; an explicit
 `stores/` check and its `KEY` allowlist (`latest.json`, `vX.Y.Z/<file>`) 404 `stores/…` without a bucket
 read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps the plain file/URL contract.

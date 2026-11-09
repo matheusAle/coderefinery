@@ -90,12 +90,16 @@ npx --yes wrangler@4.158.0 r2 object delete coderefinery-releases/stores/_dryrun
 fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
 100 MB of R2.
 
-**Levels**: no `--mutants` yet. `--mutants=changed` carries only killed outcomes
-of unchanged functions, so every survivor re-runs on every push, and with no
-earlier mutants run it runs all 14,340 sites of the root module (~35 s each,
-measured locally). The mutants layer goes into `MEASURE_FLAGS` once impact mode
-(`measure --base`) mutates only changed functions; pull requests then follow,
-since diff measures the head at the levels of the base bundle.
+**Levels**: `--per-test`, and `--mutants` when main's previous bundle exists:
+the step "Previous main bundle" fetches `stores/main/latest` and its bundle,
+and main is measured with `measure --per-test --mutants --base <latest>
+--base-bundle <file>` (impact mode): only the tests the push can affect run,
+only the functions it changed are mutated, every other outcome is carried. A
+plain `--mutants` would run all 14,340 sites of the root module (~35 s each)
+with no previous outcomes, so the first publish (no previous bundle) measures
+without mutants; the mutants layer then grows with the functions each push
+changes. Pull requests follow, since diff measures the head at the levels of
+the base bundle (in impact mode too).
 
 **What is measured**: `.coderefinery/config.json` limits the plan to the root Go
 module (`cmd/`, `internal/`, `tools/`, without the embedded Java, JS and Python

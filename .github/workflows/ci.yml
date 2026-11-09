@@ -187,10 +187,11 @@ jobs:
       R2_BUCKET: coderefinery-releases
       WRANGLER: wrangler@4.158.0
       # Levels measured on main (a pull request is measured at the levels of
-      # its base bundle). No --mutants yet: --mutants=changed re-runs every
-      # survivor and, with no earlier mutants run, all 14k sites of the root
-      # module (~35 s each); it goes here once impact mode (measure --base)
-      # mutates only changed functions.
+      # its base bundle). With main's previous bundle, main is measured
+      # against it (measure --base, impact mode) and --mutants is added: only
+      # the functions the push changed are mutated, every other outcome is
+      # carried. Without one, --mutants stays out: there is nothing to carry
+      # and all 14k sites of the root module would run (~35 s each).
       MEASURE_FLAGS: --per-test
       BUNDLE_MAX_MB: 50 # a bundle is ~3 MB at --per-test
       KEEP_BUNDLES: 30 # main bundles kept in R2 (stores/main/index)
@@ -239,12 +240,45 @@ jobs:
           { echo "path=$path"; echo "prefix=$prefix"; echo "r2=$r2"; } >> "$GITHUB_OUTPUT"
 
       # Main path.
+      - name: Previous main bundle
+        if: steps.path.outputs.path == 'publish'
+        id: previous
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+        run: |
+          get() { # get KEY FILE: 0 found, 1 missing; anything else warns and counts as missing
+            local rc=0
+            .github/stores.sh get "$1" "$2" || rc=$?
+            if [ "$rc" -gt 1 ]; then echo "::warning::could not read $1 from R2 (exit $rc)"; fi
+            return $(( rc != 0 ))
+          }
+          if get "${PREFIX}main/latest" "$RUNNER_TEMP/latest" &&
+            latest=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest") &&
+            [[ $latest =~ ^[0-9a-f]{40}$ ]] && [ "$latest" != "$GITHUB_SHA" ] &&
+            git merge-base --is-ancestor "$latest" HEAD &&
+            get "$PREFIX$latest.bundle" "$RUNNER_TEMP/previous.bundle"; then
+            echo "previous main bundle: ${latest::12}"
+            { echo "sha=$latest"; echo "bundle=$RUNNER_TEMP/previous.bundle"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "no previous main bundle: measuring everything, without mutants"
+          fi
       - name: Measure, assay and refine coderefinery
         if: steps.path.outputs.path == 'publish'
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.sha }}
+          PREVIOUS_BUNDLE: ${{ steps.previous.outputs.bundle }}
         run: |
           source harness/env.sh
+          impact=()
+          if [ -n "$PREVIOUS" ]; then
+            # impact mode: the tests this push can affect run, the rest carry; only changed functions are mutated
+            impact=(--base "$PREVIOUS" --base-bundle "$PREVIOUS_BUNDLE")
+            MEASURE_FLAGS="$MEASURE_FLAGS --mutants"
+          fi
           # shellcheck disable=SC2086 # MEASURE_FLAGS is a list of flags
-          if ! bin/coderefinery measure $MEASURE_FLAGS > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
+          if ! bin/coderefinery measure $MEASURE_FLAGS "${impact[@]}" > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
             tail -n 80 "$RUNNER_TEMP/measure.log"
             cat "$RUNNER_TEMP/measure.txt"
             echo "::error::coderefinery measure failed on its own repository"
