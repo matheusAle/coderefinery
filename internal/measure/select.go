@@ -84,7 +84,11 @@ func goSelect(p *Plan, env Env, keys, files []string) {
 // nodeSelect passes the test files (module-relative; Jest takes regexps)
 // first on every test run step: after npm test's "--", or after "run".
 // Without whole files to run, --testNamePattern keeps only the selected
-// titles (a regexp of the leaf titles: a superset when titles repeat).
+// titles (a regexp of the leaf titles: a superset when titles repeat). The
+// runners match it against the describe path and the title joined by
+// spaces: an empty title (dropped from the id, whose last part is then its
+// describe) leaves a trailing space, and one outside any describe an empty
+// name (an id that is the file alone).
 func nodeSelect(p *Plan, env Env, keys, files []string) {
 	ids := append([]string(nil), keys...)
 	for _, f := range files {
@@ -98,6 +102,10 @@ func nodeSelect(p *Plan, env Env, keys, files []string) {
 		titles := map[string]bool{}
 		for _, k := range keys {
 			parts := strings.Split(k, "::")
+			if len(parts) == 1 {
+				titles["^"] = true
+				continue
+			}
 			titles[regexp.QuoteMeta(parts[len(parts)-1])] = true
 		}
 		names := make([]string, 0, len(titles))
@@ -105,7 +113,7 @@ func nodeSelect(p *Plan, env Env, keys, files []string) {
 			names = append(names, t)
 		}
 		sort.Strings(names)
-		filters = append(filters, "--testNamePattern=("+strings.Join(names, "|")+")$")
+		filters = append(filters, "--testNamePattern=("+strings.Join(names, "|")+") ?$")
 	}
 	for i := range p.Steps {
 		argv := p.Steps[i].Argv
