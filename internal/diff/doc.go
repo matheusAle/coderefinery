@@ -7,6 +7,10 @@
 //
 //   - new: over in the head, absent or under in the base. A regression:
 //     the diff fails (exit 3) unless a decision accepts it.
+//   - newly judged: a survivor in a function the base has no mutant of
+//     (never mutation-tested there), on a line the change did not add or
+//     modify. Old code judged for the first time: reported, never fails.
+//     On a changed line it is new.
 //   - worsened: over in both, the head worse (a higher CRAP, similarity
 //     or React metric; a lower mutation score of a function; a test that
 //     exists on the base and is now shadowed). Reported; it fails only

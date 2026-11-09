@@ -313,6 +313,10 @@ const (
 	Unchanged Status = "unchanged" // over in both, same value: old debt
 	Fixed     Status = "fixed"     // over in base, absent or under in head: an improvement
 	Accepted  Status = "accepted"  // covered by an active decision; never gates
+	// NewlyJudged is set by the diff: over in head, in a function the base
+	// never judged for its kind, on a line the change did not touch. Old
+	// code seen for the first time: reported, never gates.
+	NewlyJudged Status = "newly-judged"
 )
 
 // Classify compares one key's base and head findings (either may be nil).

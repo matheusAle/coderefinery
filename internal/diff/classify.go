@@ -6,6 +6,8 @@ package diff
 // head paths through git's rename map, and a function that moved (same
 // kind and subject, another file) is paired with its old key, so a rename
 // or a move keeps its findings instead of turning them into new + fixed.
+// A head survivor in a function the base never mutation-tested is new
+// only on a line the change wrote; elsewhere it is newly judged (warn).
 
 import (
 	"encoding/json"
@@ -81,7 +83,7 @@ type Acceptance struct {
 
 // Entry is one classified finding.
 type Entry struct {
-	Class    findings.Status   `json:"class"` // new, worsened, improved, unchanged, fixed
+	Class    findings.Status   `json:"class"` // new, newly-judged, worsened, improved, unchanged, fixed
 	Key      findings.Key      `json:"key"`   // the head key (the base key, renamed, for fixed)
 	Short    findings.Short    `json:"short"`
 	Kind     findings.Kind     `json:"kind"`
@@ -175,7 +177,8 @@ func DefaultLabels(crap, dry, jsx float64) map[findings.Kind]string {
 }
 
 // Classify applies the ratchet. The exit is 3 when an entry gates (a new
-// unaccepted finding; a worsened one too with Worsened "fail"), else 4
+// unaccepted finding; a worsened one too with Worsened "fail"; never a
+// newly judged one), else 4
 // when a gate section was judged on one side only or a gate.require layer
 // is missing, else 0.
 func Classify(in Input) *Outcome {
@@ -234,6 +237,9 @@ func Classify(in Input) *Outcome {
 			e.Class = findings.Classify(b, h)
 			if e.Class == "" {
 				continue
+			}
+			if e.Class == findings.New && kind == findings.Survivor {
+				firstJudged(&e, in, changes)
 			}
 			if e.Class == findings.New && kind == findings.Shadowed && in.Base.Tests[testOf(k, changes)] {
 				e.Class, e.Note = findings.Worsened, "newly shadowed: the test exists on the base"
@@ -361,6 +367,45 @@ func pairMoves(head, base map[findings.Key]findings.Finding, from map[findings.K
 	}
 }
 
+// firstJudged reclassifies a new survivor of a function the base has no
+// mutant of (it was never mutation-tested there, so its survivors were
+// never classified): new on a line the change added or modified, newly
+// judged on any other line. A function the base judged keeps the rule.
+func firstJudged(e *Entry, in Input, changes *change.Changes) {
+	ref := funcOf(e.Key, in.Head.Scores)
+	if ref == "" || baseScored(ref, in.Base.Scores, changes.Renames) {
+		return
+	}
+	if inChangedCode(*e.Head, changes) {
+		e.Note = "not mutation-tested on the base; on a changed line"
+		return
+	}
+	e.Class, e.Note = findings.NewlyJudged, "not mutation-tested on the base"
+}
+
+// funcOf is the function Ref of a mutant key: the longest of scores'
+// refs the key's subject starts with, then '#' ("" when none does).
+func funcOf(k findings.Key, scores map[string]Score) string {
+	best := ""
+	for ref := range scores {
+		if len(ref) > len(best) && strings.HasPrefix(k.Subject(), ref+"#") {
+			best = ref
+		}
+	}
+	return best
+}
+
+// baseScored reports whether the base has a mutant of the head function
+// ref (base paths moved onto the head's through renames).
+func baseScored(ref string, base map[string]Score, renames map[string]string) bool {
+	for b := range base {
+		if Rekey(findings.Key(string(findings.Survivor)+":"+b), renames).Subject() == ref {
+			return true
+		}
+	}
+	return false
+}
+
 // testOf is the base test id of a test-kind head key (renames undone).
 func testOf(k findings.Key, c *change.Changes) string {
 	id := k.Subject()
@@ -484,8 +529,8 @@ func finish(e *Entry, set *decisions.Set, failWorsened bool) {
 }
 
 // classOrder is the report order of the classes.
-var classOrder = map[findings.Status]int{findings.New: 0, findings.Worsened: 1, findings.Fixed: 2, findings.Improved: 3,
-	findings.Unchanged: 4}
+var classOrder = map[findings.Status]int{findings.New: 0, findings.NewlyJudged: 1, findings.Worsened: 2, findings.Fixed: 3,
+	findings.Improved: 4, findings.Unchanged: 5}
 
 // sortEntries orders by class, then gating first, then kind (report
 // order), then worst value first, then key.

@@ -187,6 +187,69 @@ func TestClassifyTestsAndMutationScores(t *testing.T) {
 	}
 }
 
+func TestClassifySurvivorsOfAFunctionTheBaseNeverMutated(t *testing.T) {
+	survivor := func(file, fn string, line, n int) findings.Finding {
+		return finding(t, findings.MutantKey(findings.Survivor, file, "pkg", fn, "logical", "||", "&&", n), 0, file, line, "")
+	}
+	// G was never mutation-tested on the base (no mutant of it); F and H
+	// (H in a file the change renames) were.
+	base := Side{Scores: map[string]Score{findings.Ref("a.go", "pkg", "F"): {Killed: 4, Total: 4},
+		findings.Ref("old.go", "pkg", "H"): {Killed: 2, Total: 2}}}
+	head := Side{
+		Findings: []findings.Finding{
+			survivor("a.go", "G", 3, 0),   // on the line the change modified
+			survivor("a.go", "G", 8, 1),   // on a line it did not touch
+			survivor("a.go", "F", 20, 0),  // a function the base judged: new wherever it is
+			survivor("new.go", "H", 5, 0), // judged on the base under its old path
+		},
+		Scores: map[string]Score{findings.Ref("a.go", "pkg", "G"): {Killed: 1, Total: 3}, findings.Ref("a.go", "pkg", "F"): {Killed: 3, Total: 4},
+			findings.Ref("new.go", "pkg", "H"): {Killed: 1, Total: 2}, findings.Ref("a.go", "pkg", "G2"): {Killed: 1, Total: 1}},
+	}
+	changes := &change.Changes{Files: map[string]*change.File{
+		"a.go":   {Path: "a.go", OldPath: "a.go", Hunks: []change.Hunk{{OldStart: 3, OldLines: 1, NewStart: 3, NewLines: 1}}},
+		"new.go": {Path: "new.go", OldPath: "old.go"},
+	}, Deleted: map[string]bool{}, Renames: map[string]string{"old.go": "new.go"}}
+	o := Classify(Input{Base: base, Head: head, Changes: changes})
+	want(t, o, report.ExitGate,
+		"new survivor:a.go#pkg/G#logical:||→&&#0 gates",
+		"newly-judged survivor:a.go#pkg/G#logical:||→&&#1",
+		"new survivor:a.go#pkg/F#logical:||→&&#0 gates",
+		"new survivor:new.go#pkg/H#logical:||→&&#0 gates") // no score entry: every base mutant of F and H was killed
+	notes := map[findings.Key]string{}
+	for _, e := range o.Entries {
+		notes[e.Key] = e.Note
+	}
+	if n := notes["survivor:a.go#pkg/G#logical:||→&&#1"]; n != "not mutation-tested on the base" {
+		t.Fatalf("newly judged note %q", n)
+	}
+	if n := notes["survivor:a.go#pkg/G#logical:||→&&#0"]; n != "not mutation-tested on the base; on a changed line" {
+		t.Fatalf("new note %q", n)
+	}
+	if n := notes["survivor:a.go#pkg/F#logical:||→&&#0"]; n != "" {
+		t.Fatalf("a judged function's survivor has a note %q", n)
+	}
+	if o.Count(findings.NewlyJudged) != 1 || o.Count(findings.New) != 3 || o.Regressions != 3 {
+		t.Fatalf("counts: newly judged %d new %d regressions %d", o.Count(findings.NewlyJudged), o.Count(findings.New), o.Regressions)
+	}
+	if o.Entries[3].Class != findings.NewlyJudged { // after the new ones, before worsened
+		t.Fatalf("order: %q", lines(o))
+	}
+
+	// Only the untouched line's survivor: it never fails, not even with
+	// ratchet.worsened=fail.
+	head.Findings = head.Findings[1:2]
+	o = Classify(Input{Base: base, Head: head, Changes: changes, Worsened: "fail"})
+	want(t, o, report.ExitOK, "newly-judged survivor:a.go#pkg/G#logical:||→&&#1")
+	if o.Regressions != 0 || o.Entries[0].Gates {
+		t.Fatalf("newly judged gates: %+v", o.Entries[0])
+	}
+
+	// Once the base judged G (a later diff), the same survivor is unchanged.
+	base = Side{Findings: head.Findings, Scores: head.Scores}
+	o = Classify(Input{Base: base, Head: head, Changes: changes})
+	want(t, o, report.ExitOK, "unchanged survivor:a.go#pkg/G#logical:||→&&#1")
+}
+
 func TestClassifyDecisions(t *testing.T) {
 	expires := "2026-01-31"
 	set := decisions.New([]store.Decision{
