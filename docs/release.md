@@ -75,7 +75,7 @@ stores/_dryrun/…         the same layout, written by manual runs off main and 
   (diff measures the base in a checkout at level 0); then
   `coderefinery diff --base <commit> --base-bundle <file>`. The ratchet's text is
   the job summary and its exit code the job's (3 new, 4 not judged; worsened
-  findings are a warning annotation, `ratchet.worsened` `warn`). Pull requests
+  and newly judged findings are a warning annotation, `ratchet.worsened` `warn`). Pull requests
   from forks get no secrets: no bundle, the base is measured.
 - **Manual** (`workflow_dispatch`, input `ratchet: publish|diff`): on main it is
   the real path; on any other branch every key is under `stores/_dryrun/`. The

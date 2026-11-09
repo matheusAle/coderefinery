@@ -494,8 +494,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           case $code in
             0)
-              if grep -q '^Worsened' "$RUNNER_TEMP/diff.txt"; then
-                echo "::warning::$verdict (worsened findings are reported, ratchet.worsened=warn)"
+              if grep -qE '^(Worsened|Newly judged)' "$RUNNER_TEMP/diff.txt"; then
+                echo "::warning::$verdict (worsened and newly judged findings are reported and pass)"
               fi ;;
             3) echo "::error::$verdict" ;;
             4) echo "::error::$verdict (a gate section is measured on one side only)" ;;

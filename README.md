@@ -449,6 +449,15 @@ a new one) is **worsened**: reported and passing by default
 config) it fails like a new offender. Accepted findings (`decide accept`) never
 fail and are listed with who and why.
 
+A function the base never mutation-tested (CI mutates only the functions a
+change edits) is mutated in full the first time a change edits it, and the
+base has no verdict on its survivors. A survivor on a line the change added or
+modified is **new** and fails; one on a line it did not touch is **newly
+judged**: listed (`ratchet: PASS · 2 newly judged · 1 fixed`, then a `Newly
+judged` table) and never failing, whatever `ratchet.worsened` says. Once the
+base has mutated that function the usual rules apply: the same survivor is
+unchanged, a new one fails wherever it is.
+
 ```
 $ coderefinery diff --base main
 diff · base main (merge base 19725ec8ed, from store) → head tree b16a131c574f (dirty)

@@ -419,8 +419,16 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
    function, a test newly shadowed) → `ratchet.worsened`: `warn` (default) reports it and passes, `fail` exits 3;
    **fixed** (base over, head not) → improvement; **improved** (both over, head better) and
    **unchanged** are listed; accepted keys (the head key or its base key before a rename) never gate
-   and are listed. A function moved to another file keeps its finding when it is the only candidate
-   (same kind and subject). A gate section not judged in head but judged in base is not judged
+   and are listed. **newly judged** (owner decision 2026-11-09): a head survivor that would be new, in a
+   function S_B has no mutant of (never mutation-tested there; the function is the longest head
+   mutation-score Ref its key starts with, S_B's refs moved through the rename map), is new only on a
+   line the change added or modified (the hunks); on any other line it is newly judged: listed (text
+   section, the `newly judged` count, class `newly-judged` in `--json` and the history line), never
+   gating, whatever `ratchet.worsened`. Once S_B has mutants of the function the rules above apply. Only
+   survivors need it: a file S_B has no coverage for leaves S_B's crap section not judged (assay), which
+   is the one-sided section rule below; the static kinds are judged everywhere; a test the base never
+   saw kill anything is already zero-kill there. A function moved to another file keeps its finding
+   when it is the only candidate (same kind and subject). A gate section not judged in head but judged in base is not judged
    (exit 4, with the measure command; built so: the head is measured at the base's levels, so a
    missing head layer means `--no-measure` or a failed collector, and the hint is the fix); not
    judged in base ⇒ head findings of that kind in changed code count as new, the others are not

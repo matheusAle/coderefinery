@@ -37,13 +37,16 @@ Unchanged: old debt, not this change's (1)
 function's mutation score, a percentage. `-` means that side does not have it.
 The `Note` column names the old key of a renamed or moved finding
 (`was crap:old.go#...`), the decision of an accepted one, and why a finding
-counts (`newly shadowed: the test exists on the base`).
+counts (`newly shadowed: the test exists on the base`; `not mutation-tested
+on the base` on a newly judged survivor, and `...; on a changed line` on a new
+one of such a function).
 
 ## What to do per class
 
 | class | meaning | exit | do |
 |---|---|---|---|
 | new | over a threshold here, absent or under on the base | 3 | Fix it: split or test the function, merge the pair, kill the survivor, delete or sharpen the test. Accept it only with the user's say-so (`decide accept <id> --why ...`). |
+| newly judged | a survivor in a function the base never mutation-tested, on a line this change did not add or modify (on a changed line it is new) | 0, whatever `ratchet.worsened` | Not this change's debt, but you are already in that function (only edited functions are mutated): add the missing assertion that kills the mutant (the Finding column names it) when it is cheap; otherwise report it. Once the base has mutated the function, an unkilled one is unchanged old debt. |
 | worsened | over on both, worse here: CRAP, similarity or a React metric up; a function's mutation score down (`mutation score 90.0% → 60.0%`); a test the base had, now shadowed | 0 (`ratchet.worsened=warn`), 3 (`fail`) | If the change touched it, bring it back to at least the base value. Otherwise report it. |
 | fixed | over on the base, gone here | 0 | Report it. This is the new floor once merged. |
 | improved | over on both, better here | 0 | Report it. |

@@ -98,6 +98,26 @@ By default these are **reported in the pull request and pass** (`warn`): the rat
 change for debt it inherited, and the reviewer sees exactly what got worse. A project that wants a
 stricter rule sets `ratchet.worsened` to `fail`, and then any worsening fails like a new offender.
 
+**Newly judged: old code seen for the first time.** Main may never have judged part of the code for a
+kind of finding. The common case is mutation testing: CI mutates only the functions a change edits,
+so most functions on main were never mutated. When a pull request edits one of them, the whole
+function is mutated for the first time, and main has no verdict on its surviving mutants. Each one is
+judged by its line:
+
+- on a line the pull request added or changed: **new**, it fails like any new offender;
+- on a line the pull request did not touch: **newly judged**, listed in the pull request and never
+  failing (whatever `ratchet.worsened` says). The change did not write that code; it only brought it
+  into view.
+
+Example: `parseVersion()` was never mutated on main. A pull request raises its limit on line 12
+(`minor < 10` becomes `minor < 100`). The mutation run finds two surviving mutants: `||` → `&&` on
+line 8, and `<` → `<=` on line 12. Line 12's is new and fails the pull request; line 8's is newly
+judged: `FAIL · 1 new · 1 newly judged`. Without the line 12 change it would be `PASS · 1 newly
+judged`. Once the change merges, main has judged `parseVersion()`, and the usual rules apply: the
+next pull request sees that survivor as unchanged old debt, and a new survivor there fails even on a
+line it did not touch. The cheap fix, while you are in that function anyway, is the missing assertion
+that kills the newly judged mutant.
+
 **Decisions.** Sometimes a finding is the right call: a parser that is complex by nature, a seam test
 that deliberately repeats a check. Someone runs `coderefinery decide accept <finding> --why "..."`.
 The decision records who accepted it, why, and optionally until when. The ratchet skips accepted
@@ -123,6 +143,7 @@ PR #1   adds parse2() CRAP 14                     → FAIL  new offender (291)
 PR #2   splits load(), tests save()               → PASS  floor moves: 288
 PR #3   parse() CRAP 12 → 30                      → PASS  worsened: reported in the PR (warn)
 PR #4   accepts render() CRAP 11 "layout table"   → PASS  decision recorded: who, why, until
+PR #5   edits parseVersion(), never mutated       → PASS  newly judged: a survivor on a line it did not touch
 after   main          288 functions at CRAP ≥ 10 · the next PR is held to 288
 ```
 
@@ -175,6 +196,7 @@ Uncle Bob's ub-mode principles word for word.
 | ratchet | the gate that fails only on regressions against the base and moves forward as things improve |
 | floor | the base's findings: what a change may not go below; every merged improvement raises it |
 | worsened | an existing finding that got worse in a change (reported; fails only if the project sets `fail`) |
+| newly judged | a finding in code the base never judged (e.g. a function never mutated), on a line the change did not touch (reported; never fails) |
 | base | the commit a change is compared with (the merge base with main) |
 | test impact selection | running only the tests whose footprint touches the changed lines |
 | value oracle | the upstream tools, used to check our numbers, not our output |
