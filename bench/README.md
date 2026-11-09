@@ -221,16 +221,72 @@ new surface: docs/design-cli.md §6; flask keeps `src` for its examples); the wo
 summarize.py excluded by hand (flask `test_run_cert_path`) are now refine's
 "left out" rows (the canary); skipped and failing tests are left out by
 refine too. Still manual: choosing the sample (a whole `src/` of a large repo
-runs for hours), reading the tests for false positives, and the website
-numbers (`bench/results/tests-elimination.json`), which are assembled by hand
-from `tests-summary.json`.
+runs for hours) and reading the tests for false positives (the verdicts in
+`scripts/tests-elimination/examples.json`). The website numbers
+(`bench/results/tests-elimination.json`) are assembled by
+`scripts/tests-elimination/assemble.py` (next section).
+
+### Scripts (`bench/scripts/tests-elimination/`)
+
+What a full test-elimination run adds around the `tests` phase, committed so
+the website JSON is rebuildable from the repo (the raw outputs stay in the
+run directory, `.local/bench-tests/runs-final/` by default, `TESTS_RUN`):
+
+```bash
+cd /Users/matheusale/workspaces/ub-mode
+bench/run.sh build                                              # .local/bench/bin/coderefinery from HEAD
+bench/scripts/tests-elimination/lane.sh flask commons-cli ts-pattern bytes fzf ripgrep
+source bench/scripts/tests-elimination/env.sh
+python3 -I bench/scripts/tests-elimination/check_examples.py    # each hand-checked example: present / left out / GONE
+python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "2026-11-09 (final)"
+```
+
+* `env.sh`: toolchains inside the repo folder (Python 3.12.3, Temurin 21 +
+  `.local/tools/maven`, Rust 1.99.1 with `CARGO_HOME=.local/cargo-home`),
+  `CR` (the bench-built binary), `BT`, `TESTS_RUN`.
+* `lane.sh <repo>...`, serially, per repo in its clone: `bench/run.sh tests`
+  (`RUNS=1 WARMUP=0` by default, `TESTS_MUTANTS_TIMEOUT=45m`,
+  `TESTS_MUTANT_ARGS="--min-timeout 300 --max-workers 3"`, `MAX_LOAD=10`,
+  `LOAD_WAIT=60s`), `--json assay --report-only` (timed), `export --json`, the
+  **impact demo** (`impact_change.py` renames one local variable in one
+  sampled function on a fixed line range of the pinned SHA, the replacement
+  count checked, and commits it; then `measure --per-test --mutants --base
+  HEAD~1 --plan --verbose <sample>` and the same without `--plan`, timed,
+  `--json`; `refine`; the clone is reset to the pinned SHA), a copy of the
+  store (`<repo>/store/`), and `pairs.py $PAIRS <repo>` (default 3). After
+  every step it lists and kills, by pid, test processes a run left behind
+  (PPID 1 under the clone's `.coderefinery/work/workers/`: `lane.log`,
+  `orphans.txt`). ripgrep is measured as `crates` (its root workspace): the
+  separate `fuzz/` workspace has no tests, and cargo would rewrite upstream's
+  stale `fuzz/Cargo.lock`, which dirties the snapshot impact mode needs.
+* `pairs.py N <repo>...`: footprint overhead as back-to-back pairs
+  (`measure`, then `measure --per-test`, each from an empty store; one warm-up
+  pair), wall and rusage CPU → `$TESTS_RUN/pairs.jsonl`. It replaces the
+  store, so it runs last.
+* `check_examples.py [repo...]`: looks up every example of `examples.json` in
+  the run's refine outputs by short id; for a missing one it prints the
+  findings that now name the same test.
+* `assemble.py <generated_at> <run label>`: writes
+  `bench/results/tests-elimination.json` from `tests-summary.json`,
+  `results.jsonl`, the impact outputs, `pairs.jsonl`, `examples.json`,
+  `extra.json` (runner, status, caveats, false-positive classes per repo; the
+  headline note; optionally `run_dir`, a repo's outputs from another run
+  directory, `scope_id_prefix`, the scope as a test-id prefix for Rust in-file
+  unit tests, which carry no file, and `mutation_runs`) and `definitions.json`; `compared_to` (per repo and in the
+  summary) is read from `tests-elimination-2026-11-07.json` and
+  `tests-elimination-2026-11-09.json`. Each example's `detail` is the tool's
+  own finding, looked up by short id; verdict `fixed` marks an earlier false
+  positive the tool no longer reports.
+* `find.py refine.json SUBSTR [kind]`: the findings and kill-matrix row that
+  mention a test or function (for the hand checks).
 
 ### Rerun notes (2026-11-08 run)
 
 The 2026-11-08 rerun (docs/benchmarks.md, History) used the `tests` phase
 unchanged, one repo per invocation (`TESTS_REPOS=<name> OUT=<dir>`, two
 lanes in parallel), and added around it, from
-`.local/bench-tests/scripts-2026-11-08/` (gitignored, with the run):
+`.local/bench-tests/scripts-2026-11-08/` (gitignored, with the run; the
+committed successors are `scripts/tests-elimination/` above):
 
 * `lane.sh <repo>...`: `bench/run.sh tests` with `MAX_LOAD=10 LOAD_WAIT=60s
   RUNS=3 WARMUP=1 TESTS_MUTANTS_TIMEOUT=90m TESTS_MUTANT_ARGS="--min-timeout

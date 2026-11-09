@@ -1212,3 +1212,237 @@ clean rerun); ripgrep's tests write under the system `$TMPDIR` by design.
 * **Notes / next:** setup bitsets for fixture teardown would close (6); flask's only-guard rows on
   setup code (3327 "no test targets it") are unchanged on purpose: a mutant only a setup path kills
   still has no direct test.
+
+### 2026-11-09 (final): Test elimination on the released surface (coderefinery `b93f2ed`)
+
+* **Change under test:** everything since the 2026-11-09 run (`5e72790`): impact-mode site
+  identity, process-tree kill on timeout/cancel and a temp dir per mutation worker (bugs 1–2), the
+  measure fixes (cargo workspaces whose root is a package, a workspace without tests, the impact
+  layer guard, Jest empty titles, file-scoped coverage, assay's stored reasons; bugs 3–9), the noise
+  fixes of the entry above (Rust macro fingerprints, dups pairing only tests, type-only TS tests
+  listed apart, Java probe carry, flask setup bitsets) and the "newly judged" ratchet rule (not
+  exercised here). Machine-readable results: [`bench/results/tests-elimination.json`](../bench/results/tests-elimination.json)
+  (same schema; `compared_to` is now keyed by run, `"2026-11-07"` and `"2026-11-09"`; examples carry
+  `status_vs_2026_11_09`; verdicts `fixed` / `not-judged` mark findings no longer made); the earlier
+  files are kept as `tests-elimination-2026-11-07.json` and `tests-elimination-2026-11-09.json`.
+  Raw data: `.local/bench-tests/runs-final/<repo>/` and, for ripgrep's published figures,
+  `.local/bench-tests/runs-final-rg-serial/ripgrep/` (`results.jsonl`, `tests/<repo>/*.json`,
+  `impact/`, `store/`, `lane.log`). Scripts, now committed: `bench/scripts/tests-elimination/`
+  (bench/README.md, "Scripts"); the JSON is `assemble.py`'s output.
+* **Run:** 2026-11-09 10:15–11:46 UTC (one lane, the six repos in series: flask, commons-cli,
+  ts-pattern, bytes, fzf, ripgrep), then 11:46–12:08 UTC ripgrep again with `NEXTEST_TEST_THREADS=1`.
+  Shared M4 (10 cores, 32 GiB, macOS 26.6.1). At 10:10 the 1-minute load was ~100: 21 test
+  processes (20 `test_buf`, 1 `test_bytes_vec_alloc`) of the noise-fix scratch run (`.local/fix-noise-scratch/bytes`, PPID 1, ~42% CPU each
+  for 85 min after their `measure` had exited 0) were killed by pid first (below, bug 4). During the
+  run the 1-minute load stayed 3–26 (per step in `results.jsonl`): flask 3–5, commons-cli 4–10,
+  ts-pattern 7–26, bytes 8–10, fzf 8–10, ripgrep 7–16 (serialized 8–12). No step left a test process
+  behind (`lane.sh` checks after each one).
+
+#### Method
+
+* **Binary:** `bench/run.sh build` (`git archive` of `main` `b93f2ed`,
+  `v0.1.1-0.20261109094706-b93f2ed39a23+dirty`: the stamp sees the checkout's uncommitted `site/` and
+  `designs/` files, not the Go module). No code changed. Toolchains, clones and dependency installs as
+  2026-11-09.
+* **Per repo** (`lane.sh`, `MAX_LOAD=10 LOAD_WAIT=30s`): `bench/run.sh tests` with `RUNS=1 WARMUP=0`
+  (one `measure`, one `measure --per-test`, each from an empty store), `measure --per-test
+  --mutants=all --min-timeout 300 --max-workers 3 <sample>` once from an empty store, time box 45 min
+  (none hit), `refine` / `refine --group` / `refine --only dups`, `assay --report-only` (timed),
+  `export`, the impact demo (the 2026-11-09 one-function renames, `impact_change.py`), a copy of the
+  store, then the footprint-overhead pairs (`pairs.py 3`: one warm-up pair and 3 back-to-back pairs of
+  `measure` then `measure --per-test`, wall and rusage CPU). Same samples and scopes as 2026-11-07 and
+  2026-11-09.
+* **ripgrep:** measured as `crates` (its root workspace: `crates/*` and the `rg` package; the separate
+  `fuzz/` workspace has no tests, and cargo would rewrite upstream's stale `fuzz/Cargo.lock`, which
+  dirties the snapshot impact mode needs). Its scope `glob` is the 272 in-file unit tests of
+  `crates/globset/src/glob.rs`, selected by test id (`globset::glob::tests::`): Rust in-file unit
+  tests carry no file, so `bench tests`' file-stem rule matches none (`assemble.py id_scope`). The
+  published kill figures are the serialized run's (next section, "ripgrep").
+* **Hand checks:** the 34 examples of 2026-11-09, each looked up by its finding's short id
+  (`check_examples.py`), re-read where the finding moved; plus 7 new ones where findings changed or
+  appeared (one per repo with new data, two for ts-pattern and ripgrep).
+
+#### Results
+
+| repo (sha) | tests (rows) | in scope | mutants run (killed / survived; uncovered) | mutation wall (load) | zero-kill | shadowed | offenders | `--group` offenders | re-tested / only-guard / same path / same assertion | dup test pairs | footprint overhead (wall; CPU) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| flask `49943b5` | 494 | 494 | 303 (231 / 72; 47) | 6.2 min (3.6) | 1 (0.2%) | 418 (84.6%) | 84.8% | 80.1% (298/372) | 6 / 3422 / 43 / 21 | 44 | +32.8% (+25.5 … +33.0); +32.8% |
+| commons-cli `e3db284` | 941 (+61 left out) | 227 | 193 (174 / 19; 1) | 7.9 min (4.2) | 2 (0.9%) | 204 (89.9%) | 90.7% | 77.1% (74/96) | 328 / 2510 / 115 / 175 | 102 | +32.7% (+28.8 … +36.8); +20.0% |
+| fzf `99bfd5a` | 175 (+2 left out) | 48 | 1096 (835 / 261; 245) | 28.1 min (7.7) | 5 (10.4%) | 9 (18.8%) | 29.2% | 29.2% (14/48) | 4 / 241 / 0 / 3 | 0 | +42.3% (+38.8 … +43.8); +60.7% |
+| bytes `6220790` | 1057 | 1007 | 107 (89 / 18; 16) | 9.2 min (9.1) | 733 (72.8%) | 250 (24.8%) | 97.6% | 97.6% | 10 / 389 / 3 / 36 | 44 | +39.3% (+37.8 … +48.0); +101.5% |
+| ts-pattern `f11be73` | 259 (+208 type-only left out) | 259 | 202 (165 / 37; 15) | 8.6 min (9.3) | 19 (7.3%) | 207 (79.9%) | 87.3% | 86.9% (219/252) | 11 / 1007 / 14 / 3 | 25 | +14.3% (+14.2 … +17.3); +4.7% |
+| ripgrep `91f5d22` | 1208 | 272 | 117 (99 / 18; 4) | 9.2 min (8.8) | 4 (1.5%) | 238 (87.5%) | 89.0% | 89.0% (242/272) | 421 / 981 / 135 / 76 | 2 | +68.8% (+68.7 … +75.3); +126.1% |
+
+Killed counts include `<timeout>` / `<build>` (flask 2/4, commons-cli 0/4, fzf 7/10, bytes 2/0,
+ts-pattern 0/55, ripgrep 0/2). Unique-kill distribution in scope (0 / 1 / 2–5 / 6+): flask
+447/34/12/1, commons-cli 218/6/3/0, fzf 15/8/8/17, bytes 996/7/4/0, ts-pattern 238/16/5/0, ripgrep
+257/12/3/0. Same function at several levels: flask 5 (4 keep-lower), ripgrep 4 (2), none elsewhere.
+Suite / offender seconds (JUnit, per-test run inside the mutants step): flask 2.60 / 2.18,
+commons-cli 0.43 / 0.06, fzf 6.04 / 0.08, bytes 29.15 / 27.69, ts-pattern 1.00 / 0.93, ripgrep 20.68
+/ 2.54. `assay --report-only` took 0.1–0.3 s (ripgrep 1.7 s). The ripgrep overhead pairs are the
+default (parallel) runs, where `measure` exits 2 on the racing `ignore` tests.
+
+**Cross-repo.** Six repos with kill data: 2307 tests in scope, 33.1% zero-kill, 57.5% shadowed,
+**90.6% offenders**; per-repo **median offenders 88.2%**, median shadowed 82.3%. The five repos of
+2026-11-09 (ripgrep had no in-scope figures then): 2035 in scope, 37.3% zero-kill, 53.5% shadowed,
+90.8% offenders, median offenders 87.3% (11-09: 2243, 40.9%, 50.7%, 91.7%, median 90.7%), the drop
+being ts-pattern's 208 type-only tests leaving the math. Mutation: 2018 mutants in 69.2 min over six
+repos; the five shared with 11-09 took 60.0 min (11-09: 103.1); the four shared with 11-07 51.4 min
+(11-07: 207.2; 11-09: 86.7). Footprint overhead, median over six repos +36.1% (11-09: +26.0%; the
+five without ripgrep +32.8%): ripgrep is now the whole 1208-test workspace (+68.8%; 11-09 +19.7% over
+the root package's 437) and commons-cli's plain `measure` takes ~5 s (its +32.7% is 1.5 s). Dup test
+pairs 217 (11-09: 207; 11-07: 2024, 194 without the empty stubs).
+
+#### Three-way comparison (2026-11-07 → 2026-11-09 → final)
+
+| repo | tests in scope | mutants (killed / survived) | mutation wall | zero-kill / shadowed | offenders | re-tested / only-guard / same path / same assertion | dup pairs | overhead |
+|---|---|---|---|---|---|---|---|---|
+| flask | 493 → 494 → 494 | 230/73 → 231/72 → 231/72 | 43.9 → 7.4 → 6.2 min | 1/418 → 1/418 → 1/418 | 85.0 → 84.8 → 84.8% | 803/4307/44/21 → 109/3422/43/21 → 6/3422/43/21 | 44 → 44 → 44 | +26.5 → +31.7 → +32.8% |
+| commons-cli | 227 → 227 → 227 | 174/19 → 174/19 → 174/19 | 67.3 → 9.9 → 7.9 min | 2/204 → 2/204 → 2/204 | 90.7 → 90.7 → 90.7% | 328/2510/117/185 → same → 328/2510/115/175 | 1934 → 104 → 102 | +45.7 → +20.3 → +32.7% |
+| fzf | 153 → 48 → 48 | 824/268 → 835/261 → 835/261 | 10.6 → 55.8 → 28.1 min | 27/90 → 5/9 → 5/9 | 76.5 → 29.2 → 29.2% | 1/226/0/3 → 4/241/0/3 → 4/241/0/3 | 1 → 1 → 0 | +45.3 → +38.1 → +42.3% |
+| bytes | 1007 → 1007 → 1007 | 89/18 → 89/18 → 89/18 | 85.4 → 13.6 → 9.2 min | 733/250 → 733/250 → 733/250 | 97.6 → 97.6 → 97.6% | – → 10/390/3/32 → 10/389/3/36 | 45 → 45 → 44 | +84.2 → +60.4 → +39.3% |
+| ts-pattern | – → 467 → 259 | – → 165/37 → 165/37 | – → 16.4 → 8.6 min | – → 177/257 → 19/207 | – → 92.9 → 87.3% | – → 11/1172/22/21 → 11/1007/14/3 | 0 → 0 → 25 | – → +18.8 → +14.3% |
+| ripgrep | – → – → 272 | – → 70/27 (75/22) → 99/18 | – → 18.0 → 9.2 min | – → – → 4/238 | – → – → 89.0% | – → 0/0/0/0 → 421/981/135/76 | – → 13 → 2 | – → +19.7 → +68.8% |
+
+Why, per repo: **flask** the kill matrix is stable across all three (the tool's own number since
+11-09); the re-tested rows fell to the 6 real ones (the CLI tests through `prepare_import`,
+`test_view_decorators` through `make_response`) and the `get_debug_flag` level is gone (setup
+bitsets). **commons-cli** identical kills; overloads narrowed to the one a test ran (same path 117 →
+115, same assertion 185 → 175); impact no longer falls back to the whole module. **fzf** identical
+kills; the mutation wall is load (each mutant builds a Go test binary): 28.1 min at load ~8 against
+11-09's 55.8 min next to the orphans and 11-07's 10.6 min; the last dup pair was between helpers.
+**bytes** identical kills; same assertion 32 → 36 as the macro groups split by method; no orphans.
+**ts-pattern** 208 type-only cases left the math: zero-kill 177 → 19, shadowed 257 → 207, offenders
+92.9 → 87.3%; it()/test() twins are now paired (25). **ripgrep** the workspace is measured whole
+(1208 tests, 11-09: 437) with globset's own unit tests, which kill 99 of 117 mutants; the 11-09 bug-2
+mutant (`backslash_escape: !is_separator('\\')`, glob.rs:251) is now credited only to
+`glob::tests::matchbackslash7`, its real killer, in the base and the impact head alike.
+
+What regressed: nothing in the tool's figures. The footprint-overhead median rose (+26.0 → +36.1%)
+because ripgrep now runs a 2.8× larger suite per test process and commons-cli's 5-second suite
+swings with load; bytes' overhead fell (+60.4 → +39.3%).
+
+#### ripgrep: the `ignore` test race, serialized
+
+`ignore`'s test helper `TempDir::new` (crates/ignore/src/lib.rs:523) picks
+`$TMPDIR/rust-ignore/<n>` from a per-process counter with a check-then-create, and its `Drop`
+removes the directory. Under nextest every test is its own process, so every process starts at
+`<n> = 0` and parallel `walk`/`dir`/`incremental` tests share and delete one directory. In the
+default run `ignore` tests fail in every `measure`, a different set each time (plain: `symlink_loop`,
+`symlinks`; per-test: 8 `walk::tests`), `measure` exits 2, the canary flags one
+worker-unstable test (`incremental::tests::gitignore_whitelist_overrides_hidden_filter`) and refine
+leaves 3 failing ones out. Inside the mutation run the failures are random per run, which a one-shot
+canary cannot see: **17 glob.rs mutants were credited kills by `ignore` tests only** (116 killed / 1
+survived). With `NEXTEST_TEST_THREADS=1` (nextest's documented variable; coderefinery's generated
+`--config-file` replaces the project's `.config/nextest.toml`, so the variable is the knob, and it
+applies to the whole workspace) all 1208 tests pass, `measure` exits 0, nothing is left out, and
+exactly those 17 mutants survive (99 / 18): the published figures. The serialized mutation run took
+9.2 min against 6.6 min in parallel.
+
+#### Impact demo (`measure --per-test --mutants --base HEAD~1 <sample>`)
+
+| repo | changed function (local renamed) | tests selected / base tests | tests run (carried) | mutants run (carried) | wall (load) | full mutants run | share |
+|---|---|---:|---:|---:|---:|---:|---:|
+| flask | `helpers.get_flashed_messages` | 3 / 494 | 3 (491) | 3 (300) | 2.7 s (3.5) | 370.3 s | 0.7% |
+| commons-cli | `CommandLine.getOptionValues(Option)` | 288 / 1002 | 401 (601) | 4 (189) | 20.7 s (8.1) | 473.8 s | 4.4% |
+| fzf | `(*History).append` | 1 / 286 | 1 (293) | 6 (1090) | 12.3 s (9.7) | 1683.4 s | 0.7% |
+| bytes | `Bytes::slice` | 12 / 1057 | 12 (1045) | 2 (105) | 25.2 s (8.1) | 553.4 s | 4.6% |
+| ts-pattern | `isMatching` | 185 / 467 | 207 (260) | 3 (199) | 14.8 s (9.0) | 513.7 s | 2.9% |
+| ripgrep | `Glob::literal` | 450 / 1208 + all of glob.rs | 722 (486) | 115 (2) | 554.3 s (8.2) | 552.9 s | 100% (bug 1) |
+
+Every head snapshot has its base's mutant counts (a rename should leave them unchanged), ripgrep's
+included (99 / 18 / 4; serialized run). Against 2026-11-09: commons-cli no longer falls back to the
+whole module (JaCoCo probes carried by index), ripgrep's head keeps its footprints and mutants, and
+ts-pattern's empty-titled test runs. Five of six repos re-measure a one-function change in 0.7–4.6% of
+the full mutation wall; ripgrep's saving is lost to bug 1 below. fzf's "ran 1, carried 293" against
+286 base tests: carried counts the 8 Go parent tests (subtest holders) that the total leaves out (294
+rows; bug 3).
+
+#### False positives, re-checked by reading the tests
+
+**Over the 34 examples of 2026-11-09: 6 false positives (17.6%; 2026-11-09: 12 of 34, 35%;
+2026-11-07: 8 of 22, 36%)**, 11 real, 10 plausible, 6 fixed (the finding is no longer made: flask
+re-test of `get_debug_flag` (9) and its level (10), bytes' macro same assertion (27), ts-pattern's
+type-level zero-kill (29) and local-helper same assertion (32), ripgrep's helper dup pair (33)) and 1
+not judged (ts-pattern's same path (31): a type-only test now). The noise-fix entry's 6-of-34 on
+scratch clones holds on the released binary. Changed but same verdict: flask's
+`test_app_context_provides_current_app` (5) is shadowed by `test_make_response` now (a tie of the
+greedy cover); bytes' allocator duplicate (24) shadows the `test_bytes_vec_alloc.rs` copy again, as on
+11-09.
+
+The 6 left, and why: flask `test_url_generation_without_context_fails` (7), fzf
+`TestNormalizedKeysAreFlagged` (22) and bytes `slice_oob_1` (26) have no sampled site on their path
+(sampling); commons-cli `handleLongOption` only-guard (15) is a private helper reachable only through
+`parse()`; bytes' allocator duplicate (24) is a deliberate copy under another `#[global_allocator]`
+that the kill matrix cannot tell apart; flask `test_app_freed_on_zero_refcount ~
+test_open_resource[r]` (6) shares setup plus the `_CollectErrors.__exit__` teardown kill, which no
+setup bitset records.
+
+**7 new examples**, picked where findings changed or appeared (so not a random sample): 5 false
+positives, 1 plausible, 1 real; **over all 41: 11 false positives (26.8%)**.
+
+* flask `_CollectErrors.__exit__` level (443 integration + 37 unit kills, keep-lower): app-context
+  teardown every test runs; the same teardown gap as (6). False positive.
+* commons-cli same assertion `assertEquals(<lit>, x.getOptionValue(<lit>))` over 12 tests with
+  different inputs and expectations, and bytes `assert_eq!(bytes.capacity(), N)` with N = 117, 1024,
+  16, 2009: the assertion fingerprint erases literals, so one call shape reads as one check (the
+  commons-cli group's targets do not even name `getOptionValue`). False positives (a class).
+* ts-pattern `type-error-messages.test.ts::notAHandler` zero-kill: type-checks a code string through
+  the TypeScript compiler API and asserts the error text; the type-only rule misses it because its
+  `expect` is a runtime assertion on the compiler's output (10 of the 19 zero-kill cases). False
+  positive.
+* ts-pattern dup pair `P.string.optional()` ~ `P.number.optional()` (chainable.test.ts): it() twins,
+  an `it.each` candidate except that each asserts a different inferred type. Plausible.
+* ripgrep `glob::tests::err_alt1` zero-kill: with `err_alt2–4` the only tests of which error kind an
+  unbalanced alternate returns; no operator changes an error kind (the operator-set limit). False
+  positive.
+* ripgrep `glob::tests::matchrec4` shadowed by `matchrec26`: the same case as `matchrec2` with another
+  directory name, one redundant macro-table row. Real.
+
+Remaining false-positive classes: no mutation site or operator on the test's path (sampling and the
+operator set: flask 7, fzf 22, bytes 26, ripgrep `err_alt*`, ts-pattern's 9 runtime zero-kills);
+teardown run by every test (flask 6, `_CollectErrors` level); literal-erasing assertion fingerprints
+(commons-cli, bytes); type tests through a compiler API (ts-pattern); private helpers reachable only
+through a public entry (commons-cli 15); deliberate duplicates under another allocator (bytes 24);
+kills from tests that fail at random under a parallel runner (ripgrep, avoided in the published
+figures by serializing). Shadowed still means "no sampled mutant needs it", not "the test checks
+nothing".
+
+#### Bugs found (not fixed; this run changed no code)
+
+1. **Impact mode, Rust: an edit anywhere below a file's first `#[cfg(test)]` counts as a test
+   change.** `isTestChange` (`internal/impact/select.go:254`) takes the first line holding
+   `#[cfg(test)]` as the start of test code; ripgrep's glob.rs has a test-only `struct GlobStrategic`
+   at line 162, so renaming a local in `Glob::literal` (line 345) runs every glob.rs test and re-runs
+   115 of 117 mutants (554 s, the full run's 553 s). Repro (`.local/bench-tests/scratch-final/spin-impact`):
+   a crate whose `src/lib.rs` starts with `#[cfg(test)] fn helper() -> i64 { 0 }`, then `pub fn
+   count`, `pub fn one` and a `mod tests` with one test per function; after `measure --per-test
+   --mutants=all`, rename a local in `count` and commit: `measure --per-test --mutants --base HEAD~1
+   --plan` says "0 of 4 tests selected, plus every test of 1 changed test file" (without the helper: "3
+   of 4 tests selected").
+2. **A kill by a test that fails at random is credited.** The canary is one unmutated run, so tests
+   that fail intermittently inside a run (ripgrep's `ignore` race above) are not left out and their
+   failures count as kills: 17 of 117 glob.rs mutants in the default run, all survivors when
+   serialized. A survivor is confirmed; a kill whose only killers are such tests is not.
+3. **Impact report, Go subtests:** "ran 1 test, carried 293" with 286 base tests (fzf): carried
+   counts the parent rows of subtests, the total does not (cosmetic; seen on 11-09).
+4. **Orphaned test processes, not reproduced on `main`:** before this run, 21 test processes (20 `test_buf`) of
+   the noise-fix scratch run (binary `1ec71d1+dirty`, which has the process-tree kill) ran on with
+   PPID 1 for 85 min after `measure --per-test --mutants=all` had exited 0, at load 65–140. This run
+   (same bytes sample, load ~9) left none, and a three-test spinning crate (`scratch-final/spin`,
+   `--min-timeout 5 --timeout-factor 1`) times out and is killed cleanly. Watch for it under heavy
+   load.
+
+Also seen, not bugs: ts-pattern's root `measure` exits 2 (`benchmarks/`, `examples/*` packages); the
+`ignore` race is upstream's test helper; ripgrep needs `crates` as the measure path to keep the
+upstream `fuzz/` lockfile untouched.
+
+#### Notes / next
+
+* Total runtime: 10:10–12:15 UTC (2 h 05 min): orphan cleanup and build, the six-repo lane (1 h 31
+  min: mutation 60.0 min over five repos plus 6.6 for ripgrep, the impact demos, overhead pairs), the
+  serialized ripgrep run (21 min), hand checks and the write-up.
+* The published ripgrep kill figures depend on `NEXTEST_TEST_THREADS=1`; a confirmation rerun of
+  kills credited only to tests outside the mutated crate would have caught the 17 without it (bug 2).
+* Load stayed 3–26 throughout, so the walls are comparable with 2026-11-09's only where that run was
+  not next to the orphans (flask, commons-cli, bytes).

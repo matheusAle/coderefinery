@@ -1,0 +1,1797 @@
+{
+ "generated_at": "2026-11-09T03:23:46Z",
+ "run": "2026-11-08",
+ "coderefinery_version": "coderefinery v0.1.1-0.20261109005850-5e72790db392+dirty (bench/run.sh build: git archive of main 5e72790; +dirty is the VCS stamp of the checkout's uncommitted site/ and designs/ files, not the Go module)",
+ "previous": "bench/results/tests-elimination-2026-11-07.json",
+ "definitions": {
+  "tests_total": "test rows of refine's kill matrix (cases; parametrized cases and Go fuzz seeds count one each, as refine prints by default, except that refine now folds Go fuzz seeds onto their Fuzz target): passed tests; skipped, failing and worker-unstable tests are refine's 'left out' rows and are not counted (tests_left_out)",
+  "tests_in_scope": "tests that can kill a sampled mutant by construction: every test when the sample is a directory (flask src, ts-pattern src), else the tests whose file stem is in the #tests scope column of bench/repos.txt (FooTest/test_foo/foo_test/tests/foo.rs; Rust in-file unit tests: the source file's stem). Same sample and scope as 2026-11-07.",
+  "zero_kill": "tests in scope with no kills in refine's kill matrix (refine finding zero-kill)",
+  "shadowed": "tests in scope that kill mutants, all of them also killed by refine's greedy covering set (refine finding shadowed), computed over every test of the suite",
+  "zero_kill_pct, shadowed_pct, offenders_pct": "share of tests_in_scope; offenders = zero_kill + shadowed (the rows coderefinery tests exits 3 for)",
+  "grouped": "the same math over refine --group (one row per parametrized test)",
+  "retested, only_guard, same_path, same_assertion": "rows of refine's footprints section (one row per test/function pair, pair, or assertion group); footprints.* gives distinct tests and functions. Advice, never gated.",
+  "dry_pairs": "refine --only dups pairs (dryer pairs whose both sides are test files, threshold 0.8); empty and disabled test bodies are dropped before pairing (dry_pairs_stubs_skipped)",
+  "suite_seconds": "sum of the JUnit durations of every row of refine's kill matrix (the per-test run inside the mutants step, so under that step's load)",
+  "offender_seconds": "the same, over the zero-kill and shadowed tests in scope",
+  "footprint_overhead_pct": "wall time of measure --per-test over plain measure, minus 1: median over back-to-back pairs run after the mutation runs (footprint_overhead_method); footprint_overhead_pct_runner is bench/run.sh's median(per-test)/median(plain) - 1 over 3+3 consecutive runs under the run's load",
+  "mutate_minutes": "wall time of measure --per-test --mutants=all <sample> from an empty store (bench run), the per-test run, survivor confirmation and every mutant included",
+  "null": "not measured for that repo; docs/benchmarks.md says why",
+  "impact": "impact demo: a scripted, behaviour-preserving one-function change (a local variable renamed; scripts-2026-11-08/impact_change.py) committed in the clone, then measure --per-test --mutants --base HEAD~1 <sample> against the full run's snapshot: tests_selected of tests_total (impact plan), tests_ran (what ran: the selection, or the whole module after a fallback), mutants_run / mutants_carried, wall_seconds vs full_wall_seconds (the full mutants run)",
+  "compared_to": "the 2026-11-07 values for the same repo (bench/results/tests-elimination-2026-11-07.json): old command surface, flask adjusted by hand for the worker-unstable test",
+  "examples.verdict": "real: the finding is right and actionable; plausible: the kill matrix is right, deleting or merging is a judgement call; false-positive: the finding is an artefact (setup, sampling, tool limitation). status_vs_2026_11_07: the same example re-checked (same, fixed, changed) or new"
+ },
+ "summary": {
+  "repos": 6,
+  "languages": [
+   "go",
+   "java",
+   "python",
+   "rust",
+   "typescript"
+  ],
+  "tests_total": 3571,
+  "tests_in_scope": 2243,
+  "zero_kill": 918,
+  "shadowed": 1138,
+  "zero_kill_pct": 40.9,
+  "shadowed_pct": 50.7,
+  "offenders_pct": 91.7,
+  "pct_basis": "tests_in_scope of the repos with mutation data: flask, commons-cli, fzf, bytes, ts-pattern",
+  "retested": 462,
+  "only_guard": 7735,
+  "same_path": 185,
+  "same_assertion": 262,
+  "dry_pairs": 207,
+  "dry_pairs_excluding_empty_stubs": 207,
+  "dry_pairs_note": "refine --only dups now drops empty and disabled test bodies before pairing, so dry_pairs already excludes the stubs (stubs skipped: 61)",
+  "suite_minutes": 1.35,
+  "offender_minutes": 0.72,
+  "mutants_run": 1901,
+  "mutate_minutes": 103.1,
+  "per_repo": {
+   "flask": {
+    "zero_kill_pct": 0.2,
+    "shadowed_pct": 84.6,
+    "offenders_pct": 84.8,
+    "grouped_offenders_pct": 80.1
+   },
+   "commons-cli": {
+    "zero_kill_pct": 0.9,
+    "shadowed_pct": 89.9,
+    "offenders_pct": 90.7,
+    "grouped_offenders_pct": 77.1
+   },
+   "fzf": {
+    "zero_kill_pct": 10.4,
+    "shadowed_pct": 18.8,
+    "offenders_pct": 29.2,
+    "grouped_offenders_pct": 29.2
+   },
+   "bytes": {
+    "zero_kill_pct": 72.8,
+    "shadowed_pct": 24.8,
+    "offenders_pct": 97.6,
+    "grouped_offenders_pct": 97.6
+   },
+   "ts-pattern": {
+    "zero_kill_pct": 37.9,
+    "shadowed_pct": 55,
+    "offenders_pct": 92.9,
+    "grouped_offenders_pct": 92.8
+   },
+   "ripgrep": {
+    "zero_kill_pct": null,
+    "shadowed_pct": null,
+    "offenders_pct": null,
+    "grouped_offenders_pct": null
+   }
+  },
+  "medians": {
+   "repo_zero_kill_pct": 10.4,
+   "repo_shadowed_pct": 55,
+   "repo_offenders_pct": 90.7,
+   "repo_footprint_overhead_pct": 26.0
+  },
+  "median_repo_shadowed_pct": 55,
+  "median_repo_offenders_pct": 90.7,
+  "false_positives": {
+   "checked": 34,
+   "count": 12,
+   "real": 11,
+   "plausible": 11
+  },
+  "impact": {
+   "flask": {
+    "changed_fn": "src/flask/helpers.py#flask.helpers/get_flashed_messages",
+    "change": "src/flask/helpers.py#flask.helpers/get_flashed_messages (8 occurrences of \\bflashes\\b -> messages)",
+    "tests_selected": 3,
+    "tests_total": 494,
+    "tests_ran": 3,
+    "tests_carried": 491,
+    "module_note": "impact: ran 3 tests, carried 491 from the base 49943b5a94",
+    "whole_module_fallback": null,
+    "mutants_run": 3,
+    "mutants_carried": 300,
+    "mutants_note": "231 killed, 72 survived, 47 uncovered (3 run, 300 carried)",
+    "wall_seconds": 3.07,
+    "full_wall_seconds": 444.58,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "commons-cli": {
+    "changed_fn": "src/main/java/org/apache/commons/cli/CommandLine.java#org.apache.commons.cli.CommandLine/getOptionValues(Option)",
+    "change": "src/main/java/org/apache/commons/cli/CommandLine.java#org.apache.commons.cli.CommandLine/getOptionValues(Option) (4 occurrences of \\bvalues\\b -> collected)",
+    "tests_selected": 288,
+    "tests_total": 1002,
+    "tests_ran": 1002,
+    "tests_carried": 0,
+    "module_note": "impact: whole module: the footprint of src/test/java/org/apache/commons/cli/ArgumentIsOptionTest.java::ArgumentIsOptionTest::testOption in src/main/java/org/apache/commons/cli/CommandLine.java does not map onto the head (and 54 more)",
+    "whole_module_fallback": "the footprint of src/test/java/org/apache/commons/cli/ArgumentIsOptionTest.java::ArgumentIsOptionTest::testOption in src/main/java/org/apache/commons/cli/CommandLine.java does not map onto the head (and 54 more)",
+    "mutants_run": 4,
+    "mutants_carried": 189,
+    "mutants_note": "174 killed, 19 survived, 1 uncovered (4 run, 189 carried)",
+    "wall_seconds": 29.9,
+    "full_wall_seconds": 593.98,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "fzf": {
+    "changed_fn": "src/history.go#src/(*History).append",
+    "change": "src/history.go#src/(*History).append (6 occurrences of (?<!\\.)\\blines\\b -> kept)",
+    "tests_selected": 1,
+    "tests_total": 286,
+    "tests_ran": 1,
+    "tests_carried": 293,
+    "module_note": "impact: ran 1 test, carried 293 from the base 99bfd5aa0f",
+    "whole_module_fallback": null,
+    "mutants_run": 6,
+    "mutants_carried": 1090,
+    "mutants_note": "835 killed, 261 survived, 245 uncovered (6 run, 1090 carried)",
+    "wall_seconds": 49.71,
+    "full_wall_seconds": 3345.15,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "bytes": {
+    "changed_fn": "src/bytes.rs#bytes::Bytes::slice",
+    "change": "src/bytes.rs#bytes::Bytes::slice (5 occurrences of \\bret\\b -> out)",
+    "tests_selected": 12,
+    "tests_total": 1057,
+    "tests_ran": 12,
+    "tests_carried": 1045,
+    "module_note": "impact: ran 12 tests, carried 1045 from the base 62207901b6",
+    "whole_module_fallback": null,
+    "mutants_run": 2,
+    "mutants_carried": 105,
+    "mutants_note": "89 killed, 18 survived, 16 uncovered (2 run, 105 carried)",
+    "wall_seconds": 61.7,
+    "full_wall_seconds": 816.96,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "ts-pattern": {
+    "changed_fn": "src/is-matching.ts#src/is-matching.ts#isMatching",
+    "change": "src/is-matching.ts#src/is-matching.ts#isMatching (2 occurrences of \\bvalue\\b -> subject)",
+    "tests_selected": 185,
+    "tests_total": 467,
+    "tests_ran": 207,
+    "tests_carried": 260,
+    "module_note": "impact: ran 207 tests, carried 260 from the base f11be73acb",
+    "whole_module_fallback": null,
+    "mutants_run": 3,
+    "mutants_carried": 199,
+    "mutants_note": "165 killed, 37 survived, 15 uncovered (3 run, 199 carried)",
+    "wall_seconds": 35.03,
+    "full_wall_seconds": 985.22,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "ripgrep": {
+    "changed_fn": "crates/globset/src/glob.rs#globset::glob::Glob::literal",
+    "change": "crates/globset/src/glob.rs#globset::glob::Glob::literal (4 occurrences of \\blit\\b -> text)",
+    "tests_selected": 323,
+    "tests_total": 437,
+    "tests_ran": 323,
+    "tests_carried": 0,
+    "module_note": "no footprints: the coverage report maps no source file under /Users/matheusale/workspaces/ub-mode/.local/bench-tests/repos/ripgrep (were the test binaries built from another copy of the crate?); impact: the selected run stored no results, coverage or footprints",
+    "whole_module_fallback": null,
+    "mutants_run": 0,
+    "mutants_carried": 0,
+    "mutants_note": "0 killed, 0 survived, 121 uncovered (0 run, 0 carried); crates/globset/src/glob.rs: no coverage for this version; its sites are uncovered",
+    "wall_seconds": 16.4,
+    "full_wall_seconds": 419.3,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   }
+  },
+  "headline_note": "Per-repo figures are the reliable ones: pooled percentages are dominated by bytes (1007 of 2243 tests in scope), whose 733 zero-kill cases come from a sparse sample (29 buf_impl.rs mutants against 876 macro-generated Buf tests), and by ts-pattern, where 168 of 177 zero-kill cases are type-level tests that run no source function. ripgrep has no in-scope kill figures: measure ran only the root package's tests (437 of 1208) and its mutation outcomes did not reproduce (parallel workers share $TMPDIR). Footprint totals now include bytes (targets resolve through pub use). dry_pairs no longer contain commons-cli's 1830 empty @Disabled overrides (dropped before pairing).",
+  "compared_to": {
+   "repos": 5,
+   "tests_total": 3232,
+   "tests_in_scope": 1880,
+   "zero_kill_pct": 40.6,
+   "shadowed_pct": 51.2,
+   "offenders_pct": 91.8,
+   "retested": 1132,
+   "only_guard": 7043,
+   "same_path": 161,
+   "same_assertion": 209,
+   "dry_pairs": 2024,
+   "dry_pairs_excluding_empty_stubs": 194,
+   "suite_minutes": 1.7,
+   "offender_minutes": 1.45,
+   "mutants_run": 1695,
+   "mutate_minutes": 207.2,
+   "median_repo_shadowed_pct": 71.8,
+   "median_repo_offenders_pct": 87.85,
+   "false_positives": {
+    "checked": 22,
+    "count": 8,
+    "real": 9,
+    "plausible": 5
+   }
+  }
+ },
+ "repos": [
+  {
+   "name": "flask",
+   "language": "python",
+   "runner": "pytest + pytest-cov",
+   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+   "url": "https://github.com/pallets/flask.git",
+   "granularity": "branch",
+   "tests_total": 494,
+   "tests_left_out": 0,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "src"
+    ],
+    "rule": "all",
+    "stems": [
+     "all"
+    ],
+    "tests_in_scope": 494,
+    "mutants_run": 303,
+    "uncovered": 47,
+    "killed": 231,
+    "survived": 72,
+    "timeout": 2,
+    "build": 4,
+    "attributed": 225,
+    "mutate_minutes": 7.4
+   },
+   "zero_kill": 1,
+   "shadowed": 418,
+   "zero_kill_pct": 0.2,
+   "shadowed_pct": 84.6,
+   "offenders_pct": 84.8,
+   "unique_distribution": {
+    "0": 447,
+    "1": 34,
+    "2-5": 12,
+    "6+": 1
+   },
+   "cover_size": 75,
+   "whole_suite": {
+    "zero_kill": 1,
+    "shadowed": 418,
+    "cover_size": 75
+   },
+   "grouped": {
+    "tests_in_scope": 372,
+    "zero_kill": 1,
+    "shadowed": 297,
+    "offenders_pct": 80.1
+   },
+   "same_function_levels": 6,
+   "same_function_levels_keep_lower": 5,
+   "untested_arms": 92,
+   "footprints": {
+    "granularity": {
+     "python": "branch"
+    },
+    "tests": 493,
+    "retested": 109,
+    "retested_tests": 108,
+    "retested_functions": 5,
+    "only_guard": 3422,
+    "only_guard_tests": 437,
+    "only_guard_functions": 71,
+    "only_guard_no_own_tests": 3327,
+    "same_path": 43,
+    "same_path_tests": 49,
+    "same_assertion": 21,
+    "same_assertion_fingerprints": 11,
+    "same_assertion_tests": 37
+   },
+   "retested": 109,
+   "only_guard": 3422,
+   "same_path": 43,
+   "same_assertion": 21,
+   "dry_pairs": 44,
+   "dry_pairs_stubs_skipped": 0,
+   "suite_seconds": 4.942,
+   "offender_seconds": 4.25,
+   "test_wall_plain_s": 8.858,
+   "test_wall_footprints_s": 11.649,
+   "test_wall_runner_s": {
+    "plain": 9.964,
+    "per_test": 19.207
+   },
+   "footprint_overhead_pct": 31.7,
+   "footprint_overhead_pct_range": [
+    28.2,
+    31.9
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": 92.8,
+   "footprint_overhead_cpu_pct": 31.5,
+   "footprint_overhead_cpu_pct_runner": 50.5,
+   "timing_runs": {
+    "plain": [
+     9.94,
+     9.96,
+     9.99
+    ],
+    "per_test": [
+     15.79,
+     19.21,
+     19.21
+    ],
+    "pairs": [
+     {
+      "plain": 8.86,
+      "per_test": 11.66,
+      "plain_cpu": 8.803,
+      "per_test_cpu": 11.578,
+      "load1": 25.51
+     },
+     {
+      "plain": 9.07,
+      "per_test": 11.63,
+      "plain_cpu": 8.819,
+      "per_test_cpu": 11.574,
+      "load1": 19.01
+     },
+     {
+      "plain": 8.83,
+      "per_test": 11.65,
+      "plain_cpu": 8.794,
+      "per_test_cpu": 11.581,
+      "load1": 13.98
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 9.964,
+    "per_test_s": 19.207,
+    "mutants_s": 444.578,
+    "refine_s": 0.99,
+    "refine_group_s": 1.088,
+    "refine_dups_s": 0.834
+   },
+   "assay_seconds": 0.119,
+   "load1_range": [
+    1.74,
+    17.84
+   ],
+   "not_judged": null,
+   "status": "complete: whole src/flask mutated (same sample as 2026-11-07)",
+   "caveats": [
+    "tests/test_cli.py::test_run_cert_path no longer fails in the mutation workers (they copy tests/ instead of linking it): left out 0, no hand adjustment, and the tool's own output is the reported number (11-07: the tool credited all 303 mutants as killed and the table was corrected by hand).",
+    "109 re-tested rows (11-07: 803): the setup bitsets leave fixture-only code out; 103 of the remaining rows are get_debug_flag in tests that build Flask(...) in their own body. Only-guard 3422 rows (11-07: 4307), 3327 of them 'no test targets it'.",
+    "suite_seconds and offender_seconds are JUnit durations of the per-test run inside the mutants step (load up to 17.8); 11-07's came from a run at lower load."
+   ],
+   "impact": {
+    "changed_fn": "src/flask/helpers.py#flask.helpers/get_flashed_messages",
+    "change": "src/flask/helpers.py#flask.helpers/get_flashed_messages (8 occurrences of \\bflashes\\b -> messages)",
+    "tests_selected": 3,
+    "tests_total": 494,
+    "tests_ran": 3,
+    "tests_carried": 491,
+    "module_note": "impact: ran 3 tests, carried 491 from the base 49943b5a94",
+    "whole_module_fallback": null,
+    "mutants_run": 3,
+    "mutants_carried": 300,
+    "mutants_note": "231 killed, 72 survived, 47 uncovered (3 run, 300 carried)",
+    "wall_seconds": 3.07,
+    "full_wall_seconds": 444.58,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "examples": [
+    {
+     "test": "tests/test_basic.py::test_teardown_request_handler_debug_mode",
+     "finding": "dry-pair",
+     "short": "7f7c5488",
+     "detail": "DUPLICATE score=1.00 tests/test_basic.py:778-793 tests/test_basic.py:796-811",
+     "verdict": "real",
+     "note": "Byte-for-byte copy of test_teardown_request_handler (lines 778-793): the 'debug mode' test never turns debug mode on. Still shadowed in the kill matrix (by test_after_request_processing).",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_basic.py::test_static_url_path_with_ending_slash",
+     "finding": "dry-pair",
+     "short": "5be9dbd9",
+     "detail": "DUPLICATE score=1.00 tests/test_basic.py:1435-1443 tests/test_basic.py:1446-1454",
+     "verdict": "real",
+     "note": "Same body as test_static_url_path except static_url_path='/foo/' vs '/foo': one parametrized test.",
+     "status_vs_2026_11_07": "new"
+    },
+    {
+     "test": "tests/test_json.py::test_jsonify_arrays",
+     "finding": "shadowed",
+     "short": "d6e84a3a",
+     "detail": "tests/test_json.py::test_jsonify_arrays · kills 31 · unique 0 · integration~ · runs 18 fns · shadowed by tests/test_json.py::test_json_key_sorting, tests/test_basic.py::test_jsonify_no_prettyprint[False]",
+     "verdict": "plausible",
+     "note": "Structural twin of test_jsonify_dicts; shadowed by the same two tests as on 11-07 (test_json_key_sorting, test_jsonify_no_prettyprint[False]). A parametrize candidate; deleting it is a judgement call.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_cli.py::TestRoutes::test_all_methods",
+     "finding": "only-guard",
+     "short": "0b12c22a",
+     "detail": "tests/test_cli.py::TestRoutes::test_all_methods is the only guard of flask.cli/get_version for 1 mutant(s): src/flask/cli.py:268 or -> and · its own tests: tests/test_cli.py::test_get_version",
+     "verdict": "real",
+     "note": "test_get_version only calls get_version(ctx, None, 'test'), so the early return `if not value or ...` (or -> and, cli.py:268) is caught only by the CLI route tests. A direct assertion belongs in test_get_version.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_appctx.py::test_app_context_provides_current_app",
+     "finding": "shadowed",
+     "short": "d4b66acd",
+     "detail": "tests/test_appctx.py::test_app_context_provides_current_app · kills 8 · unique 0 · integration~ · runs 7 fns · shadowed by tests/test_request.py::test_limit_config",
+     "verdict": "plausible",
+     "note": "Its 8 kills (app-context push/pop) are all made by test_limit_config, which also enters app.app_context(). It is the only test asserting current_app is the app and is falsy after exit, a property no mutation operator models.",
+     "status_vs_2026_11_07": "changed: its 11-07 false positive (re-tests get_debug_flag through the app fixture) is gone with the setup bitsets"
+    },
+    {
+     "test": "tests/test_basic.py::test_app_freed_on_zero_refcount",
+     "finding": "same-path",
+     "short": "7a234dba",
+     "detail": "tests/test_basic.py::test_app_freed_on_zero_refcount ~ tests/test_helpers.py::test_open_resource[r] · footprint 0.92 · same 7 kills · targets flask.app.Flask/__init__",
+     "verdict": "false-positive",
+     "note": "Shares only Flask.__init__ with test_open_resource[r] (refcount vs open_resource). Not fixed by the setup bitsets: both tests call flask.Flask(...) in their body, not in a fixture, so the constructor is run-phase code.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_appctx.py::test_url_generation_without_context_fails",
+     "finding": "kills-0",
+     "short": "5dd4fe40",
+     "detail": "tests/test_appctx.py::test_url_generation_without_context_fails · kills 0 · unique 0 · unit~ · runs 0 fns · (no kills)",
+     "verdict": "false-positive",
+     "note": "Checks that url_for raises outside an app context; no mutation site lies on that path (runs 0 sampled functions), so 'no kills' says nothing about its value.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_basic.py::test_options_work",
+     "finding": "same-path",
+     "short": "ba098b01",
+     "detail": "tests/test_basic.py::test_options_on_multiple_rules ~ tests/test_basic.py::test_options_work · footprint 1.00 · same 23 kills · targets flask.testing.FlaskClient/open",
+     "verdict": "real",
+     "note": "test_options_on_multiple_rules is test_options_work plus one more route and asserts the same sorted(rv.allow); footprint 1.00, same 23 kills: the smaller test is subsumed.",
+     "status_vs_2026_11_07": "new"
+    },
+    {
+     "test": "tests/test_async.py::test_async_before_after_request",
+     "finding": "retested",
+     "short": "0ce394d9",
+     "detail": "tests/test_async.py::test_async_before_after_request re-tests flask.helpers/get_debug_flag · 1 kills there, all also made by its own tests (tests/test_helpers.py::TestHelpers::test_get_debug_flag[-False], tests/test_helpers.py::TestHelpers::test_get_debug_flag[0-False] (+3))",
+     "verdict": "false-positive",
+     "note": "Builds app = Flask(__name__) in its body, so get_debug_flag runs in the run phase and the setup bitsets cannot leave it out. 103 of the 109 re-tested rows are get_debug_flag reached this way (tests that construct their own app).",
+     "status_vs_2026_11_07": "new (the residual of the 11-07 setup class)"
+    },
+    {
+     "test": "flask.helpers/get_debug_flag (434 integration + 4 unit tests)",
+     "finding": "level",
+     "short": "39921d52",
+     "detail": "flask.helpers/defn/get_debug_flag killed at integration: 434, unit: 4 · keep-lower",
+     "verdict": "false-positive",
+     "note": "'keep-lower' because 434 integration tests kill the get_debug_flag mutant: every app construction calls it. Levels count kills, and kills through fixtures/app construction still count (design-cli §6, still open).",
+     "status_vs_2026_11_07": "same class"
+    }
+   ],
+   "false_positives": {
+    "checked": 10,
+    "count": 4,
+    "notes": [
+     "tests/test_basic.py::test_app_freed_on_zero_refcount: Shares only Flask.__init__ with test_open_resource[r] (refcount vs open_resource). Not fixed by the setup bitsets: both tests call flask.Flask(...) in their body, not in a fixture, so the constructor is run-phase code.",
+     "tests/test_appctx.py::test_url_generation_without_context_fails: Checks that url_for raises outside an app context; no mutation site lies on that path (runs 0 sampled functions), so 'no kills' says nothing about its value.",
+     "tests/test_async.py::test_async_before_after_request: Builds app = Flask(__name__) in its body, so get_debug_flag runs in the run phase and the setup bitsets cannot leave it out. 103 of the 109 re-tested rows are get_debug_flag reached this way (tests that construct their own app).",
+     "flask.helpers/get_debug_flag (434 integration + 4 unit tests): 'keep-lower' because 434 integration tests kill the get_debug_flag mutant: every app construction calls it. Levels count kills, and kills through fixtures/app construction still count (design-cli §6, still open)."
+    ],
+    "classes": [
+     "app construction in a test body (not a fixture): re-tested rows, same-path pairs and keep-lower levels on Flask.__init__ / get_debug_flag",
+     "zero-kill tests whose checked path has no mutation site"
+    ]
+   },
+   "compared_to": {
+    "run": "2026-11-07",
+    "coderefinery": "57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)",
+    "tests_total": 494,
+    "tests_in_scope": 493,
+    "mutants_run": 303,
+    "killed": 230,
+    "survived": 73,
+    "mutate_minutes": 43.9,
+    "zero_kill": 1,
+    "shadowed": 418,
+    "zero_kill_pct": 0.2,
+    "shadowed_pct": 84.8,
+    "offenders_pct": 85.0,
+    "grouped_offenders_pct": 80.4,
+    "retested": 803,
+    "only_guard": 4307,
+    "same_path": 44,
+    "same_assertion": 21,
+    "dry_pairs": 44,
+    "suite_seconds": 2.892,
+    "offender_seconds": 2.427,
+    "footprint_overhead_pct": 26.5,
+    "false_positives": {
+     "checked": 7,
+     "count": 3
+    },
+    "status": "complete: whole src/flask mutated"
+   }
+  },
+  {
+   "name": "commons-cli",
+   "language": "java",
+   "runner": "Maven Surefire + JUnit 5 + JaCoCo (the project's own prepare-agent reused)",
+   "sha": "e3db284d6441fb04166dc021691afbd16541c352",
+   "url": "https://github.com/apache/commons-cli.git",
+   "granularity": "probe",
+   "tests_total": 941,
+   "tests_left_out": 61,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "src/main/java/org/apache/commons/cli/CommandLine.java",
+     "src/main/java/org/apache/commons/cli/DefaultParser.java"
+    ],
+    "rule": "file-map",
+    "stems": [
+     "CommandLine",
+     "DefaultParser"
+    ],
+    "tests_in_scope": 227,
+    "mutants_run": 193,
+    "uncovered": 1,
+    "killed": 174,
+    "survived": 19,
+    "timeout": 0,
+    "build": 4,
+    "attributed": 170,
+    "mutate_minutes": 9.9
+   },
+   "zero_kill": 2,
+   "shadowed": 204,
+   "zero_kill_pct": 0.9,
+   "shadowed_pct": 89.9,
+   "offenders_pct": 90.7,
+   "unique_distribution": {
+    "0": 218,
+    "1": 6,
+    "2-5": 3,
+    "6+": 0
+   },
+   "cover_size": 21,
+   "whole_suite": {
+    "zero_kill": 505,
+    "shadowed": 410,
+    "cover_size": 26
+   },
+   "grouped": {
+    "tests_in_scope": 96,
+    "zero_kill": 2,
+    "shadowed": 72,
+    "offenders_pct": 77.1
+   },
+   "same_function_levels": 0,
+   "same_function_levels_keep_lower": 0,
+   "untested_arms": 15,
+   "footprints": {
+    "granularity": {
+     "java": "probe"
+    },
+    "tests": 934,
+    "retested": 328,
+    "retested_tests": 280,
+    "retested_functions": 4,
+    "only_guard": 2510,
+    "only_guard_tests": 426,
+    "only_guard_functions": 25,
+    "only_guard_no_own_tests": 2436,
+    "same_path": 117,
+    "same_path_tests": 118,
+    "same_assertion": 185,
+    "same_assertion_fingerprints": 102,
+    "same_assertion_tests": 176
+   },
+   "retested": 328,
+   "only_guard": 2510,
+   "same_path": 117,
+   "same_assertion": 185,
+   "dry_pairs": 104,
+   "dry_pairs_stubs_skipped": 61,
+   "suite_seconds": 0.486,
+   "offender_seconds": 0.078,
+   "test_wall_plain_s": 5.485,
+   "test_wall_footprints_s": 6.596,
+   "test_wall_runner_s": {
+    "plain": 5.083,
+    "per_test": 6.429
+   },
+   "footprint_overhead_pct": 20.3,
+   "footprint_overhead_pct_range": [
+    19.4,
+    55.3
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": 26.5,
+   "footprint_overhead_cpu_pct": 14.1,
+   "footprint_overhead_cpu_pct_runner": 15.8,
+   "timing_runs": {
+    "plain": [
+     4.99,
+     5.13,
+     5.08
+    ],
+    "per_test": [
+     6.59,
+     6.41,
+     6.43
+    ],
+    "pairs": [
+     {
+      "plain": 4.54,
+      "per_test": 7.04,
+      "plain_cpu": 15.717,
+      "per_test_cpu": 22.529,
+      "load1": 13.93
+     },
+     {
+      "plain": 5.49,
+      "per_test": 6.6,
+      "plain_cpu": 18.954,
+      "per_test_cpu": 21.365,
+      "load1": 12.72
+     },
+     {
+      "plain": 5.52,
+      "per_test": 6.59,
+      "plain_cpu": 18.509,
+      "per_test_cpu": 21.118,
+      "load1": 12.14
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 5.083,
+    "per_test_s": 6.429,
+    "mutants_s": 593.982,
+    "refine_s": 1.015,
+    "refine_group_s": 1.117,
+    "refine_dups_s": 0.661
+   },
+   "assay_seconds": 0.139,
+   "load1_range": [
+    1.74,
+    9.78
+   ],
+   "not_judged": null,
+   "status": "sampled: CommandLine.java + DefaultParser.java (same sample as 2026-11-07; now finished, 11-07 was cut by the time box on the next file)",
+   "caveats": [
+    "No workaround needed (11-07: -P!jacoco and a src/main filter); the two src/site/*.js files are listed as not measured.",
+    "Kill-matrix numbers are identical to 11-07 (227 in scope, 2 zero-kill, 204 shadowed); dup pairs 104 (11-07: 1934, of which 1830 were empty @Disabled overrides now dropped as stubs: 61 stub tests skipped).",
+    "assay over this store reports coverage 0% (not N/A) for the 32 unsampled files: measure with file positionals keeps JaCoCo coverage of the named files only (bug, see docs/benchmarks.md); assay's crap section is also 'not judged' because of the unmeasured diagrams.js.",
+    "Impact demo: the plan selected 288 of 1002 tests, but the run fell back to the whole module (JaCoCo probe units share a line, so carried footprints cannot be mapped; bug)."
+   ],
+   "impact": {
+    "changed_fn": "src/main/java/org/apache/commons/cli/CommandLine.java#org.apache.commons.cli.CommandLine/getOptionValues(Option)",
+    "change": "src/main/java/org/apache/commons/cli/CommandLine.java#org.apache.commons.cli.CommandLine/getOptionValues(Option) (4 occurrences of \\bvalues\\b -> collected)",
+    "tests_selected": 288,
+    "tests_total": 1002,
+    "tests_ran": 1002,
+    "tests_carried": 0,
+    "module_note": "impact: whole module: the footprint of src/test/java/org/apache/commons/cli/ArgumentIsOptionTest.java::ArgumentIsOptionTest::testOption in src/main/java/org/apache/commons/cli/CommandLine.java does not map onto the head (and 54 more)",
+    "whole_module_fallback": "the footprint of src/test/java/org/apache/commons/cli/ArgumentIsOptionTest.java::ArgumentIsOptionTest::testOption in src/main/java/org/apache/commons/cli/CommandLine.java does not map onto the head (and 54 more)",
+    "mutants_run": 4,
+    "mutants_carried": 189,
+    "mutants_note": "174 killed, 19 survived, 1 uncovered (4 run, 189 carried)",
+    "wall_seconds": 29.9,
+    "full_wall_seconds": 593.98,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "examples": [
+    {
+     "test": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderGet",
+     "finding": "shadowed",
+     "short": "88cada28",
+     "detail": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderGet · kills 2 · unique 0 · integration~ · runs 2 fns · shadowed by src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderBuild",
+     "verdict": "real",
+     "note": "testBuilderBuild with .get() instead of .build(): shadowed by it, and same path (0580399c).",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderBuild",
+     "finding": "same-path",
+     "short": "0580399c",
+     "detail": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderBuild ~ src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderGet · footprint 0.98 · same 2 kills · targets org.apache.commons.cli.Options/addOption, org.apache.commons.cli.CommandLine.Builder/addArg, org.apache.commons.cli.CommandLine.Builder/addOption (+3)",
+     "verdict": "real",
+     "note": "Same path as testBuilderGet with the same 2 kills; .get() is a deprecated alias of .build().",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "src/test/java/org/apache/commons/cli/AbstractParserTestCase.java::testAmbiguousPartialLongOption2",
+     "finding": "dry-pair",
+     "short": "b6892f64",
+     "detail": "DUPLICATE score=1.00 src/test/java/org/apache/commons/cli/AbstractParserTestCase.java:98-108 src/test/java/org/apache/commons/cli/AbstractParserTestCase.java:110-120",
+     "verdict": "real",
+     "note": "testAmbiguousPartialLongOption1/2 differ only in '--ver' vs '-ver' (score 1.00): one parametrized test.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "src/test/java/org/apache/commons/cli/DefaultParserTest.java::DefaultParserTest::testBuilder",
+     "finding": "kills-0",
+     "short": "c0912f15",
+     "detail": "src/test/java/org/apache/commons/cli/DefaultParserTest.java::DefaultParserTest::testBuilder · kills 0 · unique 0 · integration~ · runs 0 fns · (no kills)",
+     "verdict": "real",
+     "note": "Sets three builder options and asserts only the parser's class: 0 kills of the sampled DefaultParser mutants.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "src/test/java/org/apache/commons/cli/DefaultParserTest.java::DefaultParserTest::testAmbiguousPartialLongOption1",
+     "finding": "only-guard",
+     "short": "b5a4dd0d",
+     "detail": "src/test/java/org/apache/commons/cli/DefaultParserTest.java::DefaultParserTest::testAmbiguousPartialLongOption1 is the only guard of org.apache.commons.cli.DefaultParser/handleLongOption for 3 mutant(s): src/main/java/org/apache/commons/cli/DefaultParser.java:419 == -> !=; src/main/java/org/apache/commons/cli/DefaultParser.java:419 delete -; src/main/java/org/apache/commons/cli/DefaultParser.java:419 1 -> 0 · its own tests: no test targets it",
+     "verdict": "false-positive",
+     "note": "handleLongOption is private and reachable only through parse(); 'no test targets it' cannot be fixed with a direct unit test.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "src/test/java/org/apache/commons/cli/example/XhtmlHelpAppendableTest.java::testAppendHeaderTest",
+     "finding": "dry-pair",
+     "short": "ea8ddf8c",
+     "detail": "DUPLICATE score=1.00 src/test/java/org/apache/commons/cli/example/AptHelpAppendableTest.java:55-64 src/test/java/org/apache/commons/cli/example/XhtmlHelpAppendableTest.java:49-58",
+     "verdict": "plausible",
+     "note": "Score 1.00 against AptHelpAppendableTest::testAppendHeaderTest: same structure, different class under test and expected markup. An abstract test with the expected strings per format would fold them; neither can be deleted.",
+     "status_vs_2026_11_07": "new"
+    }
+   ],
+   "false_positives": {
+    "checked": 6,
+    "count": 1,
+    "notes": [
+     "src/test/java/org/apache/commons/cli/DefaultParserTest.java::DefaultParserTest::testAmbiguousPartialLongOption1: handleLongOption is private and reachable only through parse(); 'no test targets it' cannot be fixed with a direct unit test."
+    ],
+    "classes": [
+     "only-guard on private helpers reachable only through parse() ('no test targets it' cannot be fixed by a direct unit test)",
+     "structural dup pairs across implementations of one interface (Apt/Xhtml appendables): mergeable into an abstract test, not deletable"
+    ]
+   },
+   "compared_to": {
+    "run": "2026-11-07",
+    "coderefinery": "57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)",
+    "tests_total": 941,
+    "tests_in_scope": 227,
+    "mutants_run": 193,
+    "killed": 174,
+    "survived": 19,
+    "mutate_minutes": 67.3,
+    "zero_kill": 2,
+    "shadowed": 204,
+    "zero_kill_pct": 0.9,
+    "shadowed_pct": 89.9,
+    "offenders_pct": 90.7,
+    "grouped_offenders_pct": 77.1,
+    "retested": 328,
+    "only_guard": 2510,
+    "same_path": 117,
+    "same_assertion": 185,
+    "dry_pairs": 1934,
+    "suite_seconds": 1.254,
+    "offender_seconds": 0.224,
+    "footprint_overhead_pct": 45.7,
+    "false_positives": {
+     "checked": 5,
+     "count": 1
+    },
+    "status": "sampled: CommandLine.java + DefaultParser.java (time box hit while on Option.java)"
+   }
+  },
+  {
+   "name": "fzf",
+   "language": "go",
+   "runner": "go test -json (per-test footprints through go test -exec)",
+   "sha": "99bfd5aa0f66133d7dcfbf18f8044eb765f04649",
+   "url": "https://github.com/junegunn/fzf.git",
+   "granularity": "block",
+   "tests_total": 175,
+   "tests_left_out": 2,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "src/algo/algo.go",
+     "src/pattern.go",
+     "src/tokenizer.go",
+     "src/merger.go",
+     "src/history.go",
+     "src/cache.go"
+    ],
+    "rule": "file-map",
+    "stems": [
+     "algo",
+     "runeprefilter",
+     "fastpath_equiv",
+     "pattern",
+     "tokenizer",
+     "merger",
+     "history",
+     "cache"
+    ],
+    "tests_in_scope": 48,
+    "mutants_run": 1096,
+    "uncovered": 245,
+    "killed": 835,
+    "survived": 261,
+    "timeout": 7,
+    "build": 10,
+    "attributed": 818,
+    "mutate_minutes": 55.8
+   },
+   "zero_kill": 5,
+   "shadowed": 9,
+   "zero_kill_pct": 10.4,
+   "shadowed_pct": 18.8,
+   "offenders_pct": 29.2,
+   "unique_distribution": {
+    "0": 15,
+    "1": 8,
+    "2-5": 8,
+    "6+": 17
+   },
+   "cover_size": 34,
+   "whole_suite": {
+    "zero_kill": 126,
+    "shadowed": 11,
+    "cover_size": 38
+   },
+   "grouped": {
+    "tests_in_scope": 48,
+    "zero_kill": 5,
+    "shadowed": 9,
+    "offenders_pct": 29.2
+   },
+   "same_function_levels": 0,
+   "same_function_levels_keep_lower": 0,
+   "untested_arms": 431,
+   "footprints": {
+    "granularity": {
+     "go": "block"
+    },
+    "tests": 284,
+    "retested": 4,
+    "retested_tests": 4,
+    "retested_functions": 2,
+    "only_guard": 241,
+    "only_guard_tests": 114,
+    "only_guard_functions": 34,
+    "only_guard_no_own_tests": 192,
+    "same_path": 0,
+    "same_path_tests": 0,
+    "same_assertion": 3,
+    "same_assertion_fingerprints": 3,
+    "same_assertion_tests": 6
+   },
+   "retested": 4,
+   "only_guard": 241,
+   "same_path": 0,
+   "same_assertion": 3,
+   "dry_pairs": 1,
+   "dry_pairs_stubs_skipped": 0,
+   "suite_seconds": 7.03,
+   "offender_seconds": 0.08,
+   "test_wall_plain_s": 4.238,
+   "test_wall_footprints_s": 5.854,
+   "test_wall_runner_s": {
+    "plain": 4.685,
+    "per_test": 6.818
+   },
+   "footprint_overhead_pct": 38.1,
+   "footprint_overhead_pct_range": [
+    37.2,
+    44.3
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": 45.5,
+   "footprint_overhead_cpu_pct": 56.7,
+   "footprint_overhead_cpu_pct_runner": 46.1,
+   "timing_runs": {
+    "plain": [
+     4.69,
+     4.62,
+     5.3
+    ],
+    "per_test": [
+     6.85,
+     6.45,
+     6.82
+    ],
+    "pairs": [
+     {
+      "plain": 4.24,
+      "per_test": 5.85,
+      "plain_cpu": 8.12,
+      "per_test_cpu": 12.867,
+      "load1": 9.74
+     },
+     {
+      "plain": 4.15,
+      "per_test": 5.99,
+      "plain_cpu": 8.194,
+      "per_test_cpu": 12.839,
+      "load1": 8.71
+     },
+     {
+      "plain": 4.27,
+      "per_test": 5.85,
+      "plain_cpu": 8.326,
+      "per_test_cpu": 12.87,
+      "load1": 7.83
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 4.685,
+    "per_test_s": 6.818,
+    "mutants_s": 3345.15,
+    "refine_s": 1.498,
+    "refine_group_s": 1.267,
+    "refine_dups_s": 0.946
+   },
+   "assay_seconds": 0.613,
+   "load1_range": [
+    8.08,
+    61.88
+   ],
+   "not_judged": null,
+   "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go (same sample as 2026-11-07)",
+   "caveats": [
+    "refine folds Go fuzz seeds onto their Fuzz target: 175 rows (11-07: 284 cases), 48 in scope (11-07: 153, of which 107 were seeds). The 11-07 --group figure (25.0% of 48) is the comparable one.",
+    "Mutation took 55.8 min at load 8-62 (11-07: 10.6 min at load 4-26 after a first run abandoned at 67.5 min under load 60-200); each mutant builds a test binary, which macOS XProtect scans."
+   ],
+   "impact": {
+    "changed_fn": "src/history.go#src/(*History).append",
+    "change": "src/history.go#src/(*History).append (6 occurrences of (?<!\\.)\\blines\\b -> kept)",
+    "tests_selected": 1,
+    "tests_total": 286,
+    "tests_ran": 1,
+    "tests_carried": 293,
+    "module_note": "impact: ran 1 test, carried 293 from the base 99bfd5aa0f",
+    "whole_module_fallback": null,
+    "mutants_run": 6,
+    "mutants_carried": 1090,
+    "mutants_note": "835 killed, 261 survived, 245 uncovered (6 run, 1090 carried)",
+    "wall_seconds": 49.71,
+    "full_wall_seconds": 3345.15,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "examples": [
+    {
+     "test": "github.com/junegunn/fzf/src::TestTransform",
+     "finding": "only-guard",
+     "short": "7ebea0b7",
+     "detail": "github.com/junegunn/fzf/src::TestTransform is the only guard of github.com/junegunn/fzf/src/ParseRange for 5 mutant(s): src/tokenizer.go:116 true -> false; src/tokenizer.go:124 0 -> 1; src/tokenizer.go:127 true -> false; src/tokenizer.go:131 0 -> 1; src/tokenizer.go:134 true -> false · its own tests: github.com/junegunn/fzf/src::TestParseRange",
+     "verdict": "real",
+     "note": "TestParseRange writes `r, _ := ParseRange(&i)` and never checks the ok result, so `true -> false` on it survives the function's own test.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "github.com/junegunn/fzf/src/algo::TestFuzzyMatchBackward",
+     "finding": "shadowed",
+     "short": "69e68025",
+     "detail": "github.com/junegunn/fzf/src/algo::TestFuzzyMatchBackward · kills 47 · unique 0 · integration~ · runs 8 fns · shadowed by github.com/junegunn/fzf/src/algo::TestFuzzyMatch",
+     "verdict": "plausible",
+     "note": "TestFuzzyMatch already loops V1/V2 x forward/backward; the backward test adds cases but no kill.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "github.com/junegunn/fzf/src::TestReplacePlaceholder",
+     "finding": "retested",
+     "short": "34479875",
+     "detail": "github.com/junegunn/fzf/src::TestReplacePlaceholder re-tests github.com/junegunn/fzf/src/Tokenize · 7 kills there, all also made by its own tests (github.com/junegunn/fzf/src::TestDelimiterRegexRegex, github.com/junegunn/fzf/src::TestDelimiterRegexRegexCaret (+4))",
+     "verdict": "plausible",
+     "note": "Tokenize's 7 kills are all made by its own tokenizer tests; the placeholder test depends on Tokenize rather than checking it.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "github.com/junegunn/fzf/src::TestCacheKey",
+     "finding": "same-assertion",
+     "short": "5389e3eb",
+     "detail": "if pat.CacheKey() != expected { · src/pattern_test.go:164 TestCacheKey; src/pattern_test.go:186 TestCacheable · targets github.com/junegunn/fzf/src/BuildPattern",
+     "verdict": "real",
+     "note": "TestCacheKey and TestCacheable share `if pat.CacheKey() != expected`: one table.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "github.com/junegunn/fzf/src/algo::FuzzFuzzyMatchV2Single (12 seeds)",
+     "finding": "shadowed",
+     "short": "46811dc4",
+     "detail": "github.com/junegunn/fzf/src/algo::FuzzFuzzyMatchV2Single · kills 53 · unique 0 · integration~ · runs 3 fns · shadowed by github.com/junegunn/fzf/src/algo::TestFuzzyMatchV2SingleExhaustive",
+     "verdict": "plausible",
+     "note": "One row for the fuzz target; its seed corpus kills nothing TestFuzzyMatchV2SingleExhaustive does not. The target's value is in fuzzing (go test -fuzz), which the kill matrix does not run.",
+     "status_vs_2026_11_07": "changed: 11-07 counted each corpus seed as a shadowed test (85 of 90 shadowed); refine now folds the seeds onto the fuzz target"
+    },
+    {
+     "test": "github.com/junegunn/fzf/src/algo::TestNormalizedKeysAreFlagged",
+     "finding": "kills-0",
+     "short": "b1fc90f6",
+     "detail": "github.com/junegunn/fzf/src/algo::TestNormalizedKeysAreFlagged · kills 0 · unique 0 · integration~ · runs 0 fns · (no kills)",
+     "verdict": "false-positive",
+     "note": "Checks normalize.go against util; neither is sampled (out-of-sample zero-kill).",
+     "status_vs_2026_11_07": "same"
+    }
+   ],
+   "false_positives": {
+    "checked": 6,
+    "count": 1,
+    "notes": [
+     "github.com/junegunn/fzf/src/algo::TestNormalizedKeysAreFlagged: Checks normalize.go against util; neither is sampled (out-of-sample zero-kill)."
+    ],
+    "classes": [
+     "zero-kill tests of unsampled files sharing a package with sampled ones (TestIndexByteTwo/*, TestNormalizedKeysAreFlagged)",
+     "fuzz targets judged by their seed corpus only"
+    ]
+   },
+   "compared_to": {
+    "run": "2026-11-07",
+    "coderefinery": "57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)",
+    "tests_total": 284,
+    "tests_in_scope": 153,
+    "mutants_run": 1092,
+    "killed": 824,
+    "survived": 268,
+    "mutate_minutes": 10.6,
+    "zero_kill": 27,
+    "shadowed": 90,
+    "zero_kill_pct": 17.6,
+    "shadowed_pct": 58.8,
+    "offenders_pct": 76.5,
+    "grouped_offenders_pct": 25.0,
+    "retested": 1,
+    "only_guard": 226,
+    "same_path": 0,
+    "same_assertion": 3,
+    "dry_pairs": 1,
+    "suite_seconds": 7.18,
+    "offender_seconds": 0.08,
+    "footprint_overhead_pct": 45.3,
+    "false_positives": {
+     "checked": 6,
+     "count": 2
+    },
+    "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go"
+   }
+  },
+  {
+   "name": "bytes",
+   "language": "rust",
+   "runner": "cargo nextest under cargo llvm-cov (a profile per test through a generated target runner)",
+   "sha": "62207901b65e4fc51459b2d558fad8aa882f5d33",
+   "url": "https://github.com/tokio-rs/bytes.git",
+   "granularity": "region",
+   "tests_total": 1057,
+   "tests_left_out": 0,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "src/buf/buf_impl.rs",
+     "src/bytes.rs"
+    ],
+    "rule": "file-map",
+    "stems": [
+     "buf",
+     "bytes",
+     "bytes_odd_alloc",
+     "bytes_vec_alloc"
+    ],
+    "tests_in_scope": 1007,
+    "mutants_run": 107,
+    "uncovered": 16,
+    "killed": 89,
+    "survived": 18,
+    "timeout": 2,
+    "build": 0,
+    "attributed": 87,
+    "mutate_minutes": 13.6
+   },
+   "zero_kill": 733,
+   "shadowed": 250,
+   "zero_kill_pct": 72.8,
+   "shadowed_pct": 24.8,
+   "offenders_pct": 97.6,
+   "unique_distribution": {
+    "0": 996,
+    "1": 8,
+    "2-5": 3,
+    "6+": 0
+   },
+   "cover_size": 24,
+   "whole_suite": {
+    "zero_kill": 770,
+    "shadowed": 260,
+    "cover_size": 27
+   },
+   "grouped": {
+    "tests_in_scope": 1007,
+    "zero_kill": 733,
+    "shadowed": 250,
+    "offenders_pct": 97.6
+   },
+   "same_function_levels": 0,
+   "same_function_levels_keep_lower": 0,
+   "untested_arms": 70,
+   "footprints": {
+    "granularity": {
+     "rust": "region"
+    },
+    "tests": 1054,
+    "retested": 10,
+    "retested_tests": 10,
+    "retested_functions": 3,
+    "only_guard": 390,
+    "only_guard_tests": 237,
+    "only_guard_functions": 32,
+    "only_guard_no_own_tests": 377,
+    "same_path": 3,
+    "same_path_tests": 6,
+    "same_assertion": 32,
+    "same_assertion_fingerprints": 13,
+    "same_assertion_tests": 48
+   },
+   "retested": 10,
+   "only_guard": 390,
+   "same_path": 3,
+   "same_assertion": 32,
+   "dry_pairs": 45,
+   "dry_pairs_stubs_skipped": 0,
+   "suite_seconds": 38.612,
+   "offender_seconds": 36.835,
+   "test_wall_plain_s": 14.41,
+   "test_wall_footprints_s": 22.997,
+   "test_wall_runner_s": {
+    "plain": 19.945,
+    "per_test": 31.372
+   },
+   "footprint_overhead_pct": 60.4,
+   "footprint_overhead_pct_range": [
+    58.1,
+    61.6
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": 57.3,
+   "footprint_overhead_cpu_pct": 157.5,
+   "footprint_overhead_cpu_pct_runner": 194.1,
+   "timing_runs": {
+    "plain": [
+     14.14,
+     19.95,
+     19.99
+    ],
+    "per_test": [
+     31.5,
+     31.37,
+     31.28
+    ],
+    "pairs": [
+     {
+      "plain": 14.04,
+      "per_test": 22.52,
+      "plain_cpu": 43.797,
+      "per_test_cpu": 118.489,
+      "load1": 12.37
+     },
+     {
+      "plain": 14.41,
+      "per_test": 23.29,
+      "plain_cpu": 46.567,
+      "per_test_cpu": 119.912,
+      "load1": 11.83
+     },
+     {
+      "plain": 14.55,
+      "per_test": 23.0,
+      "plain_cpu": 49.986,
+      "per_test_cpu": 119.808,
+      "load1": 11.31
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 19.945,
+    "per_test_s": 31.372,
+    "mutants_s": 816.956,
+    "refine_s": 4.894,
+    "refine_group_s": 5.87,
+    "refine_dups_s": 5.045
+   },
+   "assay_seconds": 0.373,
+   "load1_range": [
+    9.17,
+    47.3
+   ],
+   "not_judged": null,
+   "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (same sample as 2026-11-07; one uninterrupted run, 11-07 needed two)",
+   "caveats": [
+    "Same kill matrix as 11-07 (107 run, 89 killed, 18 survived; 733 zero-kill, 250 shadowed of 1007 in scope). 671 of the zero-kill cases are tests/test_buf.rs macro-generated cases against 29 run buf_impl.rs mutants: the sparse sample, not useless tests.",
+    "Footprint findings are now measured (11-07: null, targets unresolved): re-tested 10, only-guard 390 (377 'no test targets it': the macro-generated cases still have no resolved target), same path 3, same assertion 32."
+   ],
+   "impact": {
+    "changed_fn": "src/bytes.rs#bytes::Bytes::slice",
+    "change": "src/bytes.rs#bytes::Bytes::slice (5 occurrences of \\bret\\b -> out)",
+    "tests_selected": 12,
+    "tests_total": 1057,
+    "tests_ran": 12,
+    "tests_carried": 1045,
+    "module_note": "impact: ran 12 tests, carried 1045 from the base 62207901b6",
+    "whole_module_fallback": null,
+    "mutants_run": 2,
+    "mutants_carried": 105,
+    "mutants_note": "89 killed, 18 survived, 16 uncovered (2 run, 105 carried)",
+    "wall_seconds": 61.7,
+    "full_wall_seconds": 816.96,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "examples": [
+    {
+     "test": "tests/test_bytes.rs::slice_oob_2",
+     "finding": "dry-pair",
+     "short": "3577026f",
+     "detail": "DUPLICATE score=1.00 tests/test_bytes.rs:146-149 tests/test_bytes.rs:153-156",
+     "verdict": "real",
+     "note": "slice_oob_1, slice_oob_2, slice_start_greater_than_end are one #[should_panic] body with three ranges (score 1.00): a table test.",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_bytes_vec_alloc.rs::test_bytes_into_vec",
+     "finding": "shadowed",
+     "short": "e471fd12",
+     "detail": "tests/test_bytes_vec_alloc.rs::test_bytes_into_vec · kills 12 · unique 0 · integration · runs 7 fns · shadowed by tests/test_bytes.rs::test_bytes_into_vec_promotable_even",
+     "verdict": "false-positive",
+     "note": "Same body as test_bytes.rs::test_bytes_into_vec_promotable_even, but this test binary installs another #[global_allocator]: a deliberate duplicate the kill matrix cannot tell apart.",
+     "status_vs_2026_11_07": "changed: on 11-07 the test_bytes.rs copy was the shadowed one; the greedy cover now keeps it and shadows this one"
+    },
+    {
+     "test": "tests/test_buf.rs::box_bytes::get_u8",
+     "finding": "shadowed",
+     "short": "0226b83c",
+     "detail": "tests/test_buf.rs::box_bytes::get_u8 · kills 2 · unique 0 · integration · runs 1 fns · shadowed by tests/test_buf.rs::cursor::get_u8",
+     "verdict": "plausible",
+     "note": "Macro-generated per-type Buf tests shadow each other (here by cursor::get_u8): the sampled buf_impl.rs code is shared, the Buf impls differ.",
+     "status_vs_2026_11_07": "same class"
+    },
+    {
+     "test": "tests/test_bytes.rs::slice_oob_1",
+     "finding": "kills-0",
+     "short": "01b5abf8",
+     "detail": "tests/test_bytes.rs::slice_oob_1 · kills 0 · unique 0 · integration · runs 0 fns · (no kills)",
+     "verdict": "false-positive",
+     "note": "Checks an assert! in crate::range (lib.rs, not sampled; assert! arguments are never mutated).",
+     "status_vs_2026_11_07": "same"
+    },
+    {
+     "test": "tests/test_bytes.rs::len",
+     "finding": "same-assertion",
+     "short": "635182ae",
+     "detail": "assert!(a.is_empty()) · tests/test_bytes.rs:109 len; tests/test_bytes.rs:1093 box_slice_empty; tests/test_bytes.rs:1258 vec_is_unique · targets bytes::bytes::Bytes/from, bytes::bytes::Bytes/from (+1)",
+     "verdict": "false-positive",
+     "note": "Groups `assert!(a.is_empty())` (len, box_slice_empty) with `assert!(b.is_unique())` (vec/arc/shared_is_unique): the Rust fingerprint abstracts the method name inside the macro's token tree, and the targets are three different `impl From for Bytes` under one name.",
+     "status_vs_2026_11_07": "new (footprint findings were null on 11-07)"
+    },
+    {
+     "test": "tests/test_buf.rs::box_bytes::copy_to_bytes_big",
+     "finding": "retested",
+     "short": "9be39e90",
+     "detail": "tests/test_buf.rs::box_bytes::copy_to_bytes_big re-tests bytes::bytes::Bytes/split_to · 2 kills there, all also made by its own tests (tests/test_bytes.rs::bytes_mut_split_boundary_capacities, tests/test_bytes.rs::freeze_after_advance_arc (+12))",
+     "verdict": "plausible",
+     "note": "copy_to_bytes calls Bytes::split_to; its 2 kills there are also made by split_to's own tests. Advice that the test leans on split_to, not a deletion.",
+     "status_vs_2026_11_07": "new (targets now resolve through pub use)"
+    }
+   ],
+   "false_positives": {
+    "checked": 6,
+    "count": 3,
+    "notes": [
+     "tests/test_bytes_vec_alloc.rs::test_bytes_into_vec: Same body as test_bytes.rs::test_bytes_into_vec_promotable_even, but this test binary installs another #[global_allocator]: a deliberate duplicate the kill matrix cannot tell apart.",
+     "tests/test_bytes.rs::slice_oob_1: Checks an assert! in crate::range (lib.rs, not sampled; assert! arguments are never mutated).",
+     "tests/test_bytes.rs::len: Groups `assert!(a.is_empty())` (len, box_slice_empty) with `assert!(b.is_unique())` (vec/arc/shared_is_unique): the Rust fingerprint abstracts the method name inside the macro's token tree, and the targets are three different `impl From for Bytes` under one name."
+    ],
+    "classes": [
+     "deliberate duplicates across test binaries that install a different #[global_allocator]",
+     "zero-kill #[should_panic] tests whose check is an assert! (never mutated) or out of sample",
+     "same-assertion groups across different methods: the Rust fingerprint drops identifiers inside macro token trees"
+    ]
+   },
+   "compared_to": {
+    "run": "2026-11-07",
+    "coderefinery": "57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)",
+    "tests_total": 1057,
+    "tests_in_scope": 1007,
+    "mutants_run": 107,
+    "killed": 89,
+    "survived": 18,
+    "mutate_minutes": 85.4,
+    "zero_kill": 733,
+    "shadowed": 250,
+    "zero_kill_pct": 72.8,
+    "shadowed_pct": 24.8,
+    "offenders_pct": 97.6,
+    "grouped_offenders_pct": 97.6,
+    "retested": null,
+    "only_guard": null,
+    "same_path": null,
+    "same_assertion": null,
+    "dry_pairs": 45,
+    "suite_seconds": 87.206,
+    "offender_seconds": 84.202,
+    "footprint_overhead_pct": 84.2,
+    "false_positives": {
+     "checked": 4,
+     "count": 2
+    },
+    "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (whole src was started; stopped after buf_impl.rs under load, then bytes.rs alone)"
+   }
+  },
+  {
+   "name": "ts-pattern",
+   "language": "typescript",
+   "runner": "Jest 30 + ts-jest + jest-junit",
+   "sha": "f11be73acb18e1d653d4f252e7d75981d873a2e6",
+   "url": "https://github.com/gvergnaud/ts-pattern.git",
+   "granularity": "branch",
+   "tests_total": 467,
+   "tests_left_out": 0,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "src"
+    ],
+    "rule": "all",
+    "stems": [
+     "all"
+    ],
+    "tests_in_scope": 467,
+    "mutants_run": 202,
+    "uncovered": 15,
+    "killed": 165,
+    "survived": 37,
+    "timeout": 0,
+    "build": 55,
+    "attributed": 110,
+    "mutate_minutes": 16.4
+   },
+   "zero_kill": 177,
+   "shadowed": 257,
+   "zero_kill_pct": 37.9,
+   "shadowed_pct": 55,
+   "offenders_pct": 92.9,
+   "unique_distribution": {
+    "0": 446,
+    "1": 16,
+    "2-5": 5,
+    "6+": 0
+   },
+   "cover_size": 33,
+   "whole_suite": {
+    "zero_kill": 177,
+    "shadowed": 257,
+    "cover_size": 33
+   },
+   "grouped": {
+    "tests_in_scope": 456,
+    "zero_kill": 175,
+    "shadowed": 248,
+    "offenders_pct": 92.8
+   },
+   "same_function_levels": 0,
+   "same_function_levels_keep_lower": 0,
+   "untested_arms": 13,
+   "footprints": {
+    "granularity": {
+     "typescript": "branch"
+    },
+    "tests": 346,
+    "retested": 11,
+    "retested_tests": 11,
+    "retested_functions": 1,
+    "only_guard": 1172,
+    "only_guard_tests": 290,
+    "only_guard_functions": 31,
+    "only_guard_no_own_tests": 1172,
+    "same_path": 22,
+    "same_path_tests": 32,
+    "same_assertion": 21,
+    "same_assertion_fingerprints": 19,
+    "same_assertion_tests": 30
+   },
+   "retested": 11,
+   "only_guard": 1172,
+   "same_path": 22,
+   "same_assertion": 21,
+   "dry_pairs": 0,
+   "dry_pairs_stubs_skipped": 0,
+   "suite_seconds": 1.837,
+   "offender_seconds": 1.751,
+   "test_wall_plain_s": 2.526,
+   "test_wall_footprints_s": 3.01,
+   "test_wall_runner_s": {
+    "plain": 9.683,
+    "per_test": 6.9
+   },
+   "footprint_overhead_pct": 18.8,
+   "footprint_overhead_pct_range": [
+    14.9,
+    23.8
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": -28.7,
+   "footprint_overhead_cpu_pct": 5.2,
+   "footprint_overhead_cpu_pct_runner": 4.2,
+   "timing_runs": {
+    "plain": [
+     7.93,
+     9.68,
+     11.16
+    ],
+    "per_test": [
+     7.73,
+     6.9,
+     6.81
+    ],
+    "pairs": [
+     {
+      "plain": 2.53,
+      "per_test": 2.9,
+      "plain_cpu": 17.381,
+      "per_test_cpu": 18.289,
+      "load1": 15.2
+     },
+     {
+      "plain": 2.51,
+      "per_test": 3.1,
+      "plain_cpu": 17.417,
+      "per_test_cpu": 19.37,
+      "load1": 17.59
+     },
+     {
+      "plain": 2.53,
+      "per_test": 3.01,
+      "plain_cpu": 17.407,
+      "per_test_cpu": 18.308,
+      "load1": 19.38
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 9.683,
+    "per_test_s": 6.9,
+    "mutants_s": 985.219,
+    "refine_s": 0.939,
+    "refine_group_s": 0.947,
+    "refine_dups_s": 0.776
+   },
+   "assay_seconds": 0.2,
+   "load1_range": [
+    53.85,
+    90.04
+   ],
+   "not_judged": null,
+   "status": "complete: whole src mutated (11-07: test and dry only, mutate could not run)",
+   "caveats": [
+    "First kill data for TypeScript: 202 mutants run (165 killed, 55 of them by <build>: the mutant does not type-check; 37 survived; 15 uncovered).",
+    "168 of the 177 zero-kill cases run no source function: type-level tests (Expect<Equal<...>>) that mutation cannot judge.",
+    "measure and measure --per-test at the root exit 2: benchmarks/, examples/gif-fetcher and examples/one-file-demo are packages whose npm test cannot take a JUnit reporter (scripts chain, react-scripts, no test script); the root module (467 tests) is measured and stored. The mutants step names src and exits 0."
+   ],
+   "impact": {
+    "changed_fn": "src/is-matching.ts#src/is-matching.ts#isMatching",
+    "change": "src/is-matching.ts#src/is-matching.ts#isMatching (2 occurrences of \\bvalue\\b -> subject)",
+    "tests_selected": 185,
+    "tests_total": 467,
+    "tests_ran": 207,
+    "tests_carried": 260,
+    "module_note": "impact: ran 207 tests, carried 260 from the base f11be73acb",
+    "whole_module_fallback": null,
+    "mutants_run": 3,
+    "mutants_carried": 199,
+    "mutants_note": "165 killed, 37 survived, 15 uncovered (3 run, 199 carried)",
+    "wall_seconds": 35.03,
+    "full_wall_seconds": 985.22,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "examples": [
+    {
+     "test": "tests/build-many.test.ts::BuildMany::should correctly update the content of a readonly tuple",
+     "finding": "kills-0",
+     "short": "ad5811ab",
+     "detail": "tests/build-many.test.ts::BuildMany::should correctly update the content of a readonly tuple · kills 0 · unique 0 · unit~ · runs 0 fns · (no kills)",
+     "verdict": "false-positive",
+     "note": "A type-level test (type t = Expect<Equal<...>>): it runs no source function. 168 of the 177 zero-kill cases run none; they check the types, which runtime mutants cannot reach (tsc failures count as <build> kills, attributed to no test).",
+     "status_vs_2026_11_07": "new (no kill data on 11-07)"
+    },
+    {
+     "test": "tests/variadic-tuples.test.ts::variadic tuples ([a, ...b[]])::exhaustiveness checking::1 catch-all wildcards",
+     "finding": "shadowed",
+     "short": "fa0a8acb",
+     "detail": "tests/variadic-tuples.test.ts::variadic tuples ([a, ...b[]])::exhaustiveness checking::1 catch-all wildcards · kills 20 · unique 0 · integration~ · runs 7 fns · shadowed by tests/variadic-tuples.test.ts::variadic tuples ([a, ...b[]])::runtime::match::[any, ...any, any] patterns should match arrays with at least 2 elements",
+     "verdict": "plausible",
+     "note": "Its 20 runtime kills are made by the runtime [any, ...any, any] test; the test's purpose is the exhaustiveness type check.",
+     "status_vs_2026_11_07": "new"
+    },
+    {
+     "test": "tests/exhaustive-match.test.ts::exhaustive()::real world example",
+     "finding": "same-path",
+     "short": "766c0c60",
+     "detail": "tests/exhaustive-match.test.ts::exhaustive()::real world example ~ tests/select.test.ts::select::should work with objects · footprint 0.97 · same 11 kills · targets patterns/select",
+     "verdict": "plausible",
+     "note": "Footprint 0.97 and the same 11 kills as select's 'should work with objects'; 'real world example' has no runtime expect at all, it checks that the match is exhaustive at compile time.",
+     "status_vs_2026_11_07": "new"
+    },
+    {
+     "test": "tests/optional.test.ts::optional::should match even if the sub pattern is undefined",
+     "finding": "same-assertion",
+     "short": "c870c1d2",
+     "detail": "expect(f({})).toBe(true) · tests/optional.test.ts:19 should match even if the sub pattern is undefined; tests/optional.test.ts:44 should support a nested pattern; tests/optional.test.ts:205 should support list patterns · targets patterns/array, patterns/select",
+     "verdict": "false-positive",
+     "note": "`expect(f({})).toBe(...)` in three tests where each f is a different local match; the text matches, the subject does not.",
+     "status_vs_2026_11_07": "new"
+    }
+   ],
+   "false_positives": {
+    "checked": 4,
+    "count": 2,
+    "notes": [
+     "tests/build-many.test.ts::BuildMany::should correctly update the content of a readonly tuple: A type-level test (type t = Expect<Equal<...>>): it runs no source function. 168 of the 177 zero-kill cases run none; they check the types, which runtime mutants cannot reach (tsc failures count as <build> kills, attributed to no test).",
+     "tests/optional.test.ts::optional::should match even if the sub pattern is undefined: `expect(f({})).toBe(...)` in three tests where each f is a different local match; the text matches, the subject does not."
+    ],
+    "classes": [
+     "type-level tests (compile-time assertions) counted as zero-kill",
+     "same-assertion groups on a local helper name (each test's own f)"
+    ]
+   },
+   "compared_to": {
+    "run": "2026-11-07",
+    "coderefinery": "57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)",
+    "tests_total": 456,
+    "tests_in_scope": null,
+    "mutants_run": null,
+    "killed": null,
+    "survived": null,
+    "mutate_minutes": null,
+    "zero_kill": null,
+    "shadowed": null,
+    "zero_kill_pct": null,
+    "shadowed_pct": null,
+    "offenders_pct": null,
+    "grouped_offenders_pct": null,
+    "retested": null,
+    "only_guard": null,
+    "same_path": null,
+    "same_assertion": null,
+    "dry_pairs": 0,
+    "suite_seconds": 3.542,
+    "offender_seconds": null,
+    "footprint_overhead_pct": null,
+    "false_positives": {
+     "checked": 0,
+     "count": 0
+    },
+    "status": "partial: test and dry only"
+   }
+  },
+  {
+   "name": "ripgrep",
+   "language": "rust",
+   "runner": "cargo nextest under cargo llvm-cov (workspace root)",
+   "sha": "91f5d22ef48bde459d90a8c7dbeab416e97d0f2b",
+   "url": "https://github.com/BurntSushi/ripgrep.git",
+   "granularity": "region",
+   "tests_total": 437,
+   "tests_left_out": 0,
+   "tests_flaky": 0,
+   "scope": {
+    "modules": [
+     "crates/globset/src/glob.rs"
+    ],
+    "rule": "file-map",
+    "stems": [
+     "glob"
+    ],
+    "tests_in_scope": null,
+    "mutants_run": 97,
+    "uncovered": 24,
+    "killed": 70,
+    "survived": 27,
+    "timeout": 0,
+    "build": 2,
+    "attributed": 68,
+    "mutate_minutes": 18.0
+   },
+   "zero_kill": null,
+   "shadowed": null,
+   "zero_kill_pct": null,
+   "shadowed_pct": null,
+   "offenders_pct": null,
+   "unique_distribution": null,
+   "cover_size": null,
+   "whole_suite": {
+    "zero_kill": 162,
+    "shadowed": 269,
+    "cover_size": 6
+   },
+   "grouped": null,
+   "same_function_levels": 8,
+   "same_function_levels_keep_lower": 2,
+   "untested_arms": 562,
+   "footprints": {
+    "granularity": {
+     "rust": "region"
+    },
+    "tests": 114,
+    "retested": 0,
+    "retested_tests": 0,
+    "retested_functions": 0,
+    "only_guard": 0,
+    "only_guard_tests": 0,
+    "only_guard_functions": 0,
+    "only_guard_no_own_tests": 0,
+    "same_path": 0,
+    "same_path_tests": 0,
+    "same_assertion": 0,
+    "same_assertion_fingerprints": 0,
+    "same_assertion_tests": 0
+   },
+   "retested": 0,
+   "only_guard": 0,
+   "same_path": 0,
+   "same_assertion": 0,
+   "dry_pairs": 13,
+   "dry_pairs_stubs_skipped": 0,
+   "suite_seconds": 28.285,
+   "offender_seconds": null,
+   "test_wall_plain_s": 8.615,
+   "test_wall_footprints_s": 10.51,
+   "test_wall_runner_s": {
+    "plain": 15.728,
+    "per_test": 24.952
+   },
+   "footprint_overhead_pct": 19.7,
+   "footprint_overhead_pct_range": [
+    6.3,
+    30.5
+   ],
+   "footprint_overhead_method": "median over back-to-back pairs (measure, then measure --per-test, each from an empty store)",
+   "footprint_overhead_pct_runner": 58.6,
+   "footprint_overhead_cpu_pct": 62.2,
+   "footprint_overhead_cpu_pct_runner": 116.6,
+   "timing_runs": {
+    "plain": [
+     15.98,
+     15.2,
+     15.73
+    ],
+    "per_test": [
+     23.61,
+     24.95,
+     26.06
+    ],
+    "pairs": [
+     {
+      "plain": 9.89,
+      "per_test": 10.51,
+      "plain_cpu": 32.194,
+      "per_test_cpu": 57.052,
+      "load1": 11.45
+     },
+     {
+      "plain": 8.19,
+      "per_test": 10.69,
+      "plain_cpu": 35.448,
+      "per_test_cpu": 57.488,
+      "load1": 11.14
+     },
+     {
+      "plain": 8.62,
+      "per_test": 10.31,
+      "plain_cpu": 38.378,
+      "per_test_cpu": 55.901,
+      "load1": 11.86
+     }
+    ]
+   },
+   "step_seconds": {
+    "measure_s": 15.728,
+    "per_test_s": 24.952,
+    "mutants_s": 1077.043,
+    "refine_s": 2.063,
+    "refine_group_s": 1.807,
+    "refine_dups_s": 0.845
+   },
+   "assay_seconds": 3.695,
+   "load1_range": [
+    44.85,
+    54.4
+   ],
+   "not_judged": null,
+   "status": "partial: measured and mutated, but no in-scope kill figures (only the root package's tests run; mutation outcomes did not reproduce)",
+   "caveats": [
+    "New in this run (11-07 rejected ripgrep: workspace members recorded 0 results). measure at the root now runs, but only the root package's tests: 437 results (323 tests/integration + 114 bin unit tests); cargo nextest list --workspace has 1208, globset alone 302. So crates/globset/src/glob.rs mutants are judged by ripgrep's binary tests, never by globset's own.",
+    "Test rows carry no file, so the scope rule (stem glob) matches nothing; refine's whole-suite counts are 162 zero-kill and 269 shadowed of 437.",
+    "Two identical mutation runs disagreed: 70 killed / 27 survived, then 75 / 22, with 33 survivor keys differing. Re-checked by hand: the mutant `backslash_escape: !is_separator('\\\\')` -> `is_separator(...)` (glob.rs:251) is credited to 14 integration tests that all pass with it applied (globset's own glob::tests::matchbackslash7 kills it, but never runs). ripgrep's test dirs are $TMPDIR/ripgrep-tests/<test name>/<per-process id>, and every nextest process starts at id 0, so parallel workers running the same test share and delete each other's directory.",
+    "The fuzz/ workspace has no tests: nextest says 'no tests to run' and measure exits 2; cargo also rewrites upstream's stale fuzz/Cargo.lock, which made the first mutants snapshot dirty (the impact demo used a clean rerun).",
+    "Impact demo: the head's selected run stored no footprints ('the coverage report maps no source file under ...') and the mutants layer came out as 0 killed / 121 uncovered, exit 0."
+   ],
+   "impact": {
+    "changed_fn": "crates/globset/src/glob.rs#globset::glob::Glob::literal",
+    "change": "crates/globset/src/glob.rs#globset::glob::Glob::literal (4 occurrences of \\blit\\b -> text)",
+    "tests_selected": 323,
+    "tests_total": 437,
+    "tests_ran": 323,
+    "tests_carried": 0,
+    "module_note": "no footprints: the coverage report maps no source file under /Users/matheusale/workspaces/ub-mode/.local/bench-tests/repos/ripgrep (were the test binaries built from another copy of the crate?); impact: the selected run stored no results, coverage or footprints",
+    "whole_module_fallback": null,
+    "mutants_run": 0,
+    "mutants_carried": 0,
+    "mutants_note": "0 killed, 0 survived, 121 uncovered (0 run, 0 carried); crates/globset/src/glob.rs: no coverage for this version; its sites are uncovered",
+    "wall_seconds": 16.4,
+    "full_wall_seconds": 419.3,
+    "full_is": "measure --per-test --mutants=all <sample> from an empty store (the run the impact run replaces)"
+   },
+   "whole_suite_note": "refine over every row (no scope applies): zero-kill 162, shadowed 269 of 437",
+   "mutation_runs": [
+    {
+     "run": "bench/run.sh tests (tree dirty: fuzz/Cargo.lock)",
+     "killed": 70,
+     "survived": 27,
+     "uncovered": 24,
+     "minutes": 18.0
+    },
+    {
+     "run": "rerun on a clean tree (scripts-2026-11-08/ripgrep_clean.sh)",
+     "killed": 75,
+     "survived": 22,
+     "uncovered": 24,
+     "minutes": 7.0
+    }
+   ],
+   "examples": [
+    {
+     "test": "tests/json.rs (Message::unwrap_begin / unwrap_end)",
+     "finding": "dry-pair",
+     "short": "8598427f",
+     "detail": "DUPLICATE score=1.00 tests/json.rs:21-26 tests/json.rs:28-33",
+     "verdict": "false-positive",
+     "note": "10 of ripgrep's 13 pairs are the unwrap_* enum accessors of a helper impl in tests/json.rs: helpers in a test file, not tests.",
+     "status_vs_2026_11_07": "new"
+    },
+    {
+     "test": "crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs::test_files_in_deep",
+     "finding": "dry-pair",
+     "short": "3904a3d5",
+     "detail": "DUPLICATE score=1.00 crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:25-54 crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:57-86",
+     "verdict": "plausible",
+     "note": "test_files_in_root and test_files_in_deep are the same harness over different path tables: a table test candidate.",
+     "status_vs_2026_11_07": "new"
+    }
+   ],
+   "false_positives": {
+    "checked": 2,
+    "count": 1,
+    "notes": [
+     "tests/json.rs (Message::unwrap_begin / unwrap_end): 10 of ripgrep's 13 pairs are the unwrap_* enum accessors of a helper impl in tests/json.rs: helpers in a test file, not tests."
+    ],
+    "classes": [
+     "dup pairs between helper functions of a test file (tests/json.rs unwrap_* accessors)",
+     "kills credited by tests that collide on a shared temp directory across parallel workers"
+    ]
+   },
+   "compared_to": null
+  }
+ ]
+}
