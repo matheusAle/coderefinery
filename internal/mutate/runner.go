@@ -50,6 +50,43 @@ type CommandRunner struct {
 	Verbose bool
 	Stderr  io.Writer
 	mu      sync.Mutex
+	ended   []int // sessions (leader pids) of the runs that ended since the last Reap
+}
+
+// Reap kills what the runs that ended left running: the members of their
+// sessions (a test runner that exits before the tests it started, which a
+// group of their own keeps from the run's group). One process listing for
+// every session; a session whose leader's pid is alive again belongs to
+// another process (the pid was reused) and is left alone. It reports how
+// many processes it killed.
+func (r *CommandRunner) Reap() int {
+	r.mu.Lock()
+	ended := map[int]bool{}
+	for _, s := range r.ended {
+		ended[s] = true
+	}
+	r.ended = nil
+	r.mu.Unlock()
+	if len(ended) == 0 {
+		return 0
+	}
+	left := map[int]bool{}
+	self := os.Getpid()
+	for _, p := range processes() {
+		if p.zombie || p.pid == self {
+			continue
+		}
+		if sid, err := syscall.Getsid(p.pid); err == nil && ended[sid] {
+			left[sid] = true
+		}
+	}
+	n := 0
+	for s := range left {
+		if err := syscall.Kill(s, 0); errors.Is(err, syscall.ESRCH) {
+			n += killTree(s)
+		}
+	}
+	return n
 }
 
 func (r *CommandRunner) IsVerbose() bool { return r.Verbose }
@@ -191,7 +228,8 @@ func spawnError(err error, argv0, cwd string) string {
 // interrupted) the run is killed with every process it started (killTree):
 // a run in a worker is its own process group, which no signal to
 // coderefinery's group reaches, and a test runner may give each test a
-// group of its own, so anything less leaves tests running. In a worker,
+// group of its own, so anything less leaves tests running. A run that
+// ends by itself is listed for Reap (what it left running). In a worker,
 // TMPDIR, TMP and TEMP are the worker's own (workerTemp): tests of two
 // workers writing one temp path would fail each other.
 func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult {
@@ -245,6 +283,9 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	if timer != nil {
 		timer.Stop()
 	}
+	r.mu.Lock()
+	r.ended = append(r.ended, leader)
+	r.mu.Unlock()
 	if killed.Load() {
 		_, _ = workerTemp(workerHome(cwd), true) // what a killed run left in its temp dir
 	}

@@ -149,6 +149,7 @@ func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
 		return Report{}, err
 	}
 	defer func() { _ = e.pool.close() }() // the pool exists once a site runs
+	defer e.reap()                        // an interrupted run too
 	for _, f := range req.Files {
 		if err := e.addFile(f); err != nil {
 			return Report{}, err
@@ -745,8 +746,21 @@ func (e *engine) runAll(ctx context.Context) error {
 		if err := e.runGroup(ctx, g, byGroup[g]); err != nil {
 			return err
 		}
+		e.reap()
 	}
 	return ctx.Err()
+}
+
+// reap kills what the group's finished test runs left running
+// (CommandRunner.Reap) and notes it.
+func (e *engine) reap() {
+	r, ok := e.runner.(interface{ Reap() int })
+	if !ok {
+		return
+	}
+	if n := r.Reap(); n > 0 {
+		e.note("killed %d process(es) that finished test runs left running", n)
+	}
 }
 
 // resultsPath is where a run in worker writes its report.

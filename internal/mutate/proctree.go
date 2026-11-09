@@ -6,6 +6,16 @@ package mutate
 // then kills nextest and leaves the test running with PPID 1 (benchmarks
 // 2026-11-09 bug 1: 20 timed-out tests ran on for 85 min). So the tree is
 // frozen, walked through parent pids, and killed group by group.
+//
+// A walk through parent pids misses a process whose parent exited before
+// the kill (it was reparented to init), and a process listing can fail
+// under load (ps cannot fork). Both left 21 test processes running with
+// PPID 1 after a measure under load 65-140 (final benchmark 2026-11-09,
+// bug 4). So the run's members are also found by session (getsid: a
+// process in a group of its own is still in the run's session), the
+// listing is retried, and the kill is repeated until no member is left.
+// A run that ends normally may leave members too (a runner that exits
+// before its tests): CommandRunner.Reap kills those of every finished run.
 
 import (
 	"bytes"
@@ -16,104 +26,162 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
-// killTree SIGKILLs leader's process group and every process descending
-// from leader, each with its process group. Processes are stopped first
-// (SIGSTOP), and the tree walked again until it stops growing, so none
-// forks a child past the walk.
-func killTree(leader int) {
+// killTree SIGKILLs every member of the run leader leads (members) with
+// its process group. Processes are stopped first (SIGSTOP), and the members
+// listed again until the set stops growing, so none forks a child past the
+// listing; the kill is repeated while members are left. It reports how many
+// processes it killed besides the leader.
+func killTree(leader int) int {
 	_ = syscall.Kill(-leader, syscall.SIGSTOP)
-	tree := map[int]bool{leader: true}
+	killed := map[int]bool{}
 	for range 5 {
-		grew := false
-		for _, pid := range descendants(leader) {
-			if !tree[pid] {
-				tree[pid], grew = true, true
-				_ = syscall.Kill(pid, syscall.SIGSTOP)
+		tree := map[int]bool{}
+		for range 5 {
+			grew := false
+			for _, pid := range members(leader) {
+				if !tree[pid] {
+					tree[pid], grew = true, true
+					_ = syscall.Kill(pid, syscall.SIGSTOP)
+				}
+			}
+			if !grew {
+				break
 			}
 		}
-		if !grew {
+		groups := map[int]bool{leader: true}
+		for pid := range tree {
+			if g, err := syscall.Getpgid(pid); err == nil && g > 1 {
+				groups[g] = true
+			}
+		}
+		for g := range groups {
+			_ = syscall.Kill(-g, syscall.SIGKILL)
+		}
+		_ = syscall.Kill(leader, syscall.SIGKILL)
+		for pid := range tree {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			killed[pid] = true
+		}
+		if len(tree) == 0 {
 			break
 		}
+		time.Sleep(10 * time.Millisecond) // the kills land before the next listing
 	}
-	groups := map[int]bool{leader: true}
-	for pid := range tree {
-		if g, err := syscall.Getpgid(pid); err == nil && g > 1 {
-			groups[g] = true
-		}
-	}
-	for g := range groups {
-		_ = syscall.Kill(-g, syscall.SIGKILL)
-	}
-	for pid := range tree {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
+	return len(killed)
 }
 
-// descendants is every process whose chain of parents reaches root.
-func descendants(root int) []int {
+// members is every live process of the run leader leads, the leader
+// itself left out: its descendants through parent pids, and the processes
+// of its session and of its process group (both have leader's pid as id).
+// Zombies are left out: they are dead, their parent reaps them.
+func members(leader int) []int {
+	procs := processes()
 	children := map[int][]int{}
-	for pid, ppid := range parents() {
-		children[ppid] = append(children[ppid], pid)
+	for _, p := range procs {
+		children[p.ppid] = append(children[p.ppid], p.pid)
 	}
-	var out []int
-	queue := []int{root}
-	seen := map[int]bool{root: true}
+	seen := map[int]bool{leader: true}
+	queue := []int{leader}
 	for len(queue) > 0 {
 		p := queue[0]
 		queue = queue[1:]
 		for _, c := range children[p] {
 			if !seen[c] {
 				seen[c] = true
-				out = append(out, c)
 				queue = append(queue, c)
 			}
+		}
+	}
+	self := os.Getpid()
+	var out []int
+	for _, p := range procs {
+		if p.pid == leader || p.pid == self || p.zombie {
+			continue
+		}
+		if seen[p.pid] || inSession(p.pid, leader) {
+			out = append(out, p.pid)
 		}
 	}
 	return out
 }
 
-// parents is pid -> parent pid of every process: /proc on Linux, ps
-// elsewhere (macOS).
-func parents() map[int]int {
-	out := map[int]int{}
-	if runtime.GOOS == "linux" {
-		stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-		for _, path := range stats {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue // gone since the glob
-			}
-			// "pid (comm) state ppid ...": comm may hold spaces and parentheses
-			end := bytes.LastIndexByte(data, ')')
-			if end < 0 {
-				continue
-			}
-			pid, err1 := strconv.Atoi(strings.TrimSpace(string(data[:bytes.IndexByte(data, ' ')])))
-			fields := strings.Fields(string(data[end+1:]))
-			if err1 != nil || len(fields) < 2 {
-				continue
-			}
-			if ppid, err := strconv.Atoi(fields[1]); err == nil {
-				out[pid] = ppid
-			}
+// inSession reports whether pid is in the session or process group whose
+// id is leader.
+func inSession(pid, leader int) bool {
+	if sid, err := syscall.Getsid(pid); err == nil && sid == leader {
+		return true
+	}
+	g, err := syscall.Getpgid(pid)
+	return err == nil && g == leader
+}
+
+// proc is one row of the process table.
+type proc struct {
+	pid, ppid int
+	zombie    bool
+}
+
+// processes is the process table: /proc on Linux, ps elsewhere (macOS). A
+// listing that fails (ps cannot fork under load) is retried, so a kill is
+// never decided on an empty table.
+func processes() []proc {
+	var out []proc
+	for attempt := range 5 {
+		if out = listProcesses(); len(out) > 0 {
+			return out
 		}
-		return out
+		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
 	}
-	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=").Output()
+	return out
+}
+
+func listProcesses() []proc {
+	if runtime.GOOS == "linux" {
+		return procTable()
+	}
+	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=").Output()
 	if err != nil {
-		return out
+		return nil
 	}
+	var out []proc
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 2 {
+		if len(f) != 3 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
 		if err1 == nil && err2 == nil {
-			out[pid] = ppid
+			out = append(out, proc{pid: pid, ppid: ppid, zombie: strings.HasPrefix(f[2], "Z")})
+		}
+	}
+	return out
+}
+
+// procTable reads /proc/<pid>/stat: "pid (comm) state ppid ...", where comm
+// may hold spaces and parentheses.
+func procTable() []proc {
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	var out []proc
+	for _, path := range stats {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue // gone since the glob
+		}
+		end := bytes.LastIndexByte(data, ')')
+		if end < 0 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(strings.TrimSpace(string(data[:bytes.IndexByte(data, ' ')])))
+		fields := strings.Fields(string(data[end+1:]))
+		if err1 != nil || len(fields) < 2 {
+			continue
+		}
+		if ppid, err := strconv.Atoi(fields[1]); err == nil {
+			out = append(out, proc{pid: pid, ppid: ppid, zombie: fields[0] == "Z"})
 		}
 	}
 	return out
