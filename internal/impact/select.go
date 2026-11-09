@@ -53,9 +53,6 @@ type Input struct {
 type Selection struct {
 	// Whole, when set, is why the whole module runs (no selection).
 	Whole string `json:"whole,omitempty"`
-	// Unchanged: nothing the module owns changed; every test carries and
-	// nothing runs.
-	Unchanged bool `json:"unchanged,omitempty"`
 	// Picks are the base tests that run, by key, each with why.
 	Picks []Pick `json:"picks"`
 	// Files are the head test files whose tests all run (new or changed).
@@ -140,8 +137,7 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 		}
 	}
 	if len(sel.Changed) == 0 {
-		sel.Unchanged = true
-		return sel, nil
+		return sel, nil // nothing the module owns changed: every test carries
 	}
 	for _, p := range sel.Changed {
 		if Matches(in.FullRunOn, in.Module, p) {
