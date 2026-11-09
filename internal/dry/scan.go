@@ -58,7 +58,15 @@ func keep(e Entry, minLines, minNodes int) bool {
 // forms that are dropped anyway. A file the hand parser cannot parse
 // contributes nothing (DEVIATIONS A2).
 func EntriesInSource(fp *Fingerprinter, language, text, path, file string, minLines, minNodes int) ([]Entry, string) {
-	cands, warning, _ := Candidates(language, text, path)
+	return entriesOf(Candidates, fp, language, text, path, file, minLines, minNodes)
+}
+
+// candidatesFunc picks a source text's candidates: Candidates, or
+// TestCandidates for the test functions only.
+type candidatesFunc func(language, text, path string) ([]Candidate, string, error)
+
+func entriesOf(pick candidatesFunc, fp *Fingerprinter, language, text, path, file string, minLines, minNodes int) ([]Entry, string) {
+	cands, warning, _ := pick(language, text, path)
 	var entries []Entry
 	for _, c := range cands {
 		e := Entry{Language: language, Span: Span{File: file, StartLine: c.StartLine, EndLine: c.EndLine},
@@ -76,11 +84,11 @@ func EntriesInSource(fp *Fingerprinter, language, text, path, file string, minLi
 // whose structural fingerprints turn out ambiguous is scanned again with
 // printed fingerprints (see Fingerprinter).
 func ScanFiles(files []string, root string, minLines, minNodes int) ([]Entry, []string, error) {
-	entries, warnings, ambiguous, err := scanFiles(files, root, minLines, minNodes, nil)
+	entries, warnings, ambiguous, err := scanFiles(files, root, minLines, minNodes, nil, Candidates)
 	if err != nil || len(ambiguous) == 0 {
 		return entries, warnings, err
 	}
-	entries, warnings, _, err = scanFiles(files, root, minLines, minNodes, ambiguous)
+	entries, warnings, _, err = scanFiles(files, root, minLines, minNodes, ambiguous, Candidates)
 	return entries, warnings, err
 }
 
@@ -88,7 +96,7 @@ func ScanFiles(files []string, root string, minLines, minNodes int) ([]Entry, []
 // byString by printed form. It also returns the languages whose structural
 // fingerprints were ambiguous. The interners, and with them every distinct
 // fingerprint key, are garbage once it returns.
-func scanFiles(files []string, root string, minLines, minNodes int, byString map[string]bool) ([]Entry, []string, map[string]bool, error) {
+func scanFiles(files []string, root string, minLines, minNodes int, byString map[string]bool, pick candidatesFunc) ([]Entry, []string, map[string]bool, error) {
 	var entries []Entry
 	var warnings []string
 	interners := map[string]*Fingerprinter{}
@@ -107,7 +115,7 @@ func scanFiles(files []string, root string, minLines, minNodes int, byString map
 			interners[language] = fp
 		}
 		file := displayPath(path, root)
-		found, warning := EntriesInSource(fp, language, text, path, file, minLines, minNodes)
+		found, warning := entriesOf(pick, fp, language, text, path, file, minLines, minNodes)
 		if warning != "" {
 			warnings = append(warnings, fmt.Sprintf("%s:%s", file, warning))
 		}

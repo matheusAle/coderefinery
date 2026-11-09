@@ -2,6 +2,9 @@ package assay
 
 import (
 	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -86,8 +89,22 @@ func (w *work) dry(res *Result) (sectionOut, error) {
 
 // DupRefs names every side of dups (dryer pairs under root, repo-relative
 // files): per file, SpanRefs over all of the file's dryer candidates and
-// crapper's functions. assay's dup and refine's dup-test keys use it.
+// crapper's functions. assay's dup keys use it.
 func DupRefs(root string, dups []dry.Duplicate) (map[dry.Span]string, error) {
+	return dupRefs(root, dups, dry.Candidates, nil)
+}
+
+// TestDupRefs is DupRefs over the files' test candidates
+// (dry.TestCandidates): refine's dup-test keys. A TypeScript/JavaScript
+// case, an anonymous function, is named by its describe and test titles
+// (`<file>#<describe>::<describe>/<title>`, "#k" from its second
+// occurrence on).
+func TestDupRefs(root string, dups []dry.Duplicate) (map[dry.Span]string, error) {
+	return dupRefs(root, dups, dry.TestCandidates, dry.TestTitles)
+}
+
+func dupRefs(root string, dups []dry.Duplicate, candidates func(language, text, path string) ([]dry.Candidate, string, error),
+	titles func(language, text, path string) map[[2]int][]string) (map[dry.Span]string, error) {
 	byFile := map[string]bool{}
 	for _, d := range dups {
 		byFile[d.Left.File], byFile[d.Right.File] = true, true
@@ -100,7 +117,7 @@ func DupRefs(root string, dups []dry.Duplicate) (map[dry.Span]string, error) {
 			return nil, err
 		}
 		language := dry.LanguageOf(path)
-		cands, _, _ := dry.Candidates(language, text, path)
+		cands, _, _ := candidates(language, text, path)
 		spans := make([]Span, len(cands))
 		for i, c := range cands {
 			spans[i] = Span{c.StartLine, c.EndLine}
@@ -108,6 +125,9 @@ func DupRefs(root string, dups []dry.Duplicate) (map[dry.Span]string, error) {
 		fns, _ := crap.FunctionsInFile(discover.LanguageOf(path), text, file, root)
 		for span, ref := range SpanRefs(file, fns, spans) {
 			out[dry.Span{File: file, StartLine: span.Start, EndLine: span.End}] = ref
+		}
+		if titles != nil {
+			titledRefs(file, titles(language, text, path), out)
 		}
 	}
 	return out, nil
@@ -170,4 +190,22 @@ func (w *work) jsx(res *Result) (sectionOut, error) {
 	}
 	res.JSX = PairSummary{Pairs: len(out.findings), Threshold: cfg.Thresholds.JSX, MinNodes: cfg.JSX.MinNodes, MinElems: cfg.JSX.MinElements}
 	return out, nil
+}
+
+// titledRefs renames the spans of file that have test titles.
+func titledRefs(file string, titles map[[2]int][]string, out map[dry.Span]string) {
+	spans := make([][2]int, 0, len(titles))
+	for s := range titles {
+		spans = append(spans, s)
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	seen := map[string]int{}
+	for _, s := range spans {
+		path := titles[s]
+		ref := findings.Ref(file, strings.Join(path[:len(path)-1], "::"), path[len(path)-1])
+		if seen[ref]++; seen[ref] > 1 {
+			ref += "#" + strconv.Itoa(seen[ref])
+		}
+		out[dry.Span{File: file, StartLine: s[0], EndLine: s[1]}] = ref
+	}
 }

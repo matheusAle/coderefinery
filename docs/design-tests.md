@@ -257,8 +257,16 @@ out with a note.
 ## 7. Duplicated tests: `refine --only dups`
 
 dryer's engine over test files only (`discover.IterFilesWith(roots, keep, includeTests)`: the walk
-keeps test directories and test files): both sides are test functions, scored as `assay --only dry`
-scores functions (`thresholds.dry`, `dry.min-lines`, `dry.min-nodes`). Empty bodies and disabled tests
+keeps test directories and test files): both sides are tests as the runner discovers them
+(`dry.TestCandidates`), scored as `assay --only dry` scores functions (`thresholds.dry`,
+`dry.min-lines`, `dry.min-nodes`). Helpers in a test file are never paired (ripgrep's `tests/json.rs`
+`unwrap_*` accessors were 10 of its 13 pairs, 2026-11-09). A test is: Go `TestX`/`FuzzX`/`ExampleX`
+functions and methods; Python `test*` defs; Java methods annotated `@Test`, `@ParameterizedTest`,
+`@RepeatedTest`, `@TestFactory`, `@TestTemplate`, `@Property`, `@Theory`, or JUnit 3 `test*` methods;
+Rust fns with `#[test]`, `#[<crate>::test]`, `#[rstest]`, `#[test_case]` or `#[quickcheck]` (unit
+tests in `mod tests` too); TS/JS the function passed to `it`/`test`/`specify` (`.only`, `.each(…)`,
+`.concurrent`; `skip`, `todo`, `xit`, `xtest` are not tests), named `<file>#<describe>::…/<title>`;
+Clojure `deftest`/`defspec`. Empty bodies and disabled tests
 (`@Disabled`, `@Ignore`, `#[ignore]`, pytest/unittest skip) are dropped before pairing. It needs no
 store. Each pair is a gate finding `dup-test:<a>|<b>`, the sides named as assay names them
 (`<file>#<ns>/<name>`, nested spans `#k`, no line numbers). Action: merge into a parametrized test.

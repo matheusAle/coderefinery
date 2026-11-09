@@ -152,14 +152,14 @@ func TestIsStubShapes(t *testing.T) {
 	}
 }
 
-// A test helper pasted twice under one name: both sides start on a
+// A test pasted twice under one name: both sides start on a
 // function's first line, so assay's SpanRefs names the first after the
 // function and the second as a nested span of its own definition
-// ("helper#1"); the old local namer said "helper" and "helper#2".
+// ("test_cart#1"); the old local namer said "test_cart" and "test_cart#2".
 const pastedHelperTest = `from shop.cart import Cart
 
 
-def helper():
+def test_cart():
     cart = Cart()
     cart.add("a", 2)
     cart.add("b", 3)
@@ -167,7 +167,7 @@ def helper():
     assert cart.count() == 2
 
 
-def helper():
+def test_cart():
     cart = Cart()
     cart.add("c", 2)
     cart.add("d", 3)
@@ -179,12 +179,113 @@ func TestDupTestSidesAreNamedAsAssayNamesDupSides(t *testing.T) {
 	w := newWorld(t)
 	write(t, w.root, "tests/test_cart.py", pastedHelperTest)
 	res := run(t, w, func(o *Options) { o.Only = map[string]bool{Dups: true} })
-	want := []string{string(findings.PairKey(findings.DupTest, "tests/test_cart.py#tests.test_cart/helper",
-		"tests/test_cart.py#tests.test_cart/helper#1"))}
+	want := []string{string(findings.PairKey(findings.DupTest, "tests/test_cart.py#tests.test_cart/test_cart",
+		"tests/test_cart.py#tests.test_cart/test_cart#1"))}
 	if got := keys(res.Findings); !reflect.DeepEqual(got, want) {
 		t.Fatalf("dup-test findings:\n got %v\nwant %v", got, want)
 	}
 	if f := res.Findings[0]; f.Line != 4 || f.Value != 1 || !f.Over {
 		t.Errorf("finding %+v", f)
+	}
+}
+
+// ripgrep tests/json.rs (2026-11-09 re-benchmark): 10 of 13 dup test pairs
+// were the unwrap_* accessors of a helper impl in a test file. Only what
+// the runner runs as a test is paired: #[test] fns, it()/test() cases.
+const rustHelpersTest = `enum Message { Begin(u8), End(u8) }
+
+impl Message {
+    fn unwrap_begin(&self) -> u8 {
+        match *self {
+            Message::Begin(ref x) => x.clone(),
+            ref x => panic!("expected Message::Begin but got {x:?}"),
+        }
+    }
+
+    fn unwrap_end(&self) -> u8 {
+        match *self {
+            Message::End(ref x) => x.clone(),
+            ref x => panic!("expected Message::End but got {x:?}"),
+        }
+    }
+}
+
+#[test]
+fn begin_is_first() {
+    let msgs = json_decode(&run(&["--json", "a"]));
+    assert_eq!(msgs[0].unwrap_begin(), 1);
+    assert_eq!(msgs.len(), 3);
+}
+
+#[test]
+fn end_is_last() {
+    let msgs = json_decode(&run(&["--json", "b"]));
+    assert_eq!(msgs[2].unwrap_end(), 2);
+    assert_eq!(msgs.len(), 3);
+}
+`
+
+const jsCasesTest = `function makeA() {
+  const store = createStore({ name: 'a' });
+  store.add({ id: 1, value: 'x' });
+  store.add({ id: 2, value: 'y' });
+  return store;
+}
+
+function makeB() {
+  const store = createStore({ name: 'b' });
+  store.add({ id: 3, value: 'z' });
+  store.add({ id: 4, value: 'w' });
+  return store;
+}
+
+describe('store', () => {
+  it('counts a', () => {
+    const store = createStore({ name: 'a' });
+    store.add({ id: 1, value: 'x' });
+    expect(store.count()).toBe(1);
+  });
+
+  test('counts b', () => {
+    const store = createStore({ name: 'b' });
+    store.add({ id: 2, value: 'y' });
+    expect(store.count()).toBe(1);
+  });
+
+  it.skip('counts c', () => {
+    const store = createStore({ name: 'c' });
+    store.add({ id: 3, value: 'z' });
+    expect(store.count()).toBe(1);
+  });
+});
+`
+
+func TestDupsPairOnlyWhatTheRunnerRunsAsATest(t *testing.T) {
+	w := newWorld(t)
+	write(t, w.root, "tests/json.rs", rustHelpersTest)
+	write(t, w.root, "test/store.test.ts", jsCasesTest)
+	res := run(t, w, func(o *Options) { o.Only = map[string]bool{Dups: true} })
+	var sides []string
+	for _, f := range res.Findings {
+		sides = append(sides, string(f.Detail))
+	}
+	got := keys(res.Findings)
+	if len(got) != 2 {
+		t.Fatalf("dup-test findings: %v\n%v", got, sides)
+	}
+	if !strings.Contains(got[0]+got[1], "tests/json.rs#") || strings.Contains(got[0]+got[1], "unwrap_") {
+		t.Errorf("the #[test] fns pair, the accessors do not: %v", got)
+	}
+	// smoke: the two it()/test() callbacks pair (lines 16-20 and 22-26); the skipped case and the helpers do not
+	ts := res.Findings[0]
+	if !strings.HasPrefix(ts.File, "test/") {
+		ts = res.Findings[1]
+	}
+	if ts.Line != 16 || !strings.Contains(string(ts.Detail), "test/store.test.ts:22-26") || strings.Contains(string(ts.Detail), ":28-") {
+		t.Errorf("ts pair %+v", ts)
+	}
+	// a case is named by its describe and test titles
+	if want := findings.PairKey(findings.DupTest, "test/store.test.ts#store/counts a", "test/store.test.ts#store/counts b"); ts.Key != want {
+		t.Errorf("ts key %s, want %s", ts.Key, want)
 	}
 }

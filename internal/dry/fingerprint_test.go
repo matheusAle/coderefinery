@@ -161,7 +161,7 @@ func TestScanningByStructureEqualsScanningByString(t *testing.T) {
 		t.Fatalf("scan: %v %v", err, warnings)
 	}
 	all := map[string]bool{"go": true, "python": true, "typescript": true, "clojure": true}
-	printed, _, ambiguous, err := scanFiles(files, ".", 1, 1, all)
+	printed, _, ambiguous, err := scanFiles(files, ".", 1, 1, all, Candidates)
 	if err != nil || len(ambiguous) != 0 {
 		t.Fatalf("by string: %v, ambiguous %v", err, ambiguous)
 	}

@@ -1,6 +1,7 @@
 package refine
 
-// dups: duplicated test functions (docs/design-tests.md §7): the dry engine over test files only, both sides test functions.
+// dups: duplicated test functions (docs/design-tests.md §7): the dry engine over test files only, both sides tests
+// as the runner discovers them (dry.TestCandidates: helpers in test files are not paired).
 // Static: it needs no store. Empty and disabled stubs are left out before
 // pairing (commons-cli: 1830 of 1934 test pairs were empty
 // `@Override @Test @Disabled("…") void testX() {}` overrides paired with
@@ -23,7 +24,7 @@ import (
 func (j *judge) dups() error {
 	cfg := j.opts.Config
 	files := discover.IterFilesWith([]string{j.root}, func(p string) bool { return dry.LanguageOf(p) != "" && dry.IsTestFile(p) }, true)
-	entries, warnings, err := dry.ScanFiles(files, j.root, cfg.Dry.MinLines, cfg.Dry.MinNodes)
+	entries, warnings, err := dry.ScanTests(files, j.root, cfg.Dry.MinLines, cfg.Dry.MinNodes)
 	if err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func (j *judge) dups() error {
 		kept = append(kept, e)
 	}
 	pairs := dry.FindDuplicates(kept, cfg.Thresholds.Dry)
-	refs, err := assay.DupRefs(j.root, pairs) // the sides' names, as assay keys dup pairs
+	refs, err := assay.TestDupRefs(j.root, pairs) // the sides' names, as assay keys dup pairs
 	if err != nil {
 		return err
 	}
