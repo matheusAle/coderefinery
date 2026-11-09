@@ -135,7 +135,7 @@ esac`,
 	env := planEnv(root, "rust", ".", Level{Coverage: true})
 	r := runPlan(t, l, env)
 	args, _ := os.ReadFile(filepath.Join(root, "cargo.args"))
-	if !strings.Contains(string(args), "cargo llvm-cov nextest --no-report --no-fail-fast --config-file ") ||
+	if !strings.Contains(string(args), "cargo llvm-cov nextest --no-report --workspace --no-fail-fast --config-file ") ||
 		!strings.Contains(string(args), "nextest.toml --profile coderefinery\n") {
 		t.Errorf("cargo calls:\n%s", args)
 	}

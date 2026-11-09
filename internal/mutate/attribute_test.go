@@ -65,7 +65,7 @@ func TestRustAttributionKeepsEachWorkersBuildDir(t *testing.T) {
 	config := filepath.Join(root, ".coderefinery", "work", "nextest.toml")
 	plain := a.build(results, nil)
 	if plain.Env != nil ||
-		strings.Join(plain.Argv, " ") != "cargo nextest run --no-fail-fast --config-file "+config+" --profile coderefinery" {
+		strings.Join(plain.Argv, " ") != "cargo nextest run --workspace --no-fail-fast --config-file "+config+" --profile coderefinery" {
 		t.Fatalf("nextest %s %v %v", results, plain.Argv, plain.Env)
 	}
 	t.Setenv("CARGO_TARGET_DIR", "/shared/target")

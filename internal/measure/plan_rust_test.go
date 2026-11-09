@@ -54,7 +54,7 @@ func TestRustPlanMeasuresAWorkspaceFromItsRoot(t *testing.T) {
 	if it == nil || !reflect.DeepEqual(it.Targets, []footprint.Target{{File: "crates/calc/src/ops.rs", Line: 6, Name: "new"}, {File: "crates/calc/src/ops.rs", Line: 10, Name: "add"}}) {
 		t.Errorf("the integration test targets ops through the re-export: %+v", it)
 	}
-	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); !strings.HasPrefix(got, "cargo nextest run --no-fail-fast --config-file ") || r.plan.Mutate.ReportFile != "target/nextest/coderefinery/junit.xml" {
+	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); !strings.HasPrefix(got, "cargo nextest run --workspace --no-fail-fast --config-file ") || r.plan.Mutate.ReportFile != "target/nextest/coderefinery/junit.xml" {
 		t.Errorf("mutate %q", got)
 	}
 	narrowed := strings.Join(r.plan.Mutate.Command(root, "", []string{"tests/ops.rs::adds"}).Argv, " ")
@@ -65,3 +65,35 @@ func TestRustPlanMeasuresAWorkspaceFromItsRoot(t *testing.T) {
 		t.Errorf("toolchain %q", r.plan.Toolchain)
 	}
 }
+
+// 2026-11-09 re-benchmark, bug 3 (ripgrep): a workspace whose root
+// Cargo.toml is also a package ran only the root package's tests (cargo's
+// default members), 437 of 1208, and reported only its files' coverage.
+// Every member's tests run, at both levels.
+func TestRustPlanRunsEveryMemberOfAWorkspaceWhoseRootIsAPackage(t *testing.T) {
+	requireTools(t, "cargo", "cargo-nextest", "cargo-llvm-cov")
+	for _, level := range []Level{{Coverage: true}, {Coverage: true, PerTest: true}} {
+		root := discover.Resolve(t.TempDir())
+		copyProject(t, filepath.Join("testdata", "rust-root-workspace"), root)
+		if dir, _ := (rust{}).ModuleOf(root, filepath.Join(root, "crates", "util", "src", "lib.rs")); dir != root {
+			t.Fatalf("the member's module is the root workspace: %q", dir)
+		}
+		r := runPlan(t, rust{}, planEnv(root, "rust", ".", level))
+		if r.failed {
+			t.Fatalf("nextest failed:\n%s", r.output)
+		}
+		if got, want := caseIDs(r.run), []string{"app::tests::greets", "util::tests::shouts"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("per-test %v: ids %q, want %q\n%s", level.PerTest, got, want, r.output)
+		}
+		if got := covKeys(r.cov); !reflect.DeepEqual(got, []string{"crates/util/src/lib.rs", "src/lib.rs"}) {
+			t.Fatalf("per-test %v: coverage files %v", level.PerTest, got)
+		}
+		if f := r.cov.Files["crates/util/src/lib.rs"]; len(f.Hit) == 0 {
+			t.Errorf("per-test %v: the member's file ran: %+v", level.PerTest, f)
+		}
+		if level.PerTest && (r.doc == nil || r.doc.Tests["util::tests::shouts"] == nil || r.doc.Tests["app::tests::greets"] == nil || len(r.doc.Tests) != 2) {
+			t.Errorf("footprints of both members' tests: %v", r.doc)
+		}
+	}
+}
+
