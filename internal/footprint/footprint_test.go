@@ -524,3 +524,32 @@ func TestBranchCountUnitsLandOnTheirLinesBranchPoint(t *testing.T) {
 		t.Fatalf("arms %+v", arms)
 	}
 }
+
+// flask (2026-11-09 re-benchmark): 103 of 109 re-tested rows were
+// get_debug_flag in tests that build their own app (Flask(...) in the
+// body), and same path paired two such tests through Flask.__init__ alone.
+// Code the suite's fixtures run for most of the tests that run it is setup
+// code: neither a re-tested dependency nor a shared target.
+func TestSetupCodeIsNeitherReTestedNorASharedTarget(t *testing.T) {
+	in := shopInput(t)
+	fixture := &Covered{Lines: []int{6, 9, 11, 13}, Units: []string{"9>11", "11>13"}, SetupLines: []int{6, 9, 11, 13}, SetupUnits: []string{"9>11", "11>13"}}
+	quoteFixture := &Covered{Lines: []int{6, 9, 11, 12, 13}, Units: []string{"9>11"}, SetupLines: []int{6, 9, 11, 12, 13}, SetupUnits: []string{"9>11"}}
+	for i := range 7 {
+		id := "tests/test_views.py::test_view_" + itoa(i)
+		in.Docs[0].Tests[id] = &Test{Covered: map[string]*Covered{pricingPy: fixture, quotePy: quoteFixture}}
+		in.Cases = append(in.Cases, Case{ID: id, Base: id, File: "tests/test_views.py", Name: "test_view_" + itoa(i)})
+	}
+	rep := Analyze(in)
+	if len(rep.Retested) != 0 || len(rep.SamePath) != 0 {
+		t.Errorf("setup code: retested %+v, same path %+v", rep.Retested, rep.SamePath)
+	}
+	if want := []string{pricingPy + "#" + priceFn, quotePy + "#shop.quote.QuoteService/__init__", quotePy + "#" + quoteFn}; !reflect.DeepEqual(rep.Setup, want) {
+		t.Errorf("setup %v, want %v", rep.Setup, want)
+	}
+	// smoke: with 6 such tests, fixtures run price for 6 of its 13 tests and quote for 6 of 10
+	delete(in.Docs[0].Tests, "tests/test_views.py::test_view_6")
+	rep = Analyze(in)
+	if len(rep.Retested) != 1 || rep.Retested[0].Function != priceFn || !reflect.DeepEqual(rep.Setup, []string{quotePy + "#shop.quote.QuoteService/__init__", quotePy + "#" + quoteFn}) {
+		t.Errorf("price is not setup code: retested %+v, setup %v", rep.Retested, rep.Setup)
+	}
+}

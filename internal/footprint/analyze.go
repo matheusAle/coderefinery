@@ -51,6 +51,12 @@ type Report struct {
 	OnlyGuard     []OnlyGuard
 	SamePath      []SamePath
 	SameAssertion []SameAssertion
+	// Setup is the setup code (file#namespace/name, sorted): functions the
+	// suite's fixtures run for at least half of the tests that run them.
+	// A test that runs one in its body (flask: `app = Flask(__name__)`)
+	// reaches it as the fixtures do, so it is not a re-tested dependency,
+	// a shared target or a level finding.
+	Setup []string
 }
 
 // Retested: a test re-checks a dependency its own tests already guard.
@@ -102,6 +108,7 @@ type testPrint struct {
 	units   map[string]bool // file + "\x00" + unit id
 	lines   map[string]bool // file + "\x00" + line
 	covered map[*Func]bool
+	setup   map[*Func]bool // functions only its fixtures ran (some of their units or lines)
 	targets map[*Func]bool
 	kills   map[*Func]map[int]bool
 	all     []int
@@ -118,6 +125,7 @@ type analysis struct {
 	mutantsOf map[*Func][]int
 	mutantFn  []*Func
 	own       map[*Func][]*testPrint
+	setupCode map[*Func]bool
 }
 
 // Analyze computes the findings.
@@ -142,6 +150,7 @@ func Analyze(in Input) *Report {
 		sort.Strings(fns)
 		rep.Runs[t.c.ID] = fns
 	}
+	rep.Setup = a.findSetupCode()
 	rep.Retested, rep.OnlyGuard = a.dependencies()
 	rep.SamePath = a.samePath()
 	rep.SameAssertion = a.sameAssertion()
@@ -216,7 +225,7 @@ func (a *analysis) load(rep *Report) {
 func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 	tp := a.byID[c.ID]
 	if tp == nil {
-		tp = &testPrint{c: c, units: map[string]bool{}, lines: map[string]bool{}, covered: map[*Func]bool{},
+		tp = &testPrint{c: c, units: map[string]bool{}, lines: map[string]bool{}, covered: map[*Func]bool{}, setup: map[*Func]bool{},
 			targets: map[*Func]bool{}, kills: map[*Func]map[int]bool{}}
 		a.byID[c.ID] = tp
 		a.tests = append(a.tests, tp)
@@ -239,7 +248,13 @@ func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 		}
 		for _, id := range cov.Units {
 			u, ok := units[path][id]
-			if !ok || setupUnits[id] { // only fixtures ran it: not the test's footprint
+			if !ok {
+				continue
+			}
+			if setupUnits[id] { // only fixtures ran it: not the test's footprint
+				if fn := sf.at(u.Line, false); fn != nil {
+					tp.setup[fn] = true
+				}
 				continue
 			}
 			tp.units[key(path, id)] = true
@@ -249,6 +264,9 @@ func (a *analysis) addTest(d *Doc, c Case, t *Test) {
 		}
 		for _, l := range cov.Lines {
 			if setupLines[l] {
+				if fn := sf.at(l, true); fn != nil {
+					tp.setup[fn] = true
+				}
 				continue
 			}
 			tp.lines[key(path, itoa(l))] = true
@@ -286,6 +304,33 @@ func narrowOverloads(tp *testPrint) {
 			}
 		}
 	}
+}
+
+// findSetupCode marks the functions fixtures run for at least half of the
+// tests that run them (Report.Setup) and returns their names.
+func (a *analysis) findSetupCode() []string {
+	ran, setup := map[*Func]int{}, map[*Func]int{}
+	for _, t := range a.tests {
+		for fn := range t.setup {
+			setup[fn]++
+			ran[fn]++
+		}
+		for fn := range t.covered {
+			if !t.setup[fn] {
+				ran[fn]++
+			}
+		}
+	}
+	a.setupCode = map[*Func]bool{}
+	out := []string{}
+	for fn, n := range setup {
+		if 2*n >= ran[fn] {
+			a.setupCode[fn] = true
+			out = append(out, fn.File+"#"+fn.Label())
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // mutants maps every mutant onto its function and every kill onto its test.
@@ -391,6 +436,7 @@ func (a *analysis) dependencies() ([]Retested, []OnlyGuard) {
 				continue
 			}
 			own := a.ownKills(fn)
+			setup := a.setupCode[fn]
 			var extra []int
 			for k := range mine {
 				if !own[k] {
@@ -412,7 +458,7 @@ func (a *analysis) dependencies() ([]Retested, []OnlyGuard) {
 			if total > 0 {
 				score = float64(len(own)) / float64(total)
 			}
-			if len(a.own[fn]) > 0 && coverage >= a.in.Thresholds.OwnCoverage && score >= a.in.Thresholds.OwnScore {
+			if !setup && len(a.own[fn]) > 0 && coverage >= a.in.Thresholds.OwnCoverage && score >= a.in.Thresholds.OwnScore {
 				retested = append(retested, Retested{Test: t.c.ID, Function: fn.Label(), File: fn.File, Kills: len(mine),
 					Own: a.ownIDs(fn), OwnCoverage: coverage, OwnKilled: len(own), Mutants: total})
 			}
@@ -442,11 +488,12 @@ func (a *analysis) weighty(fn *Func) bool {
 	return a.funcArms[fn] > 0 || len(a.mutantsOf[fn]) > 0
 }
 
-// shared is the weighty targets of every test in ts, heaviest first.
+// shared is the weighty targets of every test in ts, heaviest first;
+// setup code is no shared subject.
 func (a *analysis) shared(ts ...*testPrint) []string {
 	var fns []*Func
 	for fn := range ts[0].targets {
-		ok := a.weighty(fn)
+		ok := a.weighty(fn) && !a.setupCode[fn]
 		for _, t := range ts[1:] {
 			ok = ok && t.targets[fn]
 		}

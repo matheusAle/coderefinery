@@ -16,6 +16,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testreport"
 )
 
 // A Go module measured with mutants, written straight into a store: the
@@ -486,5 +487,18 @@ func TestTypeOnlyTestsAreListedApartAndLeftOutOfTheMath(t *testing.T) {
 		!strings.Contains(out.String(), "tests/types.test.ts::types::infers the narrowed type") ||
 		strings.Contains(out.String(), "Left out of the math: 3") {
 		t.Errorf("text:\n%s", out.String())
+	}
+}
+
+func TestLevelsLeaveSetupCodeOut(t *testing.T) {
+	groups := []testreport.LevelGroup{{Namespace: "flask.helpers", Form: "defn/get_debug_flag"}, {Namespace: "flask.cli", Form: "defn/get_version"}}
+	fileOf := map[string]string{"flask.helpers\x00defn/get_debug_flag": "src/flask/helpers.py", "flask.cli\x00defn/get_version": "src/flask/cli.py"}
+	got, dropped := withoutSetupCode(groups, fileOf, []string{"src/flask/helpers.py#flask.helpers/get_debug_flag"})
+	if dropped != 1 || len(got) != 1 || got[0].Form != "defn/get_version" {
+		t.Errorf("groups %+v, dropped %d", got, dropped)
+	}
+	// smoke: without footprints nothing is setup code
+	if got, dropped := withoutSetupCode(groups, fileOf, nil); dropped != 0 || len(got) != 2 {
+		t.Errorf("no setup: %+v %d", got, dropped)
 	}
 }

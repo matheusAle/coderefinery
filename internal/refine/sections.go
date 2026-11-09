@@ -229,16 +229,47 @@ func firstLine(s string) string {
 
 // ---- levels ----------------------------------------------------------------
 
+// withoutSetupCode drops the groups of setup code (footprint.Report.Setup,
+// "file#namespace/name"): flask's get_debug_flag is killed by 434
+// integration tests because every app construction runs it, so "keep the
+// unit tests" says nothing about those tests (2026-11-09 re-benchmark).
+func withoutSetupCode(groups []testreport.LevelGroup, fileOf map[string]string, setup []string) ([]testreport.LevelGroup, int) {
+	if len(setup) == 0 {
+		return groups, 0
+	}
+	set := map[string]bool{}
+	for _, s := range setup {
+		set[s] = true
+	}
+	var out []testreport.LevelGroup
+	for _, g := range groups {
+		name := strings.TrimPrefix(strings.TrimPrefix(g.Form, "defn-/"), "defn/")
+		if set[findings.Ref(fileOf[g.Namespace+"\x00"+g.Form], g.Namespace, name)] {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out, len(groups) - len(out)
+}
+
 func (j *judge) levels() error {
 	if j.notJudged(Levels, "Levels") {
 		return nil
 	}
-	groups := testreport.SameFunction(j.view, j.rows)
 	fileOf := map[string]string{}
 	for _, mu := range j.view.Mutants {
 		if k := mu.Namespace + "\x00" + mu.Form; fileOf[k] == "" {
 			fileOf[k] = mu.File
 		}
+	}
+	var setup []string
+	if j.fp != nil {
+		setup = j.fp.Setup
+	}
+	groups, dropped := withoutSetupCode(testreport.SameFunction(j.view, j.rows), fileOf, setup)
+	if dropped > 0 {
+		j.res.Notes = append(j.res.Notes, fmt.Sprintf("refine: levels: %d setup %s left out (fixtures run %s for most of %s tests)",
+			dropped, plural(dropped, "function", "functions"), plural(dropped, "it", "them"), plural(dropped, "its", "their")))
 	}
 	tb := report.NewTable("ID", "Function", "Levels", "Advice")
 	data := []map[string]any{}
@@ -625,7 +656,7 @@ func (j *judge) footprints() error {
 		plural(rep.Findings(), "finding", "findings"))
 	j.res.Sections[Footprints] = map[string]any{"granularity": rep.Granularity, "tests": rep.Tests, "thresholds": map[string]float64{
 		"own-coverage": rep.Thresholds.OwnCoverage, "own-score": rep.Thresholds.OwnScore, "same-path": rep.Thresholds.SamePath},
-		"retested": len(rep.Retested), "only_guard": len(rep.OnlyGuard), "same_path": len(rep.SamePath), "same_assertion": len(rep.SameAssertion)}
+		"retested": len(rep.Retested), "only_guard": len(rep.OnlyGuard), "same_path": len(rep.SamePath), "same_assertion": len(rep.SameAssertion), "setup_code": rep.Setup}
 	j.res.Text = append(j.res.Text, report.Section{Name: Footprints, Title: "Footprints", Summary: summary, Table: tb})
 	return nil
 }
