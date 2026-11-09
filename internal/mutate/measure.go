@@ -45,8 +45,9 @@ const (
 // Producer is the mutants layer's producer version (store.RunKey.Producer):
 // bumped when sites, outcomes or attribution change meaning. 2: site ids
 // are encoding/json arrays (non-ASCII kept as UTF-8), no longer Python's
-// json.dumps, so a stored site no longer matches its new id.
-const Producer = 2
+// json.dumps, so a stored site no longer matches its new id. 3: rows carry
+// Nth (schema 4), numbered over every site of the file.
+const Producer = 3
 
 // File is one source file of the module.
 type File struct {
@@ -175,7 +176,8 @@ type fileSites struct {
 	sites   []Site
 	digests map[formKey]string
 	covered []bool
-	ident   []string
+	ident   []identity
+	nth     []int      // store.Mutant.Nth of each site
 	plan    *groupPlan // nil: the file cannot be tested (note says why)
 }
 
@@ -219,8 +221,9 @@ type engine struct {
 	covered  map[string]bool // paths whose coverage row matches the file's blob
 	fps      map[string][]store.Footprint
 	results  map[string]store.Test
-	prev     map[string]store.Mutant
-	prevForm map[string]string // identity -> previous digest
+	prev     map[identity]store.Mutant
+	prevForm map[identity]string // the previous digest of the site's form
+	prevKeys map[siteKey]int     // how many previous sites share each key
 	files    []*fileSites
 	out      map[siteRef]*siteOutcome
 	toRun    []siteRef
@@ -251,7 +254,7 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 	}
 	e := &engine{ctx: ctx, s: s, req: req, root: discover.Resolve(req.Root), stderr: req.Stderr, runner: req.Runner,
 		cov: map[string]store.FileCoverage{}, covered: map[string]bool{}, fps: map[string][]store.Footprint{},
-		results: map[string]store.Test{}, prev: map[string]store.Mutant{}, prevForm: map[string]string{},
+		results: map[string]store.Test{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
 		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
 		failing: map[string]bool{}, status: store.RunOK}
 	if e.stderr == nil {
@@ -303,11 +306,66 @@ func (e *engine) note(format string, args ...any) {
 	e.notes = append(e.notes, fmt.Sprintf(format, args...))
 }
 
-// identity is a site's line-free name (the §4.3 mutant key without its
-// kind): it survives edits elsewhere in the file, so outcomes carry across
-// runs whose byte offsets moved.
-func identity(path, ns, form, op, original, replacement string, n int) string {
-	return strings.Join([]string{path, ns, form, op, original, replacement, fmt.Sprint(n)}, "\x00")
+// siteKey is where a site is without byte offsets or file lines: its
+// function (path, namespace, form, and which of the form's functions in
+// start order), its line counted from that function's first line, and the
+// mutation. A function whose text is unchanged has the same keys in any
+// version of the file, however its lines moved and whichever sites a run
+// stored: an impact run stores only the sites it judged, so a key must not
+// depend on the others (numbering repeats over a whole form let a covered
+// site take the key of a stored uncovered one and run again).
+type siteKey struct {
+	path, ns, form            string
+	fn, line                  int // the function's rank in its form; the site's line - the function's start line
+	op, original, replacement string
+}
+
+// identity is a site's siteKey and its rank among the sites of that key in
+// byte order (equal mutations on one line). n < 0 matches nothing: the
+// previous run stored some but not all sites of the key, so which is which
+// is unknown.
+type identity struct {
+	siteKey
+	n int
+}
+
+// identities is the identity of each of n sites whose keys are key(i) and
+// start bytes start(i).
+func identities(n int, key func(i int) siteKey, start func(i int) int) []identity {
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return start(order[a]) < start(order[b]) })
+	out := make([]identity, n)
+	seen := map[siteKey]int{}
+	for _, i := range order {
+		k := key(i)
+		out[i] = identity{k, seen[k]}
+		seen[k]++
+	}
+	return out
+}
+
+// formRanks is each function's rank among the functions of its form (same
+// namespace and form id) in (start line, start byte) order, by index of fs.
+func formRanks(fs []store.Func) []int {
+	order := make([]int, len(fs))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		fa, fb := fs[order[a]], fs[order[b]]
+		return fa.StartLine < fb.StartLine || fa.StartLine == fb.StartLine && fa.StartByte < fb.StartByte
+	})
+	out := make([]int, len(fs))
+	seen := map[formKey]int{}
+	for _, i := range order {
+		k := formKey{fs[i].Namespace, fs[i].Form}
+		out[i] = seen[k]
+		seen[k]++
+	}
+	return out
 }
 
 // loadPrevious reads the module's previous mutants run (any key).
@@ -338,27 +396,33 @@ func (e *engine) loadPrevious() error {
 	if err != nil {
 		return err
 	}
+	ranks := map[int64]int{} // func id -> rank in its form
+	for _, f := range funcs {
+		if _, done := ranks[f.ID]; done {
+			continue
+		}
+		all, err := src.Funcs(e.ctx, f.FileVersion)
+		if err != nil {
+			return err
+		}
+		for i, r := range formRanks(all) {
+			ranks[all[i].ID] = r
+		}
+	}
 	for id, f := range funcs {
 		if head, ok := e.req.Renames[f.Path]; ok {
 			f.Path = head
 			funcs[id] = f
 		}
 	}
-	sort.SliceStable(ms, func(i, j int) bool {
-		a, b := funcs[ms[i].Func], funcs[ms[j].Func]
-		if a.Path != b.Path {
-			return a.Path < b.Path
-		}
-		return ms[i].StartByte < ms[j].StartByte
-	})
-	seen := map[string]int{}
-	for _, m := range ms {
-		f := funcs[m.Func]
-		base := identity(f.Path, f.Namespace, f.Form, m.Op, m.Original, m.Replacement, 0)
-		id := identity(f.Path, f.Namespace, f.Form, m.Op, m.Original, m.Replacement, seen[base])
-		seen[base]++
-		e.prev[id] = m
-		e.prevForm[id] = f.Digest
+	ids := identities(len(ms), func(i int) siteKey {
+		m, f := ms[i], funcs[ms[i].Func]
+		return siteKey{f.Path, f.Namespace, f.Form, ranks[f.ID], m.Line - f.StartLine, m.Op, m.Original, m.Replacement}
+	}, func(i int) int { return ms[i].StartByte })
+	for i, id := range ids {
+		e.prev[id] = ms[i]
+		e.prevForm[id] = funcs[ms[i].Func].Digest
+		e.prevKeys[id.siteKey]++
 	}
 	return nil
 }
@@ -392,19 +456,76 @@ func (e *engine) addFile(f File) error {
 	fs.sites = fs.unit.sites()
 	fs.digests = fs.unit.digests()
 	fs.covered = make([]bool, len(fs.sites))
-	fs.ident = make([]string, len(fs.sites))
 	hit, measured := e.hitLines(f)
 	if !measured && !e.req.IncludeUncovered && e.req.Coverage != 0 && len(fs.sites) > 0 {
 		e.note("%s: no coverage for this version; its sites are uncovered", f.Path)
 	}
-	seen := map[string]int{}
 	for i, s := range fs.sites {
 		fs.covered[i] = e.req.IncludeUncovered || hit.Has(s.Line) || hit.Has(s.AnchorLine)
-		base := identity(f.Path, s.Namespace, s.FormID, s.Category, s.Original, s.Mutant, 0)
-		fs.ident[i] = identity(f.Path, s.Namespace, s.FormID, s.Category, s.Original, s.Mutant, seen[base])
-		seen[base]++
+	}
+	fs.ident = fs.unit.identities(f.Path, fs.sites)
+	fs.nth = nths(fs.sites)
+	count := map[siteKey]int{}
+	for _, id := range fs.ident {
+		count[id.siteKey]++
+	}
+	for i, id := range fs.ident {
+		if n := e.prevKeys[id.siteKey]; n > 0 && n != count[id.siteKey] {
+			fs.ident[i].n = -1
+		}
 	}
 	return nil
+}
+
+// identities is the identity of each site of this unit under path, keyed
+// on the function row write stores the site under: the store keeps one row
+// per namespace, name and start line, the first.
+func (u *fileUnit) identities(path string, sites []Site) []identity {
+	type row struct {
+		ns, name string
+		line     int
+	}
+	rows := u.storeFuncs(0, nil)
+	stored := make([]int, len(rows)) // function index -> the index of its stored row
+	first := map[row]int{}
+	var kept []store.Func
+	var keptAt []int
+	for i, r := range rows {
+		k := row{r.Namespace, r.Name, r.StartLine}
+		if j, ok := first[k]; ok {
+			stored[i] = j
+			continue
+		}
+		first[k] = i
+		stored[i] = i
+		kept = append(kept, r)
+		keptAt = append(keptAt, i)
+	}
+	rank := make([]int, len(rows))
+	for j, r := range formRanks(kept) {
+		rank[keptAt[j]] = r
+	}
+	return identities(len(sites), func(i int) siteKey {
+		s := sites[i]
+		fn := stored[owner(u.functions, s.Line, s.Start)]
+		return siteKey{path, s.Namespace, s.FormID, rank[fn], s.Line - rows[fn].StartLine, s.Category, s.Original, s.Mutant}
+	}, func(i int) int { return sites[i].Start })
+}
+
+// nths is each site's store.Mutant.Nth: its 1-based place among the
+// sites of its form with the same mutation, in source order. Numbered here
+// over every site of the file, so a run that stores only some (impact
+// mode, --lines) gives a site the finding key a full run gives it.
+func nths(sites []Site) []int {
+	out := make([]int, len(sites))
+	ids := identities(len(sites), func(i int) siteKey {
+		s := sites[i]
+		return siteKey{ns: s.Namespace, form: s.FormID, op: s.Category, original: s.Original, replacement: s.Mutant}
+	}, func(i int) int { return sites[i].Start })
+	for i, id := range ids {
+		out[i] = id.n + 1
+	}
+	return out
 }
 
 // mutableUnit is a file's unit with the React operators unless noReact
@@ -857,7 +978,7 @@ func (e *engine) report(seconds float64) Report {
 			m := Mutant{Path: f.Path, Namespace: s.Namespace, Form: s.FormID, Mutant: store.Mutant{
 				Site: s.ID, Line: s.Line, StartByte: s.Start, EndByte: s.End, Op: s.Category, Original: s.Original,
 				Replacement: s.Mutant, Label: s.Label, Outcome: o.status, Sentinel: o.sentinel, Narrowed: o.narrowed,
-				CarriedFrom: o.carried, KilledBy: o.by,
+				CarriedFrom: o.carried, KilledBy: o.by, Nth: f.nth[si],
 			}}
 			rep.Mutants = append(rep.Mutants, m)
 			switch {

@@ -259,7 +259,7 @@ footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, setup_lines BLOB, setu
 target(test_id INT, fv_id INT, line INT /*0 = whole file*/, name TEXT, func_id INT NULL, PRIMARY KEY(test_id, fv_id, line)) WITHOUT ROWID
 mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, start_byte INT, end_byte INT,
        op TEXT, original TEXT, replacement TEXT, label TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
-       sentinel TEXT, narrowed INT, carried_from INT, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<build>'
+       sentinel TEXT, narrowed INT, carried_from INT, nth INT /*schema 4*/, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<build>'
 kill(mutant_id INT, test_key TEXT, PRIMARY KEY(mutant_id, test_key)) WITHOUT ROWID
 render(run_id INT, path TEXT, ns TEXT, component TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL, PRIMARY KEY(run_id, path, component))
 finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, severity TEXT, file TEXT, line INT,
@@ -303,7 +303,11 @@ each replace their own rows); `history.branch`/`layers` (they are in the line); 
 - Carrying = a `snapshot_run` row pointing at an existing run (`carried=1`): zero copy.
 - Mutants carry per site when the function digest is unchanged **and** every killer test's key still
   exists with an unchanged test-file blob; survivors carry only when no test whose footprint covers the
-  site (no footprints: no test file of the module) changed. Everything else re-runs.
+  site (no footprints: no test file of the module) changed. Everything else re-runs. A site is matched
+  to its previous row by its function (path, namespace, form, rank among the form's functions), its line
+  counted from the function's first line and its mutation, numbered only among equal ones on that line;
+  never by which other sites the previous run stored (an impact run stores only those it judged). Equal
+  mutations on one line the previous run stored only some of match none.
 - Invalidation: different input hash or producer ⇒ new run; schema older ⇒ embedded migrations
   (`internal/store/migrations/NNN_name.sql`, one transaction, `user_version` bumped); schema newer ⇒ exit 1
   `store built by a newer coderefinery`; a migration script failing on the data, or a file that is not a database or
@@ -366,7 +370,7 @@ Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict
 | `crap` | `crap:<file>#<ns>/<name>` (React entries: `<unit>#useEffect#1`, `<unit>.onX`) |
 | `dup`, `jsx`, `dup-test` | `<kind>:<a>|<b>`, a/b = `<file>#<ns>/<name>` (jsx: `<file>#<unit>>tag path`), sorted |
 | `react` | `react:<file>#<unit>#<metric>` |
-| `survivor`, `uncovered` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form) |
+| `survivor`, `uncovered` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form, every site of the file counted: `mutant.nth` - 1, schema 4; rows before it are numbered from the stored ones) |
 | `zero-kill`, `shadowed` | `<kind>:<test key>` |
 | advice kinds | `retested:…`, `only-guard:…`, `same-path:…`, `same-assertion:…`, `arm:…`, `level:…` |
 
@@ -399,7 +403,8 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
    HEAD is a valid base. Mutants in impact mode: only functions the change touches run; a kill carries
    while its killers exist and none is new or in a changed test file, a survivor while no such test
    covers it; a site S_B never judged is left out (a base without mutants mutates changed functions
-   only). Proven: `TestImpactSelectionIsEquivalentToAFullRun` (§7).
+   only). Proven: `TestImpactSelectionIsEquivalentToAFullRun` (§7); against a base that is itself an
+   impact run (CI's chain): `TestImpactChainMutatesOnlyTheChangedFunctionAgainstAnImpactBase`.
 4. assay + refine on the head snapshot (whole tree, carried data included).
 5. Classify each head finding over threshold against S_B's findings by key: **new** (absent or under
    threshold in base) → regression; **worsened** (both over, head worse; also a lower mutation score of a

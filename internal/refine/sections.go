@@ -322,6 +322,9 @@ func (j *judge) gaps() error {
 			id := strings.Join([]string{mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement}, "\x00")
 			n := ord[id]
 			ord[id]++
+			if mu.Nth > 0 { // numbered over every site, not just those this run stored
+				n = mu.Nth - 1
+			}
 			var kind findings.Kind
 			switch mu.Outcome {
 			case store.Survived:

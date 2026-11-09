@@ -539,6 +539,11 @@ type Mutant struct {
 	Narrowed           bool     // run with the tests whose footprint covers the site only
 	CarriedFrom        int64    // mutant id this outcome was carried from, 0 when measured
 	KilledBy           []string // canonical test ids, sorted
+	// Nth is the site's 1-based place among its form's sites with the same
+	// Op, Original and Replacement in source order, every site of the file
+	// counted (findings.MutantKey's n is Nth - 1); 0 = not recorded (rows
+	// stored before schema 4).
+	Nth int
 }
 
 // Mutants stores the run's mutants and their killers, and sets each ID.
@@ -550,9 +555,9 @@ func (w *RunWriter) Mutants(ms []Mutant) error {
 			from = m.CarriedFrom
 		}
 		id, err := w.tx.idP(`INSERT INTO mutant(run_id, func_id, site, line, start_byte, end_byte, op, original, replacement,
-			label, outcome, sentinel, narrowed, carried_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			label, outcome, sentinel, narrowed, carried_from, nth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			w.id, m.Func, m.Site, m.Line, m.StartByte, m.EndByte, m.Op, m.Original, m.Replacement, m.Label, m.Outcome,
-			m.Sentinel, m.Narrowed, from)
+			m.Sentinel, m.Narrowed, from, m.Nth)
 		if err != nil {
 			return fmt.Errorf("mutant %q: %w", m.Site, err)
 		}
@@ -569,7 +574,7 @@ func (w *RunWriter) Mutants(ms []Mutant) error {
 // Mutants is a run's mutants with their killers, by function and line.
 func (s *Store) Mutants(ctx context.Context, runID int64) ([]Mutant, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT m.id, m.func_id, m.site, m.line, m.start_byte, m.end_byte, m.op, m.original,
-		m.replacement, m.label, m.outcome, m.sentinel, m.narrowed, coalesce(m.carried_from, 0),
+		m.replacement, m.label, m.outcome, m.sentinel, m.narrowed, coalesce(m.carried_from, 0), m.nth,
 		coalesce((SELECT json_group_array(test_key) FROM (SELECT test_key FROM kill WHERE mutant_id = m.id ORDER BY test_key)), '[]')
 		FROM mutant m WHERE m.run_id = ? ORDER BY m.func_id, m.line, m.start_byte, m.site`, runID)
 	if err != nil {
@@ -581,7 +586,7 @@ func (s *Store) Mutants(ctx context.Context, runID int64) ([]Mutant, error) {
 		var m Mutant
 		var killers string
 		if err := rows.Scan(&m.ID, &m.Func, &m.Site, &m.Line, &m.StartByte, &m.EndByte, &m.Op, &m.Original, &m.Replacement,
-			&m.Label, &m.Outcome, &m.Sentinel, &m.Narrowed, &m.CarriedFrom, &killers); err != nil {
+			&m.Label, &m.Outcome, &m.Sentinel, &m.Narrowed, &m.CarriedFrom, &m.Nth, &killers); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(killers), &m.KilledBy); err != nil {

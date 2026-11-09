@@ -66,7 +66,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
 		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, Coverage: r.Coverage, Footprints: r.Footprints,
 		Results: r.Results, TestCommand: r.TestCommand, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
-		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr,
+		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
 		Changed: r.Changed, BaseStore: r.BaseStore, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}
 	if len(r.Lines) > 0 {
 		req.Lines = map[int]bool{}

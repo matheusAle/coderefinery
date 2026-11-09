@@ -79,7 +79,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 | `cov_method` | method counter | JaCoCo / Cloverage `covered`, `missed` |
 | `footprint` | (test, fv) | bitsets `lines`, `units`; `setup_lines`, `setup_units` (schema 2): the subsets only fixtures (pytest setup/teardown) executed |
 | `target` | (test, fv, line) | `name`, `func_id` (nullable); line 0 = whole file |
-| `mutant` | (run, func, site) | span, `op`, `original`, `replacement`, `label`, `outcome` ∈ killed, survived, uncovered; `sentinel` ∈ '', `<timeout>`, `<build>`; `narrowed`, `carried_from` |
+| `mutant` | (run, func, site) | span, `op`, `original`, `replacement`, `label`, `outcome` ∈ killed, survived, uncovered; `sentinel` ∈ '', `<timeout>`, `<build>`; `narrowed`, `carried_from`; `nth` (schema 4) the site's place among its form's equal mutations, every site counted (0 before schema 4) |
 | `kill` | (mutant, test_key) | joined on the canonical test id, not a test row |
 | `render` | (run, path, component) | renders, mounts, updates, ms |
 | `finding` | (snapshot, key) | `layer`, `kind`, `short`, `severity`, `file`, `line`, `value`, `threshold`, `over`, `detail` (JSON) |

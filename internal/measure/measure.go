@@ -130,6 +130,7 @@ type MutantsRequest struct {
 	WorkMaxMB                     int
 	Command                       *MutateCommand
 	Stderr                        io.Writer
+	Verbose                       bool // --verbose: print each command and mutant
 	// Impact mode (--base, --mutants=changed): only functions Changed
 	// (head lines lo..hi of a file changed since the base) are mutated;
 	// every other site carries its outcome from the base's mutants run of
@@ -882,7 +883,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			TestCommand: j.command, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
-			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr}
+			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err
