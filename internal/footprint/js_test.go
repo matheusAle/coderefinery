@@ -503,3 +503,45 @@ describe('d', () => {
 		t.Errorf("type-only %v, want %v", got, want)
 	}
 }
+
+// ts-pattern tests/optional.test.ts (2026-11-09 re-benchmark): three tests
+// share `expect(f({})).toBe(true)`, but each f is a different local match.
+// A callee declared in the test is fingerprinted by its definition.
+func TestJSAssertionsOnALocalFunctionFingerprintItsDefinition(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "tests/o.test.ts"), `import { match, P } from '../src';
+
+describe('optional', () => {
+  it('a', () => {
+    const f = (input) => match(input).with({ a: P.optional('cool') }, () => true).exhaustive();
+    expect(f({})).toBe(true);
+  });
+  it('b', () => {
+    const f = (input) => match(input).with({ a: P.optional({ name: 'x' }) }, () => true).otherwise(() => false);
+    expect(f({})).toBe(true);
+  });
+  it('c', () => {
+    const f = (input) => match(input).with({ a: P.optional('nice') }, () => true).exhaustive();
+    expect(f({})).toBe(true);
+  });
+});
+`, 0o666)
+	print := func(name string) string {
+		got := assertions(root, Case{File: "tests/o.test.ts", Suite: []string{"optional"}, Name: name})
+		if len(got) != 1 {
+			t.Fatalf("%s: assertions %+v", name, got)
+		}
+		return got[0].fingerprint
+	}
+	a, b, c := print("a"), print("b"), print("c")
+	if a == b {
+		t.Errorf("different local functions must fingerprint apart: %s", a)
+	}
+	if a != c {
+		t.Errorf("the same definition (literals aside) fingerprints alike:\n%s\n%s", a, c)
+	}
+	// smoke: the definition's called names are in the fingerprint, the local name is not
+	if !strings.Contains(a, `"optional"`) || !strings.Contains(a, `"exhaustive"`) || strings.Contains(a, `[:symbol "f"]`) {
+		t.Errorf("fingerprint %s", a)
+	}
+}

@@ -11,10 +11,12 @@ package footprint
 import (
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/dry"
 	"github.com/matheusAle/coderefinery/internal/lang"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
@@ -590,4 +592,45 @@ func jsHoldsCall(n *syntax.Node) bool {
 	return found
 }
 
-func init() { assertionFinders["typescript"] = jsAssertions }
+func init() {
+	assertionFinders["typescript"] = jsAssertions
+	assertionPrints["typescript"] = jsAssertionPrint
+}
+
+// jsAssertionPrint is dry's fingerprint, except that a function declared
+// in the test (`const f = (input) => match(input)…`) is printed as its
+// definition: `expect(f({})).toBe(true)` in three tests whose f differ is
+// not one assertion (ts-pattern, 2026-11-09).
+func jsAssertionPrint(n *syntax.Node, src []byte) string {
+	print := dry.Pr(dry.Normalize(n, src))
+	locals := map[string]string{} // functions declared in the enclosing functions (the test, its describes)
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Type != "arrow_function" && p.Type != "function_expression" && p.Type != "function" {
+			continue
+		}
+		syntax.Walk(p, func(x *syntax.Node) bool {
+			if x != p && (x.Type == "arrow_function" || x.Type == "function_expression" || x.Type == "function") {
+				return false // another scope: its own ancestors walk covers it
+			}
+			if x.Type != "variable_declarator" {
+				return true
+			}
+			name, value := x.ChildByFieldName("name"), x.ChildByFieldName("value")
+			if name != nil && name.Type == "identifier" && value != nil && (value.Type == "arrow_function" || value.Type == "function_expression") {
+				if v := dry.Normalize(value, src); v != nil && locals[name.Text(src)] == "" { // the innermost scope's wins
+					locals[name.Text(src)] = dry.Pr(v)
+				}
+			}
+			return true
+		})
+	}
+	names := make([]string, 0, len(locals))
+	for name := range locals {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		print = strings.ReplaceAll(print, `[:symbol "`+name+`"]`, "[:local "+locals[name]+"]")
+	}
+	return print
+}
