@@ -2,6 +2,7 @@ package footprint
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -233,7 +234,9 @@ func (a *analysis) sameAssertion() []SameAssertion {
 				byKey[k] = &SameAssertion{Fingerprint: fp, Text: texts[key(sites[0].Test, fp)], Sites: sites}
 				keys = append(keys, k)
 			}
-			byKey[k].Targets = append(byKey[k].Targets, fn.Label())
+			if !slices.Contains(byKey[k].Targets, fn.Label()) { // same-label overloads the test ran: one name
+				byKey[k].Targets = append(byKey[k].Targets, fn.Label())
+			}
 		}
 	}
 	out := make([]SameAssertion, 0, len(keys))

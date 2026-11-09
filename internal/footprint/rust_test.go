@@ -569,6 +569,13 @@ impl From<Vec<u8>> for Bytes {
 	if rep := Analyze(in); len(rep.SameAssertion) != 0 {
 		t.Errorf("each test runs another From impl: no shared target, no finding: %+v", rep.SameAssertion)
 	}
+	// both impls ran in both tests: one label, named once
+	doc.Tests["x::t::slice"].Covered = map[string]*Covered{"src/lib.rs": {Lines: []int{4, 5, 10, 11}, Units: []string{"5", "11"}}}
+	doc.Tests["x::t::vec"].Covered = doc.Tests["x::t::slice"].Covered
+	if rep := Analyze(in); len(rep.SameAssertion) != 1 || !reflect.DeepEqual(rep.SameAssertion[0].Targets, []string{"crate::Bytes/from"}) {
+		t.Errorf("both impls: %+v", rep.SameAssertion)
+	}
+	doc.Tests["x::t::slice"].Covered = map[string]*Covered{"src/lib.rs": {Lines: []int{4, 5}, Units: []string{"5"}}}
 	// smoke: when both run the same impl, the assertion is shared
 	doc.Tests["x::t::vec"].Covered = doc.Tests["x::t::slice"].Covered
 	rep := Analyze(in)
