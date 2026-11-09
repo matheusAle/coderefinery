@@ -99,7 +99,10 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 		Files: map[string]*File{}, Tests: map[string]*Test{}}
 	ix := newIndex(root)
 	universe := map[string]*rustUniverse{}
+	inModule := false // a reported file under the module dir, a test file or not
 	for abs, units := range all {
+		_, under := discover.RelativeTo(discover.Resolve(abs), m.dir)
+		inModule = inModule || under
 		rel, ok := m.fileOf(abs)
 		if !ok {
 			continue
@@ -109,7 +112,9 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 			doc.Files[rel] = u.file
 		}
 	}
-	if len(universe) == 0 && len(all) > 0 {
+	// only test files ran (integration tests that spawn the binary): an empty
+	// universe; nothing under the module: binaries of another copy
+	if !inModule && len(all) > 0 {
 		return nil, fmt.Errorf("the coverage report maps no source file under %s (were the test binaries built from another copy of the crate?)", m.dir)
 	}
 	profiles, err := r.profiles()

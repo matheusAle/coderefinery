@@ -195,6 +195,9 @@ type ModuleReport struct {
 	Note      string        `json:"note,omitempty"`
 	Mutants   *SitesPlan    `json:"mutants,omitempty"` // --mutants --plan: the sites
 	Impact    *ImpactReport `json:"impact,omitempty"`  // --base: the selection
+	// Lost are the layers the base snapshot held for the module that the
+	// impact-mode head lacks (guardLayers): exit 2.
+	Lost []store.Layer `json:"lost,omitempty"`
 }
 
 // LayerReport is one stored run of the module.
@@ -829,6 +832,9 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 			return err
 		}
 	}
+	if im != nil {
+		im.guardLayers(opts, rep, jobs)
+	}
 	if err := s.Update(ctx, func(tx *store.Tx) error { return tx.CompleteSnapshot(snap.ID) }); err != nil {
 		return err
 	}
@@ -922,7 +928,7 @@ func exitOf(rep *Report, opts Options) int {
 		return 2
 	}
 	for _, m := range rep.Modules {
-		if m.Action == ActionCannot {
+		if m.Action == ActionCannot || len(m.Lost) > 0 {
 			return 2
 		}
 		for _, l := range m.Layers {

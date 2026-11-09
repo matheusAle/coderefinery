@@ -454,3 +454,29 @@ func TestRustTargetsFollowPubUseReExports(t *testing.T) {
 		}
 	}
 }
+
+// 2026-11-09 re-benchmark, bug 6 (ripgrep): an impact run selected only
+// integration tests, which spawn the rg binary; their report named only the
+// module's test files, and BuildRust's other-copy check ("maps no source
+// file") lost the footprints. Files under the module, all of them tests, are
+// an empty universe; only a report naming nothing under the module is
+// another copy's.
+func TestBuildRustAcceptsAReportOfTheModulesTestFilesOnly(t *testing.T) {
+	root, _ := filepath.Abs(rustshop)
+	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
+	files := NewRustFiles(out)
+	if err := files.Install(nil); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(out, "llvm-cov.json")
+	writeFile(t, report, llvmExport(t, root, map[string][][]int{"tests/quote.rs": {{5, 1, 7, 2, 1}}}, nil), 0o666)
+	doc, err := BuildRust(root, &RustRun{Files: files, Dir: root}, report)
+	if err != nil || len(doc.Files) != 0 || len(doc.Tests) != 0 || doc.Language != "rust" {
+		t.Fatalf("doc %+v, err %v", doc, err)
+	}
+	other, _ := filepath.Abs("testdata/goshop")
+	if _, err := BuildRust(other, &RustRun{Files: files, Dir: other}, report); err == nil ||
+		!strings.HasPrefix(err.Error(), "the coverage report maps no source file under "+other) {
+		t.Errorf("a report of another copy of the crate is still refused: %v", err)
+	}
+}

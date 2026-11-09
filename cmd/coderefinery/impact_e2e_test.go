@@ -162,6 +162,7 @@ func TestImpactSelectionIsEquivalentToAFullRun(t *testing.T) {
 			start := time.Now()
 			measureOK(t, root, fx.flags...)
 			baseSeconds := time.Since(start).Seconds()
+			baseLayers := heldLayers(t, root)
 			bundle := filepath.Join(filepath.Dir(root), "base.db.gz")
 			if code, _, stderr := runCapture([]string{"export", "--root", root, "--bundle", bundle}, "v0.0.0-test"); code != 0 {
 				t.Fatalf("export --bundle: %s", stderr)
@@ -178,6 +179,13 @@ func TestImpactSelectionIsEquivalentToAFullRun(t *testing.T) {
 						t.Fatalf("measure --base: exit %d\n%s", im.code, im.stderr)
 					}
 					impactSide := judged(t, root)
+					// the guard of the 2026-11-09 re-benchmark's bug 6: an
+					// impact snapshot holds every layer its base held
+					for _, layer := range baseLayers {
+						if len(impactSide.layers[layer]) == 0 {
+							t.Errorf("the impact snapshot lost the base's %s layer (%s)", layer, im.stderr)
+						}
+					}
 					dropStore(t, root)
 					start = time.Now()
 					full := measureRun(t, root, fx.flags...)
@@ -309,6 +317,34 @@ func judged(t *testing.T, root string) side {
 		sort.Strings(s.layers[layer])
 	}
 	return s
+}
+
+// heldLayers is the layers with rows in the working tree's snapshot.
+func heldLayers(t *testing.T, root string) []string {
+	t.Helper()
+	code, stdout, stderr := runCapture([]string{"export", "--root", root, "--json", "-"}, "v0.0.0-test")
+	if code != 0 {
+		t.Fatalf("export: %s", stderr)
+	}
+	var doc struct {
+		Sections struct {
+			Layers map[string][]json.RawMessage `json:"layers"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for layer, rows := range doc.Sections.Layers {
+		if len(rows) > 0 {
+			out = append(out, layer)
+		}
+	}
+	sort.Strings(out)
+	if len(out) < 3 {
+		t.Fatalf("smoke: the base holds only %v", out)
+	}
+	return out
 }
 
 // impactModule is the one module's action and selection in measure's JSON.

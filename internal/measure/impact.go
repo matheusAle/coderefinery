@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -136,13 +137,22 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 	fresh := &impact.Fresh{Tests: map[string]bool{}, Files: map[string]*impact.FileCov{}}
 	var doc *footprint.Doc
 	if sel.Runs() { // measureModule applied the selection to the plan
+		var fpErr string
 		var err error
-		if o, doc, err = runSelected(tree, opts, j, mr, stderr); err != nil {
+		if o, doc, fpErr, err = runSelected(tree, opts, j, mr, stderr); err != nil {
 			return err
 		}
-		if o.results == nil || o.coverage == nil || doc == nil {
-			mr.Note = joinNotes(mr.Note, "impact: the selected run stored no results, coverage or footprints")
-			return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+		// a layer the selected run lacks cannot be merged with the base's: the
+		// module is measured whole instead of storing the selection alone
+		// (2026-11-09 re-benchmark, bug 6: ripgrep's head kept 323 of 437
+		// tests and no footprints, exit 0)
+		switch {
+		case o.results == nil:
+			return whole(ctx, s, tree, opts, j, mr, stderr, "the selected run wrote no results: "+joinNotes(o.resultErr, exitNote(o.exit)))
+		case o.coverage == nil:
+			return whole(ctx, s, tree, opts, j, mr, stderr, "the selected run stored no coverage: "+o.covErr)
+		case doc == nil:
+			return whole(ctx, s, tree, opts, j, mr, stderr, "the selected run stored no footprints: "+fpErr)
 		}
 		dropFiltered(o.results, doc, sel)
 		for _, c := range o.results.Cases {
@@ -164,17 +174,11 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 		return err
 	}
 	if len(merged.Unresolved) > 0 {
-		mr.Impact.Fallback = merged.Unresolved[0]
+		why := merged.Unresolved[0]
 		if n := len(merged.Unresolved); n > 1 {
-			mr.Impact.Fallback += fmt.Sprintf(" (and %d more)", n-1)
+			why += fmt.Sprintf(" (and %d more)", n-1)
 		}
-		mr.Note = joinNotes(mr.Note, "impact: whole module: "+mr.Impact.Fallback)
-		mr.Action = ActionRan
-		l, _ := Lookup(j.env.Module.Lang)
-		if j.plan, j.env, err = planModule(l, j.env); err != nil {
-			return err
-		}
-		return run(ctx, s, tree, opts, j, mr, stderr)
+		return whole(ctx, s, tree, opts, j, mr, stderr, why)
 	}
 	mr.Impact.Ran = len(fresh.Tests)
 	mr.Impact.Carried = len(merged.Tests)
@@ -183,6 +187,51 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 	mr.Note = joinNotes(mr.Note, fmt.Sprintf("impact: ran %d %s, carried %d from the base %s", mr.Impact.Ran,
 		plural(mr.Impact.Ran, "test", "tests"), mr.Impact.Carried, impact.Short(mr.Impact.Base)))
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+}
+
+// whole measures the module in full instead of the selection (why: what
+// could not be carried or merged exactly).
+func whole(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.Writer, why string) error {
+	mr.Impact.Fallback = why
+	mr.Note = joinNotes(mr.Note, "impact: whole module: "+why)
+	mr.Action = ActionRan
+	l, _ := Lookup(j.env.Module.Lang)
+	var err error
+	if j.plan, j.env, err = planModule(l, j.env); err != nil {
+		return err
+	}
+	return run(ctx, s, tree, opts, j, mr, stderr)
+}
+
+// guardLayers is impact mode's invariant: the head snapshot holds every
+// layer the base held for a module measured against it (at the levels this
+// measure asked for). A layer the head lacks, or holds as an error run, is
+// listed in the module's Lost and fails measure (exit 2): a layer is never
+// dropped silently.
+func (im *impactMode) guardLayers(opts Options, rep *Report, jobs []*job) {
+	for i, j := range jobs {
+		mr := &rep.Modules[i]
+		base, ok := im.base.Module(j.env.Module.Rel, j.env.Module.Lang)
+		if mr.Impact == nil || !ok {
+			continue
+		}
+		have := map[store.Layer]bool{}
+		for _, l := range mr.Layers {
+			have[l.Layer] = have[l.Layer] || l.Status != store.RunError
+		}
+		asked := map[store.Layer]bool{store.Results: true, store.Coverage: !opts.NoCoverage, store.Footprints: opts.PerTest,
+			store.Mutants: opts.Mutants != ""}
+		var lost []string
+		for _, l := range []store.Layer{store.Results, store.Coverage, store.Footprints, store.Mutants} {
+			if asked[l] && base.Has(l) && !have[l] {
+				mr.Lost = append(mr.Lost, l)
+				lost = append(lost, string(l))
+			}
+		}
+		if len(lost) > 0 {
+			mr.Note = joinNotes(mr.Note, fmt.Sprintf("impact: the head snapshot lacks the base's %s (see the layer notes)", strings.Join(lost, ", ")))
+		}
+	}
 }
 
 // mutants fills a mutants request's impact fields: changed functions by
@@ -259,10 +308,14 @@ func dropFiltered(r *testresult.Run, doc *footprint.Doc, sel *impact.Selection) 
 	r.Cases = kept
 }
 
-// runSelected prepares and executes the plan, then reads its footprints.
-func runSelected(tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.Writer) (outcome, *footprint.Doc, error) {
+// runSelected prepares and executes the plan, then reads its footprints
+// (nil, and why, when it has none).
+func runSelected(tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.Writer) (outcome, *footprint.Doc, string, error) {
+	if err := os.MkdirAll(j.env.Out, 0o777); err != nil { // as run does: a plan without Prepare writes there too
+		return outcome{}, nil, "", err
+	}
 	if err := prepareRun(tree, opts, j, mr); err != nil {
-		return outcome{}, nil, err
+		return outcome{}, nil, "", err
 	}
 	out := stderr
 	if opts.Quiet {
@@ -270,14 +323,13 @@ func runSelected(tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.W
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
 	if j.plan.Footprints == nil || o.results == nil {
-		return o, nil, nil
+		return o, nil, "the plan has no per-test collector", nil
 	}
 	doc, err := j.plan.Footprints()
 	if err != nil {
-		mr.Note = joinNotes(mr.Note, "no footprints: "+err.Error())
-		return o, nil, nil
+		return o, nil, err.Error(), nil
 	}
-	return o, doc, nil
+	return o, doc, "", nil
 }
 
 // freshCoverage is the run's coverage in impact's shape.
