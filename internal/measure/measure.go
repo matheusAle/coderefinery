@@ -383,6 +383,11 @@ func planJobs(opts Options, rep *Report) ([]*job, error) {
 		modules = []Module{{Lang: CommandLang, Dir: root, Rel: ".", Files: files}}
 	} else {
 		modules, rep.Unmeasured = group(root, files)
+		if len(opts.Positionals) > 0 {
+			if err := addSources(root, opts.Config.Paths.Include, opts.Config.Paths.Exclude, modules); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if rep.Unmeasured == nil {
 		rep.Unmeasured = []Unmeasured{}

@@ -101,7 +101,7 @@ func pythonToolchain(py string, v map[string]string) string {
 }
 
 // PythonSourceRoots are the top-level packages (or modules) of the
-// module's selected source files (test files left out), sorted: one --cov
+// module's source files (test files left out), sorted: one --cov
 // per root (bug 1 of design-cli §6: a single comma-joined --cov=docs,src
 // measures nothing).
 func PythonSourceRoots(dir string, files []string) []string {
@@ -171,7 +171,7 @@ func (python) Plan(env Env) (*Plan, error) {
 	covDir := filepath.Join(env.Out, "coverage")
 	data := filepath.Join(covDir, ".coverage")
 	jsonRep := filepath.Join(covDir, "coverage.json")
-	roots := PythonSourceRoots(dir, env.Module.Files)
+	roots := PythonSourceRoots(dir, env.Module.sources())
 	pluginVersion, hasPlugin := versions["pytest_cov"]
 	// --cov-context needs coverage.py 5.0 and pytest-cov 2.8; older ones reject it
 	contexts := hasPlugin && versionAtLeast(covVersion, 5, 0) && versionAtLeast(pluginVersion, 2, 8)

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -358,5 +359,39 @@ func TestStoreKeepsOneModuleFailurePerModule(t *testing.T) {
 	want := map[string]string{"a": "ok ", "b": "error the runner wrote no results (results); exit 3"}
 	if rep.Exit != 2 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("exit %d layers %v, want 2 and %v", rep.Exit, got, want)
+	}
+}
+
+// Bug 8 of the 2026-11-09 re-benchmark: a measure of some files keeps the
+// files it measures, and gives each module every source file a whole
+// measure would select, for what its coverage covers (Python: one --cov per
+// top-level package of them all, not of the selected file's alone).
+func TestAFileScopedModuleKnowsAllItsSources(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "")
+	docs := testutil.WriteFile(t, filepath.Join(root, "docs", "conf.py"), "x = 1\n")
+	testutil.WriteFile(t, filepath.Join(root, "src", "pkg", "calc.py"), "def f():\n    return 1\n")
+	testutil.WriteFile(t, filepath.Join(root, "tests", "test_calc.py"), "def test_f():\n    pass\n")
+	testutil.WriteFile(t, filepath.Join(root, "other", "pyproject.toml"), "")
+	testutil.WriteFile(t, filepath.Join(root, "other", "o.py"), "y = 2\n")
+	files, err := SelectFiles(root, []string{"docs/conf.py"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules, _ := group(root, files)
+	if err := addSources(root, nil, nil, modules); err != nil {
+		t.Fatal(err)
+	}
+	if len(modules) != 1 || !reflect.DeepEqual(modules[0].Files, []string{docs}) {
+		t.Fatalf("modules %+v", modules)
+	}
+	if got := modules[0].sources(); !reflect.DeepEqual(relAll(root, got), []string{"docs/conf.py", "src/pkg/calc.py"}) {
+		t.Fatalf("sources %v (want the module's own source files, not other/)", relAll(root, got))
+	}
+	if roots := PythonSourceRoots(root, modules[0].sources()); !reflect.DeepEqual(roots, []string{"docs", "src"}) {
+		t.Errorf("--cov roots %v", roots)
+	}
+	if roots := PythonSourceRoots(root, modules[0].Files); !reflect.DeepEqual(roots, []string{"docs"}) {
+		t.Errorf("smoke: the selection alone has one root: %v", roots)
 	}
 }

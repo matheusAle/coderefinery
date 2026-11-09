@@ -93,6 +93,19 @@ type Module struct {
 	Dir   string   // absolute
 	Rel   string   // relative to the root, "." at the root (store.Module.Dir)
 	Files []string // the selected source files inside it, absolute, sorted
+	// Sources are the module's source files a whole-project measure selects
+	// (Files' superset), absolute, sorted; nil means Files. What coverage
+	// covers: the run key does not depend on the selection, so a
+	// file-scoped measure stores the whole module's coverage.
+	Sources []string
+}
+
+// sources is Sources, else Files.
+func (m Module) sources() []string {
+	if m.Sources != nil {
+		return m.Sources
+	}
+	return m.Files
 }
 
 // Level is what measure asked for.

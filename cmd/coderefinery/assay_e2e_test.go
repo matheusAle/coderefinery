@@ -421,3 +421,37 @@ func TestAssayCrapEqualsCrapperOnTheRunnersOwnReport(t *testing.T) {
 		})
 	}
 }
+
+// 2026-11-09 re-benchmark, bug 8 (commons-cli): `measure CommandLine.java`
+// ran the whole Maven module but stored JaCoCo coverage of the selected
+// file alone ("33 source files of the JaCoCo report are not among the
+// module's sources"), under the run key a full measure reuses; assay then
+// scored every other file 0% (HelpFormatter.appendOptions CRAP 420, not
+// 20.0). A file-scoped measure stores the module's whole coverage: assay
+// scores every file as after a full measure.
+func TestAFileScopedMeasureKeepsTheCoverageOfTheModulesOtherFiles(t *testing.T) {
+	if !mavenAvailable(t) {
+		t.Skip("needs mvn and a JDK on PATH (with asdf: ASDF_JAVA_VERSION)")
+	}
+	root := copyFixture(t, "java-footprints")
+	measureOK(t, root, "src/main/java/shop/pricing/PricingService.java")
+	scoped := assayRun(t, root, oracle...)
+	dropStore(t, root)
+	measureOK(t, root)
+	full := assayRun(t, root, oracle...)
+	if scoped.code != 0 || full.code != 0 || len(scoped.doc.NotJudged)+len(full.doc.NotJudged) != 0 {
+		t.Fatalf("exit %d/%d, not judged %+v / %+v", scoped.code, full.code, scoped.doc.NotJudged, full.doc.NotJudged)
+	}
+	if got, want := scoped.crapRows(t), full.crapRows(t); !reflect.DeepEqual(got, want) {
+		t.Fatalf("crap rows after measure <file>:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+	}
+	quote := 0
+	for _, row := range full.crapRows(t) {
+		if strings.HasPrefix(row, "shop.quote.QuoteService ") && !strings.Contains(row, "cov=0.0000") {
+			quote++
+		}
+	}
+	if quote == 0 {
+		t.Fatalf("smoke: QuoteService has covered functions: %v", full.crapRows(t))
+	}
+}

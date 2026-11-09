@@ -62,7 +62,7 @@ func (java) Plan(env Env) (*Plan, error) {
 		}
 	}
 	if env.Level.Coverage && mp.Coverage != "" {
-		report, files := mp.Coverage, env.Module.Files
+		report, files := mp.Coverage, env.Module.sources()
 		p.Coverage = func() (*Coverage, error) { return LoadJacocoXML(report, env.Root, files) }
 	}
 	if p.Footprints != nil && p.Tool == "surefire" {
@@ -132,7 +132,7 @@ type jacocoReport struct {
 // branch (kind branch-count, id "<line>/<k>"; the first cb of mb+cb taken:
 // JaCoCo counts a line's branches, it does not name them), plus every
 // method's instruction counters (CRAP's coverage for Java). Report keys
-// (package path + file name) resolve to the module's selected source files.
+// (package path + file name) resolve to the module's source files.
 func LoadJacocoXML(path, root string, files []string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

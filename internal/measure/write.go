@@ -19,7 +19,7 @@ import (
 // semantics change, so stored runs are not reused.
 const (
 	ProducerResults    = 1
-	ProducerCoverage   = 2 // 2: LCOV readers keep BRDA branch counts
+	ProducerCoverage   = 3 // 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java, Python)
 	ProducerFootprints = 2 // 2: setup-only lines and units (pytest fixtures)
 )
 

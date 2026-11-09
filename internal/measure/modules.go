@@ -121,6 +121,34 @@ func group(root string, files []string) ([]Module, []Unmeasured) {
 	return out, unmeasured
 }
 
+// addSources sets each module's Sources for a measure of some files only:
+// the module's files a whole-project measure selects, plus its own
+// (2026-11-09 re-benchmark, bug 8: `measure CommandLine.java` stored the
+// JaCoCo coverage of that file alone, and assay scored the others 0%).
+func addSources(root string, include, exclude []string, modules []Module) error {
+	all, err := SelectFiles(root, nil, include, exclude)
+	if err != nil {
+		return err
+	}
+	whole, _ := group(root, all)
+	byKey := map[string][]string{}
+	for _, m := range whole {
+		byKey[moduleKey(m)] = m.Files
+	}
+	for i := range modules {
+		set := map[string]bool{}
+		for _, f := range append(append([]string(nil), byKey[moduleKey(modules[i])]...), modules[i].Files...) {
+			set[f] = true
+		}
+		modules[i].Sources = make([]string, 0, len(set))
+		for f := range set {
+			modules[i].Sources = append(modules[i].Sources, f)
+		}
+		sort.Strings(modules[i].Sources)
+	}
+	return nil
+}
+
 // changedModules is the keys (lang + "\x00" + dir) of the modules holding
 // a changed file (git status: added, modified, untracked; test files and
 // non-source files too): the module with the deepest dir containing it.
