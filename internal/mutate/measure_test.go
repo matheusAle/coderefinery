@@ -242,6 +242,11 @@ func TestMeasureCreditsKillersAndExcludesWorkerUnstableTests(t *testing.T) {
 	if discover.Exists(filepath.Join(d.root, ".coderefinery", "work", "workers")) {
 		t.Error("workers are removed when the run ends")
 	}
+	for _, i := range []string{"0", "1"} {
+		if tmp := workerTempPath(filepath.Join(d.root, ".coderefinery", "work", "workers", i)); discover.Exists(tmp) {
+			t.Errorf("worker %s's temp dir %s is removed when the run ends", i, tmp)
+		}
+	}
 	if src := readFile(t, filepath.Join(d.root, "src", "demo.py")); src != addSource {
 		t.Errorf("the real source is never written: %q", src)
 	}

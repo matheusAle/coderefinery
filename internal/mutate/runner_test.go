@@ -71,7 +71,10 @@ func TestAWorkerOverlayIsImportedAheadOfTheEnvironment(t *testing.T) {
 	if workerHome(filepath.Join(worker, "src")) != worker || workerHome(root) != "" {
 		t.Fatal("workerHome")
 	}
-	env := commandEnv(worker)
+	env, err := commandEnv(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "PYTHONPATH=" + filepath.Join(worker, "src") + ":" + worker
 	if os.Getenv("PYTHONPATH") != "" {
 		want += ":" + os.Getenv("PYTHONPATH")
@@ -87,18 +90,27 @@ func TestAWorkerOverlayIsImportedAheadOfTheEnvironment(t *testing.T) {
 	}
 }
 
-// A canceled run (measure interrupted) kills the command's whole process
-// group: the shell and what it started, which no signal to coderefinery
-// reaches since the run has its own session.
-func TestACanceledRunKillsItsProcessGroup(t *testing.T) {
+// treeScript starts a shell with two sleeps: one in a process group of its
+// own (perl setpgrp, as cargo-nextest runs each test) and one in the run's
+// group, then lists the three pids in pids.
+const treeScript = `echo $$ > pids.tmp
+perl -e 'setpgrp(0, 0); open(my $f, ">", "grouped"); close $f; exec @ARGV' sleep 300 & echo $! >> pids.tmp
+while [ ! -f grouped ]; do sleep 0.05; done
+sleep 300 & echo $! >> pids.tmp
+mv pids.tmp pids; wait`
+
+// A canceled run (measure interrupted) is killed with everything it
+// started, its own process group and the groups its children made: no
+// signal to coderefinery reaches them, since the run has its own session.
+func TestACanceledRunKillsEveryProcessItStarted(t *testing.T) {
 	dir := tempRoot(t)
-	pids := filepath.Join(dir, "pids")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan CommandResult)
-	go func() {
-		done <- (&CommandRunner{}).Run(ctx, Command{Shell: `echo $$ > pids.tmp; sleep 300 & echo $! >> pids.tmp; sleep 300 & echo $! >> pids.tmp; mv pids.tmp pids; wait`}, dir, 0)
-	}()
-	started := waitForPids(t, pids, 3)
+	go func() { done <- (&CommandRunner{}).Run(ctx, Command{Shell: treeScript}, dir, 0) }()
+	started := waitForPids(t, filepath.Join(dir, "pids"), 3)
+	if g, _ := syscall.Getpgid(started[1]); g != started[1] {
+		t.Fatalf("smoke: the first sleep leads its own group (%d), not %d", started[1], g)
+	}
 	cancel()
 	select {
 	case res := <-done:
@@ -109,13 +121,90 @@ func TestACanceledRunKillsItsProcessGroup(t *testing.T) {
 		t.Fatal("the run outlived its context")
 	}
 	for _, pid := range started {
-		if alive := waitGone(pid, 5*time.Second); alive {
+		if waitGone(pid, 5*time.Second) {
 			t.Errorf("process %d still runs after the cancel", pid)
 		}
 	}
 	// a context canceled before the run starts nothing
 	if res := (&CommandRunner{}).Run(ctx, Command{Shell: "touch ran"}, dir, 0); res.Code == 0 || fileExists(filepath.Join(dir, "ran")) {
 		t.Fatalf("a canceled context ran the command: %+v", res)
+	}
+}
+
+// A timed-out run is killed the same way (benchmarks 2026-11-09 bug 1: a
+// timed-out nextest test ran on with PPID 1).
+func TestATimedOutRunKillsEveryProcessItStarted(t *testing.T) {
+	dir := tempRoot(t)
+	done := make(chan CommandResult)
+	go func() {
+		done <- (&CommandRunner{}).Run(context.Background(), Command{Shell: treeScript}, dir, time.Second)
+	}()
+	started := waitForPids(t, filepath.Join(dir, "pids"), 3)
+	select {
+	case res := <-done:
+		if !res.TimedOut || res.Code != 124 {
+			t.Fatalf("a run over its timeout: %+v", res)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the timeout did not end the run")
+	}
+	for _, pid := range started {
+		if waitGone(pid, 5*time.Second) {
+			t.Errorf("process %d still runs after the timeout", pid)
+		}
+	}
+}
+
+// Tests of two workers writing the same temp file name each see their own:
+// a worker's runs get TMPDIR, TMP and TEMP inside the worker (benchmarks
+// 2026-11-09 bug 2: ripgrep's workers deleted each other's temp dirs).
+func TestWorkersHaveTheirOwnTempDir(t *testing.T) {
+	root := tempRoot(t)
+	script := `for v in "$TMPDIR" "$TMP" "$TEMP"; do [ "$v" = "$TMPDIR" ] || exit 3; done
+printf %s "$PWD" > "$TMPDIR/shared"; sleep 1; [ "$(cat "$TMPDIR/shared")" = "$PWD" ] || exit 4; echo "$TMPDIR"`
+	var workers [2]string
+	results := make(chan CommandResult, 2)
+	for i := range workers {
+		workers[i] = filepath.Join(root, ".coderefinery", "work", "workers", strconv.Itoa(i))
+		if err := os.MkdirAll(workers[i], 0o777); err != nil {
+			t.Fatal(err)
+		}
+		go func(w string) { results <- (&CommandRunner{}).Run(context.Background(), Command{Shell: script}, w, 0) }(workers[i])
+	}
+	seen := map[string]bool{}
+	for range workers {
+		res := <-results
+		if res.Code != 0 {
+			t.Fatalf("a worker's test saw the other's temp file: %+v", res)
+		}
+		seen[strings.TrimSpace(res.Output)] = true
+	}
+	want := map[string]bool{}
+	for _, w := range workers {
+		dir, err := workerTemp(w, false)
+		if err != nil || strings.HasPrefix(dir, root) || !strings.HasPrefix(dir, os.TempDir()) {
+			t.Fatalf("worker %s: temp %q %v, want one outside the project, in the system temp", w, dir, err)
+		}
+		want[dir] = true
+		t.Cleanup(func() { _ = removeWorkerTemp(w) })
+	}
+	if len(want) != 2 || !reflect.DeepEqual(seen, want) {
+		t.Fatalf("temp dirs %v, want %v", seen, want)
+	}
+	// outside a worker the environment's TMPDIR stays
+	if res := (&CommandRunner{}).Run(context.Background(), Command{Shell: `printf %s "$TMPDIR"`}, root, 0); res.Output != os.Getenv("TMPDIR") {
+		t.Fatalf("TMPDIR outside a worker: %q", res.Output)
+	}
+	// a killed run's temp files are removed; a finished run's stay for the next
+	res := (&CommandRunner{}).Run(context.Background(), Command{Shell: `touch "$TMPDIR/left"; sleep 30`}, workers[0], 300*time.Millisecond)
+	tmp0, _ := workerTemp(workers[0], false)
+	tmp1, _ := workerTemp(workers[1], false)
+	if !res.TimedOut || fileExists(filepath.Join(tmp0, "left")) || !fileExists(filepath.Join(tmp1, "shared")) {
+		t.Fatalf("after a timeout: %+v", res)
+	}
+	// removing a worker's temp dir removes what is in it, and only that
+	if err := removeWorkerTemp(workers[1]); err != nil || fileExists(tmp1) || !fileExists(workers[1]) {
+		t.Fatalf("remove: %v", err)
 	}
 }
 

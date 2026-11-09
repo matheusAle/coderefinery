@@ -10,6 +10,7 @@ package mutate
 // are never mirrored, so workers do not nest.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -194,17 +195,25 @@ func (p *workerPool) worker(i int) (string, error) {
 		if err := mirror(dir, p.root, p.keep); err != nil {
 			return "", err
 		}
+		if _, err := workerTemp(dir, true); err != nil { // what an earlier run left there
+			return "", err
+		}
 		p.dirs = append(p.dirs, dir)
 	}
 	return p.dirs[i], nil
 }
 
-// close removes every worker (store.ClearWork, the same constant path).
+// close removes every worker (store.ClearWork, the same constant path)
+// and its temp dir.
 func (p *workerPool) close() error {
 	if p == nil {
 		return nil
 	}
-	return store.ClearWork(p.root, store.Workers)
+	var errs []error
+	for _, dir := range p.dirs {
+		errs = append(errs, removeWorkerTemp(dir))
+	}
+	return errors.Join(append(errs, store.ClearWork(p.root, store.Workers))...)
 }
 
 // isWorkerHome reports whether dir is <x>/.coderefinery/work/workers/<n>.

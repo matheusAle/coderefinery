@@ -6,6 +6,8 @@ package mutate
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -70,12 +72,23 @@ func workerHome(cwd string) string {
 }
 
 // commandEnv is os.environ + PYTHONDONTWRITEBYTECODE=1, with worker sources
-// first on PYTHONPATH (runner._prefer_worker_sources).
-func commandEnv(cwd string) []string {
+// first on PYTHONPATH (runner._prefer_worker_sources) and, in a worker of
+// .coderefinery/work/workers, the worker's own temp dir as TMPDIR, TMP and
+// TEMP (workerTemp).
+func commandEnv(cwd string) ([]string, error) {
 	env := setEnv(os.Environ(), "PYTHONDONTWRITEBYTECODE", "1")
 	worker := workerHome(cwd)
 	if worker == "" {
-		return env
+		return env, nil
+	}
+	tmp, err := workerTemp(worker, false)
+	if err != nil {
+		return nil, err
+	}
+	if tmp != "" {
+		for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+			env = setEnv(env, k, tmp)
+		}
 	}
 	var entries []string
 	for _, dir := range []string{filepath.Join(cwd, "src"), cwd, filepath.Join(worker, "src"), worker} {
@@ -87,9 +100,66 @@ func commandEnv(cwd string) []string {
 		entries = append(entries, current)
 	}
 	if len(entries) == 0 {
-		return env
+		return env, nil
 	}
-	return setEnv(env, "PYTHONPATH", strings.Join(entries, string(os.PathListSeparator)))
+	return setEnv(env, "PYTHONPATH", strings.Join(entries, string(os.PathListSeparator))), nil
+}
+
+// workerTemp is the temp dir of a worker of .coderefinery/work/workers,
+// "" for any other dir: <system temp>/coderefinery-worker-<hash of the
+// worker's path>, created if missing; fresh empties it first. It is not
+// inside the worker: a test's temp project there would sit inside the
+// user's git repository (git commands in it would act on that repo) and
+// under a .coderefinery dir, and its socket paths would grow long.
+func workerTemp(worker string, fresh bool) (string, error) {
+	if worker == "" || !isWorkerHome(worker) {
+		return "", nil
+	}
+	dir := workerTempPath(worker)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if fresh {
+		if err := emptyDir(dir); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+// workerTempPath is where workerTemp puts worker's temp dir.
+func workerTempPath(worker string) string {
+	sum := sha1.Sum([]byte(worker))
+	return filepath.Join(os.TempDir(), "coderefinery-worker-"+hex.EncodeToString(sum[:6]))
+}
+
+// removeWorkerTemp removes a worker's temp dir: emptied through an
+// os.Root on it (nothing outside it can be reached), then the empty dir.
+func removeWorkerTemp(worker string) error {
+	dir, err := workerTemp(worker, true)
+	if err != nil || dir == "" {
+		return err
+	}
+	return os.Remove(dir)
+}
+
+// emptyDir removes every entry of dir through an os.Root opened on it.
+func emptyDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := root.RemoveAll(e.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func setEnv(env []string, key, value string) []string {
@@ -117,10 +187,13 @@ func spawnError(err error, argv0, cwd string) string {
 }
 
 // Run is CommandRunner.run: merged stdout+stderr captured as text, its own
-// session, SIGKILL to the process group on timeout (code 124) and when ctx
-// is canceled (measure interrupted): a test run in a worker is its own
-// process group, which no signal to coderefinery's group reaches, so it is
-// killed here or it outlives the run.
+// session; on timeout (code 124) and when ctx is canceled (measure
+// interrupted) the run is killed with every process it started (killTree):
+// a run in a worker is its own process group, which no signal to
+// coderefinery's group reaches, and a test runner may give each test a
+// group of its own, so anything less leaves tests running. In a worker,
+// TMPDIR, TMP and TEMP are the worker's own (workerTemp): tests of two
+// workers writing one temp path would fail each other.
 func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult {
 	if r.Verbose {
 		r.mu.Lock()
@@ -140,7 +213,11 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 		cmd = exec.Command(command.Argv[0], command.Argv[1:]...)
 	}
 	cmd.Dir = cwd
-	cmd.Env = append(commandEnv(cwd), command.Env...)
+	env, err := commandEnv(cwd)
+	if err != nil {
+		return CommandResult{Code: 127, Seconds: time.Since(started).Seconds(), Output: "cannot run " + argv0 + ": " + err.Error()}
+	}
+	cmd.Env = append(env, command.Env...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -148,20 +225,28 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	if err := cmd.Start(); err != nil {
 		return CommandResult{Code: 127, Seconds: time.Since(started).Seconds(), Output: spawnError(err, argv0, cwd)}
 	}
-	group := -cmd.Process.Pid // Setsid: the session's process group is the child's pid
-	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(group, syscall.SIGKILL) })
+	leader := cmd.Process.Pid
+	var killed atomic.Bool
+	stop := context.AfterFunc(ctx, func() {
+		killed.Store(true)
+		killTree(leader)
+	})
 	var timedOut atomic.Bool
 	var timer *time.Timer
 	if timeout > 0 {
 		timer = time.AfterFunc(timeout, func() {
 			timedOut.Store(true)
-			_ = syscall.Kill(group, syscall.SIGKILL)
+			killed.Store(true)
+			killTree(leader)
 		})
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
 	stop()
 	if timer != nil {
 		timer.Stop()
+	}
+	if killed.Load() {
+		_, _ = workerTemp(workerHome(cwd), true) // what a killed run left in its temp dir
 	}
 	result := CommandResult{Seconds: time.Since(started).Seconds(), Output: source.UniversalNewlines(source.DecodeReplace(out.Bytes()))}
 	switch {

@@ -67,7 +67,11 @@ func TestWorkersCopySourcesLinkDependenciesAndNeverNest(t *testing.T) {
 		t.Fatal("worker home")
 	}
 	var pythonPath string
-	for _, kv := range commandEnv(filepath.Join(w, "tests")) {
+	env, err := commandEnv(filepath.Join(w, "tests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "PYTHONPATH="); ok {
 			pythonPath = v
 		}

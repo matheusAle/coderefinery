@@ -344,6 +344,14 @@ next open. Deleting the DB loses only measured data.
   and checked to lie inside the root (never from config or input), at the start and end of every run:
   `store.ClearWork(root, store.Workers)` (also `store.Raw`, `store.Work`), which refuses a relative root and any
   symlink on the way, `.coderefinery` included.
+- Isolation: each worker's runs get `TMPDIR`, `TMP` and `TEMP` = `<system temp>/coderefinery-worker-<hash of
+  the worker path>`, so two workers' tests writing one temp path cannot fail each other (benchmarks 2026-11-09
+  bug 2). Not inside the worker: a test's temp project would then sit in the user's git repository and under
+  `.coderefinery/` (the ratchet's own canary failed that way). Emptied when the worker is made and after a
+  killed run, removed with the workers; entries are removed through an `os.Root` on the dir. A run is its
+  own session; on timeout or interruption (SIGINT/SIGTERM cancel measure's context) its whole process tree
+  is stopped, walked by parent pid and killed group by group, since a runner such as nextest gives each test
+  its own process group (bug 1).
 
 ## 4. History, decisions, ratchet, diff
 
