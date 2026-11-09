@@ -9,12 +9,13 @@
 #   stores.sh put FILE KEY TYPE    TYPE is the Content-Type
 #   stores.sh delete KEY
 #
-# Keys: stores/[_dryrun/]<40-hex commit>.bundle, .../main/latest, .../main/index.
+# Keys: stores/[_dryrun/]<40-hex commit>.bundle, .../main/latest, .../main/index,
+# .../main/weekly (the commit the weekly schedule measured: next week's base).
 # Env: R2_BUCKET, WRANGLER (npm spec), CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
 set -euo pipefail
 : "${R2_BUCKET:?}" "${WRANGLER:?}"
 
-key_re='^stores/(_dryrun/)?([0-9a-f]{40}\.bundle|main/latest|main/index)$'
+key_re='^stores/(_dryrun/)?([0-9a-f]{40}\.bundle|main/latest|main/index|main/weekly)$'
 
 check() {
   if ! [[ $1 =~ $key_re ]]; then

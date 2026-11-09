@@ -55,9 +55,17 @@ private to CI:
 stores/<commit>.bundle   export --bundle of main at <commit> (gzipped single-snapshot store, application/gzip)
 stores/main/latest       the newest main commit with a bundle (40 hex + newline); only moves forward
 stores/main/index        the kept commits, newest first, one per line
+stores/main/weekly       the commit the weekly schedule measured (next week's base)
 stores/_dryrun/…         the same layout, written by manual runs off main and deleted by them
 ```
 
+- **Weekly** (cron Monday 03:17 UTC, this repository only, never a fork; the
+  other jobs skip it): the push path with `mutants.confirm-survivors` on,
+  against the bundle of `main/weekly` (else `main/latest`), so every function
+  changed during the week is mutated again with each survivor confirmed by the
+  full suite; it then writes `main/weekly`. Timeout 350 min (GitHub's job
+  limit is 6 h). A full `--fresh --mutants=all` does not fit: 14,340 sites at
+  ~35 s each is ~35 h on the runner's 4 workers.
 - **Push to main**: `measure --per-test` (`MEASURE_FLAGS`), `assay` and `refine`
   (`--report-only`), `export --bundle`, size check, upload `stores/<sha>.bundle`
   and read it back, then `main/index`, then `main/latest`, then delete the
@@ -93,8 +101,11 @@ fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
 **Levels**: `--per-test`, and `--mutants` when main's previous bundle exists:
 the step "Previous main bundle" fetches `stores/main/latest` and its bundle,
 and main is measured with `measure --per-test --mutants --base <latest>
---base-bundle <file>` (impact mode): only the tests the push can affect run,
-only the functions it changed are mutated, every other outcome is carried. A
+--base-bundle <file> --set mutants.confirm-survivors=false` (impact mode): only
+the tests the push can affect run, only the functions it changed are mutated,
+every other outcome is carried, and a survivor of the tests covering it is kept
+without re-running the whole suite (a one-function change spent ~40 min on
+that locally; pull requests' diff sets the same; the weekly run confirms). A
 plain `--mutants` would run all 14,340 sites of the root module (~35 s each)
 with no previous outcomes, so the first publish (no previous bundle) measures
 without mutants; the mutants layer then grows with the functions each push

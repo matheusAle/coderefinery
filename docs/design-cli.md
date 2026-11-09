@@ -421,7 +421,9 @@ impact mode) + assay + refine and `export --bundle`; wrangler (API token) upload
 `coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`, `stores/main/index`, last 30
 kept); PRs download the merge-base bundle the same way and run `diff --base-bundle <file>`. Mutants run only in
 functions a push or pull request changed (a first publish without a previous bundle has none: all 14k
-sites would run); a weekly `--fresh --mutants=all` bounding drift is still to add.
+sites would run), with `mutants.confirm-survivors=false`; a weekly schedule re-measures against last
+week's bundle (`main/weekly`) with survivors confirmed. The planned weekly `--fresh --mutants=all` does
+not fit GitHub's 6 h job limit (14,340 sites × ~35 s on 4 workers ≈ 35 h).
 **Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; an explicit
 `stores/` check and its `KEY` allowlist (`latest.json`, `vX.Y.Z/<file>`) 404 `stores/…` without a bucket
 read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps the plain file/URL contract.

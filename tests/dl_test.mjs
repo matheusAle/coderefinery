@@ -9,7 +9,7 @@ import { onRequest } from "../site/functions/dl/[[path]].ts";
 // A bucket holding a release and CI bundles; it records every read.
 function bucket() {
   const objects = new Map(
-    ["latest.json", "v1.2.3/SHA256SUMS", "stores/main/latest", "stores/main/index", "stores/0123abcd.bundle", "stores/_dryrun/0123abcd.bundle"].map(
+    ["latest.json", "v1.2.3/SHA256SUMS", "stores/main/latest", "stores/main/index", "stores/main/weekly", "stores/0123abcd.bundle", "stores/_dryrun/0123abcd.bundle"].map(
       (key) => [key, { key, size: 4, httpEtag: '"e"', uploaded: new Date(0), writeHttpMetadata() {}, body: new Blob(["data"]).stream() }],
     ),
   );
@@ -39,6 +39,7 @@ const privateKeys = [
   "stores/0123abcd.bundle",
   "stores/main/latest",
   "stores/main/index",
+  "stores/main/weekly",
   "stores/_dryrun/0123abcd.bundle",
   "stores",
   "stores/",
