@@ -304,6 +304,13 @@ func layerWrites(env Env, p *Plan, o outcome, fs *files, opts runOptions) []laye
 	if env.Level.PerTest && p.Footprints != nil && o.results != nil {
 		fp := layerWrite{layer: store.Footprints, status: store.RunOK, options: opts.footprints}
 		doc, err := p.Footprints()
+		if noTests(o.results) {
+			if err != nil {
+				doc, err = &footprint.Doc{Format: footprint.Format, Language: env.Module.Lang, Module: env.Module.Rel,
+					Files: map[string]*footprint.File{}, Tests: map[string]*footprint.Test{}}, nil
+			}
+			doc.Note = joinNotes(doc.Note, noTestsNote)
+		}
 		if err != nil {
 			fp.status, fp.note = store.RunError, "no footprints: "+err.Error()
 			fp.write = noWrite

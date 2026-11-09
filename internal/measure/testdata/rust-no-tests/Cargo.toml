@@ -1,0 +1,9 @@
+[package]
+name = "notests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# its own workspace, as cargo-fuzz's fuzz/ crates are
+[workspace]
+members = ["."]

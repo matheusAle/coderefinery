@@ -65,6 +65,12 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 	o.flaky = flaky(runs)
 	if p.Coverage != nil {
 		cov, err := p.Coverage()
+		if noTests(o.results) { // a tool with nothing to report may write no report (llvm-cov: no profiles)
+			if err != nil {
+				cov, err = &Coverage{Tool: p.Tool, Files: map[string]*CoverageFile{}}, nil
+			}
+			cov.Note = joinNotes(cov.Note, noTestsNote)
+		}
 		if err != nil {
 			o.covErr = err.Error()
 		} else {
@@ -73,6 +79,15 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 	}
 	return o
 }
+
+// noTestsNote is the coverage and footprints note of a run with no tests
+// (a crate without tests, a fuzz workspace): a result like any other, not a
+// failure (2026-11-09 re-benchmark, bug 4).
+const noTestsNote = "no tests ran: nothing is covered"
+
+// noTests is whether the runner reported results holding no test (and no
+// build failure).
+func noTests(r *testresult.Run) bool { return r != nil && !r.BuildFailed && len(r.Cases) == 0 }
 
 // clearReports removes the reports a previous repetition left at Results.
 func clearReports(p *Plan) {

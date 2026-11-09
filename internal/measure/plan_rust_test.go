@@ -1,13 +1,16 @@
 package measure
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
@@ -97,3 +100,40 @@ func TestRustPlanRunsEveryMemberOfAWorkspaceWhoseRootIsAPackage(t *testing.T) {
 	}
 }
 
+// 2026-11-09 re-benchmark, bug 4 (ripgrep fuzz/): a cargo workspace with no
+// tests made nextest say "no tests to run", left llvm-cov without profiles
+// and measure exited 2. Zero tests is a result: it is stored, nothing is
+// covered, measure exits 0 with a note, at both levels.
+func TestMeasureStoresACargoWorkspaceWithNoTestsAsZeroTests(t *testing.T) {
+	requireTools(t, "cargo", "cargo-nextest", "cargo-llvm-cov")
+	for _, perTest := range []bool{false, true} {
+		root := discover.Resolve(t.TempDir())
+		copyProject(t, filepath.Join("testdata", "rust-no-tests"), root)
+		var log strings.Builder
+		rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), PerTest: perTest, Repeat: 1, Stderr: &log})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Exit != 0 || len(rep.Modules) != 1 {
+			t.Fatalf("per-test %v: exit %d, modules %+v\n%s", perTest, rep.Exit, rep.Modules, log.String())
+		}
+		m := rep.Modules[0]
+		want := []store.Layer{store.Results, store.Coverage}
+		if perTest {
+			want = append(want, store.Footprints)
+		}
+		var got []store.Layer
+		for _, l := range m.Layers {
+			got = append(got, l.Layer)
+			if l.Status != store.RunOK {
+				t.Errorf("per-test %v: %s %s: %s", perTest, l.Layer, l.Status, l.Note)
+			}
+			if l.Layer == store.Coverage && l.Note != "no tests ran: nothing is covered" {
+				t.Errorf("per-test %v: coverage note %q", perTest, l.Note)
+			}
+		}
+		if !reflect.DeepEqual(got, want) || m.Tests != (Counts{}) || m.Action != ActionRan {
+			t.Errorf("per-test %v: %s layers %v tests %+v", perTest, m.Action, got, m.Tests)
+		}
+	}
+}
