@@ -25,7 +25,8 @@ type outcome struct {
 	flaky     map[string]bool
 	coverage  *Coverage
 	covErr    string
-	exit      int // the last repetition's first failing non-optional step exit code
+	exit      int    // the last repetition's first failing non-optional step exit code
+	tail      string // the last lines the steps wrote, for a non-zero exit with no failing case
 	seconds   float64
 }
 
@@ -34,7 +35,10 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 	var o outcome
 	start := time.Now()
 	var runs []*testresult.Run
+	last := &tailWriter{}
+	out = io.MultiWriter(out, last)
 	for i := 0; i < repeat; i++ {
+		last.reset()
 		clearReports(p)
 		o.exit = 0
 		for _, s := range p.Steps {
@@ -57,6 +61,7 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 		runs = append(runs, run)
 	}
 	o.seconds = time.Since(start).Seconds()
+	o.tail = last.lines(tailLines)
 	o.results = runs[len(runs)-1]
 	if o.results != nil {
 		o.resultErr = ""
@@ -78,6 +83,36 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 		}
 	}
 	return o
+}
+
+// tailLines is how many of the runner's last output lines a failed run notes.
+const tailLines = 5
+
+// tailWriter keeps the last 4 KiB written to it.
+type tailWriter struct{ buf []byte }
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > 4096 {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-4096:]...)
+	}
+	return len(p), nil
+}
+
+func (w *tailWriter) reset() { w.buf = nil }
+
+// lines is the last n non-empty lines, joined by " | ".
+func (w *tailWriter) lines(n int) string {
+	var kept []string
+	for _, l := range strings.Split(string(w.buf), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			kept = append(kept, l)
+		}
+	}
+	if len(kept) > n {
+		kept = kept[len(kept)-n:]
+	}
+	return strings.Join(kept, " | ")
 }
 
 // noTestsNote is the coverage and footprints note of a run with no tests

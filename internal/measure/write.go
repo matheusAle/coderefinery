@@ -19,7 +19,7 @@ import (
 // semantics change, so stored runs are not reused.
 const (
 	ProducerResults    = 1
-	ProducerCoverage   = 3 // 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java, Python)
+	ProducerCoverage   = 4 // 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java, Python); 4: Go -coverpkg at every level
 	ProducerFootprints = 2 // 2: setup-only lines and units (pytest fixtures)
 )
 
@@ -279,6 +279,9 @@ func layerWrites(env Env, p *Plan, o outcome, fs *files, opts runOptions) []laye
 		if f := failing(o.results, o.flaky); len(f) > 0 {
 			res.status = store.RunFailed
 			res.note = joinNotes(fmt.Sprintf("%d failing: %s", len(f), strings.Join(firstN(f, 3), ", ")), p.Note)
+		} else if o.exit != 0 && len(o.flaky) == 0 { // B2: the runner failed without naming a case
+			res.status = store.RunFailed
+			res.note = joinNotes(fmt.Sprintf("the runner exited %d with no failing test: %s", o.exit, o.tail), p.Note)
 		}
 	}
 	res.write = func(_ *store.Tx, rw *store.RunWriter) (string, error) { return "", rw.Tests(tests) }
