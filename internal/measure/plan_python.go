@@ -136,7 +136,7 @@ func PythonSourceRoots(dir string, files []string) []string {
 
 func (python) Plan(env Env) (*Plan, error) {
 	dir := env.Module.Dir
-	py := testplan.ProjectInterpreter(dir)
+	py := testplan.ProjectInterpreter(dir, env.Root)
 	p := &Plan{Tool: "pytest", Results: filepath.Join(env.Out, "results.xml")}
 	versions, ran := pythonVersions(py, dir)
 	if !ran {

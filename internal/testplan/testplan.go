@@ -111,18 +111,26 @@ func SelfPython() string {
 	return "python3"
 }
 
-// ProjectInterpreter is runner._project_interpreter (absolute, not resolved).
-func ProjectInterpreter(dir string) string {
-	for _, name := range []string{".venv", "venv"} {
-		cand := filepath.Join(dir, name, "bin", "python")
-		if abs, err := filepath.Abs(cand); err == nil {
-			cand = abs
+// ProjectInterpreter is runner._project_interpreter (absolute, not resolved):
+// the nearest .venv or venv from dir up to root, so a uv or poetry workspace's
+// root .venv serves its members; python3 when there is none.
+func ProjectInterpreter(dir, root string) string {
+	dir = discover.Resolve(dir)
+	root = discover.Resolve(root)
+	if !discover.IsRelativeTo(dir, root) {
+		root = dir
+	}
+	for cur := dir; ; cur = filepath.Dir(cur) {
+		for _, name := range []string{".venv", "venv"} {
+			cand := filepath.Join(cur, name, "bin", "python")
+			if discover.IsFile(cand) && syscall.Access(cand, 1) == nil {
+				return cand
+			}
 		}
-		if discover.IsFile(cand) && syscall.Access(cand, 1) == nil {
-			return cand
+		if cur == root || filepath.Dir(cur) == cur {
+			return SelfPython()
 		}
 	}
-	return SelfPython()
 }
 
 // UsesPytest is runner's pytest detection for a Python project dir.
@@ -133,8 +141,8 @@ func UsesPytest(dir string) bool {
 }
 
 // PythonCommand is runner._python_command.
-func PythonCommand(dir string) []string {
-	py := ProjectInterpreter(dir)
+func PythonCommand(dir, root string) []string {
+	py := ProjectInterpreter(dir, root)
 	if UsesPytest(dir) {
 		return []string{py, "-m", "pytest"}
 	}
@@ -193,7 +201,7 @@ func Plan(root, src, language, override string) (Command, string) {
 	case "rust":
 		return Command{Argv: []string{"cargo", "test"}}, dir
 	}
-	return Command{Argv: PythonCommand(dir)}, dir
+	return Command{Argv: PythonCommand(dir, root)}, dir
 }
 
 // ShellQuote is shlex.quote.
