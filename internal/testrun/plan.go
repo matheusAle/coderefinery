@@ -168,7 +168,8 @@ func goPlan(p *plan, root string, noCov, footprints bool) {
 	args := []string{"go", "test", "-json", "-count=1"}
 	if !noCov {
 		profile := filepath.Join(p.covDir(), "coverage.out")
-		args = append(args, "-covermode=count", "-coverprofile="+profile)
+		// -coverpkg at every level (E2): a package is covered by every package's tests
+		args = append(args, "-covermode=count", "-coverpkg=./...", "-coverprofile="+profile)
 		p.coverageRep, p.granularity = profile, "block"
 		p.cleanup = []string{profile}
 		if footprints {
@@ -178,9 +179,8 @@ func goPlan(p *plan, root string, noCov, footprints bool) {
 	p.steps = []step{{argv: append(args, "./..."), goJSON: p.results}}
 }
 
-// goFootprints adds the collector (docs/design-footprints.md §6b): every
-// module package instrumented in every test binary, and each binary run
-// through the generated wrapper, which runs one process per test.
+// goFootprints adds the collector (docs/design-footprints.md §6b): each test
+// binary runs through the generated wrapper, which runs one process per test.
 func goFootprints(p *plan, root, profile string, args []string) []string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -196,7 +196,7 @@ func goFootprints(p *plan, root, profile string, args []string) []string {
 	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildGo(root, p.dir, profile, files) }
-	return append(args, "-coverpkg=./...", "-exec", files.Exec)
+	return append(args, "-exec", files.Exec)
 }
 
 func nodePlan(p *plan, root string, noCov, footprints bool) {
