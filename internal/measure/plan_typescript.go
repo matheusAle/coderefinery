@@ -63,20 +63,36 @@ func (typescript) Plan(env Env) (*Plan, error) {
 		wrapper := filepath.Join(env.Out, "jest-junit-reporter.cjs")
 		junit := testrun.NodeModule(dir, env.Root, "jest-junit")
 		run.Argv = jestReporterArgs(run.Argv, wrapper)
-		ignore, err := jestIgnorePatterns(dir, env.Root)
+		ignore, projects, err := jestIgnorePatterns(dir, env.Root)
 		if err != nil {
 			p.Hint = err.Error()
 			return p, nil
 		}
-		for _, pat := range ignore {
-			run.Argv = append(run.Argv, "--testPathIgnorePatterns="+pat)
-		}
 		prepare := p.Prepare
-		p.Prepare = func() error {
-			if err := prepare(); err != nil {
-				return err
+		if user := jestUserConfig(dir); projects > 1 && user != "" {
+			// C1: the CLI list would replace every project's own; a generated
+			// config appends .coderefinery to each project's list instead.
+			generated := filepath.Join(env.Out, "jest-projects.config.cjs")
+			run.Argv = append(run.Argv, "--config="+generated)
+			p.Prepare = func() error {
+				if err := prepare(); err != nil {
+					return err
+				}
+				if err := writeJestWrapper(wrapper, junit); err != nil {
+					return err
+				}
+				return os.WriteFile(generated, []byte(testrun.JestProjectsConfig(user, dir)), 0o666)
 			}
-			return writeJestWrapper(wrapper, junit)
+		} else {
+			for _, pat := range ignore {
+				run.Argv = append(run.Argv, "--testPathIgnorePatterns="+pat)
+			}
+			p.Prepare = func() error {
+				if err := prepare(); err != nil {
+					return err
+				}
+				return writeJestWrapper(wrapper, junit)
+			}
 		}
 		p.Mutate = nodeMutate(p.Tool, env.Module.Rel, func(argv []string) []string {
 			_ = writeJestWrapper(wrapper, junit) // a later measure may carry the results and skip Prepare
@@ -126,12 +142,32 @@ func writeJestWrapper(path, junit string) error {
 	return os.WriteFile(path, []byte(testrun.JestJUnitWrapper(junit)), 0o666)
 }
 
-// jestIgnorePatterns is the project's resolved testPathIgnorePatterns plus
-// .coderefinery: Jest's CLI list replaces the config's.
-func jestIgnorePatterns(dir, root string) ([]string, error) {
+// jestUserConfig is the config file Jest loads in dir (a script's --config
+// is not looked for), "" when there is none or it is TypeScript.
+func jestUserConfig(dir string) string {
+	for _, name := range []string{"jest.config.js", "jest.config.cjs", "jest.config.mjs", "jest.config.json"} {
+		if discover.IsFile(filepath.Join(dir, name)) {
+			return filepath.Join(dir, name)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+		var pkg struct {
+			Jest json.RawMessage `json:"jest"`
+		}
+		if json.Unmarshal(raw, &pkg) == nil && len(pkg.Jest) > 0 {
+			return filepath.Join(dir, "package.json")
+		}
+	}
+	return ""
+}
+
+// jestIgnorePatterns is the first project's resolved testPathIgnorePatterns
+// plus .coderefinery (Jest's CLI list replaces the config's), and how many
+// projects the config has.
+func jestIgnorePatterns(dir, root string) ([]string, int, error) {
 	show, err := react.JestShowConfig(dir, root)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var sc struct {
 		Configs []struct {
@@ -139,10 +175,10 @@ func jestIgnorePatterns(dir, root string) ([]string, error) {
 		} `json:"configs"`
 	}
 	if err := json.Unmarshal(show, &sc); err != nil || len(sc.Configs) == 0 {
-		return nil, fmt.Errorf("cannot read jest --showConfig in %s", dir)
+		return nil, 0, fmt.Errorf("cannot read jest --showConfig in %s", dir)
 	}
 	// anchored: Jest matches absolute paths, and a mutation worker lives under .coderefinery
-	return append(sc.Configs[0].TestPathIgnorePatterns, `<rootDir>/\.coderefinery/`), nil
+	return append(sc.Configs[0].TestPathIgnorePatterns, `<rootDir>/\.coderefinery/`), len(sc.Configs), nil
 }
 
 // nodeMutate is `npm test` with the runner's JUnit reporter writing to the
