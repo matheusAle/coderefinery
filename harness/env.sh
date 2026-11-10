@@ -45,6 +45,14 @@ export LC_ALL=en_US.UTF-8
 # env var redirects. GOPATH/GOCACHE/GOMODCACHE/GOENV above are explicit, so
 # the fake HOME changes nothing else.
 REPO_GOROOT_BIN="${REPO_GOROOT_BIN:-$HOME/.asdf/installs/golang/1.26.1/go/bin}"
+# The other toolchains are asdf shims too. Tests run fixtures from temp dirs,
+# where no .tool-versions applies, so a shim with no selected version exits 126
+# and the test skips as if the tool were missing. Pin the versions this repo is
+# tested with, unless the caller already chose one.
+export ASDF_NODEJS_VERSION="${ASDF_NODEJS_VERSION:-24.13.0}"
+export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-3.12.3}"
+export ASDF_JAVA_VERSION="${ASDF_JAVA_VERSION:-temurin-21.0.13+9.0.LTS}"
+export ASDF_RUST_VERSION="${ASDF_RUST_VERSION:-1.99.1}"
 mkdir -p "$REPO_LOCAL/bin" "$REPO_LOCAL/home"
 if [ ! -x "$REPO_LOCAL/bin/go" ] || ! grep -q "$REPO_GOROOT_BIN" "$REPO_LOCAL/bin/go"; then
   printf '#!/bin/sh\nHOME="%s" exec "%s/go" "$@"\n' "$REPO_LOCAL/home" "$REPO_GOROOT_BIN" > "$REPO_LOCAL/bin/go"
