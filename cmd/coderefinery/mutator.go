@@ -22,6 +22,7 @@ type mutantsOptions struct {
 	TestCommand      string `json:"test_command,omitempty"`
 	NoReact          bool   `json:"no_react,omitempty"`
 	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
+	NoConfirmKills   bool   `json:"no_confirm_kills,omitempty"`
 }
 
 // mutantSites is measure.SiteLister: the sites internal/mutate would
@@ -48,7 +49,7 @@ func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSi
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
 	opts, err := store.CanonicalJSON(mutantsOptions{Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand,
-		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors})
+		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills})
 	if err != nil {
 		return measure.MutantsResult{}, err
 	}
@@ -64,7 +65,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 		}
 	}
 	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
-		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, Coverage: r.Coverage, Footprints: r.Footprints,
+		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Coverage: r.Coverage, Footprints: r.Footprints,
 		Results: r.Results, TestCommand: r.TestCommand, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
 		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
 		Changed: r.Changed, BaseStore: r.BaseStore, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}

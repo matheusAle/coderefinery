@@ -14,9 +14,21 @@ import (
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
-// unstablePrefix marks a worker-unstable test row of a mutants run
-// (internal/mutate.UnstablePrefix: the canary's worker-only failures).
-const unstablePrefix = "worker-unstable: "
+// The test rows of a mutants run (internal/mutate's unstablePrefix and
+// flakyPrefix) name tests mutate credited with no kill, by class: the
+// canary's worker-only failures and the tests that failed at random within
+// the run (mutants.confirm-kills). Both are left out of the math.
+const (
+	unstableWhy = "worker-unstable"
+	flakyWhy    = "flaky"
+)
+
+// apartTest is a mutants-run row: the test, its class, and why (the row's
+// Failure without the class prefix).
+type apartTest struct {
+	store.Test
+	class string
+}
 
 // mutant is one stored mutant with the names of its function.
 type mutant struct {
@@ -36,8 +48,8 @@ type fileCov struct {
 // data is everything refine reads from one snapshot.
 type data struct {
 	snap      store.Snapshot
-	tests     []store.Test          // results rows of every module, parents left out
-	unstable  map[string]store.Test // worker-unstable tests (mutate's canary), by key
+	tests     []store.Test         // results rows of every module, parents left out
+	apart     map[string]apartTest // worker-unstable and flaky tests (mutants-run rows), by key
 	mutants   []mutant
 	docs      []*footprint.Doc
 	coverage  []fileCov
@@ -82,7 +94,7 @@ func usable(r store.Run) bool { return r.Status != store.RunError }
 // load reads the snapshot's runs. blobs is the working tree's blob per
 // path (nil: no staleness check).
 func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[string]string) (*data, error) {
-	d := &data{snap: snap, unstable: map[string]store.Test{}, has: map[store.Layer]bool{}, partial: map[store.Layer][]string{},
+	d := &data{snap: snap, apart: map[string]apartTest{}, has: map[store.Layer]bool{}, partial: map[store.Layer][]string{},
 		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}, failed: map[store.Layer]map[string]string{}}
 	runs, err := s.Runs(ctx, snap.ID)
 	if err != nil {
@@ -165,9 +177,12 @@ func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) err
 		return err
 	}
 	for _, t := range tests {
-		if strings.HasPrefix(t.Failure, unstablePrefix) {
-			t.Failure = strings.TrimPrefix(t.Failure, unstablePrefix)
-			d.unstable[t.Key] = t
+		for _, class := range []string{unstableWhy, flakyWhy} {
+			if why, ok := strings.CutPrefix(t.Failure, class+": "); ok {
+				t.Failure = why
+				d.apart[t.Key] = apartTest{t, class}
+				break
+			}
 		}
 	}
 	return nil

@@ -190,17 +190,21 @@ func (j *judge) kills() error {
 
 // leftOutSection lists the tests left out of the math: worker-unstable
 // (they fail in an unmutated mutation worker, so mutate credited them with
-// nothing; docs/design-cli.md §6 bug 5), failing, skipped. Fix them, do
+// nothing; docs/design-cli.md §6 bug 5), flaky (they failed at random within
+// the mutants run: mutants.confirm-kills), failing, skipped. Fix them, do
 // not delete them. Type-only tests are listed in their own section: not
 // judged by mutation, nothing to fix.
 func (j *judge) leftOutSection() {
 	tb := report.NewTable("ID", "Test", "Left out")
 	n := 0
-	for _, why := range []string{"worker-unstable", "failing", "skipped"} {
+	for _, why := range []string{unstableWhy, flakyWhy, "failing", "skipped"} {
 		for _, id := range j.leftOut[why] {
 			text := why
-			if why == "worker-unstable" {
-				text = "worker-unstable: fails in an unmutated mutation worker (" + firstLine(j.d.unstable[id].Failure) + ")"
+			switch why {
+			case unstableWhy:
+				text = "worker-unstable: fails in an unmutated mutation worker (" + firstLine(j.d.apart[id].Failure) + ")"
+			case flakyWhy:
+				text = "flaky: fails at random, credited with no kill (" + firstLine(j.d.apart[id].Failure) + ")"
 			}
 			j.row(tb, "", []string{j.caseFile(id)}, "", id, text)
 			n++
@@ -596,7 +600,7 @@ func (j *judge) footprints() error {
 			Thresholds: footprint.Thresholds{OwnCoverage: j.opts.Config.Refine.OwnCoverage, OwnScore: j.opts.Config.Refine.OwnScore,
 				SamePath: j.opts.Config.Refine.SamePath}}
 		for _, t := range j.d.tests {
-			if t.Status == store.TestPass && !t.Flaky && j.d.unstable[t.Key].Key == "" {
+			if t.Status == store.TestPass && !t.Flaky && j.d.apart[t.Key].Key == "" {
 				in.Cases = append(in.Cases, footprint.Case{ID: t.Key, Base: t.Base, File: t.File, Suite: t.Suite, Name: t.Name})
 			}
 		}

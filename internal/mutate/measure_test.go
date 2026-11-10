@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +27,10 @@ type demoSuite struct {
 	cwds   []string
 	cancel func() // called on the run numbered cancelAt
 	at     int
+	// flaky, when set, adds test_flaky to the suite; it fails when flaky
+	// says so, given the source lines and whether the run selected tests
+	// (called under mu, so it may count).
+	flaky func(lines []string, selected bool) bool
 }
 
 const demoFile = "tests/test_demo.py"
@@ -35,29 +40,36 @@ func demoID(name string) string { return demoFile + "::" + name }
 func (d *demoSuite) IsVerbose() bool { return false }
 
 func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duration) CommandResult {
-	d.mu.Lock()
-	d.runs = append(d.runs, c.Argv[2:])
-	d.cwds = append(d.cwds, cwd)
-	n := len(d.runs)
-	d.mu.Unlock()
-	if d.cancel != nil && n == d.at {
-		d.cancel()
-	}
 	src, _ := os.ReadFile(filepath.Join(cwd, "src", "demo.py"))
 	lines := strings.Split(string(src), "\n")
-	fails := map[string]bool{
-		"test_pos":  strings.Contains(lines[2], "a - b"),
-		"test_neg":  strings.Contains(lines[3], "a - b"),
-		"test_path": strings.Contains(cwd, "/.coderefinery/"),
-	}
 	selected := map[string]bool{}
 	for _, id := range c.Argv[2:] {
 		selected[strings.TrimPrefix(id, demoFile+"::")] = true
 	}
+	names := []string{"test_neg", "test_path", "test_pos"}
+	d.mu.Lock()
+	d.runs = append(d.runs, c.Argv[2:])
+	d.cwds = append(d.cwds, cwd)
+	n := len(d.runs)
+	flaky := false
+	if d.flaky != nil && (len(selected) == 0 || selected["test_flaky"]) {
+		names = append(names, "test_flaky")
+		flaky = d.flaky(lines, len(selected) > 0)
+	}
+	d.mu.Unlock()
+	if d.cancel != nil && n == d.at {
+		d.cancel()
+	}
+	fails := map[string]bool{
+		"test_pos":   strings.Contains(lines[2], "a - b"),
+		"test_neg":   strings.Contains(lines[3], "a - b"),
+		"test_path":  strings.Contains(cwd, "/.coderefinery/"),
+		"test_flaky": flaky,
+	}
 	var b strings.Builder
 	b.WriteString(`<testsuites name="pytest tests"><testsuite name="pytest">`)
 	code := 0
-	for _, name := range []string{"test_neg", "test_path", "test_pos"} {
+	for _, name := range names {
 		if len(selected) > 0 && !selected[name] {
 			continue
 		}
@@ -85,12 +97,13 @@ type demoStore struct {
 	snap              int64
 	mod               int64
 	results, cov, fps int64
+	extra             []store.Test // results rows beside the demo's three
 }
 
 // newDemoStore writes the project and the level 0/1 layers measure would
 // have stored: every test passes in the real tree, lines 1-4 covered,
 // footprints per test.
-func newDemoStore(t *testing.T, footprints bool) *demoStore {
+func newDemoStore(t *testing.T, footprints bool, extra ...store.Test) *demoStore {
 	t.Helper()
 	root := tempRoot(t)
 	writeFile(t, filepath.Join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n")
@@ -101,7 +114,7 @@ func newDemoStore(t *testing.T, footprints bool) *demoStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	d := &demoStore{s: s, root: root}
+	d := &demoStore{s: s, root: root, extra: extra}
 	d.layers(t, addSource, footprints)
 	return d
 }
@@ -118,6 +131,7 @@ func (d *demoStore) layers(t *testing.T, source string, footprints bool) {
 	for _, name := range []string{"test_neg", "test_path", "test_pos"} {
 		tests = append(tests, store.Test{Key: demoID(name), Locator: demoFile, File: demoFile, Name: name, Base: demoID(name), Status: store.TestPass})
 	}
+	tests = append(tests, d.extra...)
 	err := d.s.Update(ctx, func(tx *store.Tx) error {
 		snap, err := tx.Snapshot("c", blob, false)
 		if err != nil {
@@ -230,9 +244,20 @@ func TestMeasureCreditsKillersAndExcludesWorkerUnstableTests(t *testing.T) {
 	if rep.Ran != 4 || rep.Killed != 2 || rep.Survived != 2 || rep.Carried != 0 || rep.Uncovered != 0 {
 		t.Fatalf("counts %+v", rep)
 	}
-	// canary + one full run per mutant, every one inside a worker
-	if len(suite.runs) != 5 {
+	// canary + one full run per mutant + the killers on unmutated code once
+	// per worker + each kill run again with its killers (confirmKills),
+	// every one inside a worker
+	if len(suite.runs) != 9 {
 		t.Fatalf("runs %d", len(suite.runs))
+	}
+	killers := 0
+	for _, sel := range suite.runs {
+		if reflect.DeepEqual(sel, []string{demoID("test_neg"), demoID("test_pos")}) {
+			killers++
+		}
+	}
+	if killers != 2 {
+		t.Fatalf("the killers ran %d times on unmutated code, want once per worker: %v", killers, suite.runs)
 	}
 	for _, cwd := range suite.cwds {
 		if !strings.HasPrefix(cwd, filepath.Join(d.root, ".coderefinery", "work", "workers")+"/") {
@@ -328,8 +353,10 @@ func TestNarrowingRunsCoveringTestsAndMatchesTheFullSuite(t *testing.T) {
 		selections[strings.Join(sel, " ")]++
 	}
 	// canary + 2 confirmations of line 2's survivors run everything; line 2's
-	// narrowed runs select both tests, line 3 test_pos, line 4 test_neg
-	want := map[string]int{"": 3, demoID("test_neg") + " " + demoID("test_pos"): 2, demoID("test_pos"): 1, demoID("test_neg"): 1}
+	// narrowed runs select both tests, line 3 test_pos, line 4 test_neg; the
+	// killers (both tests) run on unmutated code once per worker; each kill
+	// runs again with its killer only
+	want := map[string]int{"": 3, demoID("test_neg") + " " + demoID("test_pos"): 4, demoID("test_pos"): 2, demoID("test_neg"): 2}
 	if !reflect.DeepEqual(selections, want) {
 		t.Fatalf("selections %v", selections)
 	}
@@ -508,5 +535,135 @@ func TestSurvivorsCanSkipTheFullSuiteConfirmation(t *testing.T) {
 	// smoke: the demo's verdicts hold here (its survivors survive the full suite too)
 	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
 		t.Fatalf("outcomes %v", got)
+	}
+}
+
+// failsOnceOn is a flaky hook: test_flaky fails the first time a full-suite
+// run sees the source line holding text, and passes otherwise.
+func failsOnceOn(line int, text string) func([]string, bool) bool {
+	seen := false
+	return func(lines []string, selected bool) bool {
+		if selected || seen || !strings.Contains(lines[line-1], text) {
+			return false
+		}
+		seen = true
+		return true
+	}
+}
+
+// flakyRows is the mutants run's flaky test rows, by key: their Failure.
+func flakyRows(t *testing.T, d *demoStore, run int64) map[string]string {
+	t.Helper()
+	tests, err := d.s.Tests(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, tt := range tests {
+		if tt.Flaky {
+			out[tt.Key] = tt.Failure
+		}
+	}
+	return out
+}
+
+// Final benchmark 2026-11-09, bug 2, the ripgrep shape: a test outside a
+// site's footprints fails at random in the full-suite confirmation of a
+// narrowed survivor. Without the check it is the mutant's only killer; with
+// it the kill is run again with its killers only, test_flaky passes, is
+// marked flaky and loses the kill, and the mutant, run again without it,
+// survives as it does in a deterministic suite.
+func TestAKillByATestThatFailsAtRandomIsNotCredited(t *testing.T) {
+	d := newDemoStore(t, true)
+	req := d.request(&demoSuite{flaky: failsOnceOn(2, "a >= 0")}, ModeAll)
+	req.NoConfirmKills = true
+	before, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(before.Mutants)["2 > -> >="]; got != "killed "+demoID("test_flaky") || before.Flaky != nil {
+		t.Fatalf("smoke: without the check the random failure kills line 2's >=: %q, flaky %v", got, before.Flaky)
+	}
+
+	d = newDemoStore(t, true)
+	suite := &demoSuite{flaky: failsOnceOn(2, "a >= 0")}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v", got, demoWant)
+	}
+	if !reflect.DeepEqual(rep.Flaky, []string{demoID("test_flaky")}) || rep.Killed != 2 || rep.Survived != 2 {
+		t.Fatalf("flaky %v killed %d survived %d", rep.Flaky, rep.Killed, rep.Survived)
+	}
+	if !strings.Contains(rep.Note, "1 flaky test(s) not credited: "+demoID("test_flaky")) {
+		t.Fatalf("note %q", rep.Note)
+	}
+	want := map[string]string{demoID("test_flaky"): "flaky: failed on a mutant, passed when it ran again"}
+	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored flaky rows %v, want %v", got, want)
+	}
+	reruns := 0
+	for _, sel := range suite.runs {
+		if reflect.DeepEqual(sel, []string{demoID("test_flaky")}) {
+			reruns++
+		}
+	}
+	if reruns != 1 {
+		t.Errorf("the kill ran again %d times with its killer only, want once: %v", reruns, suite.runs)
+	}
+}
+
+// A killer that fails on unmutated code when the killers run again (here
+// its second unmutated run) is flaky: its kill of line 3 is dropped, and
+// test_pos, which kills it for real, keeps it.
+func TestAKillerThatFailsOnUnmutatedCodeIsNotCredited(t *testing.T) {
+	d := newDemoStore(t, false)
+	unmutated := 0
+	suite := &demoSuite{flaky: func(lines []string, _ bool) bool {
+		if strings.Join(lines, "\n") == addSource {
+			unmutated++
+			return unmutated == 2 // the canary passes it
+		}
+		return strings.Contains(lines[2], "a - b")
+	}}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v", got, demoWant)
+	}
+	want := map[string]string{demoID("test_flaky"): "flaky: fails on unmutated code"}
+	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(rep.Flaky, []string{demoID("test_flaky")}) {
+		t.Fatalf("flaky rows %v report %v, want %v", got, rep.Flaky, want)
+	}
+	if unmutated != 3 {
+		t.Errorf("unmutated runs of test_flaky: %d, want the canary and one per worker", unmutated)
+	}
+}
+
+// A test the measured results fail that passes in the canary fails at
+// random on unmutated code: it is never credited, from the first mutant.
+func TestATestTheResultsFailIsNeverCreditedWhenTheCanaryPassesIt(t *testing.T) {
+	d := newDemoStore(t, false, store.Test{Key: demoID("test_flaky"), Locator: demoFile, File: demoFile, Name: "test_flaky",
+		Base: demoID("test_flaky"), Status: store.TestFail, Failure: "boom"})
+	suite := &demoSuite{flaky: func(lines []string, _ bool) bool { return strings.Contains(lines[3], "a - b") }}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v (line 4 killed by test_neg only)", got, demoWant)
+	}
+	want := map[string]string{demoID("test_flaky"): "flaky: failed in the measured results, passed in the canary"}
+	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
+		t.Fatalf("flaky rows %v, want %v", got, want)
+	}
+	for _, sel := range suite.runs {
+		if len(sel) > 0 && slices.Contains(sel, demoID("test_flaky")) {
+			t.Fatalf("a flaky test is never selected again: %v", suite.runs)
+		}
 	}
 }

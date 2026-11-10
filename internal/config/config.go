@@ -80,6 +80,7 @@ type Refine struct {
 // Mutants is the mutation switches.
 type Mutants struct {
 	ConfirmSurvivors bool `json:"confirm-survivors"`
+	ConfirmKills     bool `json:"confirm-kills"`
 	React            bool `json:"react"`
 }
 
@@ -139,7 +140,7 @@ func Default() Config {
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, React: true},
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}, TestCommand: map[string]string{}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},

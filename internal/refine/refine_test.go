@@ -256,6 +256,31 @@ func TestWorkerUnstableTestsAreListedApartAndLeftOutOfTheMath(t *testing.T) {
 	}
 }
 
+// A test that failed at random within the mutants run (mutants.confirm-kills)
+// is its own class: credited with no kill, no row, listed as flaky.
+func TestFlakyInMutationTestsAreTheirOwnClass(t *testing.T) {
+	w := newWorld(t)
+	m := algoMeasured()
+	racy := goTest(pkg+"TestRacy", pkg+"TestRacy")
+	m.tests = append(m.tests, racy)
+	racy.Status, racy.Flaky, racy.Failure = store.TestFail, true, "flaky: fails on unmutated code"
+	m.unstable = append(m.unstable, racy)
+	w.store(t, m)
+	res := run(t, w, nil)
+	if _, ok := killRows(t, res)[pkg+"TestRacy"]; ok {
+		t.Error("a flaky test is no row")
+	}
+	lo := res.Sections[Kills].(map[string]any)["left_out"].(map[string][]string)
+	if !reflect.DeepEqual(lo["flaky"], []string{pkg + "TestRacy"}) || !reflect.DeepEqual(lo["worker-unstable"], []string{pkg + "TestFlakyPath"}) {
+		t.Errorf("left out: %v", lo)
+	}
+	var out bytes.Buffer
+	report.Text{Sections: res.Text}.Write(&out)
+	if !strings.Contains(out.String(), pkg+"TestRacy       flaky: fails at random, credited with no kill (fails on unmutated code)") {
+		t.Errorf("text:\n%s", out.String())
+	}
+}
+
 // --group folds every case onto its base; the fuzz row is the same.
 func TestGroupFoldsEveryCase(t *testing.T) {
 	w := newWorld(t)

@@ -21,7 +21,7 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 	if c.Ratchet.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Store != (Store{20, 1024}) || c.Work.MaxMB != 4096 {
 		t.Fatalf("ratchet/diff/store = %+v %+v %+v", c.Ratchet, c.Diff, c.Store)
 	}
-	if c.Refine != (Refine{0.8, 0.8, 0.9}) || c.Mutants != (Mutants{true, true}) || len(c.Gate.Require) != 0 {
+	if c.Refine != (Refine{0.8, 0.8, 0.9}) || c.Mutants != (Mutants{true, true, true}) || len(c.Gate.Require) != 0 {
 		t.Fatalf("refine/mutants/gate = %+v %+v %+v", c.Refine, c.Mutants, c.Gate)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {

@@ -69,6 +69,11 @@ Positional `path|filter`: crapper's rule (a path, else a substring filter). `--c
 Levels are cumulative data, not modes: a snapshot holds whatever layers were measured; `--per-test`
 and `--mutants` may be combined (mutants then run only the tests whose footprint covers the site,
 survivors are confirmed with the full module suite, so killed/survived equals a full-suite run).
+Kills are confirmed too (`mutants.confirm-kills`): a test that also fails on unmutated code within the run is
+never credited; it is stored as a flaky row of the mutants run and `assay`/`refine` list it as "flaky"
+(Left out of the math), not as a killer. Cost: the credited killers run once per worker on unmutated code,
+one re-run of each kill with its killers only (a few tests; a runner that cannot select tests re-runs only kills no
+covering test made), one or two runs per mutant left with no killer.
 A module whose per-test collector cannot be set up (a missing JDK, llvm-tools or Jest config the
 collector needs, or its setup failing) is measured with the plain run instead, with one note; its
 footprints run is stored as an error carrying that reason (`Plan.Missing`), refine prints the reason
@@ -161,7 +166,8 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `thresholds.crap` | 10 (offends at ≥) | `thresholds.dry`, `thresholds.jsx` | 0.8 (≥; upstream's 0.82 only in the oracle) |
 | `dry.min-lines` / `min-nodes` | 4 / 20 | `jsx.min-elements` / `min-nodes` | 4 / 40 |
 | `react.<metric>` | design-react §5 (props 7 … nested 0; elements, inline-* off) | `refine.own-coverage` / `own-score` / `same-path` | 0.8 / 0.8 / 0.9 |
-| `mutants.confirm-survivors` / `mutants.react` | true / true | `react.split` | true (callbacks own CRAP rows) |
+| `mutants.confirm-survivors` / `mutants.confirm-kills` | true / true | `mutants.react` | true |
+| `react.split` | true (callbacks own CRAP rows) | | |
 | `measure.inputs` | root lock/build files (§3.3) | `measure.test-command` | `{}` (per module dir) |
 | `impact.ignore` | `["**/*.md","docs/**"]` | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs |
 | `paths.include` / `exclude` | `[]` / crapper's skip list | `diff.base` | `origin/main` |
@@ -525,6 +531,7 @@ Phase 2 status (refine, `internal/refine`):
 | pytest fixture setup (flask re-tested / only-guard rows) | schema 2 (`002_footprint_setup.sql`): `footprint.setup_lines`/`setup_units`, what only `\|setup`/`\|teardown` contexts ran; the Python helper and `BuildPython` fill them (`ProducerFootprints` 2); the footprint analysis leaves setup-only code out of a test's dependencies and its same-path Jaccard | `TestFixtureOnlyCodeIsNotADependencyOfTheTest`; `fixtures/python-setup` e2e (`TestRefineLeavesFixtureSetupOutOfReTests`): 0 re-tested rows, 2 with the setup bitsets cleared |
 | flask "same path through a constructor" | the same rule: two tests sharing an app fixture no longer share its setup units in the Jaccard | as above (the analysis' Jaccard reads run-phase units only) |
 | commons-cli empty `@Disabled` overrides in dup tests | refine's `dups` drops empty bodies and disabled tests (`@Disabled`, `@Ignore`, `#[ignore]`, pytest/unittest skip) before pairing | `TestDupsSkipEmptyAndDisabledStubs`, `TestIsStubShapes` |
+| flaky kills (final benchmark bug 2) | `mutants.confirm-kills`: killers re-run unmutated in every worker at once; a flaky test loses its kills and is listed as "flaky" | `internal/mutate` confirmKills tests |
 | worker-only failures (bug 5) | the canary's worker-unstable tests, and failing or skipped tests, are listed apart ("Left out of the math") and are no row | `TestWorkerUnstableTestsAreListedApartAndLeftOutOfTheMath` |
 
 Still open: a kill that reached the mutant only through a fixture still counts in `kills` (on

@@ -332,7 +332,7 @@ func isFuzzSeed(c testresult.Case) bool {
 }
 
 // matrix builds the kill matrix of the snapshot: every passing case of the
-// results (skipped, failing and worker-unstable ones are left out of the
+// results (skipped, failing, worker-unstable and flaky-in-mutation ones are left out of the
 // math and listed apart, flaky ones stay flagged as testreport has them),
 // every mutant with its real killers.
 func (j *judge) matrix() {
@@ -346,8 +346,9 @@ func (j *judge) matrix() {
 		c := testresult.Case{ID: t.Key, Locator: t.Locator, File: t.File, Suite: t.Suite, Name: t.Name, Base: t.Base,
 			Status: testresult.Status(t.Status), Duration: t.Duration, Failure: t.Failure}
 		switch {
-		case d.unstable[t.Key].Key != "":
-			j.leftOut["worker-unstable"] = append(j.leftOut["worker-unstable"], t.Key)
+		case d.apart[t.Key].Key != "":
+			class := d.apart[t.Key].class
+			j.leftOut[class] = append(j.leftOut[class], t.Key)
 			continue
 		case t.Flaky:
 			m.Flaky[t.Key] = true
@@ -368,9 +369,9 @@ func (j *judge) matrix() {
 			j.testFile[t.Key] = t.Locator
 		}
 	}
-	for id, t := range d.unstable {
-		if !known[id] && !contains(j.leftOut["worker-unstable"], id) {
-			j.leftOut["worker-unstable"] = append(j.leftOut["worker-unstable"], t.Key)
+	for id, t := range d.apart {
+		if !known[id] && !contains(j.leftOut[t.class], id) {
+			j.leftOut[t.class] = append(j.leftOut[t.class], t.Key)
 		}
 	}
 	for k := range j.leftOut {
@@ -396,7 +397,7 @@ func (j *judge) matrix() {
 			case known[id]:
 				tm.KilledBy = append(tm.KilledBy, id)
 				m.Kills[id] = append(m.Kills[id], i)
-			case d.unstable[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id]:
+			case d.apart[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id]:
 			default:
 				stale[id] = true
 			}

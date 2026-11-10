@@ -28,8 +28,8 @@ Judge the tests from what coderefinery measure stored (it runs no test):
   levels      the same function killed at several test levels (advice)
 
 A section whose layer was not measured is "not judged", with the measure command that
-would add it. Go fuzz seeds are one row per fuzz target; worker-unstable tests (they
-fail in an unmutated mutation worker) are listed apart and left out of the math.
+would add it. Go fuzz seeds are one row per fuzz target; worker-unstable and flaky tests (they
+fail in an unmutated mutation worker, or at random within a mutants run) are listed apart and left out of the math.
 Findings are stored on the working tree's snapshot. Thresholds: refine.own-coverage,
 refine.own-score, refine.same-path, thresholds.dry (--set KEY=VALUE).
 

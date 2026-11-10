@@ -90,7 +90,12 @@ Re-run measure before you act.
   full suite). A survivor is re-run with the full module suite, so killed and
   survived equal a full-suite run (config `mutants.confirm-survivors: false`
   skips that re-run: faster, but a kill only a test outside the footprint
-  makes is missed). Java (Surefire, Gradle), Rust (nextest), Mocha (it adds
+  makes is missed). Kills are confirmed too: the credited killers run on
+  unmutated code once per worker and each kill runs again with its killers
+  only, and a test that fails there (or passed when its kill re-ran) fails at random: it is credited with no kill, stored as flaky
+  and listed by refine as `flaky` under `Left out of the math`
+  (`mutants.confirm-kills: false` skips this: faster, but a random failure is
+  credited as a kill). Java (Surefire, Gradle), Rust (nextest), Mocha (it adds
   file arguments to its configured spec instead of replacing it), node:test
   and `--test-command` always run the full suite.
 - Modes: `--mutants` (`changed`) mutates functions whose text changed since the
@@ -243,6 +248,7 @@ ID        Function                                   Levels                     
 
 - `Left out of the math: N tests; fix them, do not delete them`: worker-unstable
   tests (`worker-unstable: fails in an unmutated mutation worker (...)`),
+  flaky-in-mutation tests (`flaky: fails at random, credited with no kill`),
   failing tests and skipped tests. They are in no row and no covering set. Fix
   them; then measure again.
 - Flaky tests (`measure --repeat <n>`, a status that changes between runs) show

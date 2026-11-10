@@ -46,8 +46,10 @@ const (
 // bumped when sites, outcomes or attribution change meaning. 2: site ids
 // are encoding/json arrays (non-ASCII kept as UTF-8), no longer Python's
 // json.dumps, so a stored site no longer matches its new id. 3: rows carry
-// Nth (schema 4), numbered over every site of the file.
-const Producer = 3
+// Nth (schema 4), numbered over every site of the file. 4: kills are
+// confirmed (confirmKills): a test failing at random is credited with none
+// and stored as a flaky row.
+const Producer = 4
 
 // File is one source file of the module.
 type File struct {
@@ -88,6 +90,10 @@ type Request struct {
 	// with the full suite (config mutants.confirm-survivors false): faster,
 	// but a kill only a test outside the footprint makes is missed.
 	NoConfirmSurvivors bool
+	// NoConfirmKills credits a kill to every test that failed on the mutant,
+	// without the checks of confirmKills (config mutants.confirm-kills
+	// false): faster, but a test that fails at random is credited.
+	NoConfirmKills bool
 	// Run ids of this snapshot's layers; 0 = not measured. Coverage gates
 	// sites, Footprints narrows each mutant to its covering tests, Results
 	// tells worker-only canary failures from tests failing anyway.
@@ -132,11 +138,16 @@ type Report struct {
 	Ran, Carried, Killed, Survived, Uncovered int
 	Unstable                                  []string // canary failures the stored results pass (or lack): worker-unstable
 	Failing                                   []string // canary failures the stored results fail too
+	Flaky                                     []string // tests that failed at random within the run: credited with no kill
 	Seconds                                   float64
 }
 
-// unstablePrefix marks a worker-unstable test row of a mutants run.
-const unstablePrefix = "worker-unstable: "
+// unstablePrefix marks a worker-unstable test row of a mutants run;
+// flakyPrefix a flaky one (the row's Flaky is set too).
+const (
+	unstablePrefix = "worker-unstable: "
+	flakyPrefix    = "flaky: "
+)
 
 // Measure runs one module's mutants and writes its mutants run: every
 // site of req.Files, killed / survived / uncovered with the killing test
@@ -233,6 +244,7 @@ type engine struct {
 	notes    []string
 	unstable map[string]testresult.Case // worker-only failures
 	failing  map[string]bool
+	flaky    map[string]testresult.Case // tests failing at random within the run (Failure: why)
 	status   store.RunStatus
 	lock     sync.Mutex
 }
@@ -257,7 +269,7 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 		cov: map[string]store.FileCoverage{}, covered: map[string]bool{}, fps: map[string][]store.Footprint{},
 		results: map[string]store.Test{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
 		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
-		failing: map[string]bool{}, status: store.RunOK}
+		failing: map[string]bool{}, flaky: map[string]testresult.Case{}, status: store.RunOK}
 	if e.stderr == nil {
 		e.stderr = io.Discard
 	}
@@ -849,6 +861,14 @@ func (e *engine) runCanary(g *groupPlan) error {
 		fmt.Fprintf(e.stderr, "coderefinery: %d test(s) fail in an unmutated worker and are not credited with kills: %s\n",
 			n, strings.Join(sortedSet(c.excluded), " "))
 	}
+	if !e.req.NoConfirmKills { // failed in this snapshot's results, passes here: it fails at random (confirmKills)
+		for _, tc := range run.Cases {
+			if t, ok := e.results[tc.ID]; ok && tc.Status == testresult.Pass && (t.Flaky || t.Status == store.TestFail || t.Status == store.TestError) {
+				c.excluded[tc.ID] = true
+				e.markFlaky(tc.ID, tc, "failed in the measured results, passed in the canary")
+			}
+		}
+	}
 	passed := 0
 	for _, tc := range run.Cases {
 		if tc.Status == testresult.Pass {
@@ -863,10 +883,30 @@ func (e *engine) runCanary(g *groupPlan) error {
 	return nil
 }
 
-// runGroup runs one group's sites on the pool's workers in parallel.
+// runGroup runs one group's sites on the pool's workers in parallel, then
+// confirms their kills (confirmKills).
 func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) error {
 	timeout := time.Duration(max(e.req.MinTimeout, g.canary.seconds*e.req.TimeoutFactor) * float64(time.Second))
-	count := min(len(refs), e.pool.limit)
+	err := e.parallel(ctx, len(refs), func(worker string, i int) error {
+		o, err := e.runSite(g, worker, refs[i], timeout)
+		if err != nil {
+			return err
+		}
+		e.lock.Lock()
+		e.out[refs[i]] = o
+		e.lock.Unlock()
+		return nil
+	})
+	if err != nil || e.req.NoConfirmKills {
+		return err
+	}
+	return e.confirmKills(ctx, g, refs, timeout)
+}
+
+// parallel calls fn for items 0..n-1 on min(n, pool limit) workers, each
+// worker taking the next item; an interrupted run is no verdict.
+func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i int) error) error {
+	count := min(n, e.pool.limit)
 	workers := make([]string, count)
 	for i := range workers {
 		w, err := e.pool.worker(i)
@@ -875,41 +915,189 @@ func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) err
 		}
 		workers[i] = w
 	}
-	pending := make(chan siteRef, len(refs))
-	for _, r := range refs {
-		pending <- r
+	pending := make(chan int, n)
+	for i := range n {
+		pending <- i
 	}
 	close(pending)
 	var wg sync.WaitGroup
 	errs := make([]error, count)
-	for i, w := range workers {
+	for k, w := range workers {
 		wg.Add(1)
-		go func(i int, worker string) {
+		go func(k int, worker string) {
 			defer wg.Done()
-			for ref := range pending {
+			for i := range pending {
 				if ctx.Err() != nil {
-					errs[i] = ctx.Err()
+					errs[k] = ctx.Err()
 					return
 				}
-				o, err := e.runSite(g, worker, ref, timeout)
+				err := fn(worker, i)
 				if err == nil {
 					err = ctx.Err() // an interrupted run is no verdict
 				}
 				if err != nil {
-					errs[i] = err
+					errs[k] = err
 					return
 				}
-				e.lock.Lock()
-				e.out[ref] = o
-				e.lock.Unlock()
 			}
-		}(i, w)
+		}(k, w)
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return err // once, not once per worker
 	}
 	return errors.Join(errs...)
+}
+
+// confirmKills never credits a kill to a test that fails at random within
+// the run (final benchmark 2026-11-09, bug 2: ripgrep's racing `ignore`
+// tests were credited with 17 kills of globset mutants that survive when
+// the tests run one at a time). The canary is one unmutated run; after the
+// group's sites ran:
+//
+//  1. every test credited with a kill runs on unmutated code once in each
+//     worker at the same time (the load the mutants ran under); one that
+//     fails is flaky;
+//  2. every kill runs again on the mutant with its killers only (a runner
+//     that cannot select tests: only a kill no covering test made, the full
+//     suite killing a site whose footprints say none of its killers runs
+//     it); a killer that passes now is flaky. A race that fails a test under
+//     the load of the first run rarely fails it twice;
+//  3. flaky tests lose every kill of the run and are never credited after
+//     it; a mutant left with no killer runs once more without them (its
+//     covering tests, a survivor confirmed with the full suite).
+//
+// Cost: one run of the killers per worker per test command, plus one run
+// per kill of step 2 (the killers only: a few tests) and one or two per
+// mutant of step 3 (none on a suite whose tests do not fail at random).
+func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) error {
+	killers := map[string]bool{}
+	for _, ref := range refs {
+		for _, id := range e.out[ref].by {
+			killers[id] = true
+		}
+	}
+	if len(killers) == 0 {
+		return nil
+	}
+	ids := sortedSet(killers)
+	if !g.tc.Selects || len(ids) > maxSelected {
+		ids = nil
+	}
+	err := e.parallel(ctx, min(len(refs), e.pool.limit), func(worker string, _ int) error {
+		_, run, err := e.once(g, worker, ids, timeout)
+		if err != nil {
+			return nil // no report: no verdict
+		}
+		for _, id := range run.Failing() {
+			if killers[id] {
+				e.markFlaky(id, caseOf(run, id), "fails on unmutated code")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var again []siteRef
+	for _, ref := range refs {
+		o := e.out[ref]
+		if len(o.by) == 0 {
+			continue
+		}
+		if g.tc.Selects && len(o.by) <= maxSelected || !o.narrowed && e.req.Footprints != 0 && !e.anyCovers(ref, o.by) {
+			again = append(again, ref)
+		}
+	}
+	err = e.parallel(ctx, len(again), func(worker string, i int) error {
+		ref := again[i]
+		by := e.out[ref].by
+		tests := by
+		if !g.tc.Selects || len(tests) > maxSelected {
+			tests = nil
+		}
+		return e.mutated(worker, ref, func() {
+			res, run, err := e.once(g, worker, tests, timeout)
+			if err != nil || res.TimedOut {
+				return // no verdict
+			}
+			failing := map[string]bool{}
+			for _, id := range run.Failing() {
+				failing[id] = true
+			}
+			for _, id := range by {
+				if !failing[id] {
+					e.markFlaky(id, caseOf(run, id), "failed on a mutant, passed when it ran again")
+				}
+			}
+		})
+	})
+	if err != nil || len(e.flaky) == 0 {
+		return err
+	}
+	return e.uncredit(ctx, g, refs, timeout)
+}
+
+// uncredit drops the flaky tests from every kill of refs and excludes them
+// from attribution; a mutant left with no killer runs again (runSite).
+func (e *engine) uncredit(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) error {
+	for id := range e.flaky {
+		g.canary.excluded[id] = true
+	}
+	var orphans []siteRef
+	for _, ref := range refs {
+		o := e.out[ref]
+		if len(o.by) == 0 {
+			continue
+		}
+		kept := o.by[:0]
+		for _, id := range o.by {
+			if !g.canary.excluded[id] {
+				kept = append(kept, id)
+			}
+		}
+		if o.by = kept; len(kept) == 0 {
+			orphans = append(orphans, ref)
+		}
+	}
+	return e.parallel(ctx, len(orphans), func(worker string, i int) error {
+		o, err := e.runSite(g, worker, orphans[i], timeout)
+		if err != nil {
+			return err
+		}
+		e.lock.Lock()
+		e.out[orphans[i]] = o
+		e.lock.Unlock()
+		return nil
+	})
+}
+
+// anyCovers reports whether a footprint says one of tests runs the site.
+func (e *engine) anyCovers(ref siteRef, tests []string) bool {
+	f := e.files[ref.file]
+	s := f.sites[ref.site]
+	set := map[string]bool{}
+	for _, id := range tests {
+		set[id] = true
+	}
+	for _, fp := range e.fps[f.Path] {
+		if set[fp.Test] && (fp.Lines.Has(s.Line) || fp.Lines.Has(s.AnchorLine)) {
+			return true
+		}
+	}
+	return false
+}
+
+// markFlaky records a test that failed at random within the run (the first
+// reason stays); a canary failure is excluded already and stays unstable.
+func (e *engine) markFlaky(id string, c testresult.Case, why string) {
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	if _, ok := e.flaky[id]; ok || e.unstable[id].ID != "" || e.failing[id] {
+		return
+	}
+	c.Status, c.Failure = testresult.Fail, why
+	e.flaky[id] = c
 }
 
 // covering is the tests whose footprint executes the site, minus the
@@ -939,32 +1127,45 @@ func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, timeout time.
 		fmt.Fprintf(e.stderr, "Skipped %s:%d %s; source bytes moved\n", f.Path, s.Line, s.Description())
 		return &siteOutcome{status: store.Survived, set: true}, nil
 	}
-	dest := filepath.Join(worker, filepath.FromSlash(f.Path))
-	if err := os.WriteFile(dest, applySite(f.data, s.Start, s.End, s.Mutant), 0o666); err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.WriteFile(dest, f.data, 0o666) }()
 	if e.runner.IsVerbose() {
 		e.lock.Lock()
 		fmt.Fprintf(e.stderr, "%s:%d %s\n", f.Path, s.Line, s.Description())
 		e.lock.Unlock()
 	}
-	tests := e.covering(g, f, s)
-	o := e.decide(g, worker, tests, timeout)
-	if tests != nil {
-		if o.status == store.Killed || e.req.NoConfirmSurvivors {
-			o.narrowed = true
-		} else {
-			o = e.decide(g, worker, nil, timeout)
+	var o *siteOutcome
+	err := e.mutated(worker, ref, func() {
+		tests := e.covering(g, f, s)
+		o = e.decide(g, worker, tests, timeout)
+		if tests != nil {
+			if o.status == store.Killed || e.req.NoConfirmSurvivors {
+				o.narrowed = true
+			} else {
+				o = e.decide(g, worker, nil, timeout)
+			}
 		}
+	})
+	return o, err
+}
+
+// mutated calls fn with the site applied in the worker's copy, then puts
+// the file back.
+func (e *engine) mutated(worker string, ref siteRef, fn func()) error {
+	f := e.files[ref.file]
+	s := f.sites[ref.site]
+	dest := filepath.Join(worker, filepath.FromSlash(f.Path))
+	if err := os.WriteFile(dest, applySite(f.data, s.Start, s.End, s.Mutant), 0o666); err != nil {
+		return err
 	}
-	return o, nil
+	defer func() { _ = os.WriteFile(dest, f.data, 0o666) }()
+	fn()
+	return nil
 }
 
 // decide runs once and classifies: a timeout kills (<timeout>); exit 0
 // survives; failing tests outside the canary's kill; a run with no report or
-// a build failure kills (<build>); a failing exit the canary also had, with
-// only canary failures failing, survives (bug 5).
+// a build failure kills (<build>), and so does a failing exit with no test
+// failing when the canary was clean; a failing exit whose failing tests are
+// all excluded (the canary's failures, flaky ones) survives (bug 5).
 func (e *engine) decide(g *groupPlan, worker string, tests []string, timeout time.Duration) *siteOutcome {
 	res, run, err := e.once(g, worker, tests, timeout)
 	switch {
@@ -975,8 +1176,9 @@ func (e *engine) decide(g *groupPlan, worker string, tests []string, timeout tim
 	case err != nil:
 		return &siteOutcome{status: store.Killed, sentinel: store.SentinelBuild, set: true}
 	}
+	failing := run.Failing()
 	var by []string
-	for _, id := range run.Failing() {
+	for _, id := range failing {
 		if !g.canary.excluded[id] {
 			by = append(by, id)
 		}
@@ -984,7 +1186,7 @@ func (e *engine) decide(g *groupPlan, worker string, tests []string, timeout tim
 	switch {
 	case len(by) > 0:
 		return &siteOutcome{status: store.Killed, by: by, set: true}
-	case run.BuildFailed || g.canary.clean:
+	case run.BuildFailed || g.canary.clean && len(failing) == 0:
 		return &siteOutcome{status: store.Killed, sentinel: store.SentinelBuild, set: true}
 	}
 	return &siteOutcome{status: store.Survived, set: true}
@@ -1027,9 +1229,16 @@ func (e *engine) report(seconds float64) Report {
 	if len(e.failing) > 0 {
 		rep.Failing = sortedSet(e.failing)
 	}
+	for id := range e.flaky {
+		rep.Flaky = append(rep.Flaky, id)
+	}
+	sort.Strings(rep.Flaky)
 	notes := append([]string(nil), e.notes...)
 	if len(rep.Unstable) > 0 {
 		notes = append(notes, fmt.Sprintf("%d worker-unstable test(s) not credited: %s", len(rep.Unstable), strings.Join(rep.Unstable, " ")))
+	}
+	if len(rep.Flaky) > 0 {
+		notes = append(notes, fmt.Sprintf("%d flaky test(s) not credited: %s", len(rep.Flaky), strings.Join(rep.Flaky, " ")))
 	}
 	if len(rep.Failing) > 0 {
 		notes = append(notes, fmt.Sprintf("%d test(s) failing before mutation not credited", len(rep.Failing)))
@@ -1041,8 +1250,9 @@ func (e *engine) report(seconds float64) Report {
 }
 
 // write stores the run in one transaction: file versions, functions (with
-// the mutate form id and digest), the canary's worker-unstable tests, the
-// mutants and their killers, then Finish.
+// the mutate form id and digest), the canary's worker-unstable tests and
+// the flaky ones (rows with a prefixed Failure), the mutants and their
+// killers, then Finish.
 func (e *engine) write(ctx context.Context, rep *Report) error {
 	key := e.req.Key
 	key.Layer, key.Producer = store.Mutants, Producer
@@ -1073,14 +1283,18 @@ func (e *engine) write(ctx context.Context, rep *Report) error {
 		if err != nil {
 			return err
 		}
-		var unstable []store.Test
-		for _, id := range rep.Unstable {
-			c := e.unstable[id]
-			unstable = append(unstable, store.Test{Key: id, Locator: c.Locator, File: c.File, Suite: c.Suite, Name: c.Name,
-				Base: c.Base, Parent: c.Parent, Status: store.TestStatus(c.Status), Duration: c.Duration,
-				Failure: unstablePrefix + c.Failure})
+		var rows []store.Test
+		row := func(id string, c testresult.Case, prefix string) store.Test {
+			return store.Test{Key: id, Locator: c.Locator, File: c.File, Suite: c.Suite, Name: c.Name, Base: c.Base, Parent: c.Parent,
+				Status: store.TestStatus(c.Status), Duration: c.Duration, Flaky: prefix == flakyPrefix, Failure: prefix + c.Failure}
 		}
-		if err := rw.Tests(unstable); err != nil {
+		for _, id := range rep.Unstable {
+			rows = append(rows, row(id, e.unstable[id], unstablePrefix))
+		}
+		for _, id := range rep.Flaky {
+			rows = append(rows, row(id, e.flaky[id], flakyPrefix))
+		}
+		if err := rw.Tests(rows); err != nil {
 			return err
 		}
 		ms := make([]store.Mutant, len(rep.Mutants))
@@ -1126,6 +1340,17 @@ func lastLines(output string, n int) string {
 // maxSelected: more covering tests than this run the full suite (an argv
 // that long would be slower than the suite, and may pass ARG_MAX).
 const maxSelected = 200
+
+// caseOf is the run's case of id (one with the id only when the run has
+// none).
+func caseOf(run *testresult.Run, id string) testresult.Case {
+	for _, c := range run.Cases {
+		if c.ID == id {
+			return c
+		}
+	}
+	return testresult.Case{ID: id}
+}
 
 func sortedSet(set map[string]bool) []string {
 	out := make([]string, 0, len(set))
