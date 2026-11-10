@@ -26,7 +26,7 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	}
 	files := footprint.NewGoFiles(p.out)
 	profile := filepath.Join(p.covDir(), "coverage.out")
-	want := []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverprofile=" + profile, "-coverpkg=./...", "-exec", files.Exec, "./..."}
+	want := []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverpkg=./...", "-coverprofile=" + profile, "-exec", files.Exec, "./..."}
 	if !reflect.DeepEqual(p.steps[0].argv, want) || p.steps[0].goJSON != p.results {
 		t.Errorf("argv: %v", p.steps[0].argv)
 	}
@@ -41,9 +41,9 @@ func TestGoFootprintsRunEachTestThroughTheWrapper(t *testing.T) {
 	if !reflect.DeepEqual(p.cleanup, append([]string{profile}, files.Stale()...)) {
 		t.Errorf("cleanup: %v", p.cleanup)
 	}
-	// smoke: without the flag the plan is today's
+	// smoke: without the flag the plan differs by the collector only (E2: -coverpkg at every level)
 	plain := preparedPlan(t, root, m, Options{})
-	if !reflect.DeepEqual(plain.steps[0].argv, []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverprofile=" + profile, "./..."}) ||
+	if !reflect.DeepEqual(plain.steps[0].argv, []string{"go", "test", "-json", "-count=1", "-covermode=count", "-coverpkg=./...", "-coverprofile=" + profile, "./..."}) ||
 		plain.footprints != nil || !reflect.DeepEqual(plain.cleanup, []string{profile}) {
 		t.Errorf("plain plan changed: %+v", plain.steps)
 	}

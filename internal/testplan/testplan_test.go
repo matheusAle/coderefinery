@@ -64,16 +64,16 @@ func TestPythonCommandUsesAnAbsoluteProjectInterpreter(t *testing.T) {
 	project := filepath.Join(base, "proj")
 	dot := executable(t, filepath.Join(project, ".venv", "bin", "python"))
 	testutil.WriteFile(t, filepath.Join(project, "pytest.ini"), "[pytest]\n")
-	if got := PythonCommand(project); !reflect.DeepEqual(got, []string{dot, "-m", "pytest"}) {
+	if got := PythonCommand(project, base); !reflect.DeepEqual(got, []string{dot, "-m", "pytest"}) {
 		t.Fatalf("got %v", got)
 	}
 	other := filepath.Join(base, "other")
 	plain := executable(t, filepath.Join(other, "venv", "bin", "python"))
-	if got := PythonCommand(other); !reflect.DeepEqual(got, []string{plain, "-m", "unittest", "discover"}) {
+	if got := PythonCommand(other, base); !reflect.DeepEqual(got, []string{plain, "-m", "unittest", "discover"}) {
 		t.Fatalf("got %v", got)
 	}
 	dot2 := executable(t, filepath.Join(other, ".venv", "bin", "python"))
-	if got := PythonCommand(other); got[0] != dot2 {
+	if got := PythonCommand(other, base); got[0] != dot2 {
 		t.Fatalf(".venv wins over venv: %v", got)
 	}
 
@@ -84,13 +84,13 @@ func TestPythonCommandUsesAnAbsoluteProjectInterpreter(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if got := PythonCommand(linked); got[0] != link {
+	if got := PythonCommand(linked, base); got[0] != link {
 		t.Fatalf("the venv symlink is kept: %v", got)
 	}
 
 	broken := filepath.Join(base, "broken")
 	testutil.WriteFile(t, filepath.Join(broken, ".venv", "bin", "python"), "")
-	if got := PythonCommand(broken); got[0] != SelfPython() || got[len(got)-1] != "discover" {
+	if got := PythonCommand(broken, base); got[0] != SelfPython() || got[len(got)-1] != "discover" {
 		t.Fatalf("a non-executable venv falls back: %v", got)
 	}
 }
@@ -109,7 +109,7 @@ func TestPythonCommandsPickPytestOrUnittest(t *testing.T) {
 		"conf": {"conftest.py", "", true},
 	} {
 		testutil.WriteFile(t, filepath.Join(base, dir, c.file), c.text)
-		got := PythonCommand(filepath.Join(base, dir))
+		got := PythonCommand(filepath.Join(base, dir), base)
 		if (got[len(got)-1] == "pytest") != c.pytest {
 			t.Errorf("%s: %v", dir, got)
 		}
@@ -167,5 +167,28 @@ func TestCommandDisplayAndKey(t *testing.T) {
 	shell := Command{Shell: "make test"}
 	if shell.Display() != "make test" || shell.Key("/r") == argv.Key("/r") || shell.Key("/r") == shell.Key("/s") {
 		t.Fatal("key distinguishes kind, text and cwd")
+	}
+}
+
+// A uv or poetry workspace keeps one .venv at its root: a member's
+// interpreter is the nearest one up to the repo root, never above it.
+func TestPythonInterpreterWalksUpFromTheProjectToTheRepoRoot(t *testing.T) {
+	base := tempRoot(t)
+	root := filepath.Join(base, "repo")
+	rootPy := executable(t, filepath.Join(root, ".venv", "bin", "python"))
+	member := filepath.Join(root, "packages", "api")
+	testutil.WriteFile(t, filepath.Join(member, "pytest.ini"), "[pytest]\n")
+	if got := PythonCommand(member, root); !reflect.DeepEqual(got, []string{rootPy, "-m", "pytest"}) {
+		t.Fatalf("a member uses the root .venv: %v", got)
+	}
+	ownPy := executable(t, filepath.Join(member, ".venv", "bin", "python"))
+	if got := ProjectInterpreter(member, root); got != ownPy {
+		t.Fatalf("the member's own .venv wins: %v", got)
+	}
+	aboveRoot := executable(t, filepath.Join(base, ".venv", "bin", "python"))
+	outer := filepath.Join(base, "repo2", "svc")
+	testutil.WriteFile(t, filepath.Join(outer, "x.py"), "")
+	if got := ProjectInterpreter(outer, filepath.Join(base, "repo2")); got == aboveRoot || got != SelfPython() {
+		t.Fatalf("a .venv above the repo root is not used: %v", got)
 	}
 }

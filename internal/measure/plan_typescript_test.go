@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -201,5 +204,62 @@ func TestNodeMutateNarrowsToTheSelectedTestFilesBeforeTheReporters(t *testing.T)
 	mocha := nodeMutate("mocha", "web", nil)
 	if got := strings.Join(mocha.Command("/w", "/w/r.xml", ids).Argv, " "); mocha.Selects || !strings.HasPrefix(got, "npm test -- --reporter mocha-junit-reporter") || strings.Contains(got, "a.test.js") {
 		t.Errorf("mocha %q selects=%v", got, mocha.Selects)
+	}
+}
+
+// C1 (monorepo audit): with Jest `projects`, the CLI's testPathIgnorePatterns
+// replaced every project's own list by the first project's, so a suite one
+// project excludes ran and failed.
+func TestJestProjectsKeepEachProjectsIgnorePatterns(t *testing.T) {
+	root := nodeFixture(t, "monorepo-jest")
+	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "work", "workers", "1", "test", "unit", "copy.test.js"),
+		"test(\"copy\", () => { throw new Error(\"collected a worker copy\"); });\n")
+	r := runPlan(t, typescript{}, planEnv(root, "typescript", ".", Level{Coverage: true}))
+	if r.failed || r.plan.Tool != "jest" {
+		t.Fatalf("jest run failed:\n%s", r.output)
+	}
+	want := []string{"test/integration/price.test.js::a discount lowers the price",
+		"test/integration/price.test.js::a discount never goes below zero",
+		"test/unit/clamp.test.js::clamps above", "test/unit/clamp.test.js::clamps below", "test/unit/clamp.test.js::keeps inside"}
+	got := caseIDs(r.run)
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cases\n%q\nwant\n%q\n%s", got, want, r.output)
+	}
+	for _, c := range r.run.Cases {
+		if !c.Parent && c.Status != "pass" {
+			t.Errorf("%s is %s", c.ID, c.Status)
+		}
+	}
+	// smoke: the coverage layer still sees both projects' sources
+	if want := []string{"src/clamp.js", "src/price.js"}; !reflect.DeepEqual(covKeys(r.cov), want) {
+		t.Fatalf("coverage %v, want %v", covKeys(r.cov), want)
+	}
+}
+
+// B2 with the real runner: a Vitest browser project whose provider is not
+// installed makes Vitest exit 1 with no test case.
+func TestVitestBrowserProjectWithoutProviderIsAFailedRun(t *testing.T) {
+	pinNode(t)
+	nm := filepath.Join(fixturePath(t, "typescript"), "node_modules")
+	if _, err := os.Stat(nm); err != nil {
+		t.Skip("fixtures/typescript/node_modules missing: run fixtures/setup.sh")
+	}
+	root := t.TempDir()
+	src, _ := filepath.Abs(filepath.Join("testdata", "vitest-browser-project"))
+	copyProject(t, src, root)
+	if err := os.Symlink(nm, filepath.Join(root, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), NoCoverage: true, Repeat: 1, Quiet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Modules) != 1 || len(rep.Modules[0].Layers) == 0 {
+		t.Fatalf("modules %+v", rep.Modules)
+	}
+	l := rep.Modules[0].Layers[0]
+	if rep.Exit != 2 || l.Status != store.RunFailed || !strings.Contains(l.Note, "exited 1") {
+		t.Fatalf("exit %d layer %+v", rep.Exit, l)
 	}
 }

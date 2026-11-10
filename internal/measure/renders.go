@@ -145,7 +145,7 @@ func profileModule(j *job, verbose bool, out, progress io.Writer) (store.RunStat
 	}
 	extra := []string{"--exclude=" + jsIgnore}
 	if tool == "jest" {
-		ignore, err := jestIgnorePatterns(dir, j.env.Root)
+		ignore, _, err := jestIgnorePatterns(dir, j.env.Root)
 		if err != nil {
 			return store.RunError, err.Error(), nil
 		}

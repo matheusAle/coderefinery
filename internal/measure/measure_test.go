@@ -395,3 +395,37 @@ func TestAFileScopedModuleKnowsAllItsSources(t *testing.T) {
 		t.Errorf("smoke: the selection alone has one root: %v", roots)
 	}
 }
+
+// B2 (monorepo audit): a runner that exits non-zero with no failing case
+// (Vitest with a browser project whose provider is missing) is a failed
+// run with the exit code and the runner's last output, never ok.
+func TestMeasureFailsWhenTheRunnerExitsNonZeroWithoutAFailingCase(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "calc.py"), "def f(x):\n    return x\n")
+	cmd := `printf '<testsuite/>' > "$CODEREFINERY_RESULTS"
+echo 'first line' >&2
+echo 'Error: Cannot find package playwright' >&2
+exit 1`
+	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), TestCommand: cmd, NoCoverage: true, Repeat: 1, Quiet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Modules) != 1 || len(rep.Modules[0].Layers) == 0 {
+		t.Fatalf("modules %+v", rep.Modules)
+	}
+	l := rep.Modules[0].Layers[0]
+	if rep.Exit != 2 || l.Layer != store.Results || l.Status != store.RunFailed ||
+		!strings.Contains(l.Note, "exited 1") || !strings.Contains(l.Note, "Cannot find package playwright") {
+		t.Fatalf("exit %d layer %+v, want 2, a failed results run noting exit 1 and the runner's output", rep.Exit, l)
+	}
+	// smoke: the same runner exiting 0 is ok
+	fine := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(fine, "calc.py"), "def f(x):\n    return x\n")
+	ok, err := Run(context.Background(), Options{Root: fine, Config: config.Default(), TestCommand: `printf '<testsuite/>' > "$CODEREFINERY_RESULTS"`, NoCoverage: true, Repeat: 1, Quiet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok.Exit != 0 || ok.Modules[0].Layers[0].Status != store.RunOK {
+		t.Fatalf("smoke: exit %d modules %+v", ok.Exit, ok.Modules)
+	}
+}
