@@ -1,4 +1,4 @@
-# internal/store — schema v2 (v1 frozen on Day 0)
+# internal/store — schema v5 (v1 frozen on Day 0)
 
 The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db`, SQLite through
 `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`). It is a cache: delete it and the next `measure`
@@ -30,6 +30,12 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   `tx.CarryRun(snapshot, run)` (one row, no copy). `NewRun` with an existing key (`--fresh`)
   replaces that run and re-points every snapshot that referenced it.
 - **Options** in a `RunKey` must be `CanonicalJSON(opts)` so equal options compare equal.
+- **Suites** (schema 5, `docs/design-monorepo.md` §11.1). `tx.Suite(module, name, runner, kind)`
+  finds or creates a (project, suite) and updates its runner and kind; `RunKey.Suite` is its id
+  (0 = none). A run's uniqueness stays the run key without the suite, so a caller with suites
+  puts the suite name and the command's sha256 into `Options`; `NewRun` refuses a key another
+  suite's run holds. `FindRun` matches the suite too. `Run.Suite` reads a run without one (stored
+  before schema 5, or by a measure without `--suite`) as `DefaultSuite` (`test`), ID 0.
 - **Previous mutants.** `s.LatestRun(module, store.Mutants)` is the newest complete run of a
   module's layer whatever its key; `s.MutantFuncs(run)` its mutants' functions (with `Path`), so
   a differential run compares digests and carries outcomes (`internal/mutate`).
@@ -62,14 +68,15 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   store is refused (`ErrNewerSchema`); a corrupt file or a script failing on old data moves the DB
   to `coderefinery.db.broken-<ts>` and rebuilds (`Store.Rebuilt()`); busy or I/O errors never do.
 
-## Tables (`migrations/001_schema.sql` + `002_footprint_setup.sql`; all STRICT, times RFC 3339 UTC)
+## Tables (`migrations/001_schema.sql` to `005_suites.sql`; all STRICT, times RFC 3339 UTC)
 
 | table | one row per | key columns |
 |---|---|---|
 | `meta` | key | `created_by`, `migrated_by`, `schema` |
 | `snapshot` | (commit, tree) | `commit_sha` (`''` outside git), `tree_hash`, `dirty`, `tool`, `complete` |
 | `module` | (dir, lang) | `tool` |
-| `run` | (module, layer, input_hash, producer, options) | `layer` ∈ results, coverage, footprints, mutants, renders; `tool`, `status` ∈ ok, failed, error; `note`; `complete` |
+| `suite` (schema 5) | (module, name) | `runner` (`command` when opaque), `kind` ∈ '', unit, integration, e2e |
+| `run` | (module, layer, input_hash, producer, options) | `layer` ∈ results, coverage, footprints, mutants, renders; `tool`, `status` ∈ ok, failed, error; `note`; `complete`; `suite_id` (schema 5, NULL = suite `test`) |
 | `snapshot_run` | (snapshot, run) | `carried` |
 | `file`, `file_version` | path; (file, blob) | `lines` |
 | `func` (+ `func_span` R*Tree) | (fv, ns, name, start_line) | `form`, lines, bytes, `cc`, `digest` |

@@ -55,13 +55,13 @@ func (s *Store) GC(ctx context.Context, opt GCOptions) (GCReport, error) {
 			}
 			rep.Snapshots++
 		}
-		counts := []*int{&rep.Runs, &rep.FileVersions, nil, nil, nil}
+		counts := []*int{&rep.Runs, &rep.FileVersions}
 		for i, q := range pruneQueries {
 			res, err := tx.exec(q)
 			if err != nil {
 				return err
 			}
-			if counts[i] != nil {
+			if i < len(counts) {
 				n, _ := res.RowsAffected()
 				*counts[i] = int(n)
 			}
@@ -162,7 +162,8 @@ func ClearWork(root string, d WorkDir) error {
 
 // pruneQueries delete, in order, what no snapshot reaches any more: runs no
 // snapshot references, file versions nothing references (cascading their
-// functions and units), files without versions, modules without runs, and
+// functions and units), files without versions, suites and modules without
+// runs, and
 // search entries for keys no row holds. GC and BundleSnapshot run them
 // after dropping snapshots; GC reports the first two counts.
 var pruneQueries = []string{
@@ -175,6 +176,7 @@ var pruneQueries = []string{
 		NOT EXISTS (SELECT 1 FROM mutant m JOIN func f ON f.id = m.func_id WHERE f.fv_id = file_version.id) AND
 		NOT EXISTS (SELECT 1 FROM target t JOIN func f ON f.id = t.func_id WHERE f.fv_id = file_version.id)`,
 	"DELETE FROM file WHERE NOT EXISTS (SELECT 1 FROM file_version WHERE file_id = file.id)",
+	"DELETE FROM suite WHERE NOT EXISTS (SELECT 1 FROM run WHERE suite_id = suite.id)",
 	"DELETE FROM module WHERE NOT EXISTS (SELECT 1 FROM run WHERE module_id = module.id)",
 	`DELETE FROM search_doc WHERE
 		(kind = 'test' AND NOT EXISTS (SELECT 1 FROM test WHERE test.key = search_doc.key)) OR

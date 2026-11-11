@@ -41,10 +41,50 @@ type Module struct {
 	Tool string // the runner (pytest, go, vitest ...)
 }
 
+// DefaultSuite is the suite of a run stored before schema 5, or by a
+// measure without --suite: one suite per module (design-monorepo §11.1).
+const DefaultSuite = "test"
+
+// Suite kinds (design-monorepo §2 "kind"); "" leaves the level inferred per
+// file.
+const (
+	KindUnit        = "unit"
+	KindIntegration = "integration"
+	KindE2E         = "e2e"
+)
+
+// Suite is a named set of tests of a project (a module's dir) that one
+// measure call runs (design-monorepo §3).
+type Suite struct {
+	// ID is 0 for the suite of runs stored without one (before schema 5,
+	// or by a measure without --suite), named DefaultSuite.
+	ID     int64
+	Module int64
+	Name   string
+	Runner string // the recognised runner (runner.Runner.Name), "command" when opaque
+	Kind   string // "", KindUnit, KindIntegration or KindE2E
+}
+
+// Suite finds or creates the suite name of a module, updating its runner
+// and kind to the latest call's.
+func (tx *Tx) Suite(module int64, name, runner, kind string) (Suite, error) {
+	if name == "" {
+		return Suite{}, errors.New("store: a suite needs a name")
+	}
+	id, err := tx.id(`INSERT INTO suite(module_id, name, runner, kind) VALUES (?, ?, ?, ?)
+		ON CONFLICT(module_id, name) DO UPDATE SET runner = excluded.runner, kind = excluded.kind RETURNING id`, module, name, runner, kind)
+	return Suite{ID: id, Module: module, Name: name, Runner: runner, Kind: kind}, err
+}
+
 // RunKey identifies a reusable run (§3.3): the same key means the same
 // inputs, so measure carries the stored run instead of re-running.
 type RunKey struct {
-	Module    int64
+	Module int64
+	// Suite is the run's suite id (Tx.Suite); 0 = none, read as
+	// DefaultSuite. The run key's uniqueness is the other fields: a caller
+	// with suites puts the suite name (and the command's sha256) into
+	// Options, so two suites never share a key.
+	Suite     int64
 	Layer     Layer
 	InputHash string // sha256 over the module's inputs and toolchain line
 	Producer  int    // per-layer collector version, bumped when semantics change
@@ -67,6 +107,7 @@ type Run struct {
 	ID      int64
 	Key     RunKey
 	Module  Module
+	Suite   Suite  // Name DefaultSuite (ID 0) for a run stored without one
 	Tool    string // coderefinery version that measured it (recorded, not a key)
 	Status  RunStatus
 	Note    string // one line: how a collector degraded, or why it could not measure
@@ -153,11 +194,15 @@ func (tx *Tx) NewRun(snapshotID int64, key RunKey) (*RunWriter, error) {
 	if key.Options == "" {
 		key.Options = "{}"
 	}
-	var old int64
-	err := tx.tx.QueryRowContext(tx.ctx, `SELECT id FROM run WHERE module_id = ? AND layer = ? AND input_hash = ?
-		AND producer = ? AND options = ?`, key.Module, key.Layer, key.InputHash, key.Producer, key.Options).Scan(&old)
+	var old, oldSuite int64
+	err := tx.tx.QueryRowContext(tx.ctx, `SELECT id, coalesce(suite_id, 0) FROM run WHERE module_id = ? AND layer = ? AND input_hash = ?
+		AND producer = ? AND options = ?`, key.Module, key.Layer, key.InputHash, key.Producer, key.Options).Scan(&old, &oldSuite)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
+	}
+	if old != 0 && oldSuite != key.Suite {
+		return nil, fmt.Errorf("store: run %d of suite %d has the key of this run of suite %d: the suite name belongs in RunKey.Options",
+			old, oldSuite, key.Suite)
 	}
 	var refs []int64
 	if old != 0 {
@@ -168,8 +213,9 @@ func (tx *Tx) NewRun(snapshotID int64, key RunKey) (*RunWriter, error) {
 			return nil, err
 		}
 	}
-	id, err := tx.id(`INSERT INTO run(module_id, layer, input_hash, producer, options, tool, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, key.Module, key.Layer, key.InputHash, key.Producer, key.Options, tx.s.tool, tx.s.stamp())
+	id, err := tx.id(`INSERT INTO run(module_id, suite_id, layer, input_hash, producer, options, tool, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, key.Module, suiteID(key.Suite), key.Layer, key.InputHash, key.Producer, key.Options,
+		tx.s.tool, tx.s.stamp())
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +288,8 @@ func (s *Store) FindRun(ctx context.Context, key RunKey) (Run, bool, error) {
 		key.Options = "{}"
 	}
 	r, err := scanRun(s.r.QueryRowContext(ctx, runSelect+` WHERE r.complete = 1 AND r.module_id = ? AND r.layer = ?
-		AND r.input_hash = ? AND r.producer = ? AND r.options = ?`, key.Module, key.Layer, key.InputHash, key.Producer, key.Options), false)
+		AND r.input_hash = ? AND r.producer = ? AND r.options = ? AND r.suite_id IS ?`,
+		key.Module, key.Layer, key.InputHash, key.Producer, key.Options, suiteID(key.Suite)), false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, false, nil
 	}
@@ -263,10 +310,9 @@ func (s *Store) LatestRun(ctx context.Context, module int64, layer Layer) (Run, 
 
 // Runs is the complete runs of a snapshot, by module dir, lang and layer.
 func (s *Store) Runs(ctx context.Context, snapshotID int64) ([]Run, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT r.id, r.module_id, r.layer, r.input_hash, r.producer, r.options, r.tool, r.status,
-		r.note, r.seconds, r.created, m.dir, m.lang, m.tool, sr.carried
-		FROM snapshot_run sr JOIN run r ON r.id = sr.run_id JOIN module m ON m.id = r.module_id
-		WHERE sr.snapshot_id = ? AND r.complete = 1 ORDER BY m.dir, m.lang, r.layer`, snapshotID)
+	rows, err := s.r.QueryContext(ctx, runColumns+`, sr.carried
+		FROM snapshot_run sr JOIN run r ON r.id = sr.run_id JOIN module m ON m.id = r.module_id LEFT JOIN suite u ON u.id = r.suite_id
+		WHERE sr.snapshot_id = ? AND r.complete = 1 ORDER BY m.dir, m.lang, r.layer, suite_name`, snapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -282,8 +328,21 @@ func (s *Store) Runs(ctx context.Context, snapshotID int64) ([]Run, error) {
 	return out, rows.Err()
 }
 
-const runSelect = `SELECT r.id, r.module_id, r.layer, r.input_hash, r.producer, r.options, r.tool, r.status,
-	r.note, r.seconds, r.created, m.dir, m.lang, m.tool FROM run r JOIN module m ON m.id = r.module_id`
+// runColumns are a run's columns over run r, module m and suite u (LEFT
+// JOIN: a run without a suite reads as DefaultSuite).
+const runColumns = `SELECT r.id, r.module_id, r.layer, r.input_hash, r.producer, r.options, r.tool, r.status,
+	r.note, r.seconds, r.created, m.dir, m.lang, m.tool,
+	coalesce(u.id, 0), coalesce(u.name, '` + DefaultSuite + `') AS suite_name, coalesce(u.runner, ''), coalesce(u.kind, '')`
+
+const runSelect = runColumns + ` FROM run r JOIN module m ON m.id = r.module_id LEFT JOIN suite u ON u.id = r.suite_id`
+
+// suiteID is a RunKey.Suite as SQL: NULL for none.
+func suiteID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -291,7 +350,8 @@ func scanRun(row scanner, withCarried bool) (Run, error) {
 	var r Run
 	var created string
 	dest := []any{&r.ID, &r.Key.Module, &r.Key.Layer, &r.Key.InputHash, &r.Key.Producer, &r.Key.Options, &r.Tool, &r.Status,
-		&r.Note, &r.Seconds, &created, &r.Module.Dir, &r.Module.Lang, &r.Module.Tool}
+		&r.Note, &r.Seconds, &created, &r.Module.Dir, &r.Module.Lang, &r.Module.Tool,
+		&r.Suite.ID, &r.Suite.Name, &r.Suite.Runner, &r.Suite.Kind}
 	if withCarried {
 		dest = append(dest, &r.Carried)
 	}
@@ -299,6 +359,7 @@ func scanRun(row scanner, withCarried bool) (Run, error) {
 		return Run{}, err
 	}
 	r.Module.ID = r.Key.Module
+	r.Key.Suite, r.Suite.Module = r.Suite.ID, r.Module.ID
 	r.Created, _ = time.Parse(time.RFC3339, created)
 	return r, nil
 }
