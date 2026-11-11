@@ -46,4 +46,6 @@ rm -rf react/.metrics react/target react/coverage react/node_modules/.vite
 rm -rf ts-footprints/.metrics ts-footprints/target ts-footprints/coverage ts-footprints/node_modules/.vite
 rm -rf js-footprints/.metrics js-footprints/target js-footprints/coverage
 rm -rf rust-footprints/.metrics rust-footprints/target rust-footprints/Cargo.lock
+rm -rf monorepo-rust/.metrics monorepo-rust/target monorepo-rust/Cargo.lock
+rm -rf monorepo-java/target monorepo-java/core/target monorepo-java/app/target monorepo-java/.metrics monorepo-go/.metrics monorepo-go/cover.out
 echo "test fixtures ready"

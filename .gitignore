@@ -38,3 +38,4 @@ __pycache__/
 /fixtures/monorepo-*/**/.venv
 /fixtures/monorepo-*/**/.metrics/
 /fixtures/monorepo-*/.m2/
+/fixtures/monorepo-rust/Cargo.lock
