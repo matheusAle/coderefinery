@@ -61,6 +61,7 @@ type Options struct {
 	Base        string   // list only findings in files changed since the merge base with Base
 	ReportOnly  bool
 	Tool        string // coderefinery version recorded in the store
+	Store       string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
 	Now         func() time.Time
 	Stderr      io.Writer
 }
@@ -104,7 +105,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := store.Open(ctx, root, store.Options{Tool: opts.Tool, Now: opts.Now})
+	s, err := store.Open(ctx, root, store.Options{Tool: opts.Tool, Now: opts.Now, Path: opts.Store})
 	if err != nil {
 		return nil, err
 	}

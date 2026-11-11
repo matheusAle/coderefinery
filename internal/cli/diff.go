@@ -64,7 +64,7 @@ func runDiff(ctx context.Context, c *Context) int {
 	}
 	res, err := diff.Run(ctx, diff.Options{Root: c.Root, Config: c.Config, Base: base, BaseGiven: given,
 		BaseBundle: c.Flags["base-bundle"], NoMeasure: c.Flags["no-measure"] == "true",
-		ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Mutator: c.Env.Mutator,
+		ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Store: c.Store, Mutator: c.Env.Mutator,
 		Verbose: c.Verbose, Quiet: c.Quiet, Stderr: c.Stderr})
 	if err != nil {
 		var ue *diff.UsageError

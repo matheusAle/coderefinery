@@ -51,7 +51,7 @@ func runHistory(ctx context.Context, c *Context) int {
 			return usage(fmt.Sprintf("--since %q: want YYYY-MM-DD", since))
 		}
 	}
-	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version})
+	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version, Path: c.Store})
 	if err != nil {
 		return fail(c.Stderr, err, nil)
 	}

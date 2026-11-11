@@ -56,6 +56,7 @@ type Options struct {
 	KeepRaw        bool
 	Verbose, Quiet bool
 	Tool           string // the coderefinery version recorded in the store
+	Store          string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
 	Stderr         io.Writer
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
@@ -305,8 +306,8 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	rep := &Report{Plan: opts.PlanOnly, Verbose: opts.Verbose, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
 	var s *store.Store
-	if !opts.PlanOnly || discover.IsFile(store.DBPath(root)) {
-		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool}); err != nil {
+	if !opts.PlanOnly || discover.IsFile(store.PathFor(root, opts.Store)) {
+		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool, Path: opts.Store}); err != nil {
 			return nil, err
 		}
 		defer s.Close()

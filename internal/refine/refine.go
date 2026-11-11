@@ -70,6 +70,7 @@ type Options struct {
 	Base        string          // --base REF: list only findings in files changed since merge-base(HEAD, REF)
 	ReportOnly  bool
 	Tool        string
+	Store       string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
 	Stderr      io.Writer
 	Now         func() time.Time
 }
@@ -103,8 +104,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	res := &Result{Sections: map[string]any{}}
 	var s *store.Store
 	var d *data
-	if discover.IsFile(store.DBPath(opts.Root)) {
-		if s, err = store.Open(ctx, opts.Root, store.Options{Tool: opts.Tool}); err != nil {
+	if dbPath := store.PathFor(opts.Root, opts.Store); discover.IsFile(dbPath) {
+		if s, err = store.Open(ctx, opts.Root, store.Options{Tool: opts.Tool, Path: dbPath}); err != nil {
 			return nil, err
 		}
 		defer s.Close()

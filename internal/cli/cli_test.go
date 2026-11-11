@@ -32,28 +32,30 @@ func TestHandlesOnlyNewCommandsAfterGlobalFlags(t *testing.T) {
 }
 
 func TestParseTakesGlobalsAnywhereAndCommandFlagsAfterTheCommand(t *testing.T) {
-	g, cmd, flags, sets, pos, help, err := parse(strings.Fields(
-		"--json measure --set a.b=1 src --mutants --repeat 3 --root=/r --set c=2 --lines=4,5 -- --not-a-flag"))
-	if err != nil || cmd == nil || cmd.name != "measure" || help {
-		t.Fatalf("parse: %v %v", cmd, err)
+	p, err := parse(strings.Fields(
+		"--json measure --set a.b=1 src --mutants --repeat 3 --root=/r --set c=2 --lines=4,5 --store s.db -- --not-a-flag x"))
+	if err != nil || p.cmd == nil || p.cmd.name != "measure" || p.help {
+		t.Fatalf("parse: %v %v", p.cmd, err)
 	}
-	if !g.JSON || g.Root != "/r" || g.Verbose || g.ConfigGiven {
+	if g := p.g; !g.JSON || g.Root != "/r" || g.Verbose || g.ConfigGiven || g.Store != "s.db" || !p.storeGiven {
 		t.Fatalf("globals = %+v", g)
 	}
-	if want := map[string]string{"mutants": "changed", "repeat": "3", "lines": "4,5"}; !reflect.DeepEqual(flags, want) {
-		t.Fatalf("flags = %v", flags)
+	if want := map[string]string{"mutants": "changed", "repeat": "3", "lines": "4,5"}; !reflect.DeepEqual(p.flags, want) {
+		t.Fatalf("flags = %v", p.flags)
 	}
-	if !reflect.DeepEqual(sets, []string{"a.b=1", "c=2"}) || !reflect.DeepEqual(pos, []string{"src", "--not-a-flag"}) {
-		t.Fatalf("sets %v pos %v", sets, pos)
+	if !reflect.DeepEqual(p.sets, []string{"a.b=1", "c=2"}) || !reflect.DeepEqual(p.pos, []string{"src"}) ||
+		!reflect.DeepEqual(p.argv, []string{"--not-a-flag", "x"}) {
+		t.Fatalf("sets %v pos %v argv %v", p.sets, p.pos, p.argv)
 	}
 	for line, want := range map[string]string{
 		"measure --json=1":          "--json takes no value",
 		"measure --repeat":          "--repeat needs a value",
 		"measure -x":                "unknown flag -x",
 		"measure --verbose --quiet": "--verbose and --quiet exclude each other",
+		"measure --store=":          "--store needs a path",
 		"nope":                      `unknown command "nope"`,
 	} {
-		if _, _, _, _, _, _, err := parse(strings.Fields(line)); err == nil || err.Error() != want {
+		if _, err := parse(strings.Fields(line)); err == nil || err.Error() != want {
 			t.Errorf("parse(%q) = %v, want %q", line, err, want)
 		}
 	}

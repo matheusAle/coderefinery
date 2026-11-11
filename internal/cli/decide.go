@@ -114,7 +114,7 @@ func openDecide(ctx context.Context, c *Context) (*decide, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version})
+	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version, Path: c.Store})
 	if err != nil {
 		return nil, err
 	}
