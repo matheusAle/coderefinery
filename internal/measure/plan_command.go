@@ -88,7 +88,8 @@ func LoadCoverageDir(root, moduleRel, dir string) (*Coverage, error) {
 	return cov, nil
 }
 
-// mergeCoverage adds got's files (the first report of a file wins).
+// mergeCoverage adds got's files (the first report of a file wins), with
+// their method counters.
 func mergeCoverage(into, got *Coverage) {
 	if into.Granularity == "" {
 		into.Granularity = got.Granularity
@@ -101,6 +102,11 @@ func mergeCoverage(into, got *Coverage) {
 			f.Granularity = got.Granularity
 		}
 		into.Files[path] = f
+	}
+	for _, m := range got.Methods {
+		if into.Files[m.File] == got.Files[m.File] {
+			into.Methods = append(into.Methods, m)
+		}
 	}
 	if got.Note != "" {
 		into.Note = strings.TrimPrefix(into.Note+"; "+got.Note, "; ")

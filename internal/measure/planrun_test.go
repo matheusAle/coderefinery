@@ -133,6 +133,14 @@ func runPlan(t *testing.T, l Language, env Env) planRun {
 	if p.Hint != "" {
 		t.Skipf("%s toolchain not available: %s", l.Name(), p.Hint)
 	}
+	return runBuiltPlan(t, p, env)
+}
+
+// runBuiltPlan runs a plan the way measure does (prepare, steps in the
+// module dir, collect) and reads its results, coverage and footprints.
+func runBuiltPlan(t *testing.T, p *Plan, env Env) planRun {
+	t.Helper()
+	var err error
 	r := planRun{plan: p, env: env}
 	if err := os.MkdirAll(env.Out, 0o777); err != nil {
 		t.Fatal(err)
