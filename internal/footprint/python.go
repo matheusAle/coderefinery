@@ -27,6 +27,15 @@ var pythonAssets embed.FS
 // PythonPlugin is the module name pytest loads with -p.
 const PythonPlugin = "coderefinery_targets"
 
+// PythonHelperPlugin is the helper's module name: a wrapped pytest run
+// (internal/measure wrap_python.go) loads it with -p too, and once pytest
+// has run it writes PythonContextsEnv's file from the data file
+// $COVERAGE_FILE, as `<py> -I <Helper>` does after a plan's run.
+const PythonHelperPlugin = "coderefinery_footprints"
+
+// PythonContextsEnv names the helper plugin's output (PythonFiles.Contexts).
+const PythonContextsEnv = "CODEREFINERY_CONTEXTS"
+
 // PythonFiles are the collector's files under a module's output dir.
 type PythonFiles struct {
 	Dir      string // the plugin and the helper (put on PYTHONPATH for the run)
