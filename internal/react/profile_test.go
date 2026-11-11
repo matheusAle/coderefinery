@@ -1,7 +1,9 @@
 package react
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -197,5 +199,53 @@ func TestJestArgsKeepTheUserSetupFiles(t *testing.T) {
 	}
 	if _, err := JestArgs([]byte(`nope`), "a", "b"); err == nil || !strings.HasPrefix(err.Error(), "renders: cannot read jest --showConfig") {
 		t.Fatalf("bad JSON error = %v", err)
+	}
+}
+
+// B1 (docs/design-monorepo.md): Vitest inline projects do not inherit the
+// root's setupFiles, so the hook goes into each one that does not say
+// `extends: true`; a project named by a path is left as written.
+func TestExtendVitestConfigReachesEveryInlineProject(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("no node on PATH")
+	}
+	dir := writeTree(t, map[string]string{"vitest.config.mjs": `export default { test: { setupFiles: "./u.js", projects: [
+  { test: { name: "unit" } },
+  { test: { name: "dom", setupFiles: ["./dom.js"] } },
+  { extends: true, test: { name: "inherits" } },
+  "packages/*",
+] } };`})
+	generated := filepath.Join(dir, "out", "vitest.config.mjs")
+	if err := os.MkdirAll(filepath.Dir(generated), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(generated, []byte(ExtendVitestConfig("test", filepath.Join(dir, "vitest.config.mjs"), "/o/setup.mjs")), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", "--input-type=module", "-e",
+		`const m = await import(process.argv[1]); process.stdout.write(JSON.stringify(await m.default));`, generated).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var cfg struct {
+		Test struct {
+			SetupFiles []string          `json:"setupFiles"`
+			Projects   []json.RawMessage `json:"projects"`
+		} `json:"test"`
+	}
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if want := []string{"/o/setup.mjs", "./u.js"}; !reflect.DeepEqual(cfg.Test.SetupFiles, want) {
+		t.Errorf("root setupFiles %q", cfg.Test.SetupFiles)
+	}
+	want := []string{`{"test":{"name":"unit","setupFiles":["/o/setup.mjs"]}}`, `{"test":{"name":"dom","setupFiles":["/o/setup.mjs","./dom.js"]}}`,
+		`{"extends":true,"test":{"name":"inherits"}}`, `"packages/*"`}
+	var got []string
+	for _, p := range cfg.Test.Projects {
+		got = append(got, string(p))
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("projects\n got %q\nwant %q", got, want)
 	}
 }
