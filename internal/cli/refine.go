@@ -49,7 +49,7 @@ gate.require layer was not judged.
 
 func runRefine(ctx context.Context, c *Context) int {
 	opts := refine.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, Group: c.Flags["group"] == "true",
-		Changed: c.Flags["changed"] == "true", ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Stderr: c.Stderr}
+		Changed: c.Flags["changed"] == "true", ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr}
 	if v, ok := c.Flags["base"]; ok {
 		if v == "" {
 			return fail(c.Stderr, &usageError{"--base needs a ref"}, registry["refine"])

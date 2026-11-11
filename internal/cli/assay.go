@@ -48,7 +48,7 @@ missing layer; gate.require turns that into exit 4.
 
 func runAssay(ctx context.Context, c *Context) int {
 	opts := assay.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, Changed: c.Flags["changed"] == "true",
-		Base: c.Flags["base"], ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Stderr: c.Stderr}
+		Base: c.Flags["base"], ReportOnly: c.Flags["report-only"] == "true", Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr}
 	if only, ok := c.Flags["only"]; ok {
 		for _, s := range strings.Split(only, ",") {
 			if s = strings.TrimSpace(s); s != "" {

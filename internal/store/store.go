@@ -38,7 +38,7 @@ const (
 
 // SchemaVersion is the schema this build creates and reads
 // (PRAGMA user_version). Older stores are migrated, newer ones refused.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // ErrNewerSchema is returned by Open for a store a newer coderefinery built.
 var ErrNewerSchema = errors.New("store built by a newer coderefinery")
@@ -49,6 +49,15 @@ func Dir(root string) string { return filepath.Join(root, DirName) }
 // DBPath is <root>/.coderefinery/coderefinery.db.
 func DBPath(root string) string { return filepath.Join(root, DirName, DBName) }
 
+// PathFor is the store file Open uses for root and Options.Path: path,
+// else DBPath(root).
+func PathFor(root, path string) string {
+	if path != "" {
+		return path
+	}
+	return DBPath(root)
+}
+
 // Options configure Open.
 type Options struct {
 	// Tool is the coderefinery version recorded on snapshots, runs and in
@@ -56,6 +65,10 @@ type Options struct {
 	Tool string
 	// Now is the clock (tests pin it); time.Now when nil.
 	Now func() time.Time
+	// Path is the database file (design-cli §3.2: --store,
+	// $CODEREFINERY_STORE or store.path, resolved by the CLI); DBPath(root)
+	// when "". History, decisions and work files stay under the root.
+	Path string
 }
 
 // Store is an open store. It is safe for concurrent use: writes are
@@ -73,7 +86,8 @@ type Store struct {
 	wrote   atomic.Bool // an Update committed: Close runs PRAGMA optimize
 }
 
-// Open opens (creating when absent) the store of the project at root,
+// Open opens (creating when absent) the store of the project at root (the
+// file at opt.Path when set, <root>/.coderefinery/coderefinery.db otherwise),
 // migrates it to SchemaVersion and imports the history and decision files
 // that changed since the last open. A store that cannot be opened or
 // migrated is a broken cache: it is renamed to coderefinery.db.broken-<ts>
@@ -95,14 +109,20 @@ func open(ctx context.Context, root string, opt Options, migs func() ([]migratio
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(Dir(abs), 0o777); err != nil {
+	path, err := filepath.Abs(PathFor(abs, opt.Path))
+	if err != nil {
 		return nil, err
+	}
+	for _, dir := range []string{Dir(abs), filepath.Dir(path)} {
+		if err := os.MkdirAll(dir, 0o777); err != nil {
+			return nil, err
+		}
 	}
 	list, err := migs()
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: abs, path: DBPath(abs), tool: opt.Tool, now: opt.Now}
+	s := &Store{root: abs, path: path, tool: opt.Tool, now: opt.Now}
 	err = s.openWriter(ctx, list)
 	if isBroken(err) {
 		if s.w != nil {

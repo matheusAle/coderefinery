@@ -29,6 +29,7 @@ type Config struct {
 	Diff       Diff       `json:"diff"`
 	Ratchet    Ratchet    `json:"ratchet"`
 	Gate       Gate       `json:"gate"`
+	Gates      Gates      `json:"gates"`
 	Store      Store      `json:"store"`
 	Work       Work       `json:"work"`
 }
@@ -82,7 +83,18 @@ type Mutants struct {
 	ConfirmSurvivors bool `json:"confirm-survivors"`
 	ConfirmKills     bool `json:"confirm-kills"`
 	React            bool `json:"react"`
+	// Attribution is which suites run a site (design-monorepo §9.2):
+	// AttributionComplete (every suite covering it) or
+	// AttributionOwnProjectFirst (skip unchanged sites of another project
+	// that project's own suites kill in the baseline).
+	Attribution string `json:"attribution"`
 }
+
+// mutants.attribution values.
+const (
+	AttributionComplete        = "complete"
+	AttributionOwnProjectFirst = "own-project-first"
+)
 
 // Measure: extra root input files of every module's input hash, and a
 // test command per module dir (root-relative, "." the root).
@@ -118,11 +130,17 @@ type Gate struct {
 	Require []string `json:"require"`
 }
 
-// Store bounds the store.
+// Store bounds the store and says where it lives.
 type Store struct {
 	Keep  int `json:"keep"`
 	MaxMB int `json:"max-mb"`
+	// Path is the store's file, relative to the root unless absolute
+	// (design-cli §3.2); --store and $CODEREFINERY_STORE beat it.
+	Path string `json:"path"`
 }
+
+// DefaultStorePath is store.path's default: <root>/.coderefinery/coderefinery.db.
+var DefaultStorePath = filepath.Join(".coderefinery", "coderefinery.db")
 
 // Work bounds .coderefinery/work.
 type Work struct {
@@ -140,7 +158,7 @@ func Default() Config {
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true},
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: AttributionComplete},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}, TestCommand: map[string]string{}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
@@ -151,7 +169,8 @@ func Default() Config {
 		Diff:    Diff{Base: "origin/main"},
 		Ratchet: Ratchet{Worsened: "warn"},
 		Gate:    Gate{Require: []string{}},
-		Store:   Store{Keep: 20, MaxMB: 1024},
+		Gates:   defaultGates(),
+		Store:   Store{Keep: 20, MaxMB: 1024, Path: DefaultStorePath},
 		Work:    Work{MaxMB: 4096},
 	}
 }
@@ -219,7 +238,8 @@ func decode(raw []byte, cfg *Config) error {
 func cleanJSONError(err error) error {
 	var te *json.UnmarshalTypeError
 	if errors.As(err, &te) {
-		return fmt.Errorf("%s: want %s, got %s", te.Field, jsonKind(te.Type.Kind().String()), te.Value)
+		field := strings.ReplaceAll(te.Field, "GateRules.", "") // the embedded struct is not a key
+		return fmt.Errorf("%s: want %s, got %s", field, jsonKind(te.Type.Kind().String()), te.Value)
 	}
 	msg := err.Error()
 	if rest, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
@@ -257,22 +277,17 @@ func (c *Config) Set(kv string) error {
 	if err != nil {
 		return err
 	}
-	parts := strings.Split(key, ".")
-	node := tree
-	for i, p := range parts[:len(parts)-1] {
-		next, ok := node[p].(map[string]any)
-		if !ok {
-			return &Error{src, "unknown key " + strings.Join(parts[:i+1], ".")}
-		}
-		node = next
+	node, last, entry, err := walk(tree, key)
+	if err != nil {
+		return &Error{src, err.Error()}
 	}
-	last := parts[len(parts)-1]
-	old, exists := node[last]
-	_, parentIsMap := mapKeys[strings.Join(parts[:len(parts)-1], ".")]
-	if !exists && !parentIsMap {
+	v := parseValue(value, node[last])
+	if _, isObject := v.(map[string]any); entry && !isObject {
+		// a whole project or suite entry is an object: a key past an
+		// unknown one ("core.mutaton.min") is not an entry name
 		return &Error{src, "unknown key " + key}
 	}
-	node[last] = parseValue(value, old)
+	node[last] = v
 	raw, err := json.Marshal(tree)
 	if err != nil {
 		return err
@@ -285,8 +300,56 @@ func (c *Config) Set(kv string) error {
 	return nil
 }
 
-// mapKeys are the free-form objects: --set may add keys below them.
-var mapKeys = map[string]bool{"measure.test-command": true}
+// freeForm are the objects keyed by names (dirs, suites) rather than config
+// keys: --set may add entries below them. The value is the keys an entry
+// holds; they end an entry name of several dotted parts ("apps/web.v2").
+// nil is a map of strings, whose entry name is the rest of the key.
+var freeForm = map[string]map[string]bool{
+	"measure.test-command":    nil,
+	"gates.projects":          projectFields,
+	"gates.projects.*.suites": gateFields,
+}
+
+// walk finds the object holding key's last part in tree, creating
+// free-form entries and the objects inside them on the way; entry says the
+// last part is a whole project or suite entry. An unknown key outside an
+// entry is an error; inside one, decoding catches it.
+func walk(tree map[string]any, key string) (map[string]any, string, bool, error) {
+	segs := strings.Split(key, ".")
+	node, shape, inEntry := tree, "", false
+	for i := 0; i < len(segs); i++ {
+		part, partShape := segs[i], segs[i]
+		fields, free := freeForm[shape]
+		if free {
+			j := len(segs)
+			if fields != nil {
+				for j = i + 1; j < len(segs) && !fields[segs[j]]; j++ {
+				}
+			}
+			part, partShape, inEntry = strings.Join(segs[i:j], "."), "*", true
+			i = j - 1
+		}
+		v, exists := node[part]
+		if i == len(segs)-1 {
+			if !exists && !inEntry {
+				return nil, "", false, fmt.Errorf("unknown key %s", key)
+			}
+			return node, part, free && fields != nil, nil
+		}
+		childShape := strings.TrimPrefix(shape+"."+partShape, ".")
+		next, ok := v.(map[string]any)
+		if !ok {
+			_, freeChild := freeForm[childShape]
+			if !(inEntry && v == nil) && !(exists && v == nil && freeChild) {
+				return nil, "", false, fmt.Errorf("unknown key %s", strings.Join(segs[:i+1], "."))
+			}
+			next = map[string]any{}
+			node[part] = next
+		}
+		node, shape = next, childShape
+	}
+	return nil, "", false, fmt.Errorf("unknown key %s", key)
+}
 
 func toTree(c Config) (map[string]any, error) {
 	raw, err := json.Marshal(c)
@@ -352,6 +415,13 @@ func (c Config) Validate() error {
 	}
 	if c.Diff.Base == "" {
 		bad("diff.base must not be empty")
+	}
+	c.Gates.validate(bad)
+	if a := c.Mutants.Attribution; a != AttributionComplete && a != AttributionOwnProjectFirst {
+		bad(`mutants.attribution must be %q or %q, got %q`, AttributionComplete, AttributionOwnProjectFirst, a)
+	}
+	if strings.TrimSpace(c.Store.Path) == "" {
+		bad("store.path must not be empty")
 	}
 	for dir, cmd := range c.Measure.TestCommand {
 		if strings.TrimSpace(cmd) == "" {

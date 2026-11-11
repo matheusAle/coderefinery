@@ -57,6 +57,7 @@ type Options struct {
 	NoMeasure  bool
 	ReportOnly bool
 	Tool       string
+	Store      string // the head's store file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
 	Mutator    measure.Mutator
 	Verbose    bool
 	Quiet      bool
@@ -112,7 +113,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	res := &Result{Ref: ref, BaseCommit: commit}
 	d := &run{opts: opts, root: root, commit: commit}
-	local, err := store.Open(ctx, root, store.Options{Tool: opts.Tool, Now: opts.Now})
+	local, err := store.Open(ctx, root, store.Options{Tool: opts.Tool, Now: opts.Now, Path: opts.Store})
 	if err != nil {
 		return nil, err
 	}
@@ -389,8 +390,8 @@ func (d *run) judgeHead(ctx context.Context, levels map[store.Layer]bool, base *
 // measure runs measure on root at levels; its report goes to stderr.
 func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]bool, base *baseStore) (int, error) {
 	opts := measure.Options{Root: root, Config: d.opts.Config, PerTest: levels[store.Footprints], Renders: levels[store.Renders],
-		Verbose: d.opts.Verbose, Quiet: d.opts.Quiet, Tool: d.opts.Tool, Stderr: d.opts.Stderr, Mutator: d.opts.Mutator,
-		Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
+		Verbose: d.opts.Verbose, Quiet: d.opts.Quiet, Tool: d.opts.Tool, Store: d.storeOf(root), Stderr: d.opts.Stderr,
+		Mutator: d.opts.Mutator, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
 	if levels[store.Mutants] {
 		opts.Mutants = measure.MutantsChanged
 	}
@@ -411,15 +412,24 @@ func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]b
 	return rep.Exit, nil
 }
 
+// storeOf is the store file of root: the head's is --store's, a base
+// checkout keeps its own default store.
+func (d *run) storeOf(root string) string {
+	if root == d.root {
+		return d.opts.Store
+	}
+	return ""
+}
+
 // judge runs assay and refine on root (their reports are not printed:
 // the diff is the report).
 func (d *run) judge(ctx context.Context, root string) error {
-	if _, err := assay.Run(ctx, assay.Options{Root: root, Config: d.opts.Config, Tool: d.opts.Tool, Now: d.opts.Now,
-		Stderr: d.opts.Stderr}); err != nil {
+	if _, err := assay.Run(ctx, assay.Options{Root: root, Config: d.opts.Config, Tool: d.opts.Tool, Store: d.storeOf(root),
+		Now: d.opts.Now, Stderr: d.opts.Stderr}); err != nil {
 		return fmt.Errorf("assay %s: %w", root, err)
 	}
-	res, err := refine.Run(ctx, refine.Options{Root: root, Config: d.opts.Config, Tool: d.opts.Tool, Now: d.opts.Now,
-		Stderr: d.opts.Stderr})
+	res, err := refine.Run(ctx, refine.Options{Root: root, Config: d.opts.Config, Tool: d.opts.Tool, Store: d.storeOf(root),
+		Now: d.opts.Now, Stderr: d.opts.Stderr})
 	if err != nil {
 		return fmt.Errorf("refine %s: %w", root, err)
 	}

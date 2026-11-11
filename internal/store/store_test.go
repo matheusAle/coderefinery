@@ -73,7 +73,7 @@ func TestOpenCreatesTheCurrentSchema(t *testing.T) {
 
 	wantTables := []string{"cov", "cov_method", "decision", "file", "file_version", "finding", "footprint", "func", "history",
 		"kill", "meta", "module", "mutant", "not_judged", "render", "run", "search_doc", "snapshot", "snapshot_run",
-		"target", "test", "text_import", "unit"}
+		"suite", "target", "test", "text_import", "unit"}
 	eq(t, "STRICT tables", strs(t, s, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND strict = 1 ORDER BY name"), wantTables)
 	eq(t, "non-STRICT regular tables (only SQLite's and virtual tables' shadows)",
 		strs(t, s, `SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND strict = 0
@@ -267,7 +267,8 @@ func TestEveryLayerRoundTrips(t *testing.T) {
 	}
 	eq(t, "runs by layer", layers, []string{"coverage:ok", "footprints:ok", "mutants:ok", "renders:ok", "results:failed"})
 	eq(t, "run fields", runs[1], Run{ID: fx.fp, Key: RunKey{Module: fx.mod.ID, Layer: Footprints, InputHash: "in-1", Producer: 1, Options: `{"branch":true}`},
-		Module: Module{ID: fx.mod.ID, Dir: ".", Lang: "python", Tool: "pytest"}, Tool: "v9.9.9-test", Status: RunOK,
+		Module: Module{ID: fx.mod.ID, Dir: ".", Lang: "python", Tool: "pytest"}, Suite: Suite{Module: fx.mod.ID, Name: DefaultSuite},
+		Tool: "v9.9.9-test", Status: RunOK,
 		Note: "coverage.py 7.17.1: no per-test arcs", Seconds: 3, Created: t0})
 
 	found, ok, err := s.FindRun(ctx, RunKey{Module: fx.mod.ID, Layer: Mutants, InputHash: "in-1", Producer: 1, Options: `{"branch":true}`})

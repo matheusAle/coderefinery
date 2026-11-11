@@ -18,10 +18,12 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 	if !c.React.Split || *c.React.Props != 7 || *c.React.Nested != 0 || c.React.Elements != nil || c.React.InlineObjects != nil {
 		t.Fatalf("react = %+v", c.React)
 	}
-	if c.Ratchet.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Store != (Store{20, 1024}) || c.Work.MaxMB != 4096 {
+	if c.Ratchet.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Work.MaxMB != 4096 ||
+		c.Store != (Store{Keep: 20, MaxMB: 1024, Path: ".coderefinery/coderefinery.db"}) {
 		t.Fatalf("ratchet/diff/store = %+v %+v %+v", c.Ratchet, c.Diff, c.Store)
 	}
-	if c.Refine != (Refine{0.8, 0.8, 0.9}) || c.Mutants != (Mutants{true, true, true}) || len(c.Gate.Require) != 0 {
+	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gate.Require) != 0 ||
+		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: "complete"}) {
 		t.Fatalf("refine/mutants/gate = %+v %+v %+v", c.Refine, c.Mutants, c.Gate)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {

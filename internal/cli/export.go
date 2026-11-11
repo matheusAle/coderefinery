@@ -65,10 +65,10 @@ func runExport(ctx context.Context, c *Context) int {
 		}
 		id = n
 	}
-	if _, err := os.Stat(store.DBPath(c.Root)); errors.Is(err, os.ErrNotExist) {
-		return fail(c.Stderr, fmt.Errorf("no store at %s: run coderefinery measure", store.DBPath(c.Root)), nil)
+	if _, err := os.Stat(c.Store); errors.Is(err, os.ErrNotExist) {
+		return fail(c.Stderr, fmt.Errorf("no store at %s: run coderefinery measure", c.Store), nil)
 	}
-	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version})
+	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version, Path: c.Store})
 	if err != nil {
 		return fail(c.Stderr, err, nil)
 	}

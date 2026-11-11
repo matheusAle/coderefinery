@@ -19,6 +19,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 // Env is what the binary passes in.
@@ -37,10 +38,13 @@ type Globals struct {
 	Root        string // absolute
 	ConfigPath  string
 	ConfigGiven bool
-	Sets        []string
-	JSON        bool
-	Verbose     bool
-	Quiet       bool
+	// Store is the store's file, absolute: --store > $CODEREFINERY_STORE >
+	// store.path > <root>/.coderefinery/coderefinery.db (storePath).
+	Store   string
+	Sets    []string
+	JSON    bool
+	Verbose bool
+	Quiet   bool
 }
 
 // command is one registered command.
@@ -48,16 +52,22 @@ type command struct {
 	name  string
 	usage string
 	flags []Flag
-	run   func(ctx context.Context, c *Context) int
+	// takesCommand: the arguments after -- are a command to run (measure),
+	// not positionals.
+	takesCommand bool
+	run          func(ctx context.Context, c *Context) int
 }
 
 // Context is a parsed invocation.
 type Context struct {
 	Globals
-	Env            Env
-	Config         config.Config
-	Flags          map[string]string // command flags given, by name ("true" for booleans)
-	Positionals    []string
+	Env         Env
+	Config      config.Config
+	Flags       map[string]string   // command flags given, by name ("true" for booleans; a list flag's last value)
+	Lists       map[string][]string // every value of a List or OptionalList flag, in order ("" for a bare one)
+	Positionals []string
+	// Command is the argv after -- of a command that takes one (measure).
+	Command        []string
 	Stdout, Stderr io.Writer
 }
 
@@ -74,6 +84,9 @@ const (
 	Value                // --x V or --x=V
 	Optional             // --x or --x=V (Default when bare)
 	List                 // --x V, repeatable
+	// OptionalList is --x, --x=K=V or --x K=V (the next argument when it
+	// holds "=" and is not a flag), repeatable: measure's --gate.
+	OptionalList
 )
 
 // Flag is one flag of a command or a global one.
@@ -83,8 +96,8 @@ type Flag struct {
 	Default string // Optional: the value when bare
 }
 
-var globalFlags = []Flag{{Name: "root", Kind: Value}, {Name: "config", Kind: Value}, {Name: "set", Kind: List},
-	{Name: "json", Kind: Bool}, {Name: "verbose", Kind: Bool}, {Name: "quiet", Kind: Bool}}
+var globalFlags = []Flag{{Name: "root", Kind: Value}, {Name: "config", Kind: Value}, {Name: "store", Kind: Value},
+	{Name: "set", Kind: List}, {Name: "json", Kind: Bool}, {Name: "verbose", Kind: Bool}, {Name: "quiet", Kind: Bool}}
 
 func find(flags []Flag, name string) (Flag, bool) {
 	for _, f := range flags {
@@ -120,103 +133,155 @@ type usageError struct{ msg string }
 
 func (e *usageError) Error() string { return e.msg }
 
-// parse splits args into globals, the command, its flags and positionals.
-// Flags may come before or after the command.
-func parse(args []string) (g Globals, cmd *command, flags map[string]string, sets []string, pos []string, help bool, err error) {
-	flags = map[string]string{}
+// parsed is a split command line.
+type parsed struct {
+	g          Globals
+	storeGiven bool // --store was given (g.Store is its value until Main resolves it)
+	cmd        *command
+	flags      map[string]string
+	lists      map[string][]string
+	sets       []string
+	pos        []string
+	argv       []string // after --
+	help       bool
+}
+
+// parse splits args into globals, the command, its flags, positionals and
+// what follows --. Flags may come before or after the command.
+func parse(args []string) (p parsed, err error) {
+	p.flags, p.lists = map[string]string{}, map[string][]string{}
 	var given = map[string]string{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			pos = append(pos, args[i+1:]...)
+			p.argv = append([]string{}, args[i+1:]...)
 			break
 		}
 		if a == "-h" || a == "--help" {
-			help = true
+			p.help = true
 			continue
 		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
-			if cmd == nil {
-				if cmd = registry[a]; cmd == nil {
-					return g, nil, nil, nil, nil, false, &usageError{fmt.Sprintf("unknown command %q", a)}
+			if p.cmd == nil {
+				if p.cmd = registry[a]; p.cmd == nil {
+					return p, &usageError{fmt.Sprintf("unknown command %q", a)}
 				}
 				continue
 			}
-			pos = append(pos, a)
+			p.pos = append(p.pos, a)
 			continue
 		}
 		if !strings.HasPrefix(a, "--") {
-			return g, cmd, nil, nil, nil, false, &usageError{"unknown flag " + a}
+			return p, &usageError{"unknown flag " + a}
 		}
 		name, value, hasValue := strings.Cut(a[2:], "=")
 		f, global := find(globalFlags, name)
-		if !global && cmd != nil {
+		if !global && p.cmd != nil {
 			var ok bool
-			if f, ok = find(cmd.flags, name); !ok {
-				return g, cmd, nil, nil, nil, false, &usageError{"unknown flag --" + name}
+			if f, ok = find(p.cmd.flags, name); !ok {
+				return p, &usageError{"unknown flag --" + name}
 			}
 		} else if !global {
-			return g, cmd, nil, nil, nil, false, &usageError{"unknown flag --" + name}
+			return p, &usageError{"unknown flag --" + name}
 		}
 		switch f.Kind {
 		case Bool:
 			if hasValue {
-				return g, cmd, nil, nil, nil, false, &usageError{"--" + name + " takes no value"}
+				return p, &usageError{"--" + name + " takes no value"}
 			}
 			value = "true"
 		case Optional:
 			if !hasValue {
 				value = f.Default
 			}
+		case OptionalList:
+			if next := i + 1; !hasValue && next < len(args) && !strings.HasPrefix(args[next], "-") && strings.Contains(args[next], "=") {
+				i, value = next, args[next]
+			}
 		case Value, List:
 			if !hasValue {
 				if i+1 >= len(args) {
-					return g, cmd, nil, nil, nil, false, &usageError{"--" + name + " needs a value"}
+					return p, &usageError{"--" + name + " needs a value"}
 				}
 				i++
 				value = args[i]
 			}
 		}
-		if f.Kind == List && name == "set" {
-			sets = append(sets, value)
-			continue
-		}
-		if global {
+		switch {
+		case name == "set":
+			p.sets = append(p.sets, value)
+		case global:
 			given[name] = value
-		} else {
-			flags[name] = value
+		default:
+			p.flags[name] = value
+			if f.Kind == List || f.Kind == OptionalList {
+				p.lists[name] = append(p.lists[name], value)
+			}
 		}
 	}
-	g.Root, g.ConfigPath = given["root"], given["config"]
-	g.ConfigGiven = g.ConfigPath != ""
-	g.JSON, g.Verbose, g.Quiet = given["json"] == "true", given["verbose"] == "true", given["quiet"] == "true"
-	if g.Verbose && g.Quiet {
-		return g, cmd, nil, nil, nil, false, &usageError{"--verbose and --quiet exclude each other"}
+	p.g.Root, p.g.ConfigPath = given["root"], given["config"]
+	p.g.ConfigGiven = p.g.ConfigPath != ""
+	p.g.Store, p.storeGiven = given["store"]
+	p.g.JSON, p.g.Verbose, p.g.Quiet = given["json"] == "true", given["verbose"] == "true", given["quiet"] == "true"
+	if p.g.Verbose && p.g.Quiet {
+		return p, &usageError{"--verbose and --quiet exclude each other"}
 	}
-	return g, cmd, flags, sets, pos, help, nil
+	if p.storeGiven && p.g.Store == "" {
+		return p, &usageError{"--store needs a path"}
+	}
+	return p, nil
+}
+
+// EnvStore names the store when --store does not (design-cli §2.1).
+const EnvStore = "CODEREFINERY_STORE"
+
+// storePath is the store's file, absolute (design-cli §3.2): --store, else
+// $CODEREFINERY_STORE (both relative to the working directory, as paths
+// typed in a shell are), else store.path (relative to the root, as the
+// committed config is), whose default is .coderefinery/coderefinery.db.
+func storePath(flag, env, configured, root, cwd string) string {
+	in := func(base, path string) string {
+		if filepath.IsAbs(path) {
+			return filepath.Clean(path)
+		}
+		return filepath.Join(base, path)
+	}
+	switch {
+	case flag != "":
+		return in(cwd, flag)
+	case env != "":
+		return in(cwd, env)
+	}
+	return in(root, configured)
 }
 
 // Main runs a new command and returns its exit code.
 func Main(args []string, env Env, stdout, stderr io.Writer) int {
-	g, cmd, flags, sets, pos, help, err := parse(args)
+	p, err := parse(args)
+	g, cmd, sets := p.g, p.cmd, p.sets
 	if err != nil {
 		return fail(stderr, err, cmd)
 	}
 	if cmd == nil {
 		return fail(stderr, &usageError{"no command"}, nil)
 	}
-	if help {
+	if p.help {
 		fmt.Fprint(stdout, cmd.usage+globalUsage)
 		return report.ExitOK
+	}
+	if !cmd.takesCommand { // -- only ends the flags
+		p.pos, p.argv = append(p.pos, p.argv...), nil
 	}
 	getwd := env.Getwd
 	if getwd == nil {
 		getwd = os.Getwd
 	}
+	cwd, err := getwd()
+	if err != nil {
+		return fail(stderr, err, nil)
+	}
 	if g.Root == "" {
-		if g.Root, err = getwd(); err != nil {
-			return fail(stderr, err, nil)
-		}
+		g.Root = cwd
 	}
 	if g.Root, err = filepath.Abs(g.Root); err != nil {
 		return fail(stderr, err, nil)
@@ -232,13 +297,16 @@ func Main(args []string, env Env, stdout, stderr io.Writer) int {
 		return fail(stderr, err, nil)
 	}
 	g.Sets = sets
-	warnUnignored(g.Root, stderr)
+	g.Store = storePath(g.Store, os.Getenv(EnvStore), cfg.Store.Path, g.Root, cwd)
+	if g.Store == store.DBPath(g.Root) {
+		warnUnignored(g.Root, stderr)
+	}
 	ctx := env.Context
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return cmd.run(ctx, &Context{Globals: g, Env: env, Config: cfg, Flags: flags, Positionals: pos,
-		Stdout: stdout, Stderr: stderr})
+	return cmd.run(ctx, &Context{Globals: g, Env: env, Config: cfg, Flags: p.flags, Lists: p.lists, Positionals: p.pos,
+		Command: p.argv, Stdout: stdout, Stderr: stderr})
 }
 
 // fail prints the one error line (and for a usage error the help pointer).
@@ -255,6 +323,8 @@ const globalUsage = `
 Global flags:
   --root PATH        project root (default: the current directory); outputs go to <root>/.coderefinery/
   --config FILE      config file (default: <root>/.coderefinery/config.json; absent = defaults)
+  --store PATH       the store every command reads and writes (default: $CODEREFINERY_STORE,
+                     else config store.path, else <root>/.coderefinery/coderefinery.db)
   --set KEY=VALUE    override one config key, e.g. --set thresholds.crap=8 (repeatable)
   --json             print one JSON document on stdout instead of text
   --verbose          print each command run

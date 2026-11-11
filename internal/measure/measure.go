@@ -28,8 +28,12 @@ const (
 
 // Options is a parsed `coderefinery measure`.
 type Options struct {
-	Root             string // absolute
-	Config           config.Config
+	Root   string // absolute
+	Config config.Config
+	// Call is the (project, suite) call (--suite given); nil runs every
+	// module as before suites, so every existing caller keeps working
+	// until P2 makes the call required.
+	Call             *Call
 	Positionals      []string
 	PerTest          bool
 	Mutants          string // "", MutantsChanged, MutantsAll
@@ -56,6 +60,7 @@ type Options struct {
 	KeepRaw        bool
 	Verbose, Quiet bool
 	Tool           string // the coderefinery version recorded in the store
+	Store          string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
 	Stderr         io.Writer
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
@@ -298,6 +303,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if !discover.IsDir(root) {
 		return nil, &UsageError{"--root " + opts.Root + " is not a directory"}
 	}
+	if opts.Call != nil {
+		if err := opts.Call.validate(root, opts); err != nil {
+			return nil, err
+		}
+		return nil, opts.Call.notYet()
+	}
 	opts.Root = root
 	tree, err := ReadTree(root)
 	if err != nil {
@@ -305,8 +316,8 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	rep := &Report{Plan: opts.PlanOnly, Verbose: opts.Verbose, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
 	var s *store.Store
-	if !opts.PlanOnly || discover.IsFile(store.DBPath(root)) {
-		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool}); err != nil {
+	if !opts.PlanOnly || discover.IsFile(store.PathFor(root, opts.Store)) {
+		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool, Path: opts.Store}); err != nil {
 			return nil, err
 		}
 		defer s.Close()

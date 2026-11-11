@@ -20,21 +20,23 @@ import (
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
-// CommandLang is the language of the --test-command module.
-const CommandLang = "command"
+// CommandLang is the language of the --test-command module: an opaque
+// command's (design-monorepo §11.1).
+const CommandLang = runner.Opaque
 
 // commandPlan runs shell in env.Module.Dir (no per-test footprints).
 func commandPlan(env Env, shell string) *Plan {
 	results := filepath.Join(env.Out, "results")
 	covDir := filepath.Join(env.Out, "coverage")
-	vars := []string{"CODEREFINERY_RESULTS=" + results}
+	contractDir := ""
 	if env.Level.Coverage {
-		vars = append(vars, "CODEREFINERY_COVERAGE_DIR="+covDir)
+		contractDir = covDir
 	}
-	p := &Plan{Steps: []Step{{Shell: shell, Env: vars}}, Results: results, Toolchain: "sh -c " + shell,
+	p := &Plan{Steps: []Step{{Shell: shell, Env: runner.Contract(results, contractDir, nil)}}, Results: results, Toolchain: "sh -c " + shell,
 		Prepare: func() error { return os.MkdirAll(covDir, 0o777) }}
 	if env.Level.Coverage {
 		p.Coverage = func() (*Coverage, error) { return LoadCoverageDir(env.Root, env.Module.Rel, covDir) }
@@ -43,7 +45,7 @@ func commandPlan(env Env, shell string) *Plan {
 		p.Note = "no per-test footprints with a test command"
 	}
 	p.Mutate = &MutateCommand{Command: func(_, results string, _ []string) testplan.Command {
-		return testplan.Command{Shell: shell, Env: []string{"CODEREFINERY_RESULTS=" + results}}
+		return testplan.Command{Shell: shell, Env: runner.Contract(results, "", nil)}
 	}}
 	return p
 }
