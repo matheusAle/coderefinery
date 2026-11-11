@@ -37,8 +37,13 @@ type GoFiles struct {
 
 // NewGoFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewGoFiles(out string) GoFiles {
-	dir := filepath.Join(out, "footprints")
-	return GoFiles{Dir: dir, Exec: filepath.Join(dir, "go-exec.sh"), Tests: filepath.Join(out, "coverage", "tests")}
+	return GoFilesAt(filepath.Join(out, "coverage"), filepath.Join(out, "footprints"))
+}
+
+// GoFilesAt lays the files out with the wrapper in dir and the per-test
+// profiles under coverageDir/tests.
+func GoFilesAt(coverageDir, dir string) GoFiles {
+	return GoFiles{Dir: dir, Exec: filepath.Join(dir, "go-exec.sh"), Tests: filepath.Join(coverageDir, "tests")}
 }
 
 // shellQuote is s in single quotes for /bin/sh.

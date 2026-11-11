@@ -165,27 +165,27 @@ func goPlan(p *plan, root string, noCov, footprints bool) {
 		return
 	}
 	p.results = filepath.Join(p.out, "results.json")
-	args := []string{"go", "test", "-json", "-count=1"}
+	profile, exec := "", ""
 	if !noCov {
-		profile := filepath.Join(p.covDir(), "coverage.out")
-		// -coverpkg at every level (E2): a package is covered by every package's tests
-		args = append(args, "-covermode=count", "-coverpkg=./...", "-coverprofile="+profile)
+		profile = filepath.Join(p.covDir(), "coverage.out")
 		p.coverageRep, p.granularity = profile, "block"
 		p.cleanup = []string{profile}
 		if footprints {
-			args = goFootprints(p, root, profile, args)
+			exec = goFootprints(p, root, profile)
 		}
 	}
+	args := append([]string{"go", "test"}, GoTestFlags(profile, exec)...)
 	p.steps = []step{{argv: append(args, "./..."), goJSON: p.results}}
 }
 
-// goFootprints adds the collector (docs/design-footprints.md §6b): each test
-// binary runs through the generated wrapper, which runs one process per test.
-func goFootprints(p *plan, root, profile string, args []string) []string {
+// goFootprints sets up the collector (docs/design-footprints.md §6b): each
+// test binary runs through the generated wrapper, which runs one process per
+// test. It returns the wrapper to pass to -exec, "" when it cannot be made.
+func goFootprints(p *plan, root, profile string) string {
 	exe, err := os.Executable()
 	if err != nil {
 		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
-		return args
+		return ""
 	}
 	files := footprint.NewGoFiles(p.out)
 	p.setup(func() error {
@@ -196,7 +196,7 @@ func goFootprints(p *plan, root, profile string, args []string) []string {
 	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
 	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildGo(root, p.dir, profile, files) }
-	return append(args, "-exec", files.Exec)
+	return files.Exec
 }
 
 func nodePlan(p *plan, root string, noCov, footprints bool) {

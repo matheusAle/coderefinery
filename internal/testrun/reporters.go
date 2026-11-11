@@ -87,7 +87,7 @@ func KaochaReporter(dir, results string) ([]string, string) {
 	if !strings.Contains(deps, "kaocha-junit-xml") {
 		return nil, "add lambdaisland/kaocha-junit-xml (and lambdaisland/kaocha-cloverage) to the :test alias"
 	}
-	return []string{"--plugin", "kaocha.plugin/junit-xml", "--junit-xml-file", results}, ""
+	return KaochaJUnitArgs(results), ""
 }
 
 // NextestArgs runs nextest with the generated coderefinery profile; the

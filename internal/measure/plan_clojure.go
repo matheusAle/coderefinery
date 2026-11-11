@@ -24,6 +24,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
 func init() { Register(clojure{}) }
@@ -72,9 +73,7 @@ func (clojure) Plan(env Env) (*Plan, error) {
 		p.Hint = "add lambdaisland/kaocha-junit-xml to the test alias (the JUnit reporter) or pass --test-command"
 		return p, nil
 	}
-	reporter := func(results string) []string {
-		return []string{"--plugin", "kaocha.plugin/junit-xml", "--junit-xml-file", results}
-	}
+	reporter := testrun.KaochaJUnitArgs
 	run := append(append([]string(nil), runner...), reporter(p.Results)...)
 	p.Mutate = &MutateCommand{Tool: "kaocha", Command: func(_, results string, _ []string) testplan.Command {
 		return testplan.Command{Argv: append(append([]string(nil), runner...), reporter(results)...)}
@@ -88,7 +87,7 @@ func (clojure) Plan(env Env) (*Plan, error) {
 	tool := "cloverage (kaocha)"
 	switch {
 	case strings.Contains(setup, "kaocha-cloverage"):
-		p.Steps = []Step{{Argv: append(run, "--plugin", "cloverage", "--cov-output", covDir, "--lcov", "--no-cov-html", "--no-cov-summary")}}
+		p.Steps = []Step{{Argv: append(run, testrun.KaochaCoverageArgs(covDir)...)}}
 	case deps != "" && covAlias.MatchString(deps):
 		tool = "cloverage (:cov)"
 		p.Steps = []Step{{Argv: run},

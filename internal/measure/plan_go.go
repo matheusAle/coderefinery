@@ -9,8 +9,6 @@ package measure
 import (
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
@@ -76,28 +74,10 @@ func goWorkInputs(root, dir string) []string {
 func goMutate() *MutateCommand {
 	return &MutateCommand{Tool: "go", GoJSON: true, Selects: true, Command: func(_, _ string, tests []string) testplan.Command {
 		argv := []string{"go", "test", "-json", "-count=1"}
-		pkgs, names := map[string]bool{}, map[string]bool{}
-		for _, t := range tests {
-			pkg, name, ok := strings.Cut(t, "::")
-			if !ok {
-				continue
-			}
-			top, _, _ := strings.Cut(name, "/")
-			pkgs[pkg], names[regexp.QuoteMeta(top)] = true, true
-		}
+		pkgs := testrun.GoPackages(tests)
 		if len(pkgs) == 0 {
 			return testplan.Command{Argv: append(argv, "./...")}
 		}
-		argv = append(argv, "-run", "^("+strings.Join(sortedSet(names), "|")+")$")
-		return testplan.Command{Argv: append(argv, sortedSet(pkgs)...)}
+		return testplan.Command{Argv: append(append(argv, testplan.GoRunArgs(tests)...), pkgs...)}
 	}}
-}
-
-func sortedSet(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
