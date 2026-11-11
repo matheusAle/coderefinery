@@ -19,6 +19,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
 // ProducerRenders is the renders layer's producer version (§3.3).
@@ -145,7 +146,7 @@ func profileModule(j *job, verbose bool, out, progress io.Writer) (store.RunStat
 	}
 	extra := []string{"--exclude=" + jsIgnore}
 	if tool == "jest" {
-		ignore, _, err := jestIgnorePatterns(dir, j.env.Root)
+		ignore, err := testrun.JestIgnorePatterns(dir, j.env.Root)
 		if err != nil {
 			return store.RunError, err.Error(), nil
 		}

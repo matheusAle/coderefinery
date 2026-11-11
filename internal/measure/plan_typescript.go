@@ -14,13 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
@@ -63,36 +61,12 @@ func (typescript) Plan(env Env) (*Plan, error) {
 		wrapper := filepath.Join(env.Out, "jest-junit-reporter.cjs")
 		junit := testrun.NodeModule(dir, env.Root, "jest-junit")
 		run.Argv = jestReporterArgs(run.Argv, wrapper)
-		ignore, projects, err := jestIgnorePatterns(dir, env.Root)
-		if err != nil {
-			p.Hint = err.Error()
-			return p, nil
-		}
 		prepare := p.Prepare
-		if user := jestUserConfig(dir); projects > 1 && user != "" {
-			// C1: the CLI list would replace every project's own; a generated
-			// config appends .coderefinery to each project's list instead.
-			generated := filepath.Join(env.Out, "jest-projects.config.cjs")
-			run.Argv = append(run.Argv, "--config="+generated)
-			p.Prepare = func() error {
-				if err := prepare(); err != nil {
-					return err
-				}
-				if err := writeJestWrapper(wrapper, junit); err != nil {
-					return err
-				}
-				return os.WriteFile(generated, []byte(testrun.JestProjectsConfig(user, dir)), 0o666)
+		p.Prepare = func() error {
+			if err := prepare(); err != nil {
+				return err
 			}
-		} else {
-			for _, pat := range ignore {
-				run.Argv = append(run.Argv, "--testPathIgnorePatterns="+pat)
-			}
-			p.Prepare = func() error {
-				if err := prepare(); err != nil {
-					return err
-				}
-				return writeJestWrapper(wrapper, junit)
-			}
+			return writeJestWrapper(wrapper, junit)
 		}
 		p.Mutate = nodeMutate(p.Tool, env.Module.Rel, func(argv []string) []string {
 			_ = writeJestWrapper(wrapper, junit) // a later measure may carry the results and skip Prepare
@@ -142,76 +116,18 @@ func writeJestWrapper(path, junit string) error {
 	return os.WriteFile(path, []byte(testrun.JestJUnitWrapper(junit)), 0o666)
 }
 
-// jestUserConfig is the config file Jest loads in dir (a script's --config
-// is not looked for), "" when there is none or it is TypeScript.
-func jestUserConfig(dir string) string {
-	for _, name := range []string{"jest.config.js", "jest.config.cjs", "jest.config.mjs", "jest.config.json"} {
-		if discover.IsFile(filepath.Join(dir, name)) {
-			return filepath.Join(dir, name)
-		}
-	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
-		var pkg struct {
-			Jest json.RawMessage `json:"jest"`
-		}
-		if json.Unmarshal(raw, &pkg) == nil && len(pkg.Jest) > 0 {
-			return filepath.Join(dir, "package.json")
-		}
-	}
-	return ""
-}
-
-// jestIgnorePatterns is the first project's resolved testPathIgnorePatterns
-// plus .coderefinery (Jest's CLI list replaces the config's), and how many
-// projects the config has.
-func jestIgnorePatterns(dir, root string) ([]string, int, error) {
-	show, err := react.JestShowConfig(dir, root)
-	if err != nil {
-		return nil, 0, err
-	}
-	var sc struct {
-		Configs []struct {
-			TestPathIgnorePatterns []string `json:"testPathIgnorePatterns"`
-		} `json:"configs"`
-	}
-	if err := json.Unmarshal(show, &sc); err != nil || len(sc.Configs) == 0 {
-		return nil, 0, fmt.Errorf("cannot read jest --showConfig in %s", dir)
-	}
-	// anchored: Jest matches absolute paths, and a mutation worker lives under .coderefinery
-	return append(sc.Configs[0].TestPathIgnorePatterns, `<rootDir>/\.coderefinery/`), len(sc.Configs), nil
-}
-
 // nodeMutate is `npm test` with the runner's JUnit reporter writing to the
 // worker's results file, narrowed to the test files of the selected ids
 // (module-relative; Jest takes regexps). The files go before the reporter
 // options: Jest's array options would swallow later positionals. adjust
 // rewrites the argv (Jest's wrapper).
 func nodeMutate(runner, rel string, adjust func([]string) []string) *MutateCommand {
-	prefix := modulePrefix(rel)
 	// Mocha adds positional files to its configured spec (the script's globs or
 	// .mocharc's spec) instead of replacing it: a file cannot narrow it, so
 	// every Mocha mutant runs the whole suite.
-	selects := runner != "mocha"
-	return &MutateCommand{Tool: runner, Selects: selects, Command: func(_, results string, tests []string) testplan.Command {
+	return &MutateCommand{Tool: runner, Selects: runner != "mocha", Command: func(_, results string, tests []string) testplan.Command {
 		args, env := testrun.NodeReporter(runner, results)
-		argv := []string{"npm", "test", "--"}
-		seen := map[string]bool{}
-		for _, id := range tests {
-			if !selects {
-				break
-			}
-			file, _, _ := strings.Cut(id, "::")
-			file = strings.TrimPrefix(file, prefix)
-			if file == "" || seen[file] {
-				continue
-			}
-			seen[file] = true
-			if runner == "jest" {
-				file = regexp.QuoteMeta(file)
-			}
-			argv = append(argv, file)
-		}
-		argv = append(argv, args...)
+		argv := append(append([]string{"npm", "test", "--"}, testplan.NodeTestFiles(runner, rel, tests)...), args...)
 		if adjust != nil {
 			argv = adjust(argv)
 		}
@@ -299,17 +215,15 @@ func nodeTestPlan(env Env, script string) *Plan {
 	p.Toolchain = "node " + strings.TrimSpace(string(version))
 	p.Inputs = lockfiles(env.Root, env.Module.Dir)
 	fields := strings.Fields(script)
-	reporters := []string{"--test-reporter=junit", "--test-reporter-destination=" + p.Results,
-		"--test-reporter=spec", "--test-reporter-destination=stderr"}
 	lcov := filepath.Join(env.Out, "coverage", "lcov.info")
-	argv := append([]string{"node"}, reporters...)
 	if env.Level.Coverage {
-		argv = append(argv, "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination="+lcov)
 		prefix := modulePrefix(env.Module.Rel)
 		p.Coverage = func() (*Coverage, error) { return loadNodeLcov(lcov, env.Module.Dir, prefix) }
+	} else {
+		lcov = ""
 	}
-	p.Steps = []Step{{Argv: append(argv, fields[1:]...)}}
-	p.Prepare = func() error { return os.MkdirAll(filepath.Dir(lcov), 0o777) }
+	p.Steps = []Step{{Argv: append(append([]string{"node"}, nodeTestArgs(p.Results, lcov)...), fields[1:]...)}}
+	p.Prepare = func() error { return os.MkdirAll(filepath.Join(env.Out, "coverage"), 0o777) }
 	p.Mutate = &MutateCommand{Tool: "node", Command: func(_, results string, _ []string) testplan.Command {
 		return testplan.Command{Argv: append([]string{"node", "--test-reporter=junit", "--test-reporter-destination=" + results}, fields[1:]...)}
 	}}
@@ -317,6 +231,18 @@ func nodeTestPlan(env Env, script string) *Plan {
 		p.Note = "node:test has no per-test collector: level 0 data only"
 	}
 	return p
+}
+
+// nodeTestArgs are node's options (they go before the test files) for
+// node --test: the junit reporter writing results, the spec reporter on
+// stderr and, with lcov (not ""), V8 coverage through the lcov reporter.
+func nodeTestArgs(results, lcov string) []string {
+	args := []string{"--test-reporter=junit", "--test-reporter-destination=" + results,
+		"--test-reporter=spec", "--test-reporter-destination=stderr"}
+	if lcov != "" {
+		args = append(args, "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination="+lcov)
+	}
+	return args
 }
 
 // loadNodeLcov reads node's lcov report: lines and its BRDA branch counts

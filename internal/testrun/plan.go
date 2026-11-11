@@ -12,6 +12,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
@@ -56,6 +57,7 @@ type plan struct {
 	footprints  func() (*footprint.Doc, error) // --footprints: the standard file, nil when the language has no collector
 	prepare     []func() error                 // setup writes (collectors, generated configs), run before the steps
 	note        string                         // how the plan adapted to the project (one line)
+	jest        JestRun                        // a Jest run's generated config or flags (jestConfig)
 }
 
 // setup defers a setup write to before the steps: building a plan only
@@ -216,36 +218,46 @@ func nodePlan(p *plan, root string, noCov, footprints bool) {
 	if !noCov {
 		p.coverageRep, p.granularity = filepath.Join(cd, "coverage-final.json"), "branch"
 		p.cleanup = []string{filepath.Join(cd, "coverage-final.json"), filepath.Join(cd, "lcov.info")}
-		switch runner {
-		case "vitest":
-			vitest := nodeModule(p.dir, root, "vitest")
-			if nodeModule(p.dir, root, "@vitest/coverage-v8") == "" && nodeModule(p.dir, root, "@vitest/coverage-istanbul") == "" {
-				version := packageVersion(vitest)
-				if version == "" {
-					version = "latest"
-				}
-				p.hint = "install the Vitest coverage provider: npm i -D @vitest/coverage-v8@" + version
-				return
-			}
-			args = append(args, "--coverage", "--coverage.reporter=json", "--coverage.reporter=lcov",
-				"--coverage.reportsDirectory="+cd, "--coverage.reportOnFailure=true")
-			if atLeast(packageVersion(vitest), 3, 2) {
-				args = append(args, "--coverage.experimentalAstAwareRemapping=true")
-			}
-		case "jest":
-			args = append(args, "--coverage", "--coverageReporters=json", "--coverageReporters=lcov", "--coverageDirectory="+cd)
-		case "mocha":
-			if nodeModule(p.dir, root, "c8") == "" {
-				p.hint = "install c8: npm i -D c8"
-				return
-			}
-			args = append([]string{"npx", "--no-install", "c8", "--reporter=json", "--reporter=lcov", "--reports-dir=" + cd}, args...)
+		before, cov, hint := NodeCoverage(runner, p.dir, root, cd)
+		if hint != "" {
+			p.hint = hint
+			return
 		}
+		args = append(append(before, args...), cov...)
 	}
 	p.steps = []step{{argv: args, env: env}}
+	if runner == "jest" {
+		jestConfig(p, root, footprints)
+	}
 	if footprints && p.hint == "" {
 		nodeFootprints(p, root, runner)
 	}
+}
+
+// jestConfig gives the Jest run coderefinery's own ignore pattern and, with
+// footprints, the per-test hook's setup file (JestRunIn).
+func jestConfig(p *plan, root string, footprints bool) {
+	setup := ""
+	if footprints {
+		setup = JestSetupFile(footprint.NewJSFiles(p.out))
+	}
+	jr, err := JestRunIn(p.dir, root, JestUserConfig(p.dir), p.out, setup, nil)
+	if err != nil {
+		p.hint = err.Error()
+		return
+	}
+	p.jest = jr
+	run := &p.steps[0]
+	run.argv = append(run.argv, jr.hookArgs()...)
+	p.setup(func() error { return react.WriteGenerated(jr.Files) })
+}
+
+// hookArgs are the flags that put the JestRun on a Jest command line.
+func (jr JestRun) hookArgs() []string {
+	if jr.Config != "" {
+		return append([]string{"--config=" + jr.Config}, jr.Args...)
+	}
+	return jr.Args
 }
 
 func copyFile(src, dst string) error {

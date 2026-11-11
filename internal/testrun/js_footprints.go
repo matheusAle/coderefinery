@@ -57,28 +57,14 @@ func nodeFootprints(p *plan, root, runner string) {
 }
 
 // jest: the hook diffs `__coverage__` (babel-plugin-istanbul) per test in
-// the normal run. Jest's CLI list replaces setupFilesAfterEnv, so the
-// user's entries are passed back first.
+// the normal run, which jestConfig already pointed at the setup file (a
+// generated config wrapping the user's, or CLI flags).
 func (c *jsCollector) jest() error {
-	show, err := react.JestShowConfig(c.p.dir, c.root)
-	if err != nil {
-		return err
-	}
-	_, after, err := react.JestSetupLists(show)
-	if err != nil {
-		return err
-	}
-	setup := filepath.Join(c.files.Dir, "setup.jest.cjs")
+	setup := JestSetupFile(c.files)
 	c.p.setup(func() error { return c.files.Install(map[string]string{setup: c.files.JestSetup()}) })
-	hook := []string{"--coverageProvider=babel"}
-	for _, f := range append(after, setup) {
-		hook = append(hook, "--setupFilesAfterEnv", f)
-	}
-	run := &c.p.steps[0]
-	run.argv = append(run.argv, hook...)
 	c.tool = "jest " + packageVersion(nodeModule(c.p.dir, c.root, "jest")) + " (babel-plugin-istanbul, per-test hook)"
 	c.final = c.p.coverageRep
-	c.rerun = append(append(react.NodeBin(c.p.dir, c.root, "jest"), "--ci", "--coverage", "--coverageReporters=json"), hook...)
+	c.rerun = append(append(react.NodeBin(c.p.dir, c.root, "jest"), "--ci", "--coverage", "--coverageReporters=json"), c.p.jest.hookArgs()...)
 	return nil
 }
 
@@ -86,19 +72,15 @@ func (c *jsCollector) jest() error {
 // `__VITEST_COVERAGE__` in the run itself (Vitest started on the generated
 // config); with coverage-v8 only, the normal run stays as is and a second
 // run takes V8 precise coverage per test (it would starve Vitest's own
-// report), converted by the project's ast-v8-to-istanbul.
+// report), converted by the project's ast-v8-to-istanbul (VitestPerTest).
 func (c *jsCollector) vitest() error {
-	vitest := nodeModule(c.p.dir, c.root, "vitest")
-	version := packageVersion(vitest)
-	c.v8 = nodeModule(c.p.dir, c.root, "@vitest/coverage-istanbul") == ""
-	if v8 := nodeModule(c.p.dir, c.root, "@vitest/coverage-v8"); c.v8 && (v8 == "" || !atLeast(version, 3, 2) || nodeModule(v8, c.root, "ast-v8-to-istanbul") == "") {
-		return fmt.Errorf("Vitest %s has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@%s", version, version)
+	v8, version, err := VitestPerTest(c.p.dir, c.root)
+	if err != nil {
+		return err
 	}
-	setup, config := filepath.Join(c.files.Dir, "setup.vitest.mjs"), filepath.Join(c.files.Dir, "vitest.config.mjs")
-	c.p.setup(func() error {
-		return c.files.Install(map[string]string{setup: c.files.VitestSetup(c.p.dir, c.v8),
-			config: react.ExtendVitestConfig("measure --per-test", react.VitestUserConfig(c.p.dir), setup)})
-	})
+	c.v8 = v8
+	config, write := VitestHookFiles(c.files, c.p.dir, react.VitestUserConfig(c.p.dir), v8)
+	c.p.setup(func() error { return c.files.Install(write) })
 	bin := append(react.NodeBin(c.p.dir, c.root, "vitest"), "run", "--config", config, "--root", c.p.dir)
 	if c.v8 {
 		c.tool = "vitest " + version + " (v8 + ast-v8-to-istanbul, per-test hook)"
@@ -112,12 +94,10 @@ func (c *jsCollector) vitest() error {
 	}
 	c.tool = "vitest " + version + " (istanbul, per-test hook)"
 	c.final = c.p.coverageRep
-	coverage := []string{"--coverage.enabled=true", "--coverage.provider=istanbul"}
-	c.rerun = append(append([]string(nil), bin...), append(coverage, "--coverage.reporter=json")...)
+	c.rerun = append(append(append([]string(nil), bin...), vitestIstanbul...), "--coverage.reporter=json")
 	run := &c.p.steps[0]
 	reporter, _ := NodeReporter("vitest", c.p.results)
-	run.argv = append(append(append([]string(nil), bin...), reporter...), append(coverage, "--coverage.reporter=json",
-		"--coverage.reporter=lcov", "--coverage.reportsDirectory="+c.p.covDir(), "--coverage.reportOnFailure=true")...)
+	run.argv = append(append(append([]string(nil), bin...), reporter...), VitestIstanbulArgs(c.p.covDir())...)
 	return nil
 }
 
