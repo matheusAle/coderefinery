@@ -57,7 +57,7 @@ func TestRustPlanMeasuresAWorkspaceFromItsRoot(t *testing.T) {
 	if it == nil || !reflect.DeepEqual(it.Targets, []footprint.Target{{File: "crates/calc/src/ops.rs", Line: 6, Name: "new"}, {File: "crates/calc/src/ops.rs", Line: 10, Name: "add"}}) {
 		t.Errorf("the integration test targets ops through the re-export: %+v", it)
 	}
-	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); !strings.HasPrefix(got, "cargo nextest run --workspace --no-fail-fast --config-file ") || r.plan.Mutate.ReportFile != "target/nextest/coderefinery/junit.xml" {
+	if got := strings.Join(r.plan.Mutate.Command(root, "", nil).Argv, " "); !strings.HasPrefix(got, "cargo nextest run --workspace --no-fail-fast --no-tests=pass --config-file ") || r.plan.Mutate.ReportFile != "target/nextest/coderefinery/junit.xml" {
 		t.Errorf("mutate %q", got)
 	}
 	narrowed := strings.Join(r.plan.Mutate.Command(root, "", []string{"tests/ops.rs::adds"}).Argv, " ")

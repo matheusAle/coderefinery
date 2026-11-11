@@ -94,9 +94,11 @@ func KaochaReporter(dir, results string) ([]string, string) {
 // JUnit file lands in <target>/nextest/coderefinery/junit.xml. A Rust module
 // is its cargo workspace, so every member runs: without --workspace a root
 // Cargo.toml that is also a package runs only that package (ripgrep: 437 of
-// 1208 tests).
+// 1208 tests). --no-tests=pass: a workspace with no tests is a run of zero
+// tests, not nextest's exit 4 (a non-zero exit with no failing case is a
+// failed run).
 func NextestArgs(config string) []string {
-	return []string{"--workspace", "--no-fail-fast", "--config-file", config, "--profile", "coderefinery"}
+	return []string{"--workspace", "--no-fail-fast", "--no-tests=pass", "--config-file", config, "--profile", "coderefinery"}
 }
 
 // JestJUnitWrapper is a reporter module (CommonJS) around the project's

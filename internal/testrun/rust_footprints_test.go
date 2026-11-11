@@ -54,7 +54,7 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
 	}
 	cov := filepath.Join(root, ".coderefinery", "work", "raw", "rust", "shop", "coverage")
-	if want := []string{"cargo", "nextest", "run", "--workspace", "--no-fail-fast", "--config-file", filepath.Join(cov, "nextest.toml"), "--profile", "coderefinery"}; !reflect.DeepEqual(p.steps[0].argv, want) {
+	if want := []string{"cargo", "nextest", "run", "--workspace", "--no-fail-fast", "--no-tests=pass", "--config-file", filepath.Join(cov, "nextest.toml"), "--profile", "coderefinery"}; !reflect.DeepEqual(p.steps[0].argv, want) {
 		t.Errorf("argv %v", p.steps[0].argv)
 	}
 	build := filepath.Join(m.dir, "target", RustFootprintTarget)
