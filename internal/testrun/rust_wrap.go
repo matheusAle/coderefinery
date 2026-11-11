@@ -50,10 +50,6 @@ func (w *RustWrap) Footprints(root string) (*footprint.Doc, error) {
 	return footprint.BuildRust(root, w.run, w.Report)
 }
 
-// RustHint names the Rust tool a wrapped run needs and is missing ("" when
-// none is): cargo-nextest, and cargo-llvm-cov with coverage.
-func RustHint(coverage bool) string { return rustToolsHint(coverage) }
-
 // WrapRust wraps inv (runner "cargo test" or "cargo nextest", its argv
 // without leading K=V) for level and sel. It writes what the run needs
 // under inv.CoverageDir: the nextest tool config that sends the JUnit file
