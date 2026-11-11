@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -12,18 +13,41 @@ import (
 )
 
 func init() {
-	register(&command{name: "measure", usage: measureUsage, run: runMeasure, flags: []Flag{
+	register(&command{name: "measure", usage: measureUsage, run: runMeasure, takesCommand: true, flags: []Flag{
 		{Name: "per-test", Kind: Bool}, {Name: "mutants", Kind: Optional, Default: measure.MutantsChanged},
 		{Name: "lines", Kind: Value}, {Name: "include-uncovered", Kind: Bool}, {Name: "renders", Kind: Bool},
 		{Name: "repeat", Kind: Value}, {Name: "changed", Kind: Bool}, {Name: "base", Kind: Value}, {Name: "base-bundle", Kind: Value},
 		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "test-command", Kind: Value}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
-		{Name: "keep-raw", Kind: Bool}}})
+		{Name: "keep-raw", Kind: Bool},
+		{Name: "project", Kind: Value}, {Name: "suite", Kind: Value}, {Name: "kind", Kind: Value}, {Name: "affected", Kind: Bool},
+		{Name: "gate", Kind: OptionalList}, {Name: "record", Kind: Bool}}})
 }
 
-const measureUsage = `Usage: coderefinery measure [flags] [path|filter ...]
+// callFlags are the flags of a (project, suite) call: they need --suite.
+var callFlags = []string{"project", "kind", "affected", "gate", "record"}
 
-Run each module's tests once and store what they do in .coderefinery/coderefinery.db.
+const measureUsage = `Usage: coderefinery measure [flags] [path|filter ...]
+       coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
+                            [--base REF] [--affected] [--gate [KEY=VALUE]] [--record]
+                            [level and mutant flags] -- <command> [args...]
+
+The second form measures one suite of one project with the test command after --
+(docs/design-monorepo.md §4). It is not implemented yet: it validates the call,
+names the runner it recognises and exits 1.
+
+  --project DIR          the project dir, relative to the root (default .): the
+                         command's working directory
+  --suite NAME           the suite's name, [a-z0-9][a-z0-9_.-]*
+  --kind K               unit, integration or e2e for every test of the suite
+                         (default: inferred per file); e2e is never mutated
+  --affected             run only the tests the change since --base can affect
+  --gate [KEY=VALUE]     judge the suite against the gates; KEY=VALUE overrides one
+                         gates key (--gate coverage.min=80); repeatable
+  --record               append this call's history line
+
+Without --suite, measure runs each module's tests once and stores what they do in
+the store (.coderefinery/coderefinery.db unless --store says otherwise).
 A module whose inputs (its files, lockfiles, toolchain versions) are unchanged since a
 stored run is reused, not re-run. Levels are cumulative data:
 
@@ -87,6 +111,39 @@ func runMeasure(ctx context.Context, c *Context) int {
 	return rep.Exit
 }
 
+// measureCall is the (project, suite) call of the flags, nil without
+// --suite. The call's flags or a command after -- without --suite is a
+// usage error; measure.Run validates the rest of the call.
+func measureCall(c *Context) (*measure.Call, error) {
+	f := c.Flags
+	suite, ok := f["suite"]
+	if !ok {
+		for _, name := range callFlags {
+			if _, given := f[name]; given {
+				return nil, &usageError{"--" + name + " needs --suite: " + measure.NeedsCall}
+			}
+		}
+		if len(c.Command) > 0 {
+			return nil, &usageError{"a command after -- needs --suite: " + measure.NeedsCall}
+		}
+		return nil, nil
+	}
+	call := &measure.Call{Project: ".", Suite: suite, Kind: f["kind"], Command: c.Command,
+		Affected: f["affected"] == "true", Record: f["record"] == "true"}
+	if v, given := f["project"]; given {
+		call.Project = filepath.ToSlash(v)
+	}
+	if overrides, given := c.Lists["gate"]; given {
+		call.Gate = &measure.Gate{}
+		for _, kv := range overrides {
+			if kv != "" {
+				call.Gate.Overrides = append(call.Gate.Overrides, kv)
+			}
+		}
+	}
+	return call, nil
+}
+
 // measureOptions turns the parsed flags into measure.Options.
 func measureOptions(c *Context) (measure.Options, error) {
 	f := c.Flags
@@ -100,6 +157,11 @@ func measureOptions(c *Context) (measure.Options, error) {
 			return opts, &usageError{"--base needs a ref"}
 		}
 		opts.Base = v
+	}
+	if call, err := measureCall(c); err != nil {
+		return opts, err
+	} else if call != nil {
+		call.Base, opts.Base, opts.Call = opts.Base, "", call
 	}
 	if v, ok := f["base-bundle"]; ok {
 		if v == "" {

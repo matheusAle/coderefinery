@@ -28,8 +28,12 @@ const (
 
 // Options is a parsed `coderefinery measure`.
 type Options struct {
-	Root             string // absolute
-	Config           config.Config
+	Root   string // absolute
+	Config config.Config
+	// Call is the (project, suite) call (--suite given); nil runs every
+	// module as before suites, so every existing caller keeps working
+	// until P2 makes the call required.
+	Call             *Call
 	Positionals      []string
 	PerTest          bool
 	Mutants          string // "", MutantsChanged, MutantsAll
@@ -298,6 +302,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	root := discover.Resolve(opts.Root)
 	if !discover.IsDir(root) {
 		return nil, &UsageError{"--root " + opts.Root + " is not a directory"}
+	}
+	if opts.Call != nil {
+		if err := opts.Call.validate(root, opts); err != nil {
+			return nil, err
+		}
+		return nil, opts.Call.notYet()
 	}
 	opts.Root = root
 	tree, err := ReadTree(root)
