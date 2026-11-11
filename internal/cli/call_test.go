@@ -77,6 +77,7 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --project apps/api -- go test ./...", `--project "apps/api" is not a dir under the root`},
 		{"measure --suite unit --project ../x -- go test ./...", `--project "../x" is not a dir under the root`},
 		{"measure --suite unit --project apps/web/price.js -- go test ./...", `--project "apps/web/price.js" is not a dir under the root`},
+		{"measure --suite unit --project ./apps/web/ -- go test ./...", "measure --suite is not implemented yet (P2): apps/web unit would run go test;"},
 		{"measure --suite unit --kind smoke -- go test ./...", `--kind needs unit, integration or e2e, got "smoke"`},
 		{"measure --suite unit --affected -- go test ./...", "--affected needs --base REF"},
 		{"measure --suite e2e --kind e2e --mutants -- npx playwright test", "--kind e2e is never mutated: drop --mutants (and --lines)"},

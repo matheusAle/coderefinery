@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -131,7 +132,7 @@ func measureCall(c *Context) (*measure.Call, error) {
 	call := &measure.Call{Project: ".", Suite: suite, Kind: f["kind"], Command: c.Command,
 		Affected: f["affected"] == "true", Record: f["record"] == "true"}
 	if v, given := f["project"]; given {
-		call.Project = filepath.ToSlash(v)
+		call.Project = path.Clean(filepath.ToSlash(v)) // apps/web/ and ./apps/web name apps/web
 	}
 	if overrides, given := c.Lists["gate"]; given {
 		call.Gate = &measure.Gate{}
