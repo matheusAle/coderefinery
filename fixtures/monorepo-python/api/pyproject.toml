@@ -1,0 +1,14 @@
+[project]
+name = "mapi"
+version = "0.0.1"
+dependencies = ["mcore"]
+
+[tool.uv.sources]
+mcore = { workspace = true }
+
+# `uv sync` would install mcore editable; without it, pythonpath makes the sibling importable.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../core/src"]
+addopts = "-m 'not integration'"
+markers = ["integration: needs the whole checkout flow, deselected by default"]

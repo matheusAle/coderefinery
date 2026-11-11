@@ -19,6 +19,7 @@ fi
 ln -sfn "$TESTS_VENV" "$F/python-tests/.venv"
 ln -sfn "$TESTS_VENV" "$F/python-footprints/.venv"
 ln -sfn "$TESTS_VENV" "$F/python-setup/.venv"
+ln -sfn "$TESTS_VENV" "$F/monorepo-python/.venv"
 for d in ts-tests js-jest-tests monorepo-jest monorepo-js react ts-footprints js-footprints; do
   if [ -f "$F/$d/package-lock.json" ]; then (cd "$F/$d" && npm ci --no-audit --no-fund); fi
 done
@@ -32,6 +33,9 @@ rm -rf python-footprints/.pytest_cache python-footprints/.metrics python-footpri
 find python-setup -name '*.pyc' -delete
 find python-setup -name __pycache__ -type d -empty -delete
 rm -rf python-setup/.pytest_cache python-setup/.metrics python-setup/target python-setup/.coderefinery
+find monorepo-python -name "*.pyc" -delete
+find monorepo-python -name __pycache__ -type d -empty -delete
+rm -rf monorepo-python/.pytest_cache monorepo-python/api/.pytest_cache monorepo-python/core/.pytest_cache monorepo-python/.metrics monorepo-python/target monorepo-python/.coverage
 rm -rf go-tests/.metrics go-tests/target
 rm -rf go-footprints/.metrics go-footprints/target
 rm -rf ts-tests/.metrics ts-tests/target ts-tests/coverage ts-tests/node_modules/.vite
