@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testrun"
@@ -35,7 +36,7 @@ func newAttribution(root, path, language string, plan Command, cwd, testCommand 
 	if testCommand != "" {
 		a.noReport = "--test-command must write JUnit XML or go test -json to $CODEREFINERY_RESULTS"
 		a.build = func(results string, _ []string) Command {
-			return Command{Shell: testCommand, Env: []string{"CODEREFINERY_RESULTS=" + results}}
+			return Command{Shell: testCommand, Env: runner.Contract(results, "", nil)}
 		}
 		return a, ""
 	}
