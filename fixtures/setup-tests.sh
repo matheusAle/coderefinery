@@ -19,7 +19,7 @@ fi
 ln -sfn "$TESTS_VENV" "$F/python-tests/.venv"
 ln -sfn "$TESTS_VENV" "$F/python-footprints/.venv"
 ln -sfn "$TESTS_VENV" "$F/python-setup/.venv"
-for d in ts-tests js-jest-tests monorepo-jest react ts-footprints js-footprints; do
+for d in ts-tests js-jest-tests monorepo-jest monorepo-js react ts-footprints js-footprints; do
   if [ -f "$F/$d/package-lock.json" ]; then (cd "$F/$d" && npm ci --no-audit --no-fund); fi
 done
 cd "$F" || exit 1
@@ -37,6 +37,7 @@ rm -rf go-footprints/.metrics go-footprints/target
 rm -rf ts-tests/.metrics ts-tests/target ts-tests/coverage ts-tests/node_modules/.vite
 rm -rf js-jest-tests/.metrics js-jest-tests/target js-jest-tests/coverage
 rm -rf monorepo-jest/.metrics monorepo-jest/target monorepo-jest/coverage
+rm -rf monorepo-js/.metrics monorepo-js/target monorepo-js/coverage monorepo-js/apps/web/coverage monorepo-js/packages/core/coverage monorepo-js/node_modules/.vite
 rm -rf react/.metrics react/target react/coverage react/node_modules/.vite
 rm -rf ts-footprints/.metrics ts-footprints/target ts-footprints/coverage ts-footprints/node_modules/.vite
 rm -rf js-footprints/.metrics js-footprints/target js-footprints/coverage

@@ -1,0 +1,12 @@
+{
+  "name": "@m/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@m/core": "*"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}
