@@ -92,7 +92,51 @@ func JavaTestArgs(ids []string) []string {
 	if len(classes) == 0 {
 		return nil
 	}
-	return []string{"-Dtest=" + strings.Join(sortedSet(classes), ","), "-Dsurefire.failIfNoSpecifiedTests=false"}
+	return SurefireArgs(sortedSet(classes))
+}
+
+// SurefireArgs runs only the specs (`-Dtest=A,B#m`), with
+// failIfNoSpecifiedTests off so a reactor module without them still passes.
+func SurefireArgs(specs []string) []string {
+	return []string{"-Dtest=" + strings.Join(specs, ","), "-Dsurefire.failIfNoSpecifiedTests=false"}
+}
+
+// FailsafeArgs is SurefireArgs for Failsafe's integration tests (`-Dit.test`).
+func FailsafeArgs(specs []string) []string {
+	return []string{"-Dit.test=" + strings.Join(specs, ","), "-Dfailsafe.failIfNoSpecifiedTests=false"}
+}
+
+// JavaTestSpecs are the Surefire / Failsafe `-Dtest` specs of the ids and
+// test files (sorted): Class#m1+m2 for the selected methods of a plain id
+// (<file>::<Class>::<method>), the whole class for a test file and for an
+// id it cannot name a method of (nested classes, parameters). Gradle's
+// --tests takes the same specs as Class.m1 (gradle.go).
+func JavaTestSpecs(ids, files []string) []string {
+	whole := map[string]bool{}
+	methods := map[string][]string{}
+	for _, f := range files {
+		whole[strings.TrimSuffix(path.Base(f), ".java")] = true
+	}
+	for _, id := range ids {
+		parts := idParts(id)
+		class := strings.TrimSuffix(path.Base(parts[0]), ".java")
+		if len(parts) != 3 || strings.ContainsAny(parts[1]+parts[2], "$([ ") || parts[1] != class {
+			if args := JavaTestArgs([]string{id}); args != nil {
+				whole[strings.TrimPrefix(args[0], "-Dtest=")] = true
+			}
+			continue
+		}
+		methods[class] = append(methods[class], parts[2])
+	}
+	specs := sortedSet(whole)
+	for class, ms := range methods {
+		if !whole[class] {
+			sort.Strings(ms)
+			specs = append(specs, class+"#"+strings.Join(ms, "+"))
+		}
+	}
+	sort.Strings(specs)
+	return specs
 }
 
 // RustFilterArgs is a nextest filterset of exact test names. A nextest id
