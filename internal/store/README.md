@@ -1,6 +1,8 @@
 # internal/store — schema v5 (v1 frozen on Day 0)
 
-The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db`, SQLite through
+The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db` by default, or the file
+`Options.Path` names (the CLI resolves `--store` > `$CODEREFINERY_STORE` > `store.path`; history,
+decisions and work files stay under the root), SQLite through
 `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`). It is a cache: delete it and the next `measure`
 rebuilds it; history and decisions re-import from their JSONL files. Only this package may import
 `database/sql` or the driver (`imports_test.go`); everyone else uses the typed API below.
