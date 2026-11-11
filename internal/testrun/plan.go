@@ -45,6 +45,7 @@ type plan struct {
 	module
 	tool        string
 	out         string // the module's raw dir: .coderefinery/work/raw/<lang>[/<slug>]
+	cov         string // the coverage dir; "" is out/coverage (a wrapped command's is the call's, design-monorepo §5.2)
 	results     string // the results file or dir under out
 	coverageRep string // main coverage report under out, "" without
 	granularity string
@@ -62,7 +63,12 @@ type plan struct {
 // probes, it never writes.
 func (p *plan) setup(fn func() error) { p.prepare = append(p.prepare, fn) }
 
-func (p *plan) covDir() string { return filepath.Join(p.out, "coverage") }
+func (p *plan) covDir() string {
+	if p.cov != "" {
+		return p.cov
+	}
+	return filepath.Join(p.out, "coverage")
+}
 
 func onPath(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
@@ -282,30 +288,11 @@ func javaPlan(p *plan, root string, noCov, footprints bool) {
 		}
 		reports := filepath.Join(p.dir, "target", "surefire-reports")
 		p.cleanup = append(p.cleanup, filepath.Join(reports, "TEST-*.xml"))
-		var own jacocoAgent
-		hasOwn := false
 		if !noCov {
-			own, hasOwn = javaOwnAgent(p.dir)
-		}
-		args := []string{"mvn", "-q"}
-		if !noCov && !hasOwn {
-			args = append(args, "org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent")
-		}
-		args = append(args, "test")
-		if !noCov {
-			report := "org.jacoco:jacoco-maven-plugin:0.8.12:report"
-			if hasOwn {
-				report = own.reportGoal()
-				p.note = "the project binds JaCoCo's prepare-agent: its agent is reused"
-			}
-			args = append(args, report)
 			p.coverageRep, p.granularity = filepath.Join(p.covDir(), "jacoco.xml"), "branch-count"
 			p.cleanup = append(p.cleanup, p.coverageRep)
 		}
-		args = append(args, "-Dmaven.test.failure.ignore=true", "-Dsurefire.skipAfterFailureCount=0")
-		if footprints && !noCov {
-			args = javaFootprints(p, root, args, own.PropertyName)
-		}
+		args := mavenArgs(p, root, []string{"mvn", "-q", "test"}, noCov, footprints, footprint.NewJavaFiles(p.out), "")
 		p.steps = []step{{argv: args}}
 		p.collect = func() error {
 			copyGlob(reports, "TEST-*.xml", p.results)
@@ -352,16 +339,15 @@ func javaPlan(p *plan, root string, noCov, footprints bool) {
 }
 
 // javaFootprints adds the collector (docs/design-footprints.md §6d): the
-// listener, compiled under the raw dir, on the test classpath; the JaCoCo
+// listener, compiled under files.Dir, on the test classpath; the JaCoCo
 // agent, extended through a composed argLine, writes into our exec file,
 // which the report goal reads.
-func javaFootprints(p *plan, root string, args []string, property string) []string {
+func javaFootprints(p *plan, root string, args []string, property string, files footprint.JavaFiles) []string {
 	javac := footprint.JavaCompiler()
 	if !onPath(javac) {
 		p.hint = "per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH"
 		return args
 	}
-	files := footprint.NewJavaFiles(p.out)
 	p.setup(func() error {
 		if err := files.Install(javac); err != nil {
 			return fmt.Errorf("cannot set up per-test footprints: %v", err)

@@ -62,8 +62,12 @@ type JavaFiles struct {
 
 // NewJavaFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewJavaFiles(out string) JavaFiles {
-	dir := filepath.Join(out, "footprints")
-	cov := filepath.Join(out, "coverage")
+	return JavaFilesAt(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
+}
+
+// JavaFilesAt lays the listener out under dir and the agent's outputs
+// under cov (a wrapped command's coverage dir, design-monorepo §5.2).
+func JavaFilesAt(dir, cov string) JavaFiles {
 	return JavaFiles{Dir: dir, Classes: filepath.Join(dir, "classes"), Cov: cov, Exec: filepath.Join(cov, "jacoco.exec"),
 		Runtime: filepath.Join(cov, "runtime.txt"), Map: filepath.Join(cov, "probes.txt")}
 }
