@@ -95,10 +95,8 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		return nil, err
 	}
 	args := append([]string(nil), head...)
-	for _, f := range nextestRunArgs {
-		if !hasFlag(head, flagFamily[strings.SplitN(f, "=", 2)[0]]...) {
-			args = append(args, f)
-		}
+	if !hasFlag(head, "--no-tests") {
+		args = append(args, nextestNoTests)
 	}
 	args = append(args, "--tool-config-file", NextestProfile+":"+config)
 	if !userProfile {
@@ -127,8 +125,12 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		w.run, w.Env = c.run, c.env
 		w.Argv = append(append([]string{prog, "nextest", "run"}, args...), tail...)
 	case level.Coverage:
-		// --ignore-run-fail: a failing test is in the results, the report still comes
-		args = append(args, "--ignore-run-fail", "--json", "--output-path", w.Report)
+		// --ignore-run-fail: a failing test is in the results, the report still
+		// comes; it excludes the fail-fast flags, which the user's own win
+		if !hasFlag(head, "--fail-fast", "--no-fail-fast", "--max-fail") {
+			args = append(args, "--ignore-run-fail")
+		}
+		args = append(args, "--json", "--output-path", w.Report)
 		w.Argv = append(append([]string{prog, "llvm-cov", "nextest"}, args...), tail...)
 	default:
 		w.Argv = append(append([]string{prog, "nextest", "run"}, args...), tail...)
@@ -136,16 +138,12 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 	return w, nil
 }
 
-// NextestJUnitConfig is a nextest tool config that writes profile's JUnit
-// file to path. The profile inherits the repo's default one.
+// NextestJUnitConfig is a nextest tool config that runs profile without
+// fail-fast (the repo's own config wins) and writes its JUnit file to path.
+// The profile inherits the repo's default one.
 func NextestJUnitConfig(profile, path string) string {
-	return "[profile." + strconv.Quote(profile) + ".junit]\npath = " + strconv.Quote(path) + "\n"
-}
-
-// flagFamily are the flags that settle what a flag of nextestRunArgs sets.
-var flagFamily = map[string][]string{
-	"--no-fail-fast": {"--no-fail-fast", "--fail-fast", "--max-fail"},
-	"--no-tests":     {"--no-tests"},
+	key := "[profile." + strconv.Quote(profile)
+	return key + "]\nfail-fast = false\n\n" + key + ".junit]\npath = " + strconv.Quote(path) + "\n"
 }
 
 // hasFlag reports whether args hold one of the flags ("--name", "--name=v",
