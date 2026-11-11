@@ -20,11 +20,31 @@ import (
 //go:embed python/coderefinery_select.py
 var pythonSelectPlugin []byte
 
+// pytestSelectPlugin is the selection plugin's module name.
+const pytestSelectPlugin = "coderefinery_select"
+
 // pythonSelect loads the selection plugin (collection stays whole, only the
 // selected items run) on the run step; ids and files are rootdir-relative
 // (the module dir).
 func pythonSelect(p *Plan, env Env, dir string, keys, files []string) {
-	prefix := modulePrefix(env.Module.Rel)
+	args, selEnv, write := pytestSelect(dir, env.Out, modulePrefix(env.Module.Rel), keys, files)
+	prepare := p.Prepare
+	p.Prepare = func() error {
+		if err := prepare(); err != nil {
+			return err
+		}
+		return write()
+	}
+	run := &p.Steps[0]
+	run.Argv = append(run.Argv, args...)
+	run.Env = append(run.Env, selEnv...)
+}
+
+// pytestSelect is the selection plugin's pytest arguments and environment
+// (the plugin's import path is the caller's), and write, which installs
+// the plugin in dir and the selection under out: keys and files are
+// canonical ids and test files, made rootdir-relative by trimming prefix.
+func pytestSelect(dir, out, prefix string, keys, files []string) (args, env []string, write func() error) {
 	trim := func(list []string) []string {
 		out := make([]string, len(list))
 		for i, s := range list {
@@ -32,24 +52,21 @@ func pythonSelect(p *Plan, env Env, dir string, keys, files []string) {
 		}
 		return out
 	}
-	selection := filepath.Join(env.Out, "select.json")
-	prepare := p.Prepare
-	p.Prepare = func() error {
-		if err := prepare(); err != nil {
-			return err
-		}
+	selection := filepath.Join(out, "select.json")
+	write = func() error {
 		raw, err := json.Marshal(map[string][]string{"ids": trim(keys), "files": trim(files)})
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, "coderefinery_select.py"), pythonSelectPlugin, 0o666); err != nil {
+		if err := os.MkdirAll(dir, 0o777); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, pytestSelectPlugin+".py"), pythonSelectPlugin, 0o666); err != nil {
 			return err
 		}
 		return os.WriteFile(selection, raw, 0o666)
 	}
-	run := &p.Steps[0]
-	run.Argv = append(run.Argv, "-p", "coderefinery_select")
-	run.Env = append(run.Env, "CODEREFINERY_SELECT="+selection)
+	return pytestPlugins(pytestSelectPlugin), []string{"CODEREFINERY_SELECT=" + selection}, write
 }
 
 // goTestFunc is a top-level test, example or fuzz target declaration.

@@ -61,13 +61,19 @@ func (f PythonFiles) Install() error {
 }
 
 // Env is the run's extra environment: the C tracer (sys.monitoring drops
-// contexts), the plugin's output dir and its import path.
-func (f PythonFiles) Env() []string {
-	path := f.Dir
-	if old := os.Getenv("PYTHONPATH"); old != "" {
-		path += string(os.PathListSeparator) + old
+// contexts), the plugin's output dir and its import path before
+// pythonPath, the run's PYTHONPATH otherwise.
+func (f PythonFiles) Env(pythonPath string) []string {
+	return []string{"COVERAGE_CORE=ctrace", "CODEREFINERY_TARGETS_DIR=" + f.Targets, PythonPath(f.Dir, pythonPath)}
+}
+
+// PythonPath is the PYTHONPATH assignment that puts dir (measure's pytest
+// plugins) before old, the run's PYTHONPATH otherwise ("" when unset).
+func PythonPath(dir, old string) string {
+	if old != "" {
+		dir += string(os.PathListSeparator) + old
 	}
-	return []string{"COVERAGE_CORE=ctrace", "CODEREFINERY_TARGETS_DIR=" + f.Targets, "PYTHONPATH=" + path}
+	return "PYTHONPATH=" + dir
 }
 
 type coveragePyReport struct {
