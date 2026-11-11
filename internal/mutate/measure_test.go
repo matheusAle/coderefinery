@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,6 +32,10 @@ type demoSuite struct {
 	// says so, given the source lines and whether the run selected tests
 	// (called under mu, so it may count).
 	flaky func(lines []string, selected bool) bool
+	// timing, when set, is how long a run of the source lines takes and
+	// whether it outlasts its timeout (called under mu, so it may count);
+	// the report of a run cut short fails every test it ran.
+	timing func(lines []string, timeout time.Duration) (seconds float64, timedOut bool)
 }
 
 const demoFile = "tests/test_demo.py"
@@ -39,7 +44,7 @@ func demoID(name string) string { return demoFile + "::" + name }
 
 func (d *demoSuite) IsVerbose() bool { return false }
 
-func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duration) CommandResult {
+func (d *demoSuite) Run(_ context.Context, c Command, cwd string, timeout time.Duration) CommandResult {
 	src, _ := os.ReadFile(filepath.Join(cwd, "src", "demo.py"))
 	lines := strings.Split(string(src), "\n")
 	selected := map[string]bool{}
@@ -55,6 +60,10 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duratio
 	if d.flaky != nil && (len(selected) == 0 || selected["test_flaky"]) {
 		names = append(names, "test_flaky")
 		flaky = d.flaky(lines, len(selected) > 0)
+	}
+	seconds, timedOut := 0.01, false
+	if d.timing != nil {
+		seconds, timedOut = d.timing(lines, timeout)
 	}
 	d.mu.Unlock()
 	if d.cancel != nil && n == d.at {
@@ -74,7 +83,7 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duratio
 			continue
 		}
 		b.WriteString(`<testcase classname="tests.test_demo" name="` + name + `" file="` + demoFile + `" time="0.01">`)
-		if fails[name] {
+		if fails[name] || timedOut {
 			b.WriteString(`<failure message="assert">boom</failure>`)
 			code = 1
 		}
@@ -83,7 +92,10 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, _ time.Duratio
 	b.WriteString(`</testsuite></testsuites>`)
 	_ = os.MkdirAll(filepath.Dir(c.Argv[1]), 0o777)
 	_ = os.WriteFile(c.Argv[1], []byte(b.String()), 0o666)
-	return CommandResult{Code: code, Seconds: 0.01}
+	if timedOut {
+		return CommandResult{Code: 124, TimedOut: true, Seconds: seconds}
+	}
+	return CommandResult{Code: code, Seconds: seconds}
 }
 
 // demoCommand is a plan whose argv is ["fake", results, tests...].
@@ -665,5 +677,99 @@ func TestATestTheResultsFailIsNeverCreditedWhenTheCanaryPassesIt(t *testing.T) {
 		if len(sel) > 0 && slices.Contains(sel, demoID("test_flaky")) {
 			t.Fatalf("a flaky test is never selected again: %v", suite.runs)
 		}
+	}
+}
+
+// slowMutants is a timing hook: unmutated code runs in 0.01s, a mutant in
+// 0.5s (it rebuilds, beside the other workers), and the mutant of line 2
+// holding text outlasts the timeout of its first run (load) or of every run
+// (forever). timeouts records the timeout of each of that mutant's runs.
+func slowMutants(text string, forever bool, timeouts *[]time.Duration) func([]string, time.Duration) (float64, bool) {
+	return func(lines []string, timeout time.Duration) (float64, bool) {
+		switch {
+		case strings.Join(lines, "\n") == addSource:
+			return 0.01, false
+		case strings.Contains(lines[1], text):
+			*timeouts = append(*timeouts, timeout)
+			if forever || len(*timeouts) == 1 {
+				return timeout.Seconds(), true
+			}
+		}
+		return 0.5, false
+	}
+}
+
+// A mutant whose first run outlasts the timeout under load (the canary's
+// 0.01s gives the 2s minimum; the mutants take 0.5s) but ends when it runs
+// again with the timeout raised to 10 x the mutants' median run (5s) is
+// not a kill by timeout: line 2's >= survives, as it does without load.
+func TestAMutantThatEndsWhenRunAgainIsNotKilledByTimeout(t *testing.T) {
+	d := newDemoStore(t, false)
+	var timeouts []time.Duration
+	rep, err := Measure(context.Background(), d.s, d.request(&demoSuite{timing: slowMutants("a >= 0", false, &timeouts)}, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(timeouts, []time.Duration{2 * time.Second, 5 * time.Second}) {
+		t.Fatalf("smoke: line 2's >= ran with timeouts %v, want 2s (timed out) then 5s", timeouts)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v", got, demoWant)
+	}
+	if rep.Killed != 2 || rep.Survived != 2 || rep.Flaky != nil {
+		t.Fatalf("killed %d survived %d flaky %v", rep.Killed, rep.Survived, rep.Flaky)
+	}
+	if !strings.Contains(rep.Note, "1 <timeout> kill(s) not confirmed: the mutant ended when run again with a 5s timeout") {
+		t.Fatalf("note %q", rep.Note)
+	}
+}
+
+// A mutant that outlasts the raised timeout too never ends: it stays a
+// kill by timeout, after one more run.
+func TestAMutantThatTimesOutAgainIsKilledByTimeout(t *testing.T) {
+	d := newDemoStore(t, false)
+	var timeouts []time.Duration
+	rep, err := Measure(context.Background(), d.s, d.request(&demoSuite{timing: slowMutants("a >= 0", true, &timeouts)}, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(timeouts, []time.Duration{2 * time.Second, 5 * time.Second}) {
+		t.Fatalf("smoke: line 2's >= ran with timeouts %v, want 2s then 5s, both timed out", timeouts)
+	}
+	want := maps.Clone(demoWant)
+	want["2 > -> >="] = "killed " + store.SentinelTimeout
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, want) {
+		t.Fatalf("outcomes %v, want %v", got, want)
+	}
+	if rep.Killed != 3 || rep.Survived != 1 || strings.Contains(rep.Note, "not confirmed") {
+		t.Fatalf("killed %d survived %d, note %q", rep.Killed, rep.Survived, rep.Note)
+	}
+}
+
+// The killers' run on unmutated code (confirmKills) is cut short by the
+// timeout under load, and its report fails the tests it was running: no
+// verdict, so neither killer is flaky and both keep their kills.
+func TestAKillerWhoseUnmutatedRunTimesOutIsNotFlaky(t *testing.T) {
+	d := newDemoStore(t, false)
+	cut := 0
+	suite := &demoSuite{timing: func(lines []string, timeout time.Duration) (float64, bool) {
+		if strings.Join(lines, "\n") == addSource && timeout > 0 { // the canary runs with no timeout
+			cut++
+			return timeout.Seconds(), true
+		}
+		return 0.01, false
+	}}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut != 2 {
+		t.Fatalf("smoke: %d unmutated runs cut short, want the killers' run in each worker", cut)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v", got, demoWant)
+	}
+	if got := flakyRows(t, d, rep.Run); len(got) != 0 || rep.Flaky != nil {
+		t.Fatalf("flaky rows %v report %v, want none", got, rep.Flaky)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,8 +49,9 @@ const (
 // json.dumps, so a stored site no longer matches its new id. 3: rows carry
 // Nth (schema 4), numbered over every site of the file. 4: kills are
 // confirmed (confirmKills): a test failing at random is credited with none
-// and stored as a flaky row.
-const Producer = 4
+// and stored as a flaky row. 5: a <timeout> kill is confirmed
+// (confirmTimeouts): a mutant that ends when run again is not one.
+const Producer = 5
 
 // File is one source file of the module.
 type File struct {
@@ -101,7 +103,7 @@ type Request struct {
 	TestCommand                   string       // --test-command (shell; JUnit to $CODEREFINERY_RESULTS)
 	Command                       *TestCommand // the language plan's command; nil = the built-in plan per file
 	MaxWorkers                    int          // 0 = cores
-	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds)
+	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds); a <timeout> kill is confirmed (confirmTimeouts)
 	WorkMaxMB                     int          // work.max-mb: workers' copies cap; 0 = none
 	Runner                        Runner       // nil = CommandRunner
 	Stderr                        io.Writer    // nil = io.Discard
@@ -211,7 +213,8 @@ type groupPlan struct {
 	cwd       string // real cwd (the module dir)
 	moduleRel string
 	canary    *canary
-	failed    string // the canary could not run: why
+	failed    string    // the canary could not run: why
+	ended     []float64 // seconds of each mutant run that ended by itself (confirmTimeouts)
 }
 
 type canary struct {
@@ -884,10 +887,23 @@ func (e *engine) runCanary(g *groupPlan) error {
 }
 
 // runGroup runs one group's sites on the pool's workers in parallel, then
-// confirms their kills (confirmKills).
+// confirms their timeouts (confirmTimeouts) and kills (confirmKills).
 func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) error {
 	timeout := time.Duration(max(e.req.MinTimeout, g.canary.seconds*e.req.TimeoutFactor) * float64(time.Second))
-	err := e.parallel(ctx, len(refs), func(worker string, i int) error {
+	if err := e.runSites(ctx, g, refs, timeout); err != nil {
+		return err
+	}
+	timeout, err := e.confirmTimeouts(ctx, g, refs, timeout)
+	if err != nil || e.req.NoConfirmKills {
+		return err
+	}
+	return e.confirmKills(ctx, g, refs, timeout)
+}
+
+// runSites runs each site (runSite) on the pool's workers in parallel and
+// keeps its outcome.
+func (e *engine) runSites(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) error {
+	return e.parallel(ctx, len(refs), func(worker string, i int) error {
 		o, err := e.runSite(g, worker, refs[i], timeout)
 		if err != nil {
 			return err
@@ -897,10 +913,59 @@ func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) err
 		e.lock.Unlock()
 		return nil
 	})
-	if err != nil || e.req.NoConfirmKills {
-		return err
+}
+
+// confirmTimeouts never kills a mutant by timeout because the machine was
+// slow. The timeout is a multiple of the canary, one unmutated run alone
+// (its build possibly cached), while every mutant rebuilds the code and runs
+// beside the other workers: under load, a mutant whose tests end can outlast
+// it, and a survivor became a <timeout> kill at random (diff's e2e of
+// never-judged survivors failed so under load 10-17). After the group's
+// sites ran, each <timeout> kill runs again, once, beside the other
+// timed-out mutants only, with the timeout raised to the factor times the
+// median run of the group that ended by itself (the mutants' own baseline
+// under this load; never below the first timeout). Only a mutant that times
+// out again is a kill by timeout; one that ends takes the outcome of that
+// run. It returns the raised timeout, which the confirmation runs after it
+// use too. Cost: one run per <timeout> kill, up to the raised timeout; none
+// for a group with no timeout.
+func (e *engine) confirmTimeouts(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) (time.Duration, error) {
+	if s := median(g.ended); s > 0 {
+		timeout = max(timeout, time.Duration(s*e.req.TimeoutFactor*float64(time.Second)))
 	}
-	return e.confirmKills(ctx, g, refs, timeout)
+	var again []siteRef
+	for _, ref := range refs {
+		if e.out[ref].sentinel == store.SentinelTimeout {
+			again = append(again, ref)
+		}
+	}
+	if err := e.runSites(ctx, g, again, timeout); err != nil {
+		return timeout, err
+	}
+	ended := 0
+	for _, ref := range again {
+		if e.out[ref].sentinel != store.SentinelTimeout {
+			ended++
+		}
+	}
+	if ended > 0 {
+		e.note("%d <timeout> kill(s) not confirmed: the mutant ended when run again with a %s timeout", ended, timeout.Round(time.Millisecond))
+	}
+	return timeout, nil
+}
+
+// median is the middle of seconds (the mean of the two middle ones); 0
+// when there are none.
+func median(seconds []float64) float64 {
+	if len(seconds) == 0 {
+		return 0
+	}
+	s := slices.Sorted(slices.Values(seconds))
+	n := len(s)
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	return (s[n/2-1] + s[n/2]) / 2
 }
 
 // parallel calls fn for items 0..n-1 on min(n, pool limit) workers, each
@@ -957,12 +1022,14 @@ func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i i
 //
 //  1. every test credited with a kill runs on unmutated code once in each
 //     worker at the same time (the load the mutants ran under); one that
-//     fails is flaky;
+//     fails is flaky (a run the timeout cut short is no verdict: it is
+//     load, not the test);
 //  2. every kill runs again on the mutant with its killers only (a runner
 //     that cannot select tests: only a kill no covering test made, the full
 //     suite killing a site whose footprints say none of its killers runs
-//     it); a killer that passes now is flaky. A race that fails a test under
-//     the load of the first run rarely fails it twice;
+//     it); a killer that passes now, in a run that ended, is flaky. A race
+//     that fails a test under the load of the first run rarely fails it
+//     twice;
 //  3. flaky tests lose every kill of the run and are never credited after
 //     it; a mutant left with no killer runs once more without them (its
 //     covering tests, a survivor confirmed with the full suite).
@@ -985,9 +1052,9 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 		ids = nil
 	}
 	err := e.parallel(ctx, min(len(refs), e.pool.limit), func(worker string, _ int) error {
-		_, run, err := e.once(g, worker, ids, timeout)
-		if err != nil {
-			return nil // no report: no verdict
+		res, run, err := e.once(g, worker, ids, timeout)
+		if err != nil || res.TimedOut {
+			return nil // no report, or a run cut short: no verdict
 		}
 		for _, id := range run.Failing() {
 			if killers[id] {
@@ -1060,16 +1127,7 @@ func (e *engine) uncredit(ctx context.Context, g *groupPlan, refs []siteRef, tim
 			orphans = append(orphans, ref)
 		}
 	}
-	return e.parallel(ctx, len(orphans), func(worker string, i int) error {
-		o, err := e.runSite(g, worker, orphans[i], timeout)
-		if err != nil {
-			return err
-		}
-		e.lock.Lock()
-		e.out[orphans[i]] = o
-		e.lock.Unlock()
-		return nil
-	})
+	return e.runSites(ctx, g, orphans, timeout)
 }
 
 // anyCovers reports whether a footprint says one of tests runs the site.
@@ -1168,9 +1226,13 @@ func (e *engine) mutated(worker string, ref siteRef, fn func()) error {
 // all excluded (the canary's failures, flaky ones) survives (bug 5).
 func (e *engine) decide(g *groupPlan, worker string, tests []string, timeout time.Duration) *siteOutcome {
 	res, run, err := e.once(g, worker, tests, timeout)
-	switch {
-	case res.TimedOut:
+	if res.TimedOut {
 		return &siteOutcome{status: store.Killed, sentinel: store.SentinelTimeout, set: true}
+	}
+	e.lock.Lock()
+	g.ended = append(g.ended, res.Seconds)
+	e.lock.Unlock()
+	switch {
 	case res.Code == 0:
 		return &siteOutcome{status: store.Survived, set: true}
 	case err != nil:

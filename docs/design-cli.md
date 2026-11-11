@@ -74,6 +74,10 @@ never credited; it is stored as a flaky row of the mutants run and `assay`/`refi
 (Left out of the math), not as a killer. Cost: the credited killers run once per worker on unmutated code,
 one re-run of each kill with its killers only (a few tests; a runner that cannot select tests re-runs only kills no
 covering test made), one or two runs per mutant left with no killer.
+A `<timeout>` kill is confirmed (always): the timeout is a multiple of the canary (one unmutated run, alone), so
+under load a mutant whose tests end can outlast it. Each one runs again once after the parallel runs, with the timeout
+raised to `--timeout-factor` × the median mutant run of its test command (never below the first); only a mutant that
+times out again is a kill by timeout. A killers' run the timeout cuts short confirms nothing either way.
 A module whose per-test collector cannot be set up (a missing JDK, llvm-tools or Jest config the
 collector needs, or its setup failing) is measured with the plain run instead, with one note; its
 footprints run is stored as an error carrying that reason (`Plan.Missing`), refine prints the reason
