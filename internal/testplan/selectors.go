@@ -95,19 +95,28 @@ func JavaTestArgs(ids []string) []string {
 	return []string{"-Dtest=" + strings.Join(sortedSet(classes), ","), "-Dsurefire.failIfNoSpecifiedTests=false"}
 }
 
-// RustFilterArgs is a nextest filterset of exact test names. A nextest id
-// is <file or binary id>::<test path>, and both halves may hold "::", so
-// every suffix of the id is offered as a name: a superset.
-func RustFilterArgs(ids []string) []string {
+// RustTestNames are the exact test names a nextest filter offers for ids.
+// A nextest id is <file or binary id>::<test path>, and both halves may hold
+// "::", so every suffix of the id is a name: a superset.
+func RustTestNames(ids []string) []string {
 	names := map[string]bool{}
 	for _, id := range ids {
 		parts := idParts(id)
 		for i := 1; i < len(parts); i++ {
-			names["test(="+strings.Join(parts[i:], "::")+")"] = true
+			names[strings.Join(parts[i:], "::")] = true
 		}
 	}
-	if len(names) == 0 {
+	return sortedSet(names)
+}
+
+// RustFilterArgs is a nextest filterset of exact test names.
+func RustFilterArgs(ids []string) []string {
+	var terms []string
+	for _, name := range RustTestNames(ids) {
+		terms = append(terms, "test(="+name+")")
+	}
+	if len(terms) == 0 {
 		return nil
 	}
-	return []string{"-E", strings.Join(sortedSet(names), " | ")}
+	return []string{"-E", strings.Join(terms, " | ")}
 }
