@@ -44,6 +44,14 @@ const (
 	SameAssertion Kind = "same-assertion" // advice: two tests make the same assertion
 	Arm           Kind = "arm"            // advice: an untested branch arm
 	Level         Kind = "level"          // advice: the same function tested at several levels
+
+	// The kinds of design-monorepo §8.4, §12.4 and §13.4.
+	E2EOnly        Kind = "e2e-only"        // advice: a function only an e2e suite runs
+	DependentsOnly Kind = "dependents-only" // advice: a function only other projects' suites run
+	// CoverageIgnore is a coverage-ignore pragma ("coverage-ignore:<file>:<line>").
+	// Advice until the gates (P5) judge it: gates.findings.coverage-ignore
+	// (warn by default, or fail) applies to a new one on a changed line.
+	CoverageIgnore Kind = "coverage-ignore"
 )
 
 // Layer is the command that produces a kind of finding.
@@ -86,6 +94,10 @@ var kinds = map[Kind]kindInfo{
 	SameAssertion: {Refine, Advice, false},
 	Arm:           {Refine, Advice, false},
 	Level:         {Refine, Advice, false},
+
+	E2EOnly:        {Refine, Advice, false},
+	DependentsOnly: {Refine, Advice, false},
+	CoverageIgnore: {Refine, Advice, false},
 }
 
 // Kinds is every known kind, sorted.
@@ -231,6 +243,12 @@ func TestKey(kind Kind, testID string) Key { return Key(string(kind) + ":" + tes
 // AdviceKey is "<kind>:<subject>" for the advice kinds, whose subject the
 // refine sections define (Phase 2).
 func AdviceKey(kind Kind, subject string) Key { return Key(string(kind) + ":" + subject) }
+
+// CoverageIgnoreKey is "coverage-ignore:<file>:<line>" (design-monorepo
+// §13.4): the pragma's line, since the gate judges it on changed lines.
+func CoverageIgnoreKey(file string, line int) Key {
+	return Key(string(CoverageIgnore) + ":" + file + ":" + strconv.Itoa(line))
+}
 
 // Finding is one thing assay or refine reports.
 type Finding struct {

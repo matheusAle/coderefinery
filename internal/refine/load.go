@@ -7,6 +7,7 @@ package refine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,9 +42,21 @@ type fileCov struct {
 	path, lang string
 	gran       string
 	exec       store.Bits
+	hit        store.Bits
 	units      []store.Unit // the units this tool reported for the file (cov.Units)
 	taken      store.Bits
 }
+
+// runCov is one coverage run's files (their current versions) and its suite.
+type runCov struct {
+	run   store.Run
+	files map[string]fileCov // by path
+}
+
+func (r runCov) e2e() bool { return r.run.Suite.Kind == store.KindE2E }
+
+// label is "project suite".
+func (r runCov) label() string { return r.run.Module.Dir + " " + r.run.Suite.Name }
 
 // data is everything refine reads from one snapshot.
 type data struct {
@@ -52,7 +65,10 @@ type data struct {
 	apart     map[string]apartTest // worker-unstable and flaky tests (mutants-run rows), by key
 	mutants   []mutant
 	docs      []*footprint.Doc
-	coverage  []fileCov
+	coverage  []fileCov                         // per file, the union over the suites that are not e2e (design-monorepo §8.2)
+	covRuns   []runCov                          // every coverage run, e2e ones included
+	projects  []string                          // the project dirs the snapshot's suites name
+	kinds     map[string]string                 // test key (as read) -> its suite's declared kind
 	has       map[store.Layer]bool              // some module has a usable run of the layer
 	partial   map[store.Layer][]string          // layer -> modules without it
 	failed    map[store.Layer]map[string]string // layer -> module -> the note of its error run (why measure could not)
@@ -96,7 +112,8 @@ func usable(r store.Run) bool { return r.Status != store.RunError }
 // path (nil: no staleness check).
 func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[string]string) (*data, error) {
 	d := &data{snap: snap, apart: map[string]apartTest{}, has: map[store.Layer]bool{}, partial: map[store.Layer][]string{},
-		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}, failed: map[store.Layer]map[string]string{}}
+		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}, failed: map[store.Layer]map[string]string{},
+		kinds: map[string]string{}}
 	runs, err := s.Runs(ctx, snap.ID)
 	if err != nil {
 		return nil, err
@@ -105,6 +122,9 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 		return nil, err
 	}
 	for _, r := range runs {
+		if !slices.Contains(d.projects, r.Module.Dir) {
+			d.projects = append(d.projects, r.Module.Dir)
+		}
 		mod := r.Module.Lang + " " + r.Module.Dir
 		if r.Suite.Name != store.DefaultSuite { // a project's suites are read apart (design-monorepo §7)
 			mod += " " + r.Suite.Name
@@ -144,6 +164,9 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 				if !t.Parent {
 					t.Key = d.ids.ID(r, t.Key)
 					d.tests = append(d.tests, t)
+					if r.Suite.Kind != "" {
+						d.kinds[t.Key] = r.Suite.Kind
+					}
 				}
 			}
 		}
@@ -164,7 +187,61 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 			}
 		}
 	}
+	sort.Strings(d.projects)
+	d.coverage = d.union()
 	return d, nil
+}
+
+// union is each file's coverage over the runs that are not e2e: lines and
+// taken units OR'ed, reported units merged (unit ordinals are per file
+// version, and only current versions are loaded), in path order.
+func (d *data) union() []fileCov {
+	byPath := map[string]*fileCov{}
+	var paths []string
+	for _, rc := range d.covRuns {
+		if rc.e2e() {
+			continue
+		}
+		for _, p := range sortedKeys(rc.files) {
+			c := rc.files[p]
+			u := byPath[p]
+			if u == nil {
+				cp := c
+				cp.units = append([]store.Unit(nil), c.units...)
+				byPath[p], paths = &cp, append(paths, p)
+				continue
+			}
+			if len(u.units) == 0 && len(c.units) > 0 {
+				u.gran = c.gran
+			}
+			u.exec, u.hit, u.taken = store.Or(u.exec, c.exec), store.Or(u.hit, c.hit), store.Or(u.taken, c.taken)
+			have := map[int]bool{}
+			for _, x := range u.units {
+				have[x.Ord] = true
+			}
+			for _, x := range c.units {
+				if !have[x.Ord] {
+					u.units = append(u.units, x)
+				}
+			}
+			sort.Slice(u.units, func(a, b int) bool { return u.units[a].Ord < u.units[b].Ord })
+		}
+	}
+	sort.Strings(paths)
+	out := make([]fileCov, len(paths))
+	for i, p := range paths {
+		out[i] = *byPath[p]
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) error {
@@ -218,6 +295,7 @@ func (d *data) loadCoverage(ctx context.Context, s *store.Store, r store.Run, bl
 		return nil, err
 	}
 	out := map[int64]fileCov{}
+	rc := runCov{run: r, files: map[string]fileCov{}}
 	for _, f := range files {
 		ok, err := current(ctx, s, blobs, f.Path, f.FileVersion)
 		if err != nil {
@@ -231,15 +309,16 @@ func (d *data) loadCoverage(ctx context.Context, s *store.Store, r store.Run, bl
 		if err != nil {
 			return nil, err
 		}
-		fc := fileCov{path: f.Path, lang: r.Module.Lang, gran: f.Granularity, exec: f.Exec, taken: f.Taken}
+		fc := fileCov{path: f.Path, lang: r.Module.Lang, gran: f.Granularity, exec: f.Exec, hit: f.Hit, taken: f.Taken}
 		for _, u := range units {
 			if f.Units.Has(u.Ord) {
 				fc.units = append(fc.units, u)
 			}
 		}
 		out[f.FileVersion] = fc
-		d.coverage = append(d.coverage, fc)
+		rc.files[f.Path] = fc
 	}
+	d.covRuns = append(d.covRuns, rc)
 	return out, nil
 }
 

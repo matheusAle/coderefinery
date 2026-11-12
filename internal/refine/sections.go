@@ -214,6 +214,16 @@ func (j *judge) leftOutSection() {
 		j.res.Text = append(j.res.Text, report.Section{Name: "left-out", Title: "Left out of the math",
 			Summary: fmt.Sprintf("%d %s; fix %s, do not delete %s", n, plural(n, "test", "tests"), plural(n, "it", "them"), plural(n, "it", "them")), Table: tb})
 	}
+	if e2e := j.leftOut[e2eWhy]; len(e2e) > 0 {
+		tb := report.NewTable("ID", "Test", "Not judged")
+		for _, id := range e2e {
+			j.row(tb, "", []string{j.caseFile(id)}, "", id, "e2e suite: never mutated")
+		}
+		n := len(e2e)
+		j.res.Text = append(j.res.Text, report.Section{Name: "e2e-tests", Title: "E2E tests",
+			Summary: fmt.Sprintf("%d %s of e2e suites; never mutated, so kills cannot judge %s", n, plural(n, "test", "tests"),
+				plural(n, "it", "them")), Table: tb})
+	}
 	if types := j.leftOut[typeOnlyWhy]; len(types) > 0 {
 		tb := report.NewTable("ID", "Test", "Not judged")
 		for _, id := range types {
@@ -392,11 +402,17 @@ func (j *judge) gaps() error {
 		}
 	}
 	gran := map[string]string{}
+	e2eOnly, depOnly, ignores := 0, 0, 0
 	if j.d.has[store.Coverage] {
 		for _, a := range j.untestedArms(gran) {
 			arms++
 			rows = append(rows, a.row())
 		}
+		var cross []gapRow
+		cross, e2eOnly, depOnly = j.crossRows()
+		pragmas := j.ignoreRows()
+		ignores = len(pragmas)
+		rows = append(append(rows, cross...), pragmas...)
 	}
 	for _, r := range rows {
 		if err := j.add(r.f); err != nil {
@@ -424,8 +440,17 @@ func (j *judge) gaps() error {
 	}
 	if j.d.has[store.Coverage] {
 		parts = append(parts, fmt.Sprintf("%d untested %s (%s)", arms, plural(arms, "arm", "arms"), granText(gran)))
+		for _, c := range []struct {
+			n    int
+			what string
+		}{{e2eOnly, "only covered by e2e"}, {depOnly, "tested by dependents only"}, {ignores, "coverage-ignore " + plural(ignores, "pragma", "pragmas")}} {
+			if c.n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", c.n, c.what))
+			}
+		}
 	}
-	j.res.Sections[Gaps] = map[string]any{"survived": survived, "uncovered": uncovered, "arms": arms, "granularity": gran}
+	j.res.Sections[Gaps] = map[string]any{"survived": survived, "uncovered": uncovered, "arms": arms, "granularity": gran,
+		"e2e_only": e2eOnly, "dependents_only": depOnly, "coverage_ignore": ignores}
 	j.res.Text = append(j.res.Text, report.Section{Name: Gaps, Title: "Gaps", Summary: strings.Join(parts, ", "), Table: tb})
 	return nil
 }

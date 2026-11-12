@@ -123,7 +123,9 @@ func Analyze(m *Matrix, durations map[string]float64) []Row {
 		if locator == "" {
 			locator = c.Locator
 		}
-		if lvl, ok := LevelOf(locator); ok {
+		if kind := m.Kinds[c.ID]; kind != "" { // the suite's declared kind beats the path rule and fan-out
+			r.Level = kind
+		} else if lvl, ok := LevelOf(locator); ok {
 			r.Level = lvl
 		} else {
 			fanout := max(len(r.namespaces), r.Runs)
