@@ -60,7 +60,7 @@ func TestMigrationFiveAddsSuites(t *testing.T) {
 	eq(t, "migrated in place, not rebuilt", s.Rebuilt(), "")
 	v, err := s.Versions(ctx)
 	must(t, err)
-	eq(t, "schema", v.Schema, 5)
+	eq(t, "schema", v.Schema, SchemaVersion)
 	eq(t, "suite columns", strs(t, s, "SELECT name FROM pragma_table_info('suite') ORDER BY cid"),
 		[]string{"id", "module_id", "name", "runner", "kind"})
 	eq(t, "run.suite_id added, nullable, old rows NULL", strs(t, s, "SELECT coalesce(suite_id, 'NULL') FROM run ORDER BY id"),
