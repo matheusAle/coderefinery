@@ -885,7 +885,7 @@ func TestAffectedGateJudgesAgainstTheBaselineItCarriedFrom(t *testing.T) {
 	wantText(t, g.stderr, fmt.Sprintf("affected: baseline %s (ancestor of the merge base %s)", measured[:10], mergeBase[:10]))
 	eqCall(t, "the gates judge against the snapshot the call carried from", []any{g.gates, g.v.Baseline.From,
 		g.v.Baseline.Commit, g.v.Baseline.MergeBase, g.v.Baseline.Snapshot != 0}, []any{true, "store", measured, mergeBase, true})
-	eqCall(t, "web's coverage of its own files holds", g.metric("coverage", "no-drop"), "60 → 60 0/0 pass")
+	eqCall(t, "web's coverage of its own files (vitest.config.js is no source) holds", g.metric("coverage", "no-drop"), "75 → 75 0/0 pass")
 	status := map[string]string{}
 	for _, r := range exportResults(t, root) {
 		status[r.Key] = r.Status
