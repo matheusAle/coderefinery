@@ -11,16 +11,16 @@ on:
   workflow_dispatch:
     inputs:
       ratchet:
-        description: 'ratchet job: publish (the main path: measure and upload the bundle) or diff (the pull-request path). Off main, bundles go to stores/_dryrun/.'
+        description: 'ratchet job: publish (the main path: measure and upload the bundle) or gate (the pull-request path: measure --base --affected --gate). Off main, bundles go to stores/_dryrun/.'
         type: choice
-        options: [publish, diff]
+        options: [publish, gate]
         default: publish
       base:
-        description: 'diff: the base ref or commit (default origin/main)'
+        description: 'gate: the base ref or commit (default origin/main)'
         type: string
         default: ''
       keep:
-        description: 'publish off main: keep the stores/_dryrun/ keys (for a later diff run; delete them by exact key)'
+        description: 'publish off main: keep the stores/_dryrun/ keys (for a later gate run; delete them by exact key)'
         type: boolean
         default: false
 
@@ -176,16 +176,22 @@ jobs:
     # A schedule runs only in this repository, never on a fork.
     if: github.event_name != 'schedule' || !github.event.repository.fork
     # coderefinery on itself (docs/release.md, "Store bundles"; product
-    # direction §5). Main: measure + assay + refine, then `export --bundle`
-    # to R2 at stores/<commit>.bundle with stores/main/latest (the newest
-    # commit) and stores/main/index (the kept commits, newest first; older
-    # bundles are deleted by exact key). Pull requests: the bundle of the
-    # merge base (else of main/latest when that is an ancestor, else none:
-    # diff then measures the base in a checkout) and `diff --base-bundle`;
-    # the ratchet's verdict is the job's: new findings fail, worsened ones
-    # warn (ratchet.worsened). The bucket is private to CI: the public /dl
-    # function 404s stores/ (tests/dl_test.mjs). Manual runs off main write
-    # and read stores/_dryrun/ and delete what they wrote.
+    # direction §13). Main: measure + assay + refine into a store at
+    # $STORE (--store), then `export --bundle` to R2 at
+    # stores/<commit>.bundle with stores/main/latest (the newest commit) and
+    # stores/main/index (the kept commits, newest first; older bundles are
+    # deleted by exact key). Pull requests: the bundle of the merge base
+    # (else of main/latest when that is an ancestor, else none), gunzipped:
+    # a bundle is one snapshot's store, so it is the baseline store as is
+    # (coderefinery has no import command; none is needed). Then one call
+    # per suite, `measure --store $STORE --base origin/<base> --affected
+    # --gate`; its exit is the job's: new findings fail (exit 3), worsened
+    # and newly judged ones warn (gates.findings.*), 4 is not judged. With no
+    # bundle (a fork's pull request, an evicted key) the suite runs whole
+    # and no-drop gates fall back to committed history (design-monorepo
+    # §11.4). PR jobs never upload a store. The bucket is private to CI:
+    # the public /dl function 404s stores/ (tests/dl_test.mjs). Manual runs
+    # off main write and read stores/_dryrun/ and delete what they wrote.
     runs-on: ubuntu-latest
     # The weekly run confirms every survivor of the functions changed in a
     # week with the full suite: up to GitHub's 6 h job limit.
@@ -193,21 +199,25 @@ jobs:
     concurrency:
       # Publishes run one at a time (a newer pending run replaces an older
       # pending one); a pull request's newer push cancels its older run.
-      group: ratchet-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}-${{ github.event_name == 'pull_request' && 'diff' || inputs.ratchet || 'publish' }}
+      group: ratchet-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}-${{ github.event_name == 'pull_request' && 'gate' || inputs.ratchet || 'publish' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       R2_BUCKET: coderefinery-releases
       WRANGLER: wrangler@4.158.0
-      # Levels measured on main (a pull request is measured at the levels of
-      # its base bundle). Main is one call, the root module's suite `test`
-      # (docs/design-monorepo.md §4). With main's previous bundle (one
+      # Levels measured on main (a pull request's call is raised to
+      # --per-test when its baseline holds footprints). This repository has
+      # one suite: the root project's `test`, `go test ./...`
+      # (docs/design-monorepo.md §4); the fixtures', harness's and bench's
+      # nested Go modules are not measured. Each suite is one call, on main
+      # and on pull requests alike. With main's previous bundle (one
       # snapshot's store), main is measured into it and --mutants is added:
       # only the functions changed since its mutants run are mutated, every
       # other outcome is carried. Without one, --mutants stays out: there is
       # nothing to carry and all 14k sites of the root module would run (~35 s
-      # each). Selecting the affected tests (--affected) comes with P6.
+      # each). Main runs the full suite (no --affected): it builds the
+      # footprints the pull requests select with.
       MEASURE_FLAGS: --per-test
-      MEASURE_CALL: --suite test -- go test ./...
+      MEASURE_CALL: --project . --suite test -- go test ./...
       # Pushes and pull requests keep a narrowed run's survivor without
       # re-running the whole suite (a one-function change on this repo spent
       # ~40 min confirming 6 survivors locally); a kill only a test outside
@@ -225,7 +235,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # merge bases, ancestry of main/latest, diff's base checkout
+          fetch-depth: 0 # merge bases, ancestry of main/latest, the change set since the baseline
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: .tool-versions
@@ -245,7 +255,7 @@ jobs:
           INPUT_RATCHET: ${{ inputs.ratchet }}
         run: |
           case $EVENT in
-            pull_request) path='diff' ;;
+            pull_request) path='gate' ;;
             workflow_dispatch) path=$INPUT_RATCHET ;;
             *) path=publish ;; # push to main, and the weekly schedule
           esac
@@ -257,11 +267,14 @@ jobs:
               echo "::error::secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are missing; see docs/release.md (Secrets)"
               exit 1
             fi
-            echo "::notice::no Cloudflare secrets (a pull request from a fork): no base bundle, diff measures the base"
+            echo "::notice::no Cloudflare secrets (a pull request from a fork): no baseline store, the suite runs whole and no-drop falls back to history"
             r2=false
           fi
           echo "ratchet: $path, keys under $prefix"
           { echo "path=$path"; echo "prefix=$prefix"; echo "r2=$r2"; } >> "$GITHUB_OUTPUT"
+          # The store every coderefinery step of this job reads and writes
+          # (--store): restored from a bundle, never committed or cached.
+          echo "STORE=$RUNNER_TEMP/coderefinery.db" >> "$GITHUB_ENV"
 
       # Main path.
       - name: Previous main bundle
@@ -311,22 +324,21 @@ jobs:
           if [ -n "$PREVIOUS" ]; then
             # the previous main store (a bundle is one snapshot's store, gzipped) becomes this run's
             # store: its mutants run is what --mutants carries from; only changed functions are mutated
-            mkdir -p .coderefinery
-            gunzip -c "$PREVIOUS_BUNDLE" > .coderefinery/coderefinery.db
+            gunzip -c "$PREVIOUS_BUNDLE" > "$STORE"
             previous=(--set "mutants.confirm-survivors=$CONFIRM")
             MEASURE_FLAGS="$MEASURE_FLAGS --mutants"
           fi
           # shellcheck disable=SC2086 # MEASURE_FLAGS and MEASURE_CALL are word lists
-          if ! bin/coderefinery measure $MEASURE_FLAGS "${previous[@]}" $MEASURE_CALL > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
+          if ! bin/coderefinery measure --store "$STORE" $MEASURE_FLAGS "${previous[@]}" $MEASURE_CALL > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
             tail -n 80 "$RUNNER_TEMP/measure.log"
             cat "$RUNNER_TEMP/measure.txt"
             echo "::error::coderefinery measure failed on its own repository"
             exit 1
           fi
           cat "$RUNNER_TEMP/measure.txt"
-          # The ratchet gates pull requests; main's absolute findings are the floor, not a failure.
-          bin/coderefinery assay --report-only > "$RUNNER_TEMP/assay.txt"
-          bin/coderefinery refine --report-only > "$RUNNER_TEMP/refine.txt"
+          # The gates judge pull requests; main's absolute findings are the floor, not a failure.
+          bin/coderefinery assay --store "$STORE" --report-only > "$RUNNER_TEMP/assay.txt"
+          bin/coderefinery refine --store "$STORE" --report-only > "$RUNNER_TEMP/refine.txt"
           {
             echo "### coderefinery on itself ($MEASURE_FLAGS, survivors confirmed: $CONFIRM)"
             echo '```text'
@@ -337,7 +349,7 @@ jobs:
       - name: Export the bundle and check its size
         if: steps.path.outputs.path == 'publish'
         run: |
-          bin/coderefinery export --bundle "$RUNNER_TEMP/store.bundle"
+          bin/coderefinery export --store "$STORE" --bundle "$RUNNER_TEMP/store.bundle"
           size=$(wc -c < "$RUNNER_TEMP/store.bundle")
           echo "bundle: $size bytes (limit ${BUNDLE_MAX_MB} MB)"
           if [ "$size" -gt $((BUNDLE_MAX_MB * 1024 * 1024)) ]; then
@@ -440,73 +452,94 @@ jobs:
           echo "deleted the dry run's keys"
 
       # Pull-request path.
-      - name: Base bundle
-        if: steps.path.outputs.path == 'diff'
+      - name: Baseline store
+        if: steps.path.outputs.path == 'gate'
         id: base
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREFIX: ${{ steps.path.outputs.prefix }}
           R2: ${{ steps.path.outputs.r2 }}
-          BASE: ${{ github.event.pull_request.base.sha || inputs.base || 'origin/main' }}
+          BASE_REF: ${{ github.base_ref }}
+          INPUT_BASE: ${{ inputs.base }}
         run: |
-          merge=$(git merge-base HEAD "$BASE")
+          # --base: origin/<the pull request's base branch>; a manual run's
+          # input, else origin/main. measure takes merge-base(HEAD, base).
+          if [ -n "$BASE_REF" ]; then base=origin/$BASE_REF; else base=${INPUT_BASE:-origin/main}; fi
+          merge=$(git merge-base HEAD "$base")
           get() { # get KEY FILE: 0 found, 1 missing; anything else warns and counts as missing
             local rc=0
             .github/stores.sh get "$1" "$2" || rc=$?
             if [ "$rc" -gt 1 ]; then echo "::warning::could not read $1 from R2 (exit $rc)"; fi
             return $(( rc != 0 ))
           }
-          base=$merge from=checkout
+          from=none
           if [ "$R2" = true ]; then
             if get "$PREFIX$merge.bundle" "$RUNNER_TEMP/base.bundle"; then
-              from="bundle of the merge base"
+              from="bundle of the merge base ${merge::12}"
             elif get "${PREFIX}main/latest" "$RUNNER_TEMP/latest" &&
               latest=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest") &&
               [[ $latest =~ ^[0-9a-f]{40}$ ]] &&
               git merge-base --is-ancestor "$latest" HEAD &&
               get "$PREFIX$latest.bundle" "$RUNNER_TEMP/base.bundle"; then
-              base=$latest from="bundle of main/latest (no bundle for the merge base ${merge::12})"
+              # measure takes the newest stored ancestor of the merge base as the baseline
+              from="bundle of main/latest ${latest::12} (no bundle for the merge base ${merge::12})"
             fi
           fi
-          echo "base ${base::12}: $from"
-          { echo "base=$base"; echo "from=$from"; } >> "$GITHUB_OUTPUT"
-          if [ "$from" != checkout ]; then echo "bundle=$RUNNER_TEMP/base.bundle" >> "$GITHUB_OUTPUT"; fi
-      - name: Ratchet (coderefinery diff)
-        if: steps.path.outputs.path == 'diff'
+          restored=false
+          if [ "$from" != none ]; then
+            # a bundle is one snapshot's store, gzipped: gunzipped, it is the baseline store
+            gunzip -c "$RUNNER_TEMP/base.bundle" > "$STORE"
+            restored=true
+          fi
+          echo "base $base (merge base ${merge::12}): $from"
+          { echo "base=$base"; echo "from=$from"; echo "restored=$restored"; } >> "$GITHUB_OUTPUT"
+      - name: Gates (coderefinery measure --base --affected --gate)
+        if: steps.path.outputs.path == 'gate'
         env:
           BASE: ${{ steps.base.outputs.base }}
           FROM: ${{ steps.base.outputs.from }}
-          BUNDLE: ${{ steps.base.outputs.bundle }}
+          RESTORED: ${{ steps.base.outputs.restored }}
         run: |
           source harness/env.sh
-          if [ -z "$BUNDLE" ]; then
-            echo "::notice::no bundle for ${BASE::12}: diff measures the base in a checkout (results and coverage only)"
+          flags=(--set "mutants.confirm-survivors=$CONFIRM")
+          if [ "$RESTORED" = true ]; then
+            # mutate only the functions the change edits that the suite runs; the rest carry
+            flags+=(--mutants)
+          else
+            # no baseline: every site would run (~35 s each); the suite runs whole and no-drop
+            # gates fall back to committed history (design-monorepo §11.4)
+            echo "::notice::no baseline store for $BASE: the suite runs whole, without mutants"
           fi
           code=0
-          bin/coderefinery diff --set "mutants.confirm-survivors=$CONFIRM" --base "$BASE" ${BUNDLE:+--base-bundle "$BUNDLE"} \
-            > "$RUNNER_TEMP/diff.txt" 2> "$RUNNER_TEMP/diff.log" || code=$?
-          cat "$RUNNER_TEMP/diff.txt"
-          verdict=$(grep -m1 '^ratchet:' "$RUNNER_TEMP/diff.txt" || echo "ratchet: no verdict (exit $code)")
+          # One call per suite of this repository (MEASURE_CALL: the root project's suite test).
+          # shellcheck disable=SC2086 # MEASURE_CALL is a word list
+          bin/coderefinery measure --store "$STORE" "${flags[@]}" --base "$BASE" --affected --gate $MEASURE_CALL \
+            > "$RUNNER_TEMP/gate.txt" 2> "$RUNNER_TEMP/gate.log" || code=$?
+          cat "$RUNNER_TEMP/gate.txt"
+          verdict=$(grep -m1 '^gates:' "$RUNNER_TEMP/gate.txt" || echo "gates: no verdict (exit $code)")
           {
-            echo "### coderefinery ratchet"
-            echo "base \`${BASE::12}\` from the $FROM"
+            echo "### coderefinery gates"
+            echo "\`$BASE\`, baseline store: $FROM"
             echo
             echo "**$verdict**"
             echo
             echo '```text'
-            cat "$RUNNER_TEMP/diff.txt"
+            cat "$RUNNER_TEMP/gate.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           case $code in
             0)
-              if grep -qE '^(Worsened|Newly judged)' "$RUNNER_TEMP/diff.txt"; then
-                echo "::warning::$verdict (worsened and newly judged findings are reported and pass)"
+              if grep -qE '^(Worsened|Newly judged|Deferred)' "$RUNNER_TEMP/gate.txt"; then
+                echo "::warning::$verdict (worsened, newly judged and deferred findings are reported and pass)"
               fi ;;
             3) echo "::error::$verdict" ;;
-            4) echo "::error::$verdict (a gate section is measured on one side only)" ;;
+            4) echo "::error::$verdict (a layer gates.require lists was not measured)" ;;
+            2)
+              tail -n 80 "$RUNNER_TEMP/gate.log"
+              echo "::error::coderefinery measure could not measure (a test or the build failed: exit 2)" ;;
             *)
-              tail -n 80 "$RUNNER_TEMP/diff.log"
-              echo "::error::coderefinery diff failed (exit $code)" ;;
+              tail -n 80 "$RUNNER_TEMP/gate.log"
+              echo "::error::coderefinery measure failed (exit $code)" ;;
           esac
           exit "$code"
