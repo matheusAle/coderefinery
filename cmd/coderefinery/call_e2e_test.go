@@ -169,6 +169,8 @@ func TestBareMeasureExitsOneWithGuidance(t *testing.T) {
 		code, stdout, stderr := runCapture(append([]string{"--root", root}, args...), "v0.0.0-test")
 		eqCall(t, strings.Join(args, " "), []any{code, stdout, stderr}, []any{1, "", want})
 	}
+	code, _, stderr := runCapture([]string{"--root", root, "measure", "--test-command", "go test ./..."}, "v0.0.0-test")
+	eqCall(t, "--test-command is gone", []any{code, strings.HasPrefix(stderr, "coderefinery: unknown flag --test-command")}, []any{1, true})
 	if _, err := os.Stat(store.DBPath(root)); !os.IsNotExist(err) {
 		t.Fatalf("a bare measure wrote a store: %v", err)
 	}

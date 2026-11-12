@@ -52,7 +52,6 @@ type Options struct {
 	BaseFrom       *impact.Base
 	Fresh          bool
 	PlanOnly       bool
-	TestCommand    string
 	NoCoverage     bool
 	MaxWorkers     int
 	TimeoutFactor  float64
@@ -251,8 +250,6 @@ func (o Options) validate() error {
 	switch {
 	case o.PerTest && o.NoCoverage:
 		return &UsageError{"--per-test needs coverage: drop --no-coverage"}
-	case o.PerTest && o.TestCommand != "":
-		return &UsageError{"--test-command runs level 0 and --mutants only: drop --per-test"}
 	case o.Mutants != "" && o.NoCoverage && !o.IncludeUncovered:
 		return &UsageError{"--mutants with --no-coverage needs --include-uncovered"}
 	case o.Mutants != "" && o.Mutants != MutantsChanged && o.Mutants != MutantsAll:
@@ -354,7 +351,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			if im.base != opts.BaseFrom {
 				defer im.base.Close()
 			}
-			if layers := im.base.Layers(); layers[store.Footprints] && !opts.PerTest && opts.TestCommand == "" {
+			if layers := im.base.Layers(); layers[store.Footprints] && !opts.PerTest {
 				opts.PerTest = true
 				rep.Notes = append(rep.Notes, "impact: the base has per-test footprints: measuring at --per-test")
 			}
@@ -410,15 +407,11 @@ func planJobs(opts Options, rep *Report) ([]*job, error) {
 	if err != nil {
 		return nil, err
 	}
-	var modules []Module
-	if opts.TestCommand != "" {
-		modules = []Module{{Lang: CommandLang, Dir: root, Rel: ".", Files: files}}
-	} else {
-		modules, rep.Unmeasured = group(root, files)
-		if len(opts.Positionals) > 0 {
-			if err := addSources(root, opts.Config.Paths.Include, opts.Config.Paths.Exclude, modules); err != nil {
-				return nil, err
-			}
+	modules, unmeasured := group(root, files)
+	rep.Unmeasured = unmeasured
+	if len(opts.Positionals) > 0 {
+		if err := addSources(root, opts.Config.Paths.Include, opts.Config.Paths.Exclude, modules); err != nil {
+			return nil, err
 		}
 	}
 	if rep.Unmeasured == nil {
@@ -434,13 +427,7 @@ func planJobs(opts Options, rep *Report) ([]*job, error) {
 	for _, m := range modules {
 		env := Env{Root: root, Module: m, Out: filepath.Join(store.Dir(root), store.WorkDirName, "raw", filepath.FromSlash(Slug(m.Lang, m.Rel))),
 			Level: level, Verbose: opts.Verbose}
-		j := &job{env: env, changed: !opts.Changed || changed[moduleKey(m)]}
-		switch {
-		case opts.TestCommand != "":
-			j.command = opts.TestCommand
-		default:
-			j.command = opts.Config.Measure.TestCommand[m.Rel]
-		}
+		j := &job{env: env, changed: !opts.Changed || changed[moduleKey(m)], command: opts.Config.Measure.TestCommand[m.Rel]}
 		if j.command != "" {
 			j.plan = commandPlan(env, j.command)
 			if l, ok := Lookup(m.Lang); ok {

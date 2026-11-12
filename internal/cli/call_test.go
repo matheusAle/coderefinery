@@ -84,7 +84,7 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite e2e --kind e2e --lines 3 -- npx playwright test", "--kind e2e is never mutated"},
 		{"measure --suite unit --gate coverage.minimum=1 -- go test ./...", "--gate coverage.minimum=1: unknown key gates.coverage.minimum"},
 		{"measure --suite unit --gate coverage.min=120 -- go test ./...", "--gate: gates.coverage.min must be a percentage in [0, 100]"},
-		{"measure --suite unit --test-command true -- go test ./...", "--test-command does not combine with --suite: the command after -- replaces it"},
+		{"measure --suite unit --test-command true -- go test ./...", "unknown flag --test-command"},
 		{"measure --suite unit --changed -- go test ./...", "--changed does not combine with --suite: use --base HEAD --affected"},
 		{"measure --project apps/web --suite dom --kind unit --gate coverage.min=80 --record -- pnpm exec vitest run --project dom",
 			"measure --gate: not implemented yet (P5/P6)"},

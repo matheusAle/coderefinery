@@ -69,8 +69,6 @@ func (c *Call) validate(root string, o Options) error {
 		return &UsageError{"--affected needs --base REF"}
 	case c.Kind == store.KindE2E && o.Mutants != "":
 		return &UsageError{"--kind e2e is never mutated: drop --mutants (and --lines)"}
-	case o.TestCommand != "":
-		return &UsageError{"--test-command does not combine with --suite: the command after -- replaces it"}
 	case o.Changed:
 		return &UsageError{"--changed does not combine with --suite: use --base HEAD --affected"}
 	case o.BaseBundle != "":

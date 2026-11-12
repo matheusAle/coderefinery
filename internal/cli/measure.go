@@ -18,7 +18,7 @@ func init() {
 		{Name: "per-test", Kind: Bool}, {Name: "mutants", Kind: Optional, Default: measure.MutantsChanged},
 		{Name: "lines", Kind: Value}, {Name: "include-uncovered", Kind: Bool}, {Name: "renders", Kind: Bool},
 		{Name: "repeat", Kind: Value}, {Name: "changed", Kind: Bool}, {Name: "base", Kind: Value}, {Name: "base-bundle", Kind: Value},
-		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "test-command", Kind: Value}, {Name: "no-coverage", Kind: Bool},
+		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
 		{Name: "keep-raw", Kind: Bool},
 		{Name: "project", Kind: Value}, {Name: "suite", Kind: Value}, {Name: "kind", Kind: Value}, {Name: "affected", Kind: Bool},
@@ -148,7 +148,7 @@ func measureOptions(c *Context) (measure.Options, error) {
 	f := c.Flags
 	opts := measure.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, PerTest: f["per-test"] == "true",
 		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true", Changed: f["changed"] == "true",
-		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", TestCommand: f["test-command"], NoCoverage: f["no-coverage"] == "true",
+		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr,
 		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
 	if v, ok := f["base"]; ok {
@@ -168,11 +168,6 @@ func measureOptions(c *Context) (measure.Options, error) {
 		}
 		opts.BaseBundle = v
 		opts.FetchBundle = func(ctx context.Context, dst string) error { return export.ReadBundle(ctx, v, dst, nil) }
-	}
-	if opts.TestCommand == "" {
-		if _, given := f["test-command"]; given {
-			return opts, &usageError{"--test-command needs a command"}
-		}
 	}
 	if v, ok := f["lines"]; ok {
 		for _, part := range strings.Split(v, ",") {
