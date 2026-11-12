@@ -118,6 +118,8 @@ type gated struct {
 	v              struct {
 		Baseline struct {
 			From, Ref, Commit, Branch string
+			MergeBase                 string `json:"merge_base"`
+			Snapshot                  int64
 		}
 		Metrics []struct {
 			Gate, Rule, Status, Reason string
@@ -844,4 +846,60 @@ func TestCoverageIgnoreOnAChangedLineWarns(t *testing.T) {
 		"--gate", "findings.coverage-ignore=fail"}, coreCall[4:]...)...)
 	wantGateExit(t, g, 3)
 	eqCall(t, "the pragma gates", g.v.Pragmas[0].Gates, true)
+}
+
+// --affected and --gate together (design-monorepo §10.1, §10.2, §11.3): the
+// store holds main's snapshot of an older commit only, so the call's
+// baseline is that ancestor of the merge base. web's unit suite selects
+// its test of core's changed toCents by the footprint in that snapshot,
+// carries the other suites from it, and the gates judge against the same
+// snapshot, not the history fallback of a missing merge-base snapshot.
+func TestAffectedGateJudgesAgainstTheBaselineItCarriedFrom(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest")
+	}
+	pinAsdfNode(t)
+	root := copyWorkspace(t, "monorepo-js")
+	gitRoot(t, root)
+	testutil.Git(t, root, "branch", "-M", "main")
+	core := affectedCall{"packages/core", "unit", []string{"npx", "vitest", "run"}}
+	unit := affectedCall{"apps/web", "unit", []string{"npx", "vitest", "run", "--project", "unit"}}
+	dom := affectedCall{"apps/web", "dom", []string{"npx", "vitest", "run", "--project", "dom"}}
+	for _, c := range []affectedCall{core, unit, dom} {
+		callOK(t, root, c.args("--per-test")...)
+	}
+	assayAndRefine(t, root)
+	measured := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
+	testutil.WriteFile(t, filepath.Join(root, "docs", "notes.md"), "main moved on without a measure\n")
+	commitAll(t, root, "notes")
+	mergeBase := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
+	testutil.Git(t, root, "checkout", "-q", "-b", "feature")
+	edit("packages/core/src/index.js", "return Math.round(n * 100);", "return Math.round(n * 10);")(t, root)
+	commitAll(t, root, "toCents breaks web's test")
+
+	g := gateRun(t, root, unit.args("--base", "main", "--affected", "--gate", "coverage.no-drop=true")...)
+	wantGateExit(t, g, 2) // the dependent's test fails: cannot measure wins over the gates
+	web := impactOf(t, g.stdout)
+	eqCall(t, "web unit picks the dependent's test of toCents by the ancestor's footprint", picksOf(web),
+		[]string{"apps/web/test/price.test.js::priceInCents converts the price: changes index/toCents (packages/core/src/index.js:15)"})
+	wantText(t, g.stderr, fmt.Sprintf("affected: baseline %s (ancestor of the merge base %s)", measured[:10], mergeBase[:10]))
+	eqCall(t, "the gates judge against the snapshot the call carried from", []any{g.gates, g.v.Baseline.From,
+		g.v.Baseline.Commit, g.v.Baseline.MergeBase, g.v.Baseline.Snapshot != 0}, []any{true, "store", measured, mergeBase, true})
+	eqCall(t, "web's coverage of its own files holds", g.metric("coverage", "no-drop"), "60 → 60 0/0 pass")
+	status := map[string]string{}
+	for _, r := range exportResults(t, root) {
+		status[r.Key] = r.Status
+	}
+	eqCall(t, "the dependent's test fails in the head; the carried suites keep the baseline's", []string{
+		status["apps/web/test/price.test.js::priceInCents converts the price @unit"],
+		status["apps/web/test/price.test.js::priceInCents converts the price @dom"],
+		status["packages/core/test/core.test.js::round2 keeps two decimals"]}, []string{"fail", "pass", "pass"})
+
+	// smoke: the text form (a reuse of the same inputs) names the failing
+	// test and the ancestor in the gates block
+	code, stdout, _ := runCapture(append([]string{"measure", "--root", root}, unit.args("--base", "main", "--affected", "--gate")...), "v0.0.0-test")
+	wantText(t, stdout, "apps/web unit: results: 1 failing: apps/web/test/price.test.js::priceInCents converts the price",
+		"gates: PASS · apps/web unit",
+		fmt.Sprintf("baseline: store (main %s, ancestor of the merge base %s)", measured[:12], mergeBase[:12]))
+	eqCall(t, "text exit", code, 2)
 }

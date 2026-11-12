@@ -25,27 +25,32 @@ import (
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
-// baseline is the call's baseline snapshot of --base ref and the merge
-// base (impact.Baseline); a ref git cannot resolve is a usage error.
-func baseline(ctx context.Context, s *store.Store, root, ref string) (*impact.Base, string, error) {
-	base, commit, err := impact.Baseline(ctx, s, root, ref)
-	if err != nil && commit == "" {
-		return nil, "", &UsageError{fmt.Sprintf("--base %s: %v", ref, err)}
-	}
-	return base, commit, err
+// Baseline is a call's baseline of --base REF (docs/design-monorepo.md
+// §10.1), located once per call: the --affected selection, the carry of
+// the other suites and the gates (--gate) all judge against it.
+type Baseline struct {
+	MergeBase string       // merge-base(HEAD, REF)
+	Base      *impact.Base // the merge base's snapshot, else an ancestor's; nil: the store has none
 }
 
-// openAffected is impact mode for an --affected call: the baseline and the
-// change set since its commit (nil, with a note, when the store has no
-// baseline: the suite runs whole). A baseline holding footprints of the
+// locateBaseline is the call's baseline of --base ref (impact.Baseline); a
+// ref git cannot resolve is a usage error.
+func locateBaseline(ctx context.Context, s *store.Store, root, ref string) (*Baseline, error) {
+	base, commit, err := impact.Baseline(ctx, s, root, ref)
+	if err != nil && commit == "" {
+		return nil, &UsageError{fmt.Sprintf("--base %s: %v", ref, err)}
+	}
+	return &Baseline{MergeBase: commit, Base: base}, err
+}
+
+// openAffected is impact mode for an --affected call: the call's baseline
+// and the change set since its commit (nil, with a note, when the store has
+// no baseline: the suite runs whole). A baseline holding footprints of the
 // suite raises the call to --per-test, so the head can carry them and be
 // the next call's baseline.
-func openAffected(ctx context.Context, s *store.Store, opts *Options, rep *Report, stderr io.Writer) (*impactMode, error) {
+func openAffected(opts *Options, rep *Report, stderr io.Writer) (*impactMode, error) {
 	c := opts.Call
-	base, commit, err := baseline(ctx, s, opts.Root, c.Base)
-	if err != nil {
-		return nil, err
-	}
+	base, commit := rep.Baseline.Base, rep.Baseline.MergeBase
 	say := func(note string) {
 		rep.Notes = append(rep.Notes, note)
 		if !opts.Quiet {

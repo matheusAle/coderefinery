@@ -220,10 +220,16 @@ func (o *Outcome) Findings() []findings.Finding {
 }
 
 // String is the baseline as the gates block names it: "baseline: store
-// (main 9b8e7d)", "baseline: history (store cache missing) · main 3f2a1c",
-// or with no history line "baseline: history (store cache missing) · none".
+// (main 9b8e7d)", an ancestor's snapshot "baseline: store (main 3f2a1c,
+// ancestor of the merge base 9b8e7d)" (design-monorepo §10.1),
+// "baseline: history (store cache missing) · main 3f2a1c", or with no
+// history line "baseline: history (store cache missing) · none".
 func (b Baseline) String() string {
 	if b.From == FromStore {
+		if b.Commit != b.MergeBase {
+			return fmt.Sprintf("baseline: store (%s %s, ancestor of the merge base %s)", b.Ref, report.ShortHash(b.Commit),
+				report.ShortHash(b.MergeBase))
+		}
 		return fmt.Sprintf("baseline: store (%s %s)", b.Ref, report.ShortHash(b.Commit))
 	}
 	s := "baseline: history (store cache missing)"

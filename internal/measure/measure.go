@@ -171,7 +171,9 @@ type Report struct {
 	Carried []string `json:"carried,omitempty"`
 	// Notes are run-wide notes (impact mode off, levels raised to the base's).
 	Notes []string `json:"notes,omitempty"`
-	Exit  int      `json:"-"`
+	// Baseline is a call's baseline of --base (nil without --base).
+	Baseline *Baseline `json:"-"`
+	Exit     int       `json:"-"`
 }
 
 // Module actions.
@@ -744,7 +746,7 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		im.guardLayers(opts, rep, jobs)
 	}
 	if opts.Call != nil && len(jobs) == 1 && jobs[0].call.suite != 0 {
-		carried, notes, err := carryOtherSuites(ctx, s, tree, opts, jobs[0], snap.ID)
+		carried, notes, err := carryOtherSuites(ctx, s, tree, opts, jobs[0], snap.ID, rep.Baseline)
 		if err != nil {
 			return err
 		}
@@ -763,6 +765,9 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 	protect := []int64{snap.ID}
 	if im != nil && im.base.Store == s {
 		protect = append(protect, im.base.Snap.ID) // the next impact run's base
+	}
+	if b := rep.Baseline; b != nil && b.Base != nil {
+		protect = append(protect, b.Base.Snap.ID) // the call's gates judge against it after measure
 	}
 	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: protect,
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {

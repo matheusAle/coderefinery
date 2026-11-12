@@ -110,8 +110,15 @@ func runMeasure(ctx context.Context, c *Context) int {
 	}
 	var v *gate.Verdict
 	if call := opts.Call; call.Gate != nil && !opts.PlanOnly && rep.Snapshot.ID != 0 {
-		v, err = gate.Judge(ctx, gate.Options{Root: opts.Root, Config: c.Config, Overrides: call.Gate.Overrides, Project: call.Project,
-			Suite: call.Suite, Base: call.Base, Snapshot: rep.Snapshot.ID, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr})
+		o := gate.Options{Root: opts.Root, Config: c.Config, Overrides: call.Gate.Overrides, Project: call.Project,
+			Suite: call.Suite, Base: call.Base, Snapshot: rep.Snapshot.ID, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr}
+		if b := rep.Baseline; b != nil { // the baseline the call selected and carried with (--gate needs --base)
+			o.MergeBase = b.MergeBase
+			if b.Base != nil {
+				o.BaseSnapshot = b.Base.Snap.ID
+			}
+		}
+		v, err = gate.Judge(ctx, o)
 		if err != nil {
 			return fail(c.Stderr, err, nil)
 		}

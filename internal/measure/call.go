@@ -237,10 +237,16 @@ func (j *job) findSuite(ctx context.Context, s *store.Store) (store.Module, bool
 // with the call's own command, then the head snapshot completed with the
 // other suites.
 func runCall(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, stderr io.Writer) (*Report, error) {
+	if opts.Call.Base != "" {
+		var err error
+		if rep.Baseline, err = locateBaseline(ctx, s, opts.Root, opts.Call.Base); err != nil {
+			return nil, err
+		}
+	}
 	var im *impactMode
 	if opts.Call.Affected {
 		var err error
-		if im, err = openAffected(ctx, s, &opts, rep, stderr); err != nil {
+		if im, err = openAffected(&opts, rep, stderr); err != nil {
 			return nil, err
 		}
 	}

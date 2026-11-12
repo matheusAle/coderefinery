@@ -183,7 +183,7 @@ func resolveCallHash(ctx context.Context, s *store.Store, t *Tree, opts Options,
 // baseline snapshot in the store), the newest stored run of the suite
 // whose files half still matches, with every layer of its input hash. It
 // returns the suites carried ("project suite") and notes.
-func carryOtherSuites(ctx context.Context, s *store.Store, t *Tree, opts Options, j *job, snap int64) ([]string, []string, error) {
+func carryOtherSuites(ctx context.Context, s *store.Store, t *Tree, opts Options, j *job, snap int64, b *Baseline) ([]string, []string, error) {
 	head, err := s.Runs(ctx, snap)
 	if err != nil {
 		return nil, nil, err
@@ -194,18 +194,12 @@ func carryOtherSuites(ctx context.Context, s *store.Store, t *Tree, opts Options
 	}
 	var notes []string
 	var baseRuns []store.Run
-	if ref := j.call.call.Base; ref != "" {
-		base, commit, err := baseline(ctx, s, opts.Root, ref)
-		if err != nil {
-			return nil, nil, err
-		}
-		if base == nil {
+	if b != nil {
+		if b.Base == nil {
 			notes = append(notes, fmt.Sprintf("baseline: no snapshot of %s in the store: the other suites are carried by their input hash",
-				impact.Short(commit)))
-		} else {
-			if baseRuns, err = s.Runs(ctx, base.Snap.ID); err != nil {
-				return nil, nil, err
-			}
+				impact.Short(b.MergeBase)))
+		} else if baseRuns, err = s.Runs(ctx, b.Base.Snap.ID); err != nil {
+			return nil, nil, err
 		}
 	}
 	suites, err := s.Suites(ctx)

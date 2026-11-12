@@ -33,7 +33,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/history"
-	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/source"
@@ -48,11 +47,18 @@ type Options struct {
 	Project   string   // the call's project dir
 	Suite     string
 	Base      string // --base REF
-	Snapshot  int64  // the head snapshot measure completed
-	Tool      string
-	Store     string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
-	Now       func() time.Time
-	Stderr    io.Writer
+	// MergeBase and BaseSnapshot are the baseline measure located for the
+	// call (measure.Baseline: the merge base's snapshot, else an ancestor's,
+	// design-monorepo §10.1): the gates judge against the snapshot the call
+	// selected its tests with and carried the other suites from. BaseSnapshot
+	// 0: the store has none (no-drop falls back to history, §11.4).
+	MergeBase    string
+	BaseSnapshot int64
+	Snapshot     int64 // the head snapshot measure completed
+	Tool         string
+	Store        string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
+	Now          func() time.Time
+	Stderr       io.Writer
 }
 
 // Baseline sources.
@@ -206,20 +212,20 @@ func (j *judgement) read(ctx context.Context) error {
 		return fmt.Errorf("gates: the head snapshot %d is not in the store", j.o.Snapshot)
 	}
 	j.head = head
-	mergeBase, err := change.MergeBase(j.o.Root, j.o.Base)
-	if err != nil {
-		return fmt.Errorf("--base %s: %v", j.o.Base, err)
-	}
+	mergeBase := j.o.MergeBase
 	j.baseline = Baseline{From: FromHistory, Ref: j.o.Base, MergeBase: mergeBase}
-	b, err := impact.Locate(ctx, j.s, mergeBase)
-	if err != nil {
-		return err
-	}
 	since := mergeBase
-	if b != nil {
-		j.base = &b.Snap
-		since = b.Snap.Commit
-		j.baseline.From, j.baseline.Commit, j.baseline.Snapshot = FromStore, b.Snap.Commit, b.Snap.ID
+	if j.o.BaseSnapshot != 0 {
+		b, ok, err := j.s.SnapshotByID(ctx, j.o.BaseSnapshot)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("gates: the baseline snapshot %d is not in the store", j.o.BaseSnapshot)
+		}
+		j.base = &b
+		since = b.Commit
+		j.baseline.From, j.baseline.Commit, j.baseline.Snapshot = FromStore, b.Commit, b.ID
 	}
 	if j.changes, err = change.ReadChanges(j.o.Root, since); err != nil {
 		return err
