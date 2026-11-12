@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -172,13 +173,15 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 	eqWrap(t, "web/unit cases", sortedIDs(unit.results(t, "vitest")), []string{priceTest + "price applies a discount",
 		priceTest + "price caps the discount at 50 percent", priceTest + "priceInCents converts the price"})
 	unitCov := unit.istanbul(t)
-	// web's own project: render.js never loaded by unit is in the report at 0%.
-	// Core's files executed by web's tests need repo-wide coverage
-	// (allowExternal, include): P3, not today's flags.
-	eqWrap(t, "web/unit coverage files", covKeys(unitCov), []string{"apps/web/src/price.js", "apps/web/src/render.js"})
+	// repo-wide coverage (design-monorepo §5.3): core's file, run by web's
+	// tests through the @m/core workspace link, is in web's report; render.js,
+	// never loaded by unit, is in it at 0%.
+	eqWrap(t, "web/unit coverage files", covKeys(unitCov), []string{"apps/web/src/price.js", "apps/web/src/render.js", coreSrc})
 	if f := unitCov.Files["apps/web/src/render.js"]; len(f.Hit) != 0 || len(f.Lines) == 0 {
 		t.Errorf("web/unit leaves render.js at 0%%: %+v", f)
 	}
+	eqWrap(t, "web/unit runs core's high arm and toCents, not the low arm or percentOf (lines 6 16 3 20)",
+		hits(unitCov.Files[coreSrc], 6, 16, 3, 20), []bool{true, true, false, false})
 
 	dom := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	if dom.failed {
@@ -203,6 +206,14 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 	if c := doc.Tests[renderID].Covered["apps/web/src/render.js"]; c == nil || len(c.Lines) == 0 {
 		t.Errorf("the render test executed render.js: %+v", doc.Tests[renderID].Covered)
 	}
+	// the V8 hook keeps the scripts of the whole repo (§13.6): core's toCents is
+	// in the priceInCents test's footprint, and not in the discount test's
+	cents, discount := doc.Tests[priceTest+"priceInCents converts the price"].Covered[coreSrc], doc.Tests[priceTest+"price applies a discount"].Covered[coreSrc]
+	if cents == nil || discount == nil {
+		t.Fatalf("web's tests have no footprint in core: %+v", doc.Tests[priceTest+"priceInCents converts the price"].Covered)
+	}
+	eqWrap(t, "toCents (line 16) in the footprints: priceInCents yes, the discount test no",
+		[]bool{slices.Contains(cents.Lines, 16), slices.Contains(discount.Lines, 16)}, []bool{true, false})
 
 	// a selection narrows the dom suite to the render test's file
 	one := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", runner.Level{}, runner.Selection{Tests: []string{renderID}})
@@ -241,6 +252,21 @@ func TestWrappedJestKeepsEachProjectsIgnoresAndHooksTheProject(t *testing.T) {
 	}
 	eqWrap(t, "unit narrowed to clamp.test.js", sortedIDs(unit.results(t, "jest")), []string{"test/unit/clamp.test.js::clamps above",
 		"test/unit/clamp.test.js::clamps below", "test/unit/clamp.test.js::keeps inside"})
+
+	// repo-wide coverage (§13.4): collectCoverageFrom lists price.js, which
+	// the unit project never loads, at 0%
+	unitCov := runWrappedJS(t, root, ".", "unit", "npx jest --selectProjects unit", runner.Level{Coverage: true}, runner.Selection{})
+	if unitCov.failed {
+		t.Fatalf("unit with coverage:\n%s", unitCov.output)
+	}
+	cov := unitCov.istanbul(t)
+	eqWrap(t, "unit coverage files: price.js too", covKeys(cov), []string{"src/clamp.js", "src/price.js"})
+	if f := cov.Files["src/price.js"]; len(f.Lines) == 0 || len(f.Hit) != 0 {
+		t.Errorf("price.js never loaded by unit counts at 0%%: %+v", f)
+	}
+	if f := cov.Files["src/clamp.js"]; len(f.Hit) == 0 {
+		t.Errorf("unit runs clamp.js: %+v", f)
+	}
 }
 
 // --per-test on Jest (babel hook) and Vitest (V8 hook + converter): every

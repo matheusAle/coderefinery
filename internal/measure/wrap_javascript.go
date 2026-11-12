@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/runner"
@@ -74,7 +75,7 @@ func staleJS(inv runner.Invocation, files footprint.JSFiles) error {
 
 // vitestPlan appends the selected test files (Vitest filters), the JUnit
 // reporter, the exclusion of coderefinery's dir and, with coverage, the
-// coverage flags into inv.CoverageDir. With PerTest the hook
+// repo-wide coverage flags into inv.CoverageDir (testrun.VitestRepoCoverage). With PerTest the hook
 // goes into every project's setupFiles through a generated config wrapping
 // the user's (B1): the user's --config value is replaced by it, or
 // --config is added. With @vitest/coverage-istanbul the hook diffs its
@@ -102,12 +103,12 @@ func vitestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 	if user == "" {
 		user = react.VitestConfigFile(inv.Dir)
 	}
-	config, write := testrun.VitestHookFiles(files, inv.Dir, absIn(inv.Dir, user), v8)
+	config, write := testrun.VitestHookFiles(files, discover.Resolve(inv.Root), absIn(inv.Dir, user), v8)
 	base := append(append([]string(nil), inv.Argv...), selectedFiles("vitest", inv, sel)...)
 	argv := append(append(append([]string(nil), base...), testrun.VitestReporter(inv.Results)...), "--exclude="+jsIgnore)
 	switch {
 	case perTest && !v8:
-		argv = withConfig(append(argv, testrun.VitestIstanbulArgs(inv.CoverageDir)...), at, config)
+		argv = withConfig(append(argv, testrun.VitestIstanbulArgs(inv.CoverageDir, inv.Root)...), at, config)
 	case level.Coverage:
 		_, cov, _ := testrun.NodeCoverage("vitest", inv.Dir, inv.Root, inv.CoverageDir)
 		argv = append(argv, cov...)
@@ -131,7 +132,7 @@ func vitestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 	hooked := withConfig(append(append([]string(nil), base...), "--exclude="+jsIgnore), at, config)
 	c := &testrun.JSCollector{Root: inv.Root, Dir: inv.Dir, Runner: "vitest", Files: files, V8: v8,
 		Tool: testrun.VitestFootprintTool(version, v8), Final: filepath.Join(inv.CoverageDir, "coverage-final.json"),
-		Rerun:   append(append([]string(nil), hooked...), testrun.VitestRerunArgs(v8)...),
+		Rerun:   append(append([]string(nil), hooked...), testrun.VitestRerunArgs(v8, inv.Root)...),
 		Results: func() (*testresult.Run, error) { return loadResults(callEnv(inv, level), p) }}
 	if v8 {
 		p.Steps = append(p.Steps,
@@ -246,7 +247,7 @@ func mochaPlan(inv runner.Invocation, level Level, _ runner.Selection) *Plan {
 
 // nodeTestFamily puts node's reporter options right after `node` (node
 // reads its options before the first file): the junit reporter and, with
-// coverage, V8 coverage through the lcov reporter into
+// coverage, V8 coverage of the repo's files through the lcov reporter into
 // inv.CoverageDir/lcov.info; the selected test files go last. node:test
 // has no per-test collector.
 func nodeTestFamily(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
@@ -254,8 +255,7 @@ func nodeTestFamily(inv runner.Invocation, level Level, sel runner.Selection) *P
 	lcov := ""
 	if level.Coverage {
 		lcov = filepath.Join(inv.CoverageDir, "lcov.info")
-		prefix := modulePrefix(projectRel(inv))
-		p.Coverage = func() (*Coverage, error) { return loadNodeLcov(lcov, inv.Dir, prefix) }
+		p.Coverage = func() (*Coverage, error) { return loadNodeLcov(lcov, inv.Dir, inv.Root) }
 	}
 	at := 0
 	for i, a := range inv.Argv {
@@ -264,7 +264,7 @@ func nodeTestFamily(inv runner.Invocation, level Level, sel runner.Selection) *P
 			break
 		}
 	}
-	argv := append(append([]string(nil), inv.Argv[:at+1]...), nodeTestArgs(inv.Results, lcov)...)
+	argv := append(append([]string(nil), inv.Argv[:at+1]...), nodeTestArgs(inv.Results, lcov, inv.Root)...)
 	p.Steps = []Step{{Argv: append(append(argv, inv.Argv[at+1:]...), selectedFiles("node --test", inv, sel)...)}}
 	p.Prepare = func() error {
 		_ = os.Remove(inv.Results)

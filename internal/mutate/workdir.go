@@ -195,6 +195,9 @@ func (p *workerPool) worker(i int) (string, error) {
 		if err := mirror(dir, p.root, p.keep); err != nil {
 			return "", err
 		}
+		if err := relinkNodeModules(dir, p.root); err != nil { // workspace links to the worker's packages (§9.3)
+			return "", err
+		}
 		if _, err := workerTemp(dir, true); err != nil { // what an earlier run left there
 			return "", err
 		}

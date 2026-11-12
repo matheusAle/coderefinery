@@ -63,12 +63,13 @@ func VitestFootprintTool(version string, v8 bool) string {
 
 // VitestRerunArgs are what a Vitest footprint rerun adds to the command
 // started on the hook's config: without Vitest's coverage (V8, whose report
-// the takes would starve), or with Istanbul reported as JSON.
-func VitestRerunArgs(v8 bool) []string {
+// the takes would starve), or with Istanbul over the repo at root (it
+// instruments only the files its include names) reported as JSON.
+func VitestRerunArgs(v8 bool, root string) []string {
 	if v8 {
 		return []string{"--coverage.enabled=false"}
 	}
-	return append(append([]string(nil), vitestIstanbul...), "--coverage.reporter=json")
+	return append(append(append([]string(nil), vitestIstanbul...), "--coverage.reporter=json"), VitestRepoCoverage(root)...)
 }
 
 // Build reads the hooks' files, reruns alone each test the hooks could not

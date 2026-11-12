@@ -80,20 +80,23 @@ func lockfiles(root, dir string) []string {
 
 // nodeTestArgs are node's options (they go before the test files) for
 // node --test: the junit reporter writing results, the spec reporter on
-// stderr and, with lcov (not ""), V8 coverage through the lcov reporter.
-func nodeTestArgs(results, lcov string) []string {
+// stderr and, with lcov (not ""), V8 coverage of the repo at root's
+// source files through the lcov reporter.
+func nodeTestArgs(results, lcov, root string) []string {
 	args := []string{"--test-reporter=junit", "--test-reporter-destination=" + results,
 		"--test-reporter=spec", "--test-reporter-destination=stderr"}
 	if lcov != "" {
 		args = append(args, "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination="+lcov)
+		args = append(args, testrun.NodeTestRepoCoverage(root)...)
 	}
 	return args
 }
 
 // loadNodeLcov reads node's lcov report: lines and its BRDA branch counts
-// per line (V8 ranges, not named arms; lcovFile), paths relative to the
-// module dir, test files left out.
-func loadNodeLcov(path, dir, prefix string) (*Coverage, error) {
+// per line (V8 ranges, not named arms; lcovFile), every file of the repo
+// at root by its repo-relative path (a relative key is the run's dir's),
+// test files left out.
+func loadNodeLcov(path, dir, root string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -102,15 +105,14 @@ func loadNodeLcov(path, dir, prefix string) (*Coverage, error) {
 	cov := &Coverage{Tool: "node --experimental-test-coverage", Granularity: footprint.GranLine, Files: map[string]*CoverageFile{},
 		Note: "node:test reports V8 ranges, not branch arms: branch counts per line"}
 	for _, key := range lcov.Keys {
-		rel := filepath.ToSlash(key)
-		if filepath.IsAbs(key) {
-			r, ok := discover.RelativeTo(discover.Resolve(key), discover.Resolve(dir))
-			if !ok {
-				continue
-			}
-			rel = r
+		abs := key
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(dir, abs)
 		}
-		rel = prefix + rel
+		rel, ok := discover.RelativeTo(discover.Resolve(abs), discover.Resolve(root))
+		if !ok {
+			continue
+		}
 		if discover.IsTestFile(rel) || strings.Contains("/"+rel, "/node_modules/") {
 			continue
 		}

@@ -19,8 +19,10 @@ import (
 
 // NodeCoverage is the coverage part of a Vitest, Jest or Mocha run in dir
 // writing Istanbul JSON and lcov into cd: before goes in front of the
-// command (c8 around Mocha), args after the runner's arguments. hint names
-// a missing coverage plugin ("" = none); the args are built either way.
+// command (c8 around Mocha), args after the runner's arguments. Coverage is
+// repo-wide (node_repo.go): Vitest's and c8's flags here, Jest's through
+// its config (JestRunIn). hint names a missing coverage plugin ("" =
+// none); the args are built either way.
 func NodeCoverage(runner, dir, root, cd string) (before, args []string, hint string) {
 	switch runner {
 	case "vitest":
@@ -32,7 +34,7 @@ func NodeCoverage(runner, dir, root, cd string) (before, args []string, hint str
 			}
 			hint = "install the Vitest coverage provider: npm i -D @vitest/coverage-v8@" + version
 		}
-		args = append([]string{"--coverage"}, vitestReports(cd)...)
+		args = append(append([]string{"--coverage"}, vitestReports(cd)...), VitestRepoCoverage(root)...)
 		if atLeast(packageVersion(vitest), 3, 2) {
 			args = append(args, "--coverage.experimentalAstAwareRemapping=true")
 		}
@@ -42,7 +44,7 @@ func NodeCoverage(runner, dir, root, cd string) (before, args []string, hint str
 		if nodeModule(dir, root, "c8") == "" {
 			hint = "install c8: npm i -D c8"
 		}
-		before = []string{"npx", "--no-install", "c8", "--reporter=json", "--reporter=lcov", "--reports-dir=" + cd}
+		before = append([]string{"npx", "--no-install", "c8", "--reporter=json", "--reporter=lcov", "--reports-dir=" + cd}, c8RepoCoverage(root)...)
 	}
 	return before, args, hint
 }
@@ -63,9 +65,10 @@ func vitestReports(cd string) []string {
 var vitestIstanbul = []string{"--coverage.enabled=true", "--coverage.provider=istanbul"}
 
 // VitestIstanbulArgs is Vitest's coverage through @vitest/coverage-istanbul,
-// which the per-test hook diffs in the run itself, reported into cd.
-func VitestIstanbulArgs(cd string) []string {
-	return append(append([]string(nil), vitestIstanbul...), vitestReports(cd)...)
+// which the per-test hook diffs in the run itself, reported into cd, over
+// the repo at root.
+func VitestIstanbulArgs(cd, root string) []string {
+	return append(append(append([]string(nil), vitestIstanbul...), vitestReports(cd)...), VitestRepoCoverage(root)...)
 }
 
 // VitestPerTest is how the per-test hook runs with the Vitest of dir: in the
@@ -85,12 +88,13 @@ func VitestPerTest(dir, root string) (v8 bool, version string, err error) {
 }
 
 // VitestHookFiles are the generated setup file (the hook, V8 or Istanbul)
-// and the config extending userConfig ("" = none) of a Vitest run in dir
-// with the per-test hook: the config's path and the files to write
+// and the config extending userConfig ("" = none) of a Vitest run with the
+// per-test hook, whose V8 takes keep the scripts under root (the repo
+// root: design-monorepo §13.6): the config's path and the files to write
 // (files.Install).
-func VitestHookFiles(files footprint.JSFiles, dir, userConfig string, v8 bool) (config string, write map[string]string) {
+func VitestHookFiles(files footprint.JSFiles, root, userConfig string, v8 bool) (config string, write map[string]string) {
 	setup, config := filepath.Join(files.Dir, "setup.vitest.mjs"), filepath.Join(files.Dir, "vitest.config.mjs")
-	return config, map[string]string{setup: files.VitestSetup(dir, v8),
+	return config, map[string]string{setup: files.VitestSetup(root, v8),
 		config: react.ExtendVitestConfig("measure --per-test", userConfig, setup)}
 }
 
@@ -164,8 +168,9 @@ type JestRun struct {
 // (when not "") in every project's setupFilesAfterEnv. A TypeScript config
 // cannot be loaded by the generated one: the flags then come from `jest
 // --showConfig` (showArgs: the user's --config), the CLI ignore list from
-// the first project, and the hook needs a single project. The generated
-// files go to out.
+// the first project, and the hook needs a single project. Either way the
+// run's collectCoverageFrom is the repo's source files (§5.3). The
+// generated files go to out.
 func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (JestRun, error) {
 	switch filepath.Ext(userConfig) {
 	case "", ".js", ".cjs", ".mjs", ".json":
@@ -174,7 +179,7 @@ func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (Jes
 			rootDir = filepath.Dir(userConfig)
 		}
 		config := filepath.Join(out, "jest.config.cjs")
-		return JestRun{Config: config, Files: map[string]string{config: JestWrapperConfig(userConfig, rootDir, setup)}}, nil
+		return JestRun{Config: config, Files: map[string]string{config: JestWrapperConfig(userConfig, rootDir, setup, root)}}, nil
 	}
 	show, err := react.JestShowConfig(dir, root, showArgs...)
 	if err != nil {
@@ -187,6 +192,9 @@ func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (Jes
 	var run JestRun
 	for _, pat := range ignore {
 		run.Args = append(run.Args, "--testPathIgnorePatterns="+pat)
+	}
+	if dirs := jestRootDirs(show); len(dirs) > 0 {
+		run.Args = append(run.Args, jestCoverFromArg(root, dirs))
 	}
 	if setup == "" {
 		return run, nil
@@ -201,6 +209,23 @@ func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (Jes
 		run.Args = append(run.Args, "--setupFilesAfterEnv", f)
 	}
 	return run, nil
+}
+
+// jestRootDirs are the rootDirs of the projects in `jest --showConfig`.
+func jestRootDirs(show []byte) []string {
+	var sc struct {
+		Configs []struct {
+			RootDir string `json:"rootDir"`
+		} `json:"configs"`
+	}
+	_ = json.Unmarshal(show, &sc)
+	var dirs []string
+	for _, c := range sc.Configs {
+		if c.RootDir != "" {
+			dirs = append(dirs, c.RootDir)
+		}
+	}
+	return dirs
 }
 
 // ConfigFlag is the value of a --config/-c flag in argv and the index of
