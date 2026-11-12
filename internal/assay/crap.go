@@ -12,7 +12,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/model"
 	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -140,8 +139,8 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 	threshold := w.opts.Config.Thresholds.Crap
 	sum := CrapSummary{Threshold: threshold, Split: split}
 	missing, stale := 0, 0
-	var why []string                      // per file without coverage: why its module has none
-	unmeasurable := map[string][]string{} // measure's note -> the files it leaves out
+	var why []string       // per file without coverage: why its module has none
+	var uncovered []string // files no stored suite covers
 	for i, path := range abs {
 		language := discover.LanguageOf(path)
 		text, err := source.Read(path)
@@ -176,12 +175,8 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			stale++
 		default:
 			missing++
-			note := ""
-			if m == nil { // no coverage module: is it a file measure leaves out?
-				note = measure.Unmeasurable(w.root, path)
-			}
-			if note != "" {
-				unmeasurable[note] = append(unmeasurable[note], rel[i])
+			if m == nil && w.cov.snap != nil { // coverage is stored, but no suite's holds the file
+				uncovered = append(uncovered, rel[i])
 			} else {
 				why = append(why, whyNone(m))
 			}
@@ -220,7 +215,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 	if !w.cov.results {
 		layers = []store.Layer{store.Results, store.Coverage}
 	}
-	why = append(why, notMeasured(unmeasurable)...)
+	why = append(why, notMeasured(uncovered)...)
 	switch {
 	case missing > 0:
 		out.notJudged = append(out.notJudged, report.MissingWhy(findings.Assay, SectionCrap, map[store.Layer]string{store.Coverage: joinWhy(why)}, layers...))
@@ -241,23 +236,22 @@ func whyNone(m *covModule) string {
 	return m.lang + " " + m.dir + ": " + m.note
 }
 
-// notMeasured is one reason per measure note, naming its files (the first
-// three and how many more), in note order.
-func notMeasured(byNote map[string][]string) []string {
-	notes := make([]string, 0, len(byNote))
-	for n := range byNote {
-		notes = append(notes, n)
+// NoSuiteHint is the call that measures a file no stored suite covers
+// (design-monorepo §4.1): measure discovers nothing, so a project without a
+// call is never measured.
+const NoSuiteHint = "add a measure call for it: coderefinery measure --project DIR --suite NAME -- <command>"
+
+// notMeasured is the reason of the files no stored suite covers, naming
+// them (the first three and how many more) and the call that measures
+// them; nil when there are none.
+func notMeasured(files []string) []string {
+	if len(files) == 0 {
+		return nil
 	}
-	sort.Strings(notes)
-	out := make([]string, 0, len(notes))
-	for _, n := range notes {
-		files := byNote[n]
-		if len(files) > 3 {
-			files = append(files[:3:3], fmt.Sprintf("and %d more", len(byNote[n])-3))
-		}
-		out = append(out, fmt.Sprintf("not measured (%s): %s", n, strings.Join(files, ", ")))
+	if n := len(files); n > 3 {
+		files = append(files[:3:3], fmt.Sprintf("and %d more", n-3))
 	}
-	return out
+	return []string{fmt.Sprintf("not measured (no suite covers it): %s; %s", strings.Join(files, ", "), NoSuiteHint)}
 }
 
 // joinWhy is the distinct reasons joined by "; ", "" when one is unknown

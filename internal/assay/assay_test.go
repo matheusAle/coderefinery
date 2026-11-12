@@ -294,3 +294,21 @@ func TestReactTextMarksOpenPropsAndListsUnitsNotRendered(t *testing.T) {
 		t.Errorf("text:\n%s", out.String())
 	}
 }
+
+// A file no stored suite covers is listed by name with the call that
+// measures it: three files, then how many more; none, no reason.
+func TestNotMeasuredNamesTheFilesNoSuiteCoversAndTheCall(t *testing.T) {
+	got := notMeasured([]string{"site/a.js", "site/b.js", "site/c.js", "site/d.js", "site/e.js"})
+	want := []string{"not measured (no suite covers it): site/a.js, site/b.js, site/c.js, and 2 more; " +
+		"add a measure call for it: coderefinery measure --project DIR --suite NAME -- <command>"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if got := notMeasured(nil); got != nil {
+		t.Errorf("no file: %q", got)
+	}
+	// smoke: joined with another module's reason, both stay
+	if got := joinWhy(append([]string{"go .: coverage failed"}, notMeasured([]string{"x.js"})...)); !strings.HasPrefix(got, "go .: coverage failed; not measured (no suite covers it): x.js; ") {
+		t.Errorf("joined %q", got)
+	}
+}
