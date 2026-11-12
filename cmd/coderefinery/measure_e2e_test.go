@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -58,9 +59,39 @@ type measureDoc struct {
 	NotJudged []any `json:"not_judged"`
 }
 
+// fixtureCalls is the measure call of each single-project fixture: the
+// command its tests ran before every measure was a call (the commands of
+// harness/suites.txt), run from the fixture root as the suite test.
+var fixtureCalls = map[string][]string{
+	"python": words(".venv/bin/python -m pytest"), "python-footprints": words(".venv/bin/python -m pytest"),
+	"python-tests": words(".venv/bin/python -m pytest"), "python-setup": words(".venv/bin/python -m pytest"),
+	"typescript": words("npx vitest run"), "ts-footprints": words("npx vitest run"), "ts-tests": words("npx vitest run"),
+	"react": words("npx vitest run"), "javascript": words("node --test"), "js-footprints": words("npx jest"),
+	"js-jest-tests": words("npx jest"), "go": words("go test ./..."), "go-footprints": words("go test ./..."),
+	"go-tests": words("go test ./..."), "java-footprints": words("mvn -q test"),
+	"rust-footprints": words("cargo nextest run --workspace"),
+}
+
+func words(s string) []string { return strings.Fields(s) }
+
+// withCall is args with root's fixture call appended (--suite test --
+// <command>), unless args name a call already.
+func withCall(root string, args []string) []string {
+	if slices.Contains(args, "--") || slices.ContainsFunc(args, func(a string) bool { return a == "--suite" || strings.HasPrefix(a, "--suite=") }) {
+		return args
+	}
+	command, ok := fixtureCalls[filepath.Base(root)]
+	if !ok {
+		return args
+	}
+	return append(append(append([]string(nil), args...), "--suite", "test", "--"), command...)
+}
+
+// measureRun runs `measure --json` on root: the call args name, else the
+// call of root's fixture (withCall).
 func measureRun(t *testing.T, root string, args ...string) measured {
 	t.Helper()
-	code, stdout, stderr := runCapture(append([]string{"measure", "--root", root, "--json"}, args...), "v0.0.0-test")
+	code, stdout, stderr := runCapture(append([]string{"measure", "--root", root, "--json"}, withCall(root, args)...), "v0.0.0-test")
 	m := measured{code: code, stdout: stdout, stderr: stderr}
 	if strings.HasPrefix(stdout, "{") {
 		if err := json.Unmarshal([]byte(stdout), &m.doc); err != nil {
@@ -287,7 +318,8 @@ func twoModules(t *testing.T) string {
 
 func TestMeasureChangedRunsOnlyTheModulesWithChanges(t *testing.T) {
 	root := twoModules(t)
-	all := measureRun(t, root)
+	// --changed and module grouping are the module path's (diff's) until R1
+	all := legacyMeasure(t, root)
 	if all.code != 0 || !reflect.DeepEqual(all.actions(), map[string]string{"a": "ran", "b": "ran"}) {
 		t.Fatalf("first: exit %d %v\n%s", all.code, all.actions(), all.stderr)
 	}
@@ -296,7 +328,7 @@ func TestMeasureChangedRunsOnlyTheModulesWithChanges(t *testing.T) {
 	}
 	testutil.WriteFile(t, filepath.Join(root, "b", "src", "shop", "extra.py"), "def extra():\n    return 2\n")
 
-	changed := measureRun(t, root, "--changed", "--fresh")
+	changed := legacyMeasure(t, root, "--changed", "--fresh")
 	if changed.code != 0 || !reflect.DeepEqual(changed.actions(), map[string]string{"a": "reused", "b": "ran"}) {
 		t.Fatalf("--changed --fresh: exit %d %v\n%s", changed.code, changed.actions(), changed.stderr)
 	}
@@ -316,7 +348,7 @@ func TestMeasureChangedRunsOnlyTheModulesWithChanges(t *testing.T) {
 	testutil.Git(t, root, "add", "-A")
 	testutil.Git(t, root, "commit", "-qm", "note")
 	testutil.WriteFile(t, filepath.Join(root, "b", "src", "shop", "extra.py"), "def extra():\n    return 3\n")
-	skipped := measureRun(t, root, "--changed")
+	skipped := legacyMeasure(t, root, "--changed")
 	if !reflect.DeepEqual(skipped.actions(), map[string]string{"a": "skipped", "b": "ran"}) {
 		t.Fatalf("--changed after a committed edit of a: %v", skipped.actions())
 	}
@@ -325,11 +357,11 @@ func TestMeasureChangedRunsOnlyTheModulesWithChanges(t *testing.T) {
 func TestMeasurePlanRunsNothingAndCreatesNoStore(t *testing.T) {
 	root := copyFixture(t, "python-footprints")
 	needPython(t, root)
-	code, stdout, stderr := runCapture([]string{"measure", "--root", root, "--plan", "--per-test"}, "v1")
+	code, stdout, stderr := runCapture(append([]string{"measure", "--root", root, "--plan", "--per-test"}, withCall(root, nil)...), "v1")
 	if code != 0 || strings.Contains(stderr, "test session starts") {
 		t.Fatalf("exit %d\n%s", code, stderr)
 	}
-	for _, want := range []string{"python . (pytest): would run", "-m pytest --cov=src --cov-branch --cov-context=test", "-p coderefinery_targets"} {
+	for _, want := range []string{". test: pytest (behind .venv/bin/python -m): would run", "--cov=src --cov-branch --cov-context=test", "-p coderefinery_targets"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("plan lacks %q:\n%s", want, stdout)
 		}
@@ -357,20 +389,20 @@ func commandRoot(t *testing.T) string {
 
 func TestMeasureExitCodes(t *testing.T) {
 	root := commandRoot(t)
-	ok := measureRun(t, root, "--no-coverage", "--test-command", junitCommand("test_a", ""))
+	ok := measureRun(t, root, "--no-coverage", "--suite", "test", "--", "sh", "-c", junitCommand("test_a", ""))
 	if ok.code != 0 || ok.doc.Sections.Modules[0].Tests.Pass != 1 || ok.doc.Sections.Modules[0].Lang != "command" {
 		t.Fatalf("passing command: %d %+v\n%s", ok.code, ok.doc.Sections.Modules, ok.stderr)
 	}
-	failed := measureRun(t, root, "--no-coverage", "--test-command", junitCommand("test_a", "test_b"))
+	failed := measureRun(t, root, "--no-coverage", "--suite", "test", "--", "sh", "-c", junitCommand("test_a", "test_b"))
 	if failed.code != 2 || !reflect.DeepEqual(failed.layers("."), []string{"results:failed"}) ||
 		!strings.Contains(failed.doc.Sections.Modules[0].Layers[0].Note, "1 failing: t.py::suite::test_b") {
 		t.Fatalf("failing test: exit %d %+v", failed.code, failed.doc.Sections.Modules)
 	}
-	none := measureRun(t, root, "--no-coverage", "--test-command", "true")
+	none := measureRun(t, root, "--no-coverage", "--suite", "test", "--", "true")
 	if none.code != 2 || !strings.Contains(none.doc.Sections.Modules[0].Layers[0].Note, "the runner wrote no results") {
 		t.Fatalf("no results: exit %d %+v", none.code, none.doc.Sections.Modules)
 	}
-	noCov := measureRun(t, root, "--test-command", junitCommand("test_a", ""))
+	noCov := measureRun(t, root, "--suite", "test", "--", "sh", "-c", junitCommand("test_a", ""))
 	if noCov.code != 2 || !reflect.DeepEqual(noCov.layers("."), []string{"results:ok", "coverage:error"}) {
 		t.Fatalf("command without coverage reports: exit %d %v", noCov.code, noCov.layers("."))
 	}
@@ -382,20 +414,20 @@ func TestMeasureExitCodes(t *testing.T) {
 		{[]string{"--per-test", "--no-coverage"}, "coderefinery: --per-test needs coverage: drop --no-coverage\n"},
 		{[]string{"--repeat", "0"}, "coderefinery: --repeat needs an integer ≥ 1, got \"0\"\n"},
 		{[]string{"--mutants=some"}, "coderefinery: --mutants=some: want changed or all\n"},
-		{[]string{"--base", "main", "--changed"}, "coderefinery: --changed and --base exclude each other\n"},
+		{[]string{"--base", "main", "--changed"}, "coderefinery: --changed does not combine with --suite: use --base HEAD --affected\n"},
 		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: --base-bundle needs --base REF\n"},
 		{[]string{"--set", "store.keep=0"}, "coderefinery: config: store.keep must be ≥ 1, got 0\n"},
 		{[]string{"--set", "thresholds.crapp=3"}, "coderefinery: --set thresholds.crapp=3: unknown key thresholds.crapp\n"},
 		{[]string{"--config", filepath.Join(root, "missing.json")}, "coderefinery: " + filepath.Join(root, "missing.json") + ": cannot read: no such file or directory\n"},
 	}
 	for _, u := range usage {
-		code, stdout, stderr := runCapture(append([]string{"measure", "--root", root}, u.args...), "v1")
+		code, stdout, stderr := runCapture(append(append([]string{"measure", "--root", root}, u.args...), "--suite", "test", "--", "true"), "v1")
 		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, u.want) {
 			t.Errorf("%v: exit %d stdout %q stderr %q, want exit 1 and %q", u.args, code, stdout, stderr, u.want)
 		}
 	}
 	// the engine is wired (cmd/coderefinery/mutator.go): a module with no results is exit 2, not "not wired"
-	if code, _, stderr := runCapture([]string{"--root", root, "measure", "--mutants", "--test-command", "true"}, "v1"); code != 2 ||
+	if code, _, stderr := runCapture([]string{"--root", root, "measure", "--mutants", "--suite", "test", "--", "true"}, "v1"); code != 2 ||
 		strings.Contains(stderr, "not wired") || !strings.Contains(stderr, "the runner wrote no results") {
 		t.Errorf("--mutants with no results: exit %d %q", code, stderr)
 	}
@@ -420,11 +452,12 @@ func TestMeasureConfigTestCommandAndPrecedence(t *testing.T) {
 		sort.Strings(out)
 		return out
 	}
-	fromFile := measureRun(t, root, "--no-coverage")
+	// config measure.test-command is the module path's (diff's) until R1
+	fromFile := legacyMeasure(t, root, "--no-coverage")
 	if fromFile.code != 0 || fromFile.doc.Sections.Modules[0].Lang != "python" || !reflect.DeepEqual(names(fromFile), []string{"from_file"}) {
 		t.Fatalf("config test-command: exit %d %+v\n%s", fromFile.code, fromFile.doc.Sections.Modules, fromFile.stderr)
 	}
-	fromConfig := measureRun(t, root, "--no-coverage", "--config", other)
+	fromConfig := legacyMeasure(t, root, "--no-coverage", "--config", other)
 	if !reflect.DeepEqual(names(fromConfig), []string{"from_flag"}) {
 		t.Fatalf("--config: %v", names(fromConfig))
 	}
@@ -434,7 +467,7 @@ func TestMeasureConfigTestCommandAndPrecedence(t *testing.T) {
 	}
 	testutil.WriteFile(t, filepath.Join(root, "svc", "pyproject.toml"), "")
 	testutil.WriteFile(t, filepath.Join(root, "svc", "m.py"), "X = 1\n")
-	set := measureRun(t, root, "--no-coverage", "--set", "measure.test-command.svc="+junitCommand("from_set", ""))
+	set := legacyMeasure(t, root, "--no-coverage", "--set", "measure.test-command.svc="+junitCommand("from_set", ""))
 	if set.actions()["svc"] != "ran" {
 		t.Fatalf("svc not measured: %v\n%s", set.actions(), set.stderr)
 	}
@@ -452,7 +485,7 @@ func TestMeasureGoThroughATestCommand(t *testing.T) {
 	root := copyFixture(t, "go-tests")
 	gitRoot(t, root)
 	cmd := `go test -json -count=1 -covermode=count -coverprofile="$CODEREFINERY_COVERAGE_DIR/coverage.out" ./... > "$CODEREFINERY_RESULTS"`
-	m := measureRun(t, root, "--test-command", cmd)
+	m := measureRun(t, root, "--suite", "test", "--", "sh", "-c", cmd)
 	if m.code != 2 && m.code != 0 {
 		t.Fatalf("exit %d\n%s", m.code, m.stderr)
 	}
@@ -494,7 +527,7 @@ func TestMeasureKeysCopiesUnderAnIgnoredDirOnTheirContent(t *testing.T) {
 		root := filepath.Join(repo, "scratch", copy)
 		testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "[project]\nname = \"p\"\n")
 		testutil.WriteFile(t, filepath.Join(root, "src", "p.py"), "def f():\n    return \""+copy+"\"\n")
-		m := measureRun(t, root, "--plan")
+		m := measureRun(t, root, "--plan", "--suite", "test", "--", "true")
 		if m.code != 0 || m.doc.Snapshot.Commit != "" || len(m.doc.Snapshot.Tree) != 64 {
 			t.Fatalf("%s: exit %d snapshot %+v\n%s", copy, m.code, m.doc.Snapshot, m.stderr)
 		}
@@ -565,7 +598,7 @@ func TestMeasureMutantsPlanListsUpstreamsSites(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, ".coderefinery", "coderefinery.db")); err == nil {
 				t.Error("--plan wrote a store")
 			}
-			code, text, _ := runCapture([]string{"measure", "--root", root, "--mutants", "--plan"}, "v0.0.0-test")
+			code, text, _ := runCapture(append([]string{"measure", "--root", root, "--mutants", "--plan"}, withCall(root, nil)...), "v0.0.0-test")
 			if code != 0 || !strings.Contains(text, fmt.Sprintf("  mutant sites: %d in ", len(want))) {
 				t.Errorf("text (exit %d):\n%s", code, text)
 			}

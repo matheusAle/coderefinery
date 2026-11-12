@@ -174,18 +174,16 @@ func exportMutants(d exportDoc) (Values, error) {
 // An upstream flag with no translation is an error, so a new matrix row
 // cannot silently compare different things. crap --no-coverage runs no
 // measure: assay without coverage scores CC only, as crapper does, and
-// needs no test toolchain. testCommand, when set (the upstream-coverage
-// variant), replaces crap's measure plan with that shell command.
-func storeSteps(tool string, args []string, minTimeout, testCommand string) ([][]string, error) {
+// needs no test toolchain. call is the fixture's measure call
+// (harness/suites.txt, callOf); a call with no command runs no measure
+// (crap is then judged without coverage), and mutate needs one.
+func storeSteps(tool string, args []string, minTimeout string, call suiteCall) ([][]string, error) {
 	sets := []string{"--set", "react.split=false"}
 	var measure []string
 	var assay []string
 	switch tool {
 	case "crap":
 		measure = []string{"measure"}
-		if testCommand != "" {
-			measure = append(measure, "--test-command", testCommand)
-		}
 		sets = append(sets, "--set", "thresholds.crap=1")
 		for _, a := range args {
 			switch a {
@@ -226,8 +224,11 @@ func storeSteps(tool string, args []string, minTimeout, testCommand string) ([][
 		return nil, fmt.Errorf("unknown tool %q", tool)
 	}
 	var steps [][]string
-	if measure != nil {
-		steps = append(steps, append(measure, sets...))
+	switch {
+	case measure != nil && call.Command == nil && tool == "mutate":
+		return nil, fmt.Errorf("mutate needs a measure call: the fixture has none in harness/suites.txt")
+	case measure != nil && call.Command != nil:
+		steps = append(steps, append(append(measure, sets...), call.args()...))
 	}
 	if assay != nil {
 		steps = append(steps, append(assay, sets...))

@@ -465,7 +465,7 @@ func TestAssayNamesWhyMeasureLeftAFileOut(t *testing.T) {
 	root := copyFixture(t, "go")
 	testutil.WriteFile(t, filepath.Join(root, "site", "a.js"), "function a(x) {\n  return x ? 1 : 2;\n}\n")
 	testutil.WriteFile(t, filepath.Join(root, "site", "b.js"), "function b(x) {\n  return x ? 3 : 4;\n}\n")
-	m := measureRun(t, root)
+	m := legacyMeasure(t, root) // module grouping: the module path's (diff's) until R1
 	if m.code != 0 || len(m.doc.Sections.Unmeasured) != 2 {
 		t.Fatalf("measure exit %d, unmeasured %+v\n%s", m.code, m.doc.Sections.Unmeasured, m.stderr)
 	}

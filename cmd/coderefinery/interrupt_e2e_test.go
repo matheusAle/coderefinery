@@ -39,7 +39,7 @@ func TestATerminatedMeasureLeavesNoTestRunsBehind(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(exe, "measure", "--root", root, "--no-coverage", "--include-uncovered", "--mutants=all",
-				"--max-workers", "3", "--test-command", command)
+				"--max-workers", "3", "--suite", "test", "--", "sh", "-c", command)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			if err := cmd.Start(); err != nil {

@@ -62,7 +62,7 @@ func TestEveryRunAppendsAHistoryLineAndHistoryFoldsThem(t *testing.T) {
 	head := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
 	branch := strings.TrimSpace(testutil.Git(t, root, "symbolic-ref", "--short", "HEAD"))
 	cmd := `go test -json -count=1 -covermode=count -coverprofile="$CODEREFINERY_COVERAGE_DIR/coverage.out" ./... > "$CODEREFINERY_RESULTS"`
-	if m := measureRun(t, root, "--test-command", cmd); m.code != 0 {
+	if m := measureRun(t, root, "--record", "--suite", "test", "--", "sh", "-c", cmd); m.code != 0 { // a call writes history with --record only
 		t.Fatalf("measure: exit %d\n%s", m.code, m.stderr)
 	}
 	if code, _, stderr := cr(t, root, "assay", "--set", "thresholds.crap=2"); code != 3 {

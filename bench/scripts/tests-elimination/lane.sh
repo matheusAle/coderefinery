@@ -68,18 +68,20 @@ for name in "$@"; do
   git -C "$d" status --porcelain --untracked-files=no > "$OUTR/status-after-tests.txt"
   # 3. impact demo
   sample=$(awk -v n="$name" '$1 == "#tests" && $2 == n {print $8}' "$ROOT/bench/repos.txt" | tr , ' ')
+  # the repo's measure call (bench/calls.txt): --project, --suite, -- and the command
+  call=$(awk -v n="tests:$name" '$1 == n {printf "--project %s --suite %s --", $2, $3; for (i = 4; i <= NF; i++) printf " %s", $i}' "$ROOT/bench/calls.txt")
   if [ -s "$OUTR/status-after-tests.txt" ]; then
     echo "impact: $name clone not clean, skipped" >> "$OUTR/lane.log"
   elif python3 -I "$S/impact_change.py" "$name" "$d" > "$OUTR/impact/change.txt"; then
     git -C "$d" diff > "$OUTR/impact/change.diff"
     git -C "$d" -c user.name=bench -c user.email=bench@localhost commit -q -am "bench: one-function change (impact demo)"
     # shellcheck disable=SC2086
-    (cd "$d" && "$CR" measure --per-test --mutants --base HEAD~1 --plan --verbose $sample > "$OUTR/impact/plan.txt" 2> "$OUTR/impact/plan.err")
+    (cd "$d" && "$CR" measure --per-test --mutants --base HEAD~1 --plan --verbose $sample $call > "$OUTR/impact/plan.txt" 2> "$OUTR/impact/plan.err")
     # shellcheck disable=SC2086
     "$BIN/bench" run -workload tests-impact -repo "$name" -impl coderefinery -dir "$d" -runs 1 -warmup 0 -timeout 90m \
       -max-load "$MAX_LOAD" -load-wait "$LOAD_WAIT" -out "$OUTR/results.jsonl" \
       -stdout "$OUTR/impact/measure.json" -stderr "$OUTR/impact/measure.err" -exit-out "$OUTR/impact/measure.exit" -- \
-      "$CR" --json measure --per-test --mutants --base HEAD~1 $TESTS_MUTANT_ARGS $sample
+      "$CR" --json measure --per-test --mutants --base HEAD~1 $TESTS_MUTANT_ARGS $sample $call
     orphans impact
     (cd "$d" && "$CR" --json refine --report-only > "$OUTR/impact/refine.json" 2> "$OUTR/impact/refine.err";
      "$CR" export --json "$OUTR/impact/export.json" 2> "$OUTR/impact/export.err")

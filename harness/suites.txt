@@ -1,0 +1,27 @@
+# The measure call of each oracle fixture (cmd/oracle, docs/design-monorepo.md
+# §14): <fixture> <project> <suite> <command...>, the command as measure runs it
+# after `--` from the project dir (shell-like words, quotes allowed). Each command
+# is what measure's per-language default ran before calls were required, so the
+# oracle's values do not move: Python `<interpreter> -m pytest` with the fixture's
+# .venv (testplan.ProjectInterpreter), `npm test`'s runner from the package.json
+# script (vitest run, jest, node --test), `go test ./...`, `mvn -q test`, and
+# nextest over the cargo workspace. A command of `-` means no call: the fixture
+# has no test runner to call (react-jsx has no package.json), so assay judges it
+# without coverage. The upstream-coverage variant replaces the command with
+# crapper's coverage command, run opaque (`sh -c`, the env contract).
+python            .  test  .venv/bin/python -m pytest
+python-footprints .  test  .venv/bin/python -m pytest
+python-tests      .  test  .venv/bin/python -m pytest
+typescript        .  test  npx vitest run
+ts-footprints     .  test  npx vitest run
+ts-tests          .  test  npx vitest run
+react             .  test  npx vitest run
+react-jsx         .  test  -
+javascript        .  test  node --test
+js-footprints     .  test  npx jest
+js-jest-tests     .  test  npx jest
+go                .  test  go test ./...
+go-footprints     .  test  go test ./...
+go-tests          .  test  go test ./...
+java-footprints   .  test  mvn -q test
+rust-footprints   .  test  cargo nextest run --workspace

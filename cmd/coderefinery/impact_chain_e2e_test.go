@@ -152,13 +152,13 @@ func TestImpactChainMutatesOnlyTheChangedFunctionAgainstAnImpactBase(t *testing.
 			base := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
 
 			// 1. the first publish: no previous bundle, no mutants
-			measureOK(t, root, "--per-test")
+			legacyOK(t, root, "--per-test")
 			first := exportBundle(t, root, "first.db.gz")
 
 			// 2. change A, impact against the first bundle (no mutants there)
 			headA := commitChange(t, root, "change A", fx.changeA)
 			dropStore(t, root)
-			stepA := measureRun(t, root, append([]string{"--base", base, "--base-bundle", first}, flags...)...)
+			stepA := legacyMeasure(t, root, append([]string{"--base", base, "--base-bundle", first}, flags...)...)
 			if stepA.code != 0 {
 				t.Fatalf("step A: exit %d\n%s", stepA.code, stepA.stderr)
 			}
@@ -168,7 +168,7 @@ func TestImpactChainMutatesOnlyTheChangedFunctionAgainstAnImpactBase(t *testing.
 			// 3. change B, impact against the second (an impact) bundle
 			commitChange(t, root, "change B", fx.changeB)
 			dropStore(t, root)
-			stepB := measureRun(t, root, append([]string{"--base", headA, "--base-bundle", second}, flags...)...)
+			stepB := legacyMeasure(t, root, append([]string{"--base", headA, "--base-bundle", second}, flags...)...)
 			if stepB.code != 0 {
 				t.Fatalf("step B: exit %d\n%s", stepB.code, stepB.stderr)
 			}
@@ -177,7 +177,7 @@ func TestImpactChainMutatesOnlyTheChangedFunctionAgainstAnImpactBase(t *testing.
 
 			// the reference: a full mutants run of the same head
 			dropStore(t, root)
-			full := measureRun(t, root, flags...)
+			full := legacyMeasure(t, root, flags...)
 			if full.code != 0 {
 				t.Fatalf("full: exit %d\n%s", full.code, full.stderr)
 			}

@@ -21,8 +21,6 @@ import (
 )
 
 const standInKaocha = `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "Clojure CLI version 1.12.0.1530"; exit 0; fi
-[ "$1" = "-M:test" ] || { echo "unexpected $*" >&2; exit 64; }
 junit=; cov=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,14 +50,12 @@ const demoCore = `(ns demo.core)
     :else :f))
 `
 
-func TestMeasureRunsTheClojurePlanWithAStandInKaocha(t *testing.T) {
+func TestMeasureRunsTheKaochaFamilyWithAStandIn(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, ".bin")
-	testutil.WriteFile(t, filepath.Join(bin, "clojure"), standInKaocha)
-	if err := os.Chmod(filepath.Join(bin, "clojure"), 0o755); err != nil {
+	testutil.WriteFile(t, filepath.Join(root, "bin", "kaocha"), standInKaocha)
+	if err := os.Chmod(filepath.Join(root, "bin", "kaocha"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 	testutil.WriteFile(t, filepath.Join(root, "deps.edn"), `{:paths ["src"]
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {lambdaisland/kaocha {:mvn/version "1.91.1392"}
@@ -70,13 +66,13 @@ func TestMeasureRunsTheClojurePlanWithAStandInKaocha(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(root, "src", "demo", "core.clj"), demoCore)
 	testutil.WriteFile(t, filepath.Join(root, "test", "demo", "core_test.clj"),
 		"(ns demo.core-test (:require [clojure.test :refer [deftest is]] [demo.core :refer [grade]]))\n(deftest grade-a-test (is (= :a (grade 95))))\n(deftest grade-f-test (is (= :f (grade 10))))\n")
-	m := measureRun(t, root)
+	m := measureRun(t, root, "--suite", "test", "--", "bin/kaocha")
 	if m.code != 0 || !reflect.DeepEqual(m.layers("."), []string{"results:ok", "coverage:ok"}) {
 		t.Fatalf("exit %d layers %v:\n%s\n%s", m.code, m.layers("."), m.stdout, m.stderr)
 	}
 	mod := m.doc.Sections.Modules[0]
 	if mod.Lang != "clojure" || mod.Tool != "kaocha" || mod.Tests.Pass != 2 || len(m.doc.Sections.Unmeasured) != 0 ||
-		!strings.HasPrefix(mod.Commands[0], "clojure -M:test --plugin kaocha.plugin/junit-xml --junit-xml-file ") {
+		!strings.HasPrefix(mod.Commands[0], "bin/kaocha --plugin kaocha.plugin/junit-xml --junit-xml-file ") {
 		t.Fatalf("module %+v", mod)
 	}
 	s := openStore(t, root)

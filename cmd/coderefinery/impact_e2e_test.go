@@ -160,7 +160,7 @@ func TestImpactSelectionIsEquivalentToAFullRun(t *testing.T) {
 			testutil.Git(t, root, "add", "-A")
 			testutil.Git(t, root, "commit", "-qm", "base")
 			start := time.Now()
-			measureOK(t, root, fx.flags...)
+			legacyOK(t, root, fx.flags...)
 			baseSeconds := time.Since(start).Seconds()
 			baseLayers := heldLayers(t, root)
 			bundle := filepath.Join(filepath.Dir(root), "base.db.gz")
@@ -173,7 +173,7 @@ func TestImpactSelectionIsEquivalentToAFullRun(t *testing.T) {
 					c.apply(t, root)
 					dropStore(t, root)
 					start := time.Now()
-					im := measureRun(t, root, append([]string{"--base", "HEAD", "--base-bundle", bundle}, fx.flags...)...)
+					im := legacyMeasure(t, root, append([]string{"--base", "HEAD", "--base-bundle", bundle}, fx.flags...)...)
 					impactSeconds := time.Since(start).Seconds()
 					if im.code != 0 {
 						t.Fatalf("measure --base: exit %d\n%s", im.code, im.stderr)
@@ -188,7 +188,7 @@ func TestImpactSelectionIsEquivalentToAFullRun(t *testing.T) {
 					}
 					dropStore(t, root)
 					start = time.Now()
-					full := measureRun(t, root, fx.flags...)
+					full := legacyMeasure(t, root, fx.flags...)
 					fullSeconds := time.Since(start).Seconds()
 					if full.code != 0 {
 						t.Fatalf("measure: exit %d\n%s", full.code, full.stderr)
@@ -426,7 +426,7 @@ func TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact(t *tes
 	testutil.Git(t, root, "commit", "-qm", "base")
 	testutil.Git(t, root, "branch", "-M", "main")
 	// measured, not judged: diff still checks the base out (seeded with it)
-	measureOK(t, root, "--per-test")
+	legacyOK(t, root, "--per-test")
 	testutil.Git(t, root, "checkout", "-qb", "change")
 	edit("tests/unit/test_pricing.py", "== 25", "== 25.0")(t, root)
 	testutil.Git(t, root, "commit", "-qam", "change")
@@ -456,10 +456,10 @@ func TestRefineBaseListsOnlyFindingsOfFilesChangedSinceTheBase(t *testing.T) {
 	root := copyFixture(t, "python-footprints")
 	gitRoot(t, root)
 	base := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
-	measureOK(t, root, "--per-test")
+	legacyOK(t, root, "--per-test")
 	edit("tests/test_quote.py", "def test_two_items_are_counted", "# counted\ndef test_two_items_are_counted")(t, root)
 	testutil.Git(t, root, "commit", "-qam", "comment")
-	measureOK(t, root, "--base", base)
+	legacyOK(t, root, "--base", base)
 	all := refineRun(t, root, "--report-only")
 	scoped := refineRun(t, root, "--report-only", "--base", base)
 	var keys []string

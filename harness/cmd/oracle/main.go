@@ -59,6 +59,7 @@ type config struct {
 	upMutArgs    []string
 	minTimeout   string
 	deviations   map[string]Deviation // listed deviations of the adapter, by case
+	suites       map[string]suiteCall // the store adapter's measure call per fixture (harness/suites.txt)
 	tol          Tolerance
 	timeout      time.Duration
 	maxDiffs     int
@@ -79,6 +80,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var (
 		matrixF  = fs.String("matrix", "", "oracle matrix (default <root>/harness/oracle.txt)")
 		devsF    = fs.String("deviations", "", "listed oracle deviations (default <root>/harness/oracle-deviations.txt; absent = none)")
+		suitesF  = fs.String("suites", "", "store adapter: the measure call per fixture (default <root>/harness/suites.txt)")
 		values   = fs.String("values", "", "golden values directory (default <root>/harness/values)")
 		fixtures = fs.String("fixtures", "", "pristine fixture projects (default <root>/fixtures)")
 		tools    = fs.String("tool", "all", "comma list of tools: crap,dry,mutate")
@@ -161,6 +163,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	all, err := matrix.Load(orDefault(*matrixF, filepath.Join(root, "harness/oracle.txt")))
 	if err != nil {
 		return usage("%v", err)
+	}
+	if cfg.adapter == "store" {
+		if cfg.suites, err = loadSuites(orDefault(*suitesF, filepath.Join(root, "harness/suites.txt"))); err != nil {
+			return usage("%v", err)
+		}
 	}
 	cases, err := withUniverses(all, matrix.Filter(all, *tools, *fixtureF, *variants))
 	if err != nil {
@@ -308,7 +315,11 @@ func (s *side) runStore(c matrix.Case, root string) outcome {
 			return outcome{err: err}
 		}
 	}
-	steps, err := storeSteps(c.Tool, c.Args, s.cfg.minTimeout, testCommand)
+	call, err := callOf(s.cfg.suites, c.Fixture, testCommand)
+	if err != nil {
+		return outcome{err: err}
+	}
+	steps, err := storeSteps(c.Tool, c.Args, s.cfg.minTimeout, call)
 	if err != nil {
 		return outcome{err: err}
 	}
@@ -326,9 +337,6 @@ func (s *side) runStore(c matrix.Case, root string) outcome {
 		if i == len(steps)-1 {
 			ok = []int{0}
 		}
-		if nothingMeasured(step, last) { // the listed react-jsx deviation: no file is in a module
-			ok = append(ok, 2)
-		}
 		if last.Err != "" || !slices.Contains(ok, last.Exit) {
 			o.err = fmt.Errorf("`%s` %s", stepString(step), exitDetail(last))
 			return o
@@ -336,13 +344,6 @@ func (s *side) runStore(c matrix.Case, root string) outcome {
 	}
 	o.values, o.err = projectExport(c.Tool, []byte(last.Stdout))
 	return o
-}
-
-// nothingMeasured is a measure step that exited 2 because no selected
-// file belongs to a module (design-cli §2.7): assay then reports CRAP
-// N/A, which the deviations list compares; any other exit 2 is an error.
-func nothingMeasured(step []string, r fixture.Run) bool {
-	return len(step) > 0 && step[0] == "measure" && r.Exit == 2 && strings.Contains(r.Stdout, "\ncannot measure: ")
 }
 
 // checkExit accepts the exit codes that still leave valid values: crapper and

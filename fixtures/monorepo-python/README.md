@@ -21,13 +21,14 @@ api/pytest-integration.ini        addopts = -m integration (selects only the mar
 ## Measure calls (one per suite)
 
 ```
-coderefinery measure --project core --suite unit -- python -m pytest core
-coderefinery measure --project api  --suite unit -- python -m pytest api
-coderefinery measure --project api  --suite integration --kind integration -- python -m pytest -c api/pytest-integration.ini api
+coderefinery measure --project core --suite unit -- python -m pytest
+coderefinery measure --project api  --suite unit -- python -m pytest
+coderefinery measure --project api  --suite integration --kind integration -- python -m pytest -c pytest-integration.ini
 ```
 
-The `unit` call of api keeps the user's `-m 'not integration'` from `api/pyproject.toml`; the integration call
-swaps the ini file, so it selects the test the first one deselects.
+Each command runs from its project dir (`core`, `api`), with the fixture's `.venv` python (`../.venv/bin/python`
+when it is not on PATH). The `unit` call of api keeps the user's `-m 'not integration'` from `api/pyproject.toml`;
+the integration call swaps the ini file, so it selects the test the first one deselects.
 
 ## Expected facts
 

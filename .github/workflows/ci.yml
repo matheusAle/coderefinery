@@ -199,12 +199,15 @@ jobs:
       R2_BUCKET: coderefinery-releases
       WRANGLER: wrangler@4.158.0
       # Levels measured on main (a pull request is measured at the levels of
-      # its base bundle). With main's previous bundle, main is measured
-      # against it (measure --base, impact mode) and --mutants is added: only
-      # the functions the push changed are mutated, every other outcome is
-      # carried. Without one, --mutants stays out: there is nothing to carry
-      # and all 14k sites of the root module would run (~35 s each).
+      # its base bundle). Main is one call, the root module's suite `test`
+      # (docs/design-monorepo.md §4). With main's previous bundle (one
+      # snapshot's store), main is measured into it and --mutants is added:
+      # only the functions changed since its mutants run are mutated, every
+      # other outcome is carried. Without one, --mutants stays out: there is
+      # nothing to carry and all 14k sites of the root module would run (~35 s
+      # each). Selecting the affected tests (--affected) comes with P6.
       MEASURE_FLAGS: --per-test
+      MEASURE_CALL: --suite test -- go test ./...
       # Pushes and pull requests keep a narrowed run's survivor without
       # re-running the whole suite (a one-function change on this repo spent
       # ~40 min confirming 6 survivors locally); a kill only a test outside
@@ -304,14 +307,17 @@ jobs:
           PREVIOUS_BUNDLE: ${{ steps.previous.outputs.bundle }}
         run: |
           source harness/env.sh
-          impact=()
+          previous=()
           if [ -n "$PREVIOUS" ]; then
-            # impact mode: the tests this push can affect run, the rest carry; only changed functions are mutated
-            impact=(--base "$PREVIOUS" --base-bundle "$PREVIOUS_BUNDLE" --set "mutants.confirm-survivors=$CONFIRM")
+            # the previous main store (a bundle is one snapshot's store, gzipped) becomes this run's
+            # store: its mutants run is what --mutants carries from; only changed functions are mutated
+            mkdir -p .coderefinery
+            gunzip -c "$PREVIOUS_BUNDLE" > .coderefinery/coderefinery.db
+            previous=(--set "mutants.confirm-survivors=$CONFIRM")
             MEASURE_FLAGS="$MEASURE_FLAGS --mutants"
           fi
-          # shellcheck disable=SC2086 # MEASURE_FLAGS is a list of flags
-          if ! bin/coderefinery measure $MEASURE_FLAGS "${impact[@]}" > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
+          # shellcheck disable=SC2086 # MEASURE_FLAGS and MEASURE_CALL are word lists
+          if ! bin/coderefinery measure $MEASURE_FLAGS "${previous[@]}" $MEASURE_CALL > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
             tail -n 80 "$RUNNER_TEMP/measure.log"
             cat "$RUNNER_TEMP/measure.txt"
             echo "::error::coderefinery measure failed on its own repository"

@@ -1,13 +1,12 @@
 package main
 
 import (
+	"coderefinery/harness/internal/matrix"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"coderefinery/harness/internal/fixture"
 )
 
 func canned(t *testing.T, set, tool, variant string) map[string][]byte {
@@ -175,35 +174,48 @@ func TestStoreExportRefusesADocumentItCannotRead(t *testing.T) {
 }
 
 func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
+	goCall := suiteCall{Project: ".", Suite: "test", Command: []string{"go", "test", "./..."}}
+	call := []string{"--project", ".", "--suite", "test", "--", "go", "test", "./..."}
+	cat := func(lists ...[]string) []string {
+		var out []string
+		for _, l := range lists {
+			out = append(out, l...)
+		}
+		return out
+	}
+	crapSets := []string{"--set", "react.split=false", "--set", "thresholds.crap=1"}
 	cases := []struct {
-		tool        string
-		args        []string
-		testCommand string
-		want        [][]string
+		tool string
+		args []string
+		call suiteCall
+		want [][]string
 	}{
-		{"crap", []string{"--no-coverage"}, "", [][]string{
-			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+		{"crap", []string{"--no-coverage"}, goCall, [][]string{
+			cat([]string{"assay", "--only", "crap", "--report-only"}, crapSets),
 			{"export", "--json", "-"}}},
-		{"crap", nil, "", [][]string{
-			{"measure", "--set", "react.split=false", "--set", "thresholds.crap=1"},
-			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+		{"crap", nil, goCall, [][]string{
+			cat([]string{"measure"}, crapSets, call),
+			cat([]string{"assay", "--only", "crap", "--report-only"}, crapSets),
 			{"export", "--json", "-"}}},
-		{"crap", nil, "npx c8 npm test", [][]string{
-			{"measure", "--test-command", "npx c8 npm test", "--set", "react.split=false", "--set", "thresholds.crap=1"},
-			{"assay", "--only", "crap", "--report-only", "--set", "react.split=false", "--set", "thresholds.crap=1"},
+		{"crap", nil, suiteCall{Project: ".", Suite: "test", Command: []string{"sh", "-c", "npx c8 npm test"}}, [][]string{
+			cat([]string{"measure"}, crapSets, []string{"--project", ".", "--suite", "test", "--", "sh", "-c", "npx c8 npm test"}),
+			cat([]string{"assay", "--only", "crap", "--report-only"}, crapSets),
 			{"export", "--json", "-"}}},
-		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, "", [][]string{
+		{"crap", nil, suiteCall{Project: ".", Suite: "test"}, [][]string{ // no call: judged without coverage
+			cat([]string{"assay", "--only", "crap", "--report-only"}, crapSets),
+			{"export", "--json", "-"}}},
+		{"dry", []string{"--min-lines", "3", "--min-nodes", "5", "--threshold", "0.8"}, goCall, [][]string{
 			{"assay", "--only", "dry", "--report-only", "--set", "react.split=false", "--set", "dry.min-lines=3", "--set", "dry.min-nodes=5", "--set", "thresholds.dry=0.8"},
 			{"export", "--json", "-"}}},
-		{"mutate", []string{"--no-coverage"}, "", [][]string{
-			{"measure", "--mutants=all", "--include-uncovered", "--min-timeout", "300", "--set", "react.split=false"},
+		{"mutate", []string{"--no-coverage"}, goCall, [][]string{
+			cat([]string{"measure", "--mutants=all", "--include-uncovered", "--min-timeout", "300", "--set", "react.split=false"}, call),
 			{"export", "--json", "-"}}},
-		{"mutate", nil, "", [][]string{
-			{"measure", "--mutants=all", "--min-timeout", "300", "--set", "react.split=false"},
+		{"mutate", nil, goCall, [][]string{
+			cat([]string{"measure", "--mutants=all", "--min-timeout", "300", "--set", "react.split=false"}, call),
 			{"export", "--json", "-"}}},
 	}
 	for _, c := range cases {
-		got, err := storeSteps(c.tool, c.args, "300", c.testCommand)
+		got, err := storeSteps(c.tool, c.args, "300", c.call)
 		if err != nil {
 			t.Fatalf("%s %q: %v", c.tool, c.args, err)
 		}
@@ -212,9 +224,61 @@ func TestStoreStepsTranslateUpstreamFlagsToTheNewSurface(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]string{{"crap", "--threshold"}, {"dry", "--min-lines"}, {"mutate", "--scan"}} {
-		if _, err := storeSteps(bad[0], bad[1:], "", ""); err == nil || !strings.Contains(err.Error(), "has no store translation") {
+		if _, err := storeSteps(bad[0], bad[1:], "", goCall); err == nil || !strings.Contains(err.Error(), "has no store translation") {
 			t.Errorf("%q: error %v, want no store translation", bad, err)
 		}
+	}
+	if _, err := storeSteps("mutate", nil, "", suiteCall{Project: ".", Suite: "test"}); err == nil || !strings.Contains(err.Error(), "needs a measure call") {
+		t.Errorf("mutate without a call: %v", err)
+	}
+}
+
+// Every fixture of the oracle matrix has its measure call, read from the
+// table the store adapter uses; the upstream-coverage variant runs its
+// shell command opaque in the fixture's place.
+func TestEveryOracleFixtureHasItsMeasureCall(t *testing.T) {
+	suites, err := loadSuites(filepath.Join("..", "..", "suites.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := matrix.Load(filepath.Join("..", "..", "oracle.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		call, err := callOf(suites, c.Fixture, "")
+		if err != nil {
+			t.Errorf("%s: %v", c.Name(), err)
+			continue
+		}
+		if c.Tool == "mutate" && call.Command == nil {
+			t.Errorf("%s: a mutate case needs a command", c.Name())
+		}
+	}
+	got := map[string]string{}
+	for fx, c := range suites {
+		got[fx] = c.Project + " " + c.Suite + " " + strings.Join(c.Command, " ")
+	}
+	for fx, want := range map[string]string{
+		"python":          ". test .venv/bin/python -m pytest",
+		"typescript":      ". test npx vitest run",
+		"javascript":      ". test node --test",
+		"js-jest-tests":   ". test npx jest",
+		"go":              ". test go test ./...",
+		"react-jsx":       ". test ",
+		"java-footprints": ". test mvn -q test",
+		"rust-footprints": ". test cargo nextest run --workspace",
+	} {
+		if got[fx] != want {
+			t.Errorf("%s: got %q, want %q", fx, got[fx], want)
+		}
+	}
+	up, err := callOf(suites, "typescript", "npx c8 npm test")
+	if err != nil || !reflect.DeepEqual(up.Command, []string{"sh", "-c", "npx c8 npm test"}) {
+		t.Errorf("upstream-coverage: %q %v", up.Command, err)
+	}
+	if _, err := callOf(suites, "absent", ""); err == nil {
+		t.Error("a fixture with no row has a call")
 	}
 }
 
@@ -299,28 +363,5 @@ func TestUpstreamCoverageCommandIsCrappersOwnRunner(t *testing.T) {
 	}
 	if _, err := upstreamCoverageCommand(t.TempDir()); err == nil || !strings.Contains(err.Error(), "needs a package.json") {
 		t.Fatalf("no package.json: %v", err)
-	}
-}
-
-// measure exits 2 when no selected file is in a module (react-jsx has no
-// package.json): that measure step still leaves valid values; any other
-// exit 2, or a "cannot measure" from another command, does not.
-func TestNothingMeasuredIsTheOnlyAcceptedMeasureExitTwo(t *testing.T) {
-	cannot := fixture.Run{Exit: 2, Stdout: "Measured snapshot 1, tree 0fd5adc7f7df\n\nnot measured: src/A.tsx: no package.json above it\ncannot measure: none of the 1 selected source file belongs to a module measure can run\n"}
-	failed := fixture.Run{Exit: 2, Stdout: "Measured snapshot 1, tree 0fd5adc7f7df\n\nModule  Language\n"}
-	cases := []struct {
-		step []string
-		run  fixture.Run
-		want bool
-	}{
-		{[]string{"measure", "--set", "react.split=false"}, cannot, true},
-		{[]string{"measure"}, failed, false},
-		{[]string{"assay", "--only", "crap"}, cannot, false},
-		{[]string{"measure"}, fixture.Run{Exit: 1, Stdout: cannot.Stdout}, false},
-	}
-	for _, c := range cases {
-		if got := nothingMeasured(c.step, c.run); got != c.want {
-			t.Errorf("nothingMeasured(%v, exit %d) = %v, want %v", c.step, c.run.Exit, got, c.want)
-		}
 	}
 }

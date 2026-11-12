@@ -4,7 +4,7 @@ package main
 // path and the coverage.py version matrix (docs/design-footprints.md §6),
 // through `measure --per-test --keep-raw` on scratch copies of
 // fixtures/python-footprints (the doc measure stored is kept as
-// .coderefinery/work/raw/python/footprints.json).
+// .coderefinery/work/raw/python/test/footprints.json, the call's raw dir).
 
 import (
 	"bytes"
@@ -69,7 +69,7 @@ func runPythonFootprints(t *testing.T, venv, reader string) pythonRun {
 	start := time.Now()
 	m := measureRun(t, root, "--per-test", "--keep-raw")
 	run := pythonRun{root: root, stderr: m.stderr, code: m.code, m: m, elapsed: time.Since(start)}
-	out := filepath.Join(root, ".coderefinery", "work", "raw", "python")
+	out := filepath.Join(root, ".coderefinery", "work", "raw", "python", "test")
 	if raw, err := os.ReadFile(filepath.Join(out, footprint.FileName)); err == nil {
 		run.raw = raw
 		if run.doc, err = footprint.Read(filepath.Join(out, footprint.FileName)); err != nil {
@@ -119,7 +119,7 @@ func coveredLines(doc *footprint.Doc) map[string]map[string][]int {
 	return out
 }
 
-const pythonMeasured = "python .: pytest 8 passed, 0 failed, 0 skipped [results, coverage, footprints]\n"
+const pythonMeasured = ". test: pytest (behind .venv/bin/python -m) 8 passed, 0 failed, 0 skipped [results, coverage, footprints]\n"
 
 func TestPythonFootprintReadersAgree(t *testing.T) {
 	fixturePython(t)

@@ -1,0 +1,27 @@
+# The measure call of each benchmark repo and fixture (bench/run.sh repo_call; docs/design-monorepo.md
+# §4): <name> <project> <suite> <command...>, the command as measure runs it after `--` from the project
+# dir. Each is what measure's per-language default ran before calls were required: `<python> -m pytest`
+# (the repo's .venv when it has one), `npm test` (opaque: the env contract), `go test ./...`,
+# `mvn -q test`, nextest over the cargo workspace; ts-pattern's `npm test` script is `jest`.
+django       .  test  python3 -m pytest
+flask        .  test  python3 -m pytest
+typescript   .  test  npm test
+excalidraw   .  test  npm test
+webpack      .  test  npm test
+axios        .  test  npm test
+hugo         .  test  go test ./...
+fzf          .  test  go test ./...
+guava        .  test  mvn -q test
+gson         .  test  mvn -q test
+tokio        .  test  cargo nextest run --workspace
+ripgrep      .  test  cargo nextest run --workspace
+# the #tests repos (bench/run.sh tests), cloned whole into .local/bench-tests/repos
+tests:flask        .  test  .venv/bin/python -m pytest
+tests:commons-cli  .  test  mvn -q test
+tests:fzf          .  test  go test ./...
+tests:bytes        .  test  cargo nextest run --workspace
+tests:ts-pattern   .  test  npx jest
+tests:ripgrep      .  test  cargo nextest run --workspace
+# fixtures (measure-mutants)
+fixture:python  .  test  .venv/bin/python -m pytest
+fixture:go      .  test  go test ./...

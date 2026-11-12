@@ -22,14 +22,15 @@ repository, and the reactor hands `app` core's `target/classes` anyway.
 ## Measure calls (one per suite)
 
 ```
-coderefinery measure --project core --suite unit -- mvn -o -q -pl core test
-coderefinery measure --project app  --suite unit -- mvn -o -q -pl app -am test -Dtest=PricingTest -Dsurefire.failIfNoSpecifiedTests=false
-coderefinery measure --project app  --suite integration --kind integration -- mvn -o -q -pl app -am verify \
+coderefinery measure --project core --suite unit -- mvn -o -q test
+coderefinery measure --project app  --suite unit -- mvn -o -q -f ../pom.xml -pl app -am test -Dtest=PricingTest -Dsurefire.failIfNoSpecifiedTests=false
+coderefinery measure --project app  --suite integration --kind integration -- mvn -o -q -f ../pom.xml -pl app -am verify \
     -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CheckoutIT -Dit.failIfNoSpecifiedTests=false
 ```
 
-`-am` builds `core` first (its classes), `-Dtest=` keeps core's own tests out of app's suites, and the
-`-Dit.test` filter keeps the failsafe run to the one IT.
+Each command runs from its project dir. `app` needs the reactor (`-f ../pom.xml`): `-am` builds `core` first (its
+classes), `-Dtest=` keeps core's own tests out of app's suites, and the `-Dit.test` filter keeps the failsafe run
+to the one IT.
 
 ## Expected facts
 

@@ -71,7 +71,7 @@ func commitAll(t *testing.T, dir, msg string) {
 // judgeBase measures, assays and refines the checked-out commit.
 func judgeBase(t *testing.T, dir string) {
 	t.Helper()
-	measureOK(t, dir)
+	legacyOK(t, dir)
 	for _, cmd := range []string{"assay", "refine"} {
 		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
 			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
@@ -556,7 +556,7 @@ func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
 	commitAll(t, dir, "base")
 	testutil.Git(t, dir, "branch", "-M", "main")
 	// The base mutates Valid only (line 4): Version was never mutation-tested there.
-	measureOK(t, dir, "--mutants=all", "--lines", "4", "--min-timeout", "120")
+	legacyOK(t, dir, "--mutants=all", "--lines", "4", "--min-timeout", "120")
 	for _, cmd := range []string{"assay", "refine"} {
 		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
 			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
@@ -634,7 +634,7 @@ func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
 	commitAll(t, dir, "comment, Grade")
 	testutil.Git(t, dir, "checkout", "-q", "main")
 	testutil.Git(t, dir, "merge", "-q", "--ff-only", "feature")
-	measureOK(t, dir, "--mutants=all", "--min-timeout", "120") // a timed-out mutant counts as killed: not under load
+	legacyOK(t, dir, "--mutants=all", "--min-timeout", "120") // a timed-out mutant counts as killed: not under load
 	for _, cmd := range []string{"assay", "refine"} {
 		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
 			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)

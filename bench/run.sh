@@ -15,7 +15,7 @@
 #   assay-dry        [assay-dry] `assay --only dry` vs `dryer --threshold 0.8`
 #   measure-mutants  [measure-mutants] `measure --no-coverage --mutants=all --include-uncovered`
 #                    vs `mutator --no-coverage`, on fixtures/python and fixtures/go (fresh copy per run)
-#   assay-cover      [assay-cover] fzf: `measure --test-command <ingest a Go profile and go test -json
+#   assay-cover      [assay-cover] fzf: `measure --suite test -- sh -c <ingest a Go profile and go test -json
 #                    made once, untimed>` + `assay --only crap` vs `crapper --use-existing-coverage`
 #   measure-plan     [measure-plan] `measure --mutants=all --plan` vs `mutator --scan`. NOT in the
 #                    default set: --plan does not enumerate mutant sites yet, so it is not the same work
@@ -46,7 +46,8 @@
 #   TESTS_MUTANTS_TIMEOUT=60m         time box of the mutants step (a killed run stores no mutants)
 #   TESTS_MUTANTS=1                   0 skips the mutants step (refine then judges what is stored)
 #   TESTS_PATHS=src                   measure positionals of the plain and per-test steps (default per repo:
-#                                     flask "src", else the whole repo; see tests_paths)
+#                                     flask "src", else the whole repo; see tests_paths); with calls they
+#                                     narrow only mutation sites (design-monorepo §4.1)
 set -euo pipefail
 REPO_ROOT="${REPO_ROOT:-/Users/matheusale/workspaces/ub-mode}"
 # shellcheck disable=SC1091
@@ -87,9 +88,23 @@ mkdir -p "$OUT/out" "$BIN" "$WORK"
 
 log() { printf '\n== %s\n' "$*" >&2; }
 
-# workload_argv WORKLOAD IMPL: sets ARGV to the workload's command for the implementation.
+# repo_call NAME: sets CALL, the measure call of a repo or fixture (bench/calls.txt): its
+# --project, --suite and the command after --. Every measure names its suite and command.
+repo_call() {
+  local line words
+  line=$(awk -v n="$1" '$1 == n {$1 = ""; print substr($0, 2)}' "$REPO_ROOT/bench/calls.txt")
+  [ -n "$line" ] || { echo "no measure call for $1 in bench/calls.txt" >&2; return 1; }
+  read -r -a words <<< "$line"
+  CALL=(--project "${words[0]}" --suite "${words[1]}" -- "${words[@]:2}")
+}
+
+# workload_argv WORKLOAD IMPL [NAME]: sets ARGV to the workload's command for the implementation;
+# NAME (bench/calls.txt) names the call of the measure workloads.
 # shellcheck disable=SC2206 # CRAP_SETS is a word list
 workload_argv() {
+  case "$1:$2" in
+    measure-plan:coderefinery | measure-mutants:coderefinery) repo_call "$3" ;;
+  esac
   case "$1:$2" in
     help-crapper:upstream) ARGV=("$UPSTREAM/crapper/crapper" --help) ;;
     help-dryer:upstream) ARGV=("$UPSTREAM/dryer/dryer" --help) ;;
@@ -101,9 +116,9 @@ workload_argv() {
     assay-dry:upstream) ARGV=("$UPSTREAM/dryer/dryer" --threshold 0.8) ;;
     assay-dry:coderefinery) ARGV=("$CR" assay --only dry --report-only --set thresholds.dry=0.8) ;;
     measure-plan:upstream) ARGV=("$UPSTREAM/mutator/mutator" --scan) ;;
-    measure-plan:coderefinery) ARGV=("$CR" measure --mutants=all --plan) ;;
+    measure-plan:coderefinery) ARGV=("$CR" measure --mutants=all --plan "${CALL[@]}") ;;
     measure-mutants:upstream) ARGV=("$UPSTREAM/mutator/mutator" --no-coverage) ;;
-    measure-mutants:coderefinery) ARGV=("$CR" measure --no-coverage --mutants=all --include-uncovered) ;;
+    measure-mutants:coderefinery) ARGV=("$CR" measure --no-coverage --mutants=all --include-uncovered "${CALL[@]}") ;;
     assay-cover:upstream) ARGV=("$UPSTREAM/crapper/crapper" --use-existing-coverage) ;;
     assay-cover:coderefinery) ARGV=(/bin/sh "$BENCH_LOCAL/cover/coderefinery-cover.sh") ;;
     *) echo "no command for $1 / $2" >&2; exit 2 ;;
@@ -240,7 +255,7 @@ repo_case() { # WORKLOAD: runs the workload on every repo, every impl, from a cl
     for impl in $IMPLS; do
       local d="$WORK/$impl/$r"
       [ -d "$d" ] || { echo "no work copy $d (run the fetch phase)" >&2; continue; }
-      workload_argv "$workload" "$impl"
+      workload_argv "$workload" "$impl" "$r"
       bench_case "$workload" "$r" "$impl" "$d" "$(clean_outputs "$d")" -- "${ARGV[@]}"
     done
   done
@@ -262,7 +277,7 @@ phase_measure_mutants() {
   rm -rf .local/bench/runs
   for fx in python go; do
     for impl in $IMPLS; do
-      workload_argv measure-mutants "$impl"
+      workload_argv measure-mutants "$impl" "fixture:$fx"
       bench_case measure-mutants "$fx" "$impl" "$REPO_ROOT/fixtures/$fx" "" -fresh "$REPO_ROOT/fixtures/$fx" -- "${ARGV[@]}"
     done
   done
@@ -279,11 +294,11 @@ phase_assay_cover() {
       echo "fzf go test failed (see cover/fzf.test.log); profile kept if written" >&2
   fi
   # coderefinery's side: measure stores the profile and the go test -json results through
-  # --test-command (no test runs), then assay scores CRAP from the store.
+  # an opaque call (the env contract; no test runs), then assay scores CRAP from the store.
   cat > "$c/coderefinery-cover.sh" <<SH
 #!/bin/sh
 set -e
-"$CR" measure --test-command 'cp "$prof" "\$CODEREFINERY_COVERAGE_DIR/coverage.out" && cp "$results" "\$CODEREFINERY_RESULTS"'
+"$CR" measure --suite test -- sh -c 'cp "$prof" "\$CODEREFINERY_COVERAGE_DIR/coverage.out" && cp "$results" "\$CODEREFINERY_RESULTS"'
 exec "$CR" assay --only crap --report-only $CRAP_SETS
 SH
   for impl in $IMPLS; do
@@ -399,15 +414,16 @@ phase_tests() {
     pre=$(clean_outputs "$d")
     # 1-2. the suite, plain and with per-test footprints: each run from an empty store
     tests_paths "$name"
-    bench_case tests-measure "$name" coderefinery "$d" "$pre" -- "$CR" measure ${T_PATHS[@]+"${T_PATHS[@]}"}
-    bench_case tests-per-test "$name" coderefinery "$d" "$pre" -- "$CR" measure --per-test ${T_PATHS[@]+"${T_PATHS[@]}"}
+    repo_call "tests:$name"
+    bench_case tests-measure "$name" coderefinery "$d" "$pre" -- "$CR" measure ${T_PATHS[@]+"${T_PATHS[@]}"} "${CALL[@]}"
+    bench_case tests-per-test "$name" coderefinery "$d" "$pre" -- "$CR" measure --per-test ${T_PATHS[@]+"${T_PATHS[@]}"} "${CALL[@]}"
     # 3. the kill matrix of the sample, once, from an empty store (the per-test run included)
     if [ "$TESTS_MUTANTS" != 0 ]; then
       local sample=()
       IFS=, read -r -a sample <<< "$T_SAMPLE"
       # shellcheck disable=SC2086 # TESTS_MUTANT_ARGS is a word list
       RUNS=1 WARMUP=0 TIMEOUT="$TESTS_MUTANTS_TIMEOUT" bench_case tests-mutants "$name" coderefinery "$d" "$pre" -- \
-        "$CR" measure --per-test --mutants=all $TESTS_MUTANT_ARGS "${sample[@]}"
+        "$CR" measure --per-test --mutants=all $TESTS_MUTANT_ARGS "${sample[@]}" "${CALL[@]}"
     fi
     # 4. refine over that store (read-only for the layers; it stores its findings)
     for v in refine:refine refine-group:"refine --group" refine-dups:"refine --only dups"; do
