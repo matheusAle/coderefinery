@@ -80,8 +80,9 @@ func (f JSFiles) JestSetup() string {
 
 // VitestSetup is the setup file put first in test.setupFiles: the Istanbul
 // counters hook on `__VITEST_COVERAGE__` (v8 false), or V8 precise coverage
-// of the scripts under moduleDir through node:inspector (v8 true).
-func (f JSFiles) VitestSetup(moduleDir string, v8 bool) string {
+// of the scripts under root (the repo's, so another package's files count)
+// through node:inspector (v8 true).
+func (f JSFiles) VitestSetup(root string, v8 bool) string {
 	var b strings.Builder
 	b.WriteString(jsGenerated)
 	if v8 {
@@ -90,7 +91,7 @@ func (f JSFiles) VitestSetup(moduleDir string, v8 bool) string {
 	b.WriteString(jsAsset("vitest.js"))
 	b.WriteString(jsOut(f.Raw))
 	if v8 {
-		b.WriteString("var ROOT = " + jsString(moduleDir) + ";\n")
+		b.WriteString("var ROOT = " + jsString(root) + ";\n")
 		b.WriteString("var __crSession = new __crInspector.Session();\n__crSession.connect();\n")
 		b.WriteString(jsAsset("v8.js"))
 	} else {

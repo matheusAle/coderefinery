@@ -38,7 +38,7 @@ func TestJestWrapperConfigAppendsToEveryProjectOrToTheConfig(t *testing.T) {
   "<rootDir>/e2e/*",
 ] };`)
 	setup := "/o/setup.jest.cjs"
-	cfg := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "hook.cjs"), JestWrapperConfig(user, dir, setup)))
+	cfg := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "hook.cjs"), JestWrapperConfig(user, dir, setup, "")))
 	projects, _ := cfg["projects"].([]any)
 	if len(projects) != 3 {
 		t.Fatalf("projects %v", cfg["projects"])
@@ -60,7 +60,7 @@ func TestJestWrapperConfigAppendsToEveryProjectOrToTheConfig(t *testing.T) {
 	eq("the babel provider the hook reads", cfg["coverageProvider"], "babel")
 
 	// no user config, no hook: Jest's defaults with our ignore only
-	bare := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "bare.cjs"), JestWrapperConfig("", dir, "")))
+	bare := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "bare.cjs"), JestWrapperConfig("", dir, "", "")))
 	eq("bare config", bare, map[string]any{"rootDir": dir, "testPathIgnorePatterns": []any{"/node_modules/", own}})
 }
 
@@ -70,7 +70,7 @@ func TestJestRunInWrapsJavaScriptConfigsAndNone(t *testing.T) {
 		{filepath.Join(dir, "package.json"), dir}} {
 		run, err := JestRunIn(dir, dir, c.user, filepath.Join(dir, "out"), "", nil)
 		generated := filepath.Join(dir, "out", "jest.config.cjs")
-		if err != nil || run.Config != generated || run.Args != nil || run.Files[generated] != JestWrapperConfig(c.user, c.rootDir, "") {
+		if err != nil || run.Config != generated || run.Args != nil || run.Files[generated] != JestWrapperConfig(c.user, c.rootDir, "", dir) {
 			t.Errorf("%q: %+v %v", c.user, run, err)
 		}
 	}
