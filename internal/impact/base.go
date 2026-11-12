@@ -1,6 +1,6 @@
 // Package impact is measure's impact mode (docs/design-cli.md §4.4 step 3,
 // docs/product-direction.md §5 "what runs in CI on the diff"): from the
-// base snapshot (the store's, or a CI bundle's) and the change set
+// base snapshot (the store's, or the one diff checked out) and the change set
 // (internal/change: hunks, renames, the line map), pick the tests a change
 // can affect (Select), and once they ran, carry every other test's
 // results, coverage, footprints and targets onto the head with their lines
@@ -11,26 +11,20 @@ package impact
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
-// Base sources.
-const (
-	FromStore  = "store"  // a snapshot of the base commit in the project's store
-	FromBundle = "bundle" // --base-bundle, unpacked into .coderefinery/work/basestore
-)
+// FromStore is a base found in the project's store (Locate).
+const FromStore = "store"
 
 // Base is the snapshot a change is measured against.
 type Base struct {
 	Store  *store.Store
 	Snap   store.Snapshot
 	Commit string // the merge base the snapshot measured
-	From   string // FromStore or FromBundle (or the caller's word: diff's checkout)
-	owned  bool   // opened by Locate: Close closes it
+	From   string // FromStore, or the caller's word (diff: store, bundle, cache, checkout)
 	runs   map[string]ModuleRuns
 }
 
@@ -112,13 +106,6 @@ func (b *Base) Layers() map[store.Layer]bool {
 	return out
 }
 
-// Close closes a store Locate opened.
-func (b *Base) Close() {
-	if b != nil && b.owned {
-		b.Store.Close()
-	}
-}
-
 // Short is the base commit as printed.
 func (b *Base) Short() string { return Short(b.Commit) }
 
@@ -130,74 +117,20 @@ func Short(commit string) string {
 	return commit
 }
 
-// Fetch unpacks a bundle (a file or URL; export.ReadBundle) into the store
-// file dst. measure cannot import export (export reads measure's tree), so
-// the CLI passes it in.
-type Fetch func(ctx context.Context, dst string) error
-
-// Locate finds the base snapshot of commit: the newest complete, clean
-// snapshot of it in the project's store (local), else the bundle (fetch,
-// named source in messages) unpacked into .coderefinery/work/basestore/.
-// nil without an error: neither has it (the caller measures everything).
-func Locate(ctx context.Context, local *store.Store, root, commit, source string, fetch Fetch, tool string) (*Base, error) {
-	if local != nil {
-		snaps, err := local.Snapshots(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, snap := range snaps {
-			if snap.Commit == commit && !snap.Dirty && snap.Complete {
-				return NewBase(ctx, local, snap, FromStore)
-			}
-		}
-	}
-	if fetch == nil {
-		return nil, nil
-	}
-	if err := store.ClearWork(root, store.BaseStore); err != nil {
-		return nil, err
-	}
-	if err := fetch(ctx, store.DBPath(store.BaseStore.Path(root))); err != nil {
-		return nil, fmt.Errorf("--base-bundle %s: %w", source, err)
-	}
-	s, err := store.Open(ctx, store.BaseStore.Path(root), store.Options{Tool: tool})
+// Locate finds the base snapshot of commit in the project's store: the
+// newest complete, clean snapshot of it. nil without an error: the store
+// has none.
+func Locate(ctx context.Context, local *store.Store, commit string) (*Base, error) {
+	snaps, err := local.Snapshots(ctx)
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := s.Snapshots(ctx)
-	if err != nil || len(snaps) != 1 {
-		s.Close()
-		if err == nil {
-			err = fmt.Errorf("--base-bundle %s holds %d snapshots, want 1", source, len(snaps))
+	for _, snap := range snaps {
+		if snap.Commit == commit && !snap.Dirty && snap.Complete {
+			return NewBase(ctx, local, snap, FromStore)
 		}
-		return nil, err
 	}
-	if snaps[0].Commit != commit && !ancestor(root, snaps[0].Commit) {
-		s.Close()
-		return nil, &MismatchError{Source: source, Have: snaps[0].Commit, Want: commit}
-	}
-	b, err := NewBase(ctx, s, snaps[0], FromBundle)
-	if err != nil {
-		s.Close()
-		return nil, err
-	}
-	b.owned = true
-	return b, nil
-}
-
-// ancestor reports whether commit is an ancestor of HEAD: a bundle of an
-// older commit of the branch (CI's latest main bundle when the merge base
-// has none) is a valid base; the change set is then taken against it.
-func ancestor(root, commit string) bool {
-	_, err := change.Git(root, "merge-base", "--is-ancestor", commit, "HEAD")
-	return commit != "" && err == nil
-}
-
-// MismatchError is a bundle of a commit that is not an ancestor of HEAD.
-type MismatchError struct{ Source, Have, Want string }
-
-func (e *MismatchError) Error() string {
-	return fmt.Sprintf("--base-bundle %s holds a snapshot of %s, which is not an ancestor of HEAD (the merge base is %s)", e.Source, Short(e.Have), Short(e.Want))
+	return nil, nil
 }
 
 // trimModule is path relative to the module dir ("." = the root).

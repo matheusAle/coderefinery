@@ -196,17 +196,15 @@ func carryOtherSuites(ctx context.Context, s *store.Store, t *Tree, opts Options
 		if err != nil {
 			return nil, nil, &UsageError{fmt.Sprintf("--base %s: %v", ref, err)}
 		}
-		base, err := impact.Locate(ctx, s, opts.Root, commit, "", nil, opts.Tool)
+		base, err := impact.Locate(ctx, s, commit)
 		if err != nil {
 			return nil, nil, err
 		}
-		if base == nil || base.Store != s {
+		if base == nil {
 			notes = append(notes, fmt.Sprintf("baseline: no snapshot of %s in the store: the other suites are carried by their input hash",
 				impact.Short(commit)))
 		} else {
-			baseRuns, err = s.Runs(ctx, base.Snap.ID)
-			base.Close()
-			if err != nil {
+			if baseRuns, err = s.Runs(ctx, base.Snap.ID); err != nil {
 				return nil, nil, err
 			}
 		}
