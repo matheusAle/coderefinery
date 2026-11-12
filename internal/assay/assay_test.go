@@ -158,7 +158,7 @@ func TestRunWithoutAStoreJudgesComplexityAndStoresTheFindings(t *testing.T) {
 	if f := res.Findings[0]; f.Value != 4 || f.Threshold != 4 || !f.Over || f.Short != findings.Key(want[0]).Short() {
 		t.Fatalf("crap finding = %+v", f)
 	}
-	if res.Crap != (CrapSummary{Functions: 3, Over: 1, Threshold: 4, Split: true}) {
+	if !reflect.DeepEqual(res.Crap, CrapSummary{Functions: 3, Over: 1, Threshold: 4, Split: true}) {
 		t.Fatalf("crap summary = %+v", res.Crap)
 	}
 	if len(res.NotJudged) != 1 || res.NotJudged[0].Reason != "missing results+coverage: run coderefinery measure" {

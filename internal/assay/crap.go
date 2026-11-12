@@ -26,6 +26,13 @@ type CrapSummary struct {
 	WithCoverage int     `json:"with_coverage"` // rows whose coverage was judged
 	Threshold    float64 `json:"threshold"`
 	Split        bool    `json:"react_split"`
+	// Suites are the suites whose coverage the union holds ("project
+	// suite"), E2E the e2e suites shown apart (design-monorepo §11.5).
+	Suites []string `json:"suites,omitempty"`
+	E2E    []string `json:"e2e,omitempty"`
+	// Notes say where the union is approximate (JaCoCo branch counts and
+	// method counters across suites, design-monorepo §8.2).
+	Notes []string `json:"notes,omitempty"`
 }
 
 // CrapDetail is a crap finding's detail: crapper's row (ns, name, cc,
@@ -41,6 +48,9 @@ type CrapDetail struct {
 	StartLine int      `json:"start_line"`
 	EndLine   int      `json:"end_line"`
 	Kind      string   `json:"kind,omitempty"`
+	// Approx: the coverage is the counters of one of several suites that
+	// cover the method (Java method counters do not union).
+	Approx bool `json:"approx,omitempty"`
 }
 
 // tsAnalysis is the React analysis of the selected TS/JS files, by path.
@@ -139,6 +149,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 	threshold := w.opts.Config.Thresholds.Crap
 	sum := CrapSummary{Threshold: threshold, Split: split}
 	missing, stale := 0, 0
+	anyApprox := false
 	var why []string       // per file without coverage: why its module has none
 	var uncovered []string // files no stored suite covers
 	for i, path := range abs {
@@ -153,11 +164,12 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 		}
 		out.files = append(out.files, rel[i])
 		rows := rowsOf(fns, ts.entries[rel[i]], split && language == "typescript")
-		state, row, m, err := w.cov.file(ctx, rel[i], language)
+		state, u, m, err := w.cov.file(ctx, rel[i], language)
 		if err != nil {
 			return out, err
 		}
 		var pcts []float64
+		var approx []bool
 		switch state {
 		case covJudged:
 			raw, err := readSource(w.root, rel[i])
@@ -168,8 +180,11 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			for j, r := range rows {
 				scored[j] = r.fn
 			}
-			if pcts, err = w.cov.percents(ctx, rel[i], language, raw, row, m, scored); err != nil {
+			if pcts, approx, err = w.cov.percents(ctx, rel[i], language, raw, u, scored); err != nil {
 				return out, err
+			}
+			if u != nil && u.note != "" && !slices.Contains(sum.Notes, u.note) {
+				sum.Notes = append(sum.Notes, u.note)
 			}
 		case covStale:
 			stale++
@@ -188,6 +203,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			if pcts != nil {
 				cov = &pcts[j]
 				sum.WithCoverage++
+				anyApprox = anyApprox || approx[j]
 			}
 			e := crap.MakeEntry(r.fn, cov)
 			value := float64(e.Complexity)
@@ -203,7 +219,7 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			}
 			sum.Over++
 			detail, err := json.Marshal(CrapDetail{NS: e.Namespace, Name: e.Name, CC: e.Complexity, Coverage: e.Coverage, Crap: e.Crap,
-				Language: language, StartLine: r.fn.StartLine, EndLine: r.fn.EndLine, Kind: r.kind})
+				Language: language, StartLine: r.fn.StartLine, EndLine: r.fn.EndLine, Kind: r.kind, Approx: approx != nil && approx[j]})
 			if err != nil {
 				return out, err
 			}
@@ -223,17 +239,24 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 		out.notJudged = append(out.notJudged, report.Stale(findings.Assay, SectionCrap,
 			fmt.Sprintf("%d %s changed since measure", stale, plural(stale, "file", "files")), store.Coverage))
 	}
+	sum.Suites, sum.E2E = w.cov.suites()
+	if anyApprox {
+		sum.Notes = append(sum.Notes, ApproxNote)
+	}
 	res.Crap = sum
 	return out, nil
 }
 
-// whyNone is why a module has no coverage ("python .: <its error run's
+// ApproxNote is the note of CRAP rows marked approx.
+const ApproxNote = "approx: Java method counters do not union across suites; the suite with the most covered instructions is used"
+
+// whyNone is why a project has no coverage ("python .: <its error run's
 // note>"), "" when unknown (no coverage run, or one without a note).
-func whyNone(m *covModule) string {
-	if m == nil || m.note == "" {
+func whyNone(m *CoverageRun) string {
+	if m == nil || m.Note == "" {
 		return ""
 	}
-	return m.lang + " " + m.dir + ": " + m.note
+	return m.Lang + " " + m.Project + ": " + m.Note
 }
 
 // NoSuiteHint is the call that measures a file no stored suite covers
