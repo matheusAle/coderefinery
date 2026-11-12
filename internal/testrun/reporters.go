@@ -98,8 +98,12 @@ func KaochaReporter(dir, results string) ([]string, string) {
 // tests, not nextest's exit 4 (a non-zero exit with no failing case is a
 // failed run).
 func NextestArgs(config string) []string {
-	return []string{"--workspace", "--no-fail-fast", "--no-tests=pass", "--config-file", config, "--profile", "coderefinery"}
+	return []string{"--workspace", "--no-fail-fast", nextestNoTests, "--config-file", config, "--profile", NextestProfile}
 }
+
+// nextestNoTests is shared by the generated-profile run above and the
+// wrapped user command (rust_wrap.go).
+const nextestNoTests = "--no-tests=pass"
 
 // JestJUnitWrapper is a reporter module (CommonJS) around the project's
 // jest-junit (its package dir): jest-junit fills its title templates with

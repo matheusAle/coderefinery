@@ -25,4 +25,5 @@ func TestSelectorsNarrowEachRunnerToTheCoveringTests(t *testing.T) {
 	eq("nextest exact names, every split", RustFilterArgs([]string{"tests/buf.rs::get_u8", "bytes::tests::slice"}),
 		[]string{"-E", "test(=get_u8) | test(=slice) | test(=tests::slice)"})
 	eq("nextest nothing", RustFilterArgs(nil), nil)
+	eq("nextest names for positional filters", RustTestNames([]string{"tests/buf.rs::get_u8", "bytes::tests::slice"}), []string{"get_u8", "slice", "tests::slice"})
 }

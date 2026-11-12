@@ -373,17 +373,28 @@ func javaFootprints(p *plan, root string, args []string, property string) []stri
 	return append(args, files.MavenArgsFor(footprint.JavaIncludes(p.dir), property)...)
 }
 
-// NextestConfig is the generated nextest profile (§2.1).
-const NextestConfig = "[profile.coderefinery]\nfail-fast = false\n\n[profile.coderefinery.junit]\npath = \"junit.xml\"\n"
+// NextestProfile is the generated nextest profile's name.
+const NextestProfile = "coderefinery"
+
+// NextestConfig is the generated nextest profile (§2.1): its JUnit file is
+// junit.xml in the profile's store dir.
+const NextestConfig = "[profile." + NextestProfile + "]\nfail-fast = false\n\n[profile." + NextestProfile + ".junit]\npath = \"junit.xml\"\n"
+
+// rustToolsHint names the Rust tool the run needs and is missing ("" when
+// all are there): cargo-nextest, and cargo-llvm-cov with coverage.
+func rustToolsHint(coverage bool) string {
+	switch {
+	case !onPath("cargo-nextest"):
+		return "install cargo-nextest: cargo install cargo-nextest --locked"
+	case coverage && !onPath("cargo-llvm-cov"):
+		return "install cargo-llvm-cov: cargo install cargo-llvm-cov --locked"
+	}
+	return ""
+}
 
 func rustPlan(p *plan, root string, noCov, footprints bool) {
 	p.tool = "nextest"
-	if !onPath("cargo-nextest") {
-		p.hint = "install cargo-nextest: cargo install cargo-nextest --locked"
-		return
-	}
-	if !noCov && !onPath("cargo-llvm-cov") {
-		p.hint = "install cargo-llvm-cov: cargo install cargo-llvm-cov --locked"
+	if p.hint = rustToolsHint(!noCov); p.hint != "" {
 		return
 	}
 	p.results = filepath.Join(p.out, "results.xml")
