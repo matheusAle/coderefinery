@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/mutate"
 	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
@@ -207,6 +208,10 @@ var selects = map[string]bool{"vitest": true, "jest": true, "node --test": true,
 func callMutate(inv runner.Invocation) *MutateCommand {
 	rel := projectRel(inv)
 	real := familyPlan(inv, Level{}, runner.Selection{})
+	var pyRoots []string // P3: the worker's import roots shadow editable installs
+	if inv.Runner.Lang == "python" {
+		pyRoots = mutate.PythonImportRoots(inv.Root)
+	}
 	goJSON := len(real.Steps) > 0 && real.Steps[0].Stdout != ""
 	return &MutateCommand{Tool: real.Tool, GoJSON: goJSON, Selects: selects[inv.Runner.Name],
 		Command: func(dir, results string, tests []string) testplan.Command {
@@ -226,6 +231,9 @@ func callMutate(inv runner.Invocation) *MutateCommand {
 				argv = mavenFailsTheRun(argv)
 			}
 			env := append([]string(nil), run.Env...)
+			if pyRoots != nil {
+				env = mutate.PythonWorkerEnv(env, w.Root, pyRoots, pytestPythonPath(inv.Runner))
+			}
 			if inv.Runner.Lang == "rust" {
 				// each worker builds into its own target dir: a shared one would
 				// let parallel workers run each other's mutant
