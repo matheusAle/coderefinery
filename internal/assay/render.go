@@ -100,10 +100,35 @@ func (r *Result) crapSection(fs []findings.Finding) report.Section {
 		if d.Kind != "" {
 			name += " (" + d.Kind + ")"
 		}
-		tb.Add(string(f.Short), report.Opt(d.Crap, 1), fmt.Sprint(d.CC), report.Opt(d.Coverage, 1), name, report.Loc(f.File, f.Line), r.note(f))
+		cov := report.Opt(d.Coverage, 1)
+		if d.Approx {
+			cov += "~"
+		}
+		tb.Add(string(f.Short), report.Opt(d.Crap, 1), fmt.Sprint(d.CC), cov, name, report.Loc(f.File, f.Line), r.note(f))
 	}
 	s.Table = tb
+	s.Lines = append(s.Lines, coverageLines(c)...)
 	return s
+}
+
+// coverageLines name the suites of the union when there are several, or
+// an e2e suite (design-monorepo §11.5), then the union's notes.
+func coverageLines(c CrapSummary) []string {
+	var out []string
+	if len(c.Suites) > 1 || len(c.E2E) > 0 {
+		line := "coverage: " + strings.Join(c.Suites, ", ")
+		if len(c.Suites) == 0 {
+			line = "coverage: no suite but e2e"
+		}
+		if len(c.E2E) > 0 {
+			line += " (e2e reported apart: " + strings.Join(c.E2E, ", ") + ")"
+		}
+		out = append(out, line)
+	}
+	for _, n := range c.Notes {
+		out = append(out, "note: "+n)
+	}
+	return out
 }
 
 func (r *Result) pairSection(sec, title, what string, threshold float64, fs []findings.Finding) report.Section {

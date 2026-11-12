@@ -1,0 +1,207 @@
+package measure
+
+import (
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/lang"
+	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/matheusAle/coderefinery/internal/testutil"
+)
+
+func parsed(t *testing.T, grammar, src string) *syntax.Tree {
+	t.Helper()
+	tree, err := lang.Parse(grammar, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+const pyPragmas = `import os
+
+
+def kept(x):
+    """doc"""
+    if x:
+        return 1
+    return 2
+
+
+def skipped(x):  # pragma: no cover
+    if x:
+        return 1
+    return 2
+
+
+def partly(x):
+    if x:  # pragma: no cover
+        return 1
+    return 2
+`
+
+const jsPragmas = `import { a } from './a.js';
+const k = 1;
+/* istanbul ignore next */
+export function skipped(x) {
+  return x + 1;
+}
+export function partly(x) {
+  /* istanbul ignore else */
+  if (x) {
+    return 1;
+  } else {
+    return 2;
+  }
+}
+export function lines(x) {
+  // c8 ignore next 2
+  const y = x;
+  const z = y;
+  /* v8 ignore start */
+  if (z) {
+    return z;
+  }
+  /* v8 ignore stop */
+  return 0;
+}
+`
+
+// §13.4: the executable lines of a file the tool omitted are the first
+// line of each statement inside a function or module body: no comment,
+// blank line, brace, docstring or (JS) import and function declaration.
+func TestExecLinesAreStatementsInFunctionAndModuleBodies(t *testing.T) {
+	cases := []struct {
+		grammar, src string
+		want         []int
+	}{
+		{"python", pyPragmas, []int{1, 4, 6, 7, 8, 11, 12, 13, 14, 17, 18, 19, 20}},
+		{"javascript", "import a from 'a';\n// c\nexport function f(x) {\n  if (x) {\n    return 1;\n  }\n  return 2;\n}\nconst k = f(1);\n",
+			[]int{4, 5, 7, 9}},
+		{"go", "package p\n\nvar v = 1\n\nfunc F(x int) int {\n\tif x > 0 {\n\t\treturn 1\n\t}\n\treturn 2\n}\n", []int{6, 7, 9}},
+		{"java", "class A {\n  int f = 1;\n  int m(int x) {\n    if (x > 0) {\n      return 1;\n    }\n    return 2;\n  }\n}\n", []int{4, 5, 7}},
+		{"rust", "use std::fmt;\nfn f(x: i32) -> i32 {\n    if x > 0 {\n        return 1;\n    }\n    let y = 2;\n    y\n}\n", []int{3, 4, 6, 7}},
+	}
+	for _, c := range cases {
+		if got := ExecLines(parsed(t, c.grammar, c.src)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: exec lines %v, want %v", c.grammar, got, c.want)
+		}
+	}
+}
+
+// Pragmas are read from comment nodes, per language, with the lines each
+// asks the tool to leave out.
+func TestPragmasNameTheLinesTheyIgnore(t *testing.T) {
+	type row struct {
+		Line  int
+		Token string
+		Lines []int
+	}
+	rows := func(ps []Pragma) []row {
+		var out []row
+		for _, p := range ps {
+			out = append(out, row{p.Line, p.Token, p.Lines})
+		}
+		return out
+	}
+	if got, want := rows(Pragmas(parsed(t, "python", pyPragmas))), []row{
+		{11, "# pragma: no cover", []int{11, 12, 13, 14}}, // a compound statement: its whole block
+		{18, "# pragma: no cover", []int{18, 19}},
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("python:\n got %v\nwant %v", got, want)
+	}
+	if got, want := rows(Pragmas(parsed(t, "javascript", jsPragmas))), []row{
+		{3, "istanbul ignore next", []int{4, 5, 6}},
+		{8, "istanbul ignore else", []int{11, 12, 13}},
+		{16, "c8 ignore next 2", []int{17, 18}},
+		{19, "v8 ignore start", []int{19, 20, 21, 22, 23}},
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("javascript:\n got %v\nwant %v", got, want)
+	}
+	goFile := Pragmas(parsed(t, "go", "//go:build ignore\n\npackage main\n\nfunc main() {}\n"))
+	if len(goFile) != 1 || !goFile[0].File || goFile[0].Token != "//go:build ignore" {
+		t.Errorf("go: %+v", goFile)
+	}
+	if got := Pragmas(parsed(t, "go", "//go:build integration\n\npackage p\n")); len(got) != 0 {
+		t.Errorf("a build tag is no pragma: %+v", got)
+	}
+}
+
+// The lines a tool dropped are executable by our parser, inside a
+// pragma's lines and not in the tool's exec set.
+func TestIgnoredLinesAreThoseTheToolDropped(t *testing.T) {
+	tool := []int{1, 4, 6, 7, 8, 17, 18, 20} // coverage.py dropped skipped (11-14) and partly's arm (19)
+	if got := IgnoredLines(parsed(t, "python", pyPragmas), tool); !reflect.DeepEqual(got, []int{11, 12, 13, 14, 19}) {
+		t.Errorf("ignored %v", got)
+	}
+	ig := &Ignored{Total: 7, Files: map[string]int{"b.js": 2, "a.py": 5}}
+	if got := ig.String(); got != "ignored by coverage pragmas: 7 lines in 2 files (a.py 5, b.js 2)" {
+		t.Errorf("line %q", got)
+	}
+}
+
+// FillUnloaded adds the files the tool omitted, with exec lines from our
+// parser (pragma lines left out) and no hit; test, generated and wholly
+// ignored files are skipped; a named file is never touched.
+func TestFillUnloadedAddsTheFilesTheToolOmitted(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, text string) string {
+		return testutil.WriteFile(t, filepath.Join(root, filepath.FromSlash(rel)), text)
+	}
+	files := []string{
+		write("core/src/mcore/__init__.py", "def clamp(n):\n    return n\n"),
+		write("core/src/mcore/skip.py", pyPragmas),
+		write("core/src/mcore/gen.py", "# @generated by a tool\ndef g():\n    return 1\n"),
+		write("core/tests/test_core.py", "def test_x():\n    assert True\n"),
+		write("api/src/mapi/pricing.py", "def price(n):\n    return n\n"),
+	}
+	cov := &Coverage{Files: map[string]*CoverageFile{"api/src/mapi/pricing.py": {Lines: []int{1, 2}, Hit: []int{1, 2}}}}
+	added := FillUnloaded(root, cov, files)
+	if !reflect.DeepEqual(added, []string{"core/src/mcore/__init__.py", "core/src/mcore/skip.py"}) {
+		t.Fatalf("added %v", added)
+	}
+	if f := cov.Files["core/src/mcore/skip.py"]; !reflect.DeepEqual(f.Lines, []int{1, 4, 6, 7, 8, 17, 20}) || len(f.Hit) != 0 || f.Granularity != "line" {
+		t.Errorf("skip.py: %+v", f)
+	}
+	if f := cov.Files["api/src/mapi/pricing.py"]; !reflect.DeepEqual(f.Hit, []int{1, 2}) {
+		t.Errorf("a named file changed: %+v", f)
+	}
+	if cov.Note != "2 source files the tool never loaded: executable lines from our parser, none hit" {
+		t.Errorf("note %q", cov.Note)
+	}
+	// smoke: a second call adds nothing and notes nothing more
+	if again := FillUnloaded(root, cov, files); len(again) != 0 || cov.Note != UnloadedNote(2) {
+		t.Errorf("second call: %v %q", again, cov.Note)
+	}
+	if got := SourceFilesOf(root, "python", []string{"api"}); len(got) != 3 || filepath.Base(got[0]) != "__init__.py" {
+		t.Errorf("source files of python, api excluded: %v", got)
+	}
+	if SourceFilesOf(root, CommandLang, nil) != nil {
+		t.Error("an opaque command has no language to fill")
+	}
+}
+
+// A suite's ignored lines are counted over the files its coverage names:
+// per file and in total, as measure's note and --json "ignored" say.
+func TestIgnoredOfCountsTheSuitesDroppedLinesPerFile(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "a.py"), pyPragmas)
+	testutil.WriteFile(t, filepath.Join(root, "b.py"), "def f(x):\n    return x\n")
+	cov := &Coverage{Files: map[string]*CoverageFile{
+		"a.py": {Lines: []int{1, 4, 6, 7, 8, 17, 18, 20}},
+		"b.py": {Lines: []int{1, 2}},
+	}}
+	ig := ignoredOf(root, cov)
+	if ig == nil || ig.Total != 5 || !reflect.DeepEqual(ig.Files, map[string]int{"a.py": 5}) {
+		t.Fatalf("ignored %+v", ig)
+	}
+	mr := ModuleReport{Ignored: ig}
+	if got := notes(mr); !reflect.DeepEqual(got, []string{"coverage: ignored by coverage pragmas: 5 lines in 1 file (a.py 5)"}) {
+		t.Errorf("notes %q", got)
+	}
+	// smoke: no pragma, no count
+	if ignoredOf(root, &Coverage{Files: map[string]*CoverageFile{"b.py": {Lines: []int{1, 2}}}}) != nil {
+		t.Error("b.py has no pragma")
+	}
+}

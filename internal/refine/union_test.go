@@ -1,0 +1,398 @@
+package refine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+// fixtures/monorepo-python's core: clamp (1-6), round2 (9-10), to_cents
+// (13-14), percent_of (17-18).
+const coreInit = `def clamp(n, lo, hi):
+    if n < lo:
+        return lo
+    if n > hi:
+        return hi
+    return n
+
+
+def round2(n):
+    return round(n * 100) / 100
+
+
+def to_cents(n):
+    return round(n * 100)
+
+
+def percent_of(part, total):
+    return 0 if total == 0 else part / total * 100
+`
+
+const corePath = "core/src/mcore/__init__.py"
+
+// clampArcs are clamp's branch arcs (coverage.py ids "from>to"): the low
+// arm 2>3, past it 2>4, the high arm 4>5, the middle 4>6.
+var clampArcs = []string{"2>3", "2>4", "4>5", "4>6"}
+
+// covRows is one suite's coverage of corePath: hit lines and taken arcs.
+type covRows struct {
+	hit   []int
+	taken []string
+}
+
+// suiteRun is one (project, suite) of a seeded snapshot: its tests (the
+// results run), its coverage of corePath and its mutants.
+type suiteRun struct {
+	project, name, kind string
+	tests               []store.Test
+	cov                 *covRows
+	mutants             []store.Mutant
+}
+
+// seed writes one complete snapshot of the world's tree with each suite's
+// runs (language python); every mutant is in clamp.
+func seed(t *testing.T, w *world, suites ...suiteRun) {
+	t.Helper()
+	tree, err := measure.ReadTree(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(w.ctx, w.root, store.Options{Tool: "vtest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	err = s.Update(w.ctx, func(tx *store.Tx) error {
+		snap, err := tx.Snapshot(tree.Commit, tree.Hash, tree.Dirty)
+		if err != nil {
+			return err
+		}
+		fv, err := tx.FileVersion(corePath, tree.Blobs[corePath], 18)
+		if err != nil {
+			return err
+		}
+		var units []store.Unit
+		for _, a := range clampArcs {
+			var from, to int
+			if _, err := fmt.Sscanf(a, "%d>%d", &from, &to); err != nil {
+				return err
+			}
+			units = append(units, store.Unit{UID: a, Kind: "arc", Line: from, To: to})
+		}
+		ords, err := tx.Units(fv, units)
+		if err != nil {
+			return err
+		}
+		fns := []store.Func{{FileVersion: fv, Namespace: "mcore", Name: "clamp", Form: "defn/clamp", StartLine: 1, EndLine: 6,
+			StartByte: 0, EndByte: 90, Complexity: 3, Digest: "d"}}
+		if err := tx.Funcs(fns); err != nil {
+			return err
+		}
+		exec := store.BitsOf(1, 2, 3, 4, 5, 6, 9, 10, 13, 14, 17, 18)
+		for _, su := range suites {
+			mod, err := tx.Module(su.project, "python", "pytest")
+			if err != nil {
+				return err
+			}
+			u, err := tx.Suite(mod.ID, su.name, "pytest", su.kind)
+			if err != nil {
+				return err
+			}
+			key := func(l store.Layer) store.RunKey {
+				return store.RunKey{Module: mod.ID, Suite: u.ID, Layer: l, InputHash: "h", Producer: 1, Options: `{"suite":"` + su.name + `"}`}
+			}
+			rw, err := tx.NewRun(snap.ID, key(store.Results))
+			if err != nil {
+				return err
+			}
+			if err := rw.Tests(su.tests); err != nil {
+				return err
+			}
+			if err := rw.Finish(store.RunOK, "", 1); err != nil {
+				return err
+			}
+			if su.cov != nil {
+				var all, taken store.Bits
+				for _, a := range clampArcs {
+					all.Set(ords[a])
+				}
+				for _, a := range su.cov.taken {
+					taken.Set(ords[a])
+				}
+				rw, err := tx.NewRun(snap.ID, key(store.Coverage))
+				if err != nil {
+					return err
+				}
+				if err := rw.Coverage([]store.FileCoverage{{FileVersion: fv, Granularity: "branch", Exec: exec, Hit: store.BitsOf(su.cov.hit...),
+					Units: all, Taken: taken}}); err != nil {
+					return err
+				}
+				if err := rw.Finish(store.RunOK, "", 1); err != nil {
+					return err
+				}
+			}
+			if su.mutants != nil {
+				for i := range su.mutants {
+					su.mutants[i].Func = fns[0].ID
+				}
+				rw, err := tx.NewRun(snap.ID, key(store.Mutants))
+				if err != nil {
+					return err
+				}
+				if err := rw.Mutants(su.mutants); err != nil {
+					return err
+				}
+				if err := rw.Finish(store.RunOK, "", 1); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.CompleteSnapshot(snap.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func monoWorld(t *testing.T) *world {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, corePath, coreInit)
+	write(t, root, "core/tests/test_core.py", "def test_x():\n    pass\n")
+	write(t, root, "api/tests/test_price.py", "def test_y():\n    pass\n")
+	return &world{root: root, ctx: context.Background()}
+}
+
+func pyTest(file, name string) store.Test {
+	id := file + "::" + name
+	return store.Test{Key: id, Locator: file, File: file, Name: name, Base: id, Status: store.TestPass, Duration: 0.01}
+}
+
+// gapTexts is the gaps rows of a kind, "function: text".
+func gapTexts(t *testing.T, res *Result, kind findings.Kind) []string {
+	t.Helper()
+	var out []string
+	for _, s := range res.Text {
+		if s.Name != Gaps || s.Table == nil {
+			continue
+		}
+		index := findings.Index(res.Findings)
+		for _, row := range s.Table.Rows {
+			for _, f := range index {
+				if string(f.Short) == row[0] && f.Kind == kind {
+					out = append(out, row[2]+": "+row[3])
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func gapKeys(res *Result, kind findings.Kind) []string {
+	var out []string
+	for _, f := range res.Findings {
+		if f.Kind == kind {
+			out = append(out, string(f.Key))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// design-monorepo §8.2: an arm is untested only when every suite that is
+// not e2e misses it. core's own suite misses clamp's high arm (4>5) and
+// api's takes it, so the union has no untested arm; core alone, or core
+// with an e2e suite that takes it, leaves 4>5 untested.
+func TestUntestedArmNeedsEverySuiteToMissIt(t *testing.T) {
+	core := suiteRun{project: "core", name: "unit", tests: []store.Test{pyTest("core/tests/test_core.py", "test_x")},
+		cov: &covRows{hit: []int{1, 2, 3, 4, 6, 9, 10, 13, 17}, taken: []string{"2>3", "2>4", "4>6"}}}
+	api := suiteRun{project: "api", name: "unit", tests: []store.Test{pyTest("api/tests/test_price.py", "test_y")},
+		cov: &covRows{hit: []int{1, 2, 4, 5, 6, 9, 10, 13, 14, 17}, taken: []string{"2>4", "4>5", "4>6"}}}
+	e2e := suiteRun{project: "api", name: "e2e", kind: store.KindE2E, tests: []store.Test{pyTest("api/e2e/test_buy.py", "test_buy")},
+		cov: &covRows{hit: []int{1, 2, 4, 5, 6, 13, 17, 18}, taken: []string{"2>4", "4>5", "4>6"}}}
+	cases := []struct {
+		name   string
+		suites []suiteRun
+		want   []string
+	}{
+		{"core alone", []suiteRun{core}, []string{"4>5"}},
+		{"core and api: the union takes every arm", []suiteRun{core, api}, nil},
+		{"core and an e2e suite: e2e never counts", []suiteRun{core, e2e}, []string{"4>5"}},
+	}
+	for _, c := range cases {
+		w := monoWorld(t)
+		seed(t, w, c.suites...)
+		res := run(t, w, func(o *Options) { o.Only = map[string]bool{Gaps: true} })
+		var got []string
+		for _, f := range res.Findings {
+			if f.Kind == findings.Arm {
+				var d struct {
+					Unit     string `json:"unit"`
+					Function string `json:"function"`
+				}
+				if err := json.Unmarshal(f.Detail, &d); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, d.Unit)
+				if d.Function != "mcore/clamp" || f.File != corePath || f.Line != 4 {
+					t.Errorf("%s: arm %+v %+v", c.name, f, d)
+				}
+			}
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: untested arms %v, want %v", c.name, got, c.want)
+		}
+		if n := res.Sections[Gaps].(map[string]any)["arms"]; n != len(c.want) {
+			t.Errorf("%s: arms %v, want %d", c.name, n, len(c.want))
+		}
+	}
+	// smoke: the text of the high arm
+	w := monoWorld(t)
+	seed(t, w, core)
+	if got := gapTexts(t, run(t, w, nil), findings.Arm); !reflect.DeepEqual(got, []string{"mcore/clamp: if n > hi · true arm never taken"}) {
+		t.Errorf("text %v", got)
+	}
+}
+
+// design-monorepo §8.4, §12.4: to_cents runs only in api's suite (tested by
+// dependents only, naming both projects); percent_of runs only in an e2e
+// suite (only covered by e2e); clamp and round2 run in core's own suite.
+func TestOnlyCoveredByE2eIsListed(t *testing.T) {
+	w := monoWorld(t)
+	seed(t, w,
+		suiteRun{project: "core", name: "unit", tests: []store.Test{pyTest("core/tests/test_core.py", "test_x")},
+			cov: &covRows{hit: []int{1, 2, 3, 4, 6, 9, 10, 13, 17}, taken: []string{"2>3", "2>4", "4>6"}}},
+		suiteRun{project: "api", name: "unit", tests: []store.Test{pyTest("api/tests/test_price.py", "test_y")},
+			cov: &covRows{hit: []int{1, 2, 4, 5, 6, 9, 10, 13, 14, 17}, taken: []string{"2>4", "4>5", "4>6"}}},
+		suiteRun{project: "api", name: "e2e", kind: store.KindE2E, tests: []store.Test{pyTest("api/e2e/test_buy.py", "test_buy")},
+			cov: &covRows{hit: []int{1, 13, 17, 18}}},
+	)
+	res := run(t, w, nil)
+	if got, want := gapKeys(res, findings.E2EOnly), []string{"e2e-only:" + corePath + "#mcore/percent_of"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("e2e only %v, want %v", got, want)
+	}
+	if got, want := gapTexts(t, res, findings.E2EOnly), []string{"mcore/percent_of: only covered by e2e (api e2e): add a unit or integration test"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("e2e only text %v, want %v", got, want)
+	}
+	if got, want := gapTexts(t, res, findings.DependentsOnly), []string{
+		"mcore/to_cents: tested by dependents only: core to_cents ← api unit: push a test down into core"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("dependents only %v, want %v", got, want)
+	}
+	sec := res.Sections[Gaps].(map[string]any)
+	if sec["e2e_only"] != 1 || sec["dependents_only"] != 1 || sec["arms"] != 0 {
+		t.Errorf("gaps section %v", sec)
+	}
+	// smoke: the summary names both, and they are advice (no exit 3)
+	var out bytes.Buffer
+	report.Text{Sections: res.Text}.Write(&out)
+	if !strings.Contains(out.String(), "1 only covered by e2e, 1 tested by dependents only") || res.Exit != report.ExitOK {
+		t.Errorf("exit %d text:\n%s", res.Exit, out.String())
+	}
+}
+
+// design-tests §4, design-monorepo §2: a suite's declared kind is the
+// level of each of its tests, over the path rule and fan-out inference;
+// without one the level stays inferred. Both suites kill clamp's mutant:
+// declared, the kinds differ and levels advises keeping the unit test.
+func TestKindOverridesInferredLevel(t *testing.T) {
+	// app, not api: an api/ dir is the api level by the path rule
+	coreTest, apiTest := pyTest("core/tests/test_core.py", "test_x"), pyTest("app/tests/test_price.py", "test_y")
+	m := func(killer string) []store.Mutant {
+		return []store.Mutant{mut("s1", 4, 50, ">", ">=", store.Killed, killer)}
+	}
+	for _, c := range []struct {
+		kind      string
+		apiLevel  string
+		inferred  bool
+		levelKeys []string
+	}{
+		{"", "unit", true, nil},
+		{store.KindIntegration, "integration", false, []string{"level:" + corePath + "#mcore/defn/clamp"}},
+	} {
+		w := monoWorld(t)
+		seed(t, w,
+			suiteRun{project: "core", name: "unit", tests: []store.Test{coreTest}, mutants: m(coreTest.Key)},
+			suiteRun{project: "app", name: "it", kind: c.kind, tests: []store.Test{apiTest}, mutants: m(apiTest.Key)})
+		res := run(t, w, nil)
+		rows := killRows(t, res)
+		api, core := rows[apiTest.Key], rows[coreTest.Key]
+		if api.Level != c.apiLevel || api.LevelInferred != c.inferred || core.Level != "unit" || !core.LevelInferred {
+			t.Errorf("kind %q: api %s inferred %v, core %s inferred %v", c.kind, api.Level, api.LevelInferred, core.Level, core.LevelInferred)
+		}
+		if got := gapKeys(res, findings.Level); !reflect.DeepEqual(got, c.levelKeys) {
+			t.Errorf("kind %q: levels %v, want %v", c.kind, got, c.levelKeys)
+		}
+	}
+}
+
+// design-monorepo §13.1 decision 6: an e2e suite is never mutated, so its
+// tests are left out of the kill matrix (never zero-kill), listed apart.
+func TestE2eTestsAreLeftOutOfTheKillMatrix(t *testing.T) {
+	w := monoWorld(t)
+	coreTest, e2eTest := pyTest("core/tests/test_core.py", "test_x"), pyTest("api/e2e/test_buy.py", "test_buy")
+	seed(t, w,
+		suiteRun{project: "core", name: "unit", tests: []store.Test{coreTest}, mutants: []store.Mutant{mut("s1", 4, 50, ">", ">=", store.Killed, coreTest.Key)}},
+		suiteRun{project: "api", name: "e2e", kind: store.KindE2E, tests: []store.Test{e2eTest}})
+	res := run(t, w, func(o *Options) { o.Config = config.Default() })
+	if _, ok := killRows(t, res)[e2eTest.Key]; ok {
+		t.Error("an e2e test is no kills row")
+	}
+	if lo := res.Sections[Kills].(map[string]any)["left_out"].(map[string][]string); !reflect.DeepEqual(lo["e2e"], []string{e2eTest.Key}) {
+		t.Errorf("left out %v", lo)
+	}
+	if got := gapKeys(res, findings.ZeroKill); len(got) != 0 {
+		t.Errorf("zero-kill %v", got)
+	}
+}
+
+// design-monorepo §13.4: a pragma in a covered file is a coverage-ignore
+// finding keyed by file and line, advice until the gates judge it.
+func TestCoverageIgnorePragmaIsAFinding(t *testing.T) {
+	w := monoWorld(t)
+	write(t, w.root, corePath, strings.Replace(coreInit, "def percent_of(part, total):", "def percent_of(part, total):  # pragma: no cover", 1))
+	seed(t, w, suiteRun{project: "core", name: "unit", tests: []store.Test{pyTest("core/tests/test_core.py", "test_x")},
+		cov: &covRows{hit: []int{1, 2, 3, 4, 6, 9, 10, 13}, taken: []string{"2>3", "2>4", "4>6"}}})
+	res := run(t, w, func(o *Options) { o.Only = map[string]bool{Gaps: true} })
+	if got, want := gapKeys(res, findings.CoverageIgnore), []string{"coverage-ignore:" + corePath + ":17"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("coverage-ignore %v, want %v", got, want)
+	}
+	f := findings.Index(res.Findings)[findings.CoverageIgnoreKey(corePath, 17)]
+	if f.Severity != findings.Advice || f.Line != 17 || string(f.Detail) != `{"lines":2,"pragma":"# pragma: no cover"}` {
+		t.Errorf("finding %+v %s", f, f.Detail)
+	}
+}
+
+// design-monorepo §8.4: a footprint finding whose test and dependency are
+// in different projects names both; within one project it is unchanged.
+func TestFootprintAdviceAcrossProjectsNamesBoth(t *testing.T) {
+	j := &judge{d: &data{projects: []string{"apps/web", "packages/core"}},
+		testFile: map[string]string{"web": "apps/web/test/price.test.js", "core": "packages/core/test/core.test.js"}}
+	g := footprint.OnlyGuard{Test: "web", Function: "index/clamp", File: "packages/core/src/index.js", Mutants: []string{"m1"}}
+	what, d := j.across("only guard", g.File, g.Function, g.Test, g)
+	eq := func(what string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %#v\nwant %#v", what, got, want)
+		}
+	}
+	eq("text", what, "only guard: packages/core clamp ← apps/web test/price.test.js")
+	m := d.(map[string]any)
+	eq("detail", []any{m["projects"], m["Test"], m["File"]}, []any{[]string{"packages/core", "apps/web"}, "web", "packages/core/src/index.js"})
+	// smoke: core's own test on core is no cross-project finding
+	g.Test = "core"
+	what, d = j.across("re-tested dependency", g.File, g.Function, g.Test, g)
+	eq("same project", []any{what, d}, []any{"re-tested dependency", any(g)})
+}

@@ -66,6 +66,9 @@ func notes(mr ModuleReport) []string {
 	for _, l := range mr.Layers {
 		add(string(l.Layer)+": ", l.Note)
 	}
+	if mr.Ignored != nil {
+		add("coverage: ", mr.Ignored.String())
+	}
 	return out
 }
 

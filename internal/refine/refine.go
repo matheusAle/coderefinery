@@ -338,7 +338,7 @@ func isFuzzSeed(c testresult.Case) bool {
 // every mutant with its real killers.
 func (j *judge) matrix() {
 	d := j.d
-	m := &testreport.Matrix{Kills: map[string][]int{}, Unattributed: map[string]int{}, Flaky: map[string]bool{}}
+	m := &testreport.Matrix{Kills: map[string][]int{}, Unattributed: map[string]int{}, Flaky: map[string]bool{}, Kinds: map[string]testreport.Level{}}
 	j.leftOut = map[string][]string{}
 	j.testFile = map[string]string{}
 	known := map[string]bool{}
@@ -350,6 +350,9 @@ func (j *judge) matrix() {
 		case d.apart[t.Key].Key != "":
 			class := d.apart[t.Key].class
 			j.leftOut[class] = append(j.leftOut[class], t.Key)
+			continue
+		case d.kinds[t.Key] == store.KindE2E: // an e2e suite is never mutated (design-monorepo §13.1)
+			j.leftOut[e2eWhy] = append(j.leftOut[e2eWhy], t.Key)
 			continue
 		case t.Flaky:
 			m.Flaky[t.Key] = true
@@ -364,6 +367,9 @@ func (j *judge) matrix() {
 			continue
 		}
 		known[t.Key] = true
+		if kind := d.kinds[t.Key]; kind != "" {
+			m.Kinds[t.Key] = testreport.Level(kind)
+		}
 		m.Tests = append(m.Tests, c)
 		j.testFile[t.Key] = t.File
 		if t.File == "" {
@@ -398,7 +404,8 @@ func (j *judge) matrix() {
 			case known[id]:
 				tm.KilledBy = append(tm.KilledBy, id)
 				m.Kills[id] = append(m.Kills[id], i)
-			case d.apart[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id]:
+			case d.apart[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id] ||
+				d.kinds[id] == store.KindE2E:
 			default:
 				stale[id] = true
 			}
@@ -456,6 +463,10 @@ func (j *judge) matrix() {
 // typeOnlyWhy is the left-out reason of the tests that assert types only.
 const typeOnlyWhy = "type-only"
 
+// e2eWhy is the left-out reason of the tests of e2e suites: never mutated,
+// so the kill matrix cannot judge them.
+const e2eWhy = "e2e"
+
 // typeOnly is the passing tests that assert types and nothing at run time
 // (footprint.TypeOnly): mutation cannot judge them, so they are left out
 // of the math and listed apart.
@@ -492,7 +503,7 @@ func (j *judge) footprintReport() {
 
 // sectionKinds is the finding kinds each section reports.
 var sectionKinds = map[string][]findings.Kind{
-	Gaps:       {findings.Survivor, findings.Uncovered, findings.Arm},
+	Gaps:       {findings.Survivor, findings.Uncovered, findings.Arm, findings.E2EOnly, findings.DependentsOnly, findings.CoverageIgnore},
 	Kills:      {findings.ZeroKill, findings.Shadowed},
 	Footprints: {findings.Retested, findings.OnlyGuard, findings.SamePath, findings.SameAssertion},
 	Dups:       {findings.DupTest},

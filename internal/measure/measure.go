@@ -204,6 +204,10 @@ type ModuleReport struct {
 	// Lost are the layers the base snapshot held for the module that the
 	// impact-mode head lacks (guardLayers): exit 2.
 	Lost []store.Layer `json:"lost,omitempty"`
+	// Ignored is the lines the suite's coverage tool dropped because of
+	// coverage-ignore pragmas, in total and per file (design-monorepo
+	// §13.4); nil when none.
+	Ignored *Ignored `json:"ignored,omitempty"`
 }
 
 // LayerReport is one stored run of the module.
@@ -459,7 +463,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	}
 	if opts.PlanOnly {
 		if opts.Mutants != "" {
-			sites, err := planSites(opts, j)
+			sites, err := planSites(ctx, s, opts, j)
 			if err != nil {
 				return mr, err
 			}
@@ -495,12 +499,16 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 
 // planSites is the module's mutation sites, restricted to --lines,
 // grouped by file and function in source order.
-func planSites(opts Options, j *job) (*SitesPlan, error) {
+func planSites(ctx context.Context, s *store.Store, opts Options, j *job) (*SitesPlan, error) {
 	if opts.Sites == nil {
 		return nil, errors.New("--mutants --plan: the mutation engine is not wired into measure")
 	}
+	files, err := plannedSiteFiles(ctx, s, opts, j)
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	for _, f := range j.env.Module.Files {
+	for _, f := range files {
 		paths = append(paths, rel(opts.Root, f))
 	}
 	sites, err := opts.Sites(opts.Root, paths, !opts.Config.Mutants.React)
@@ -558,6 +566,10 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
+	if j.call != nil && o.coverage != nil { // design-monorepo §13.4
+		FillUnloaded(opts.Root, o.coverage, SourceFilesOf(opts.Root, j.env.Module.Lang, opts.Config.Paths.Exclude))
+		mr.Ignored = ignoredOf(opts.Root, o.coverage)
+	}
 	if j.call != nil { // the input hash folds the repo files the run named (design-monorepo §6.3)
 		j.hash = j.callHash(tree, opts, outcomeFiles(o))
 		mr.InputHash = j.hash
@@ -777,13 +789,6 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				return err
 			}
 		}
-		fs := newFiles(tree)
-		for _, f := range j.env.Module.Files {
-			p := rel(opts.Root, f)
-			if fi := fs.info(p); fi.err == nil {
-				req.Files = append(req.Files, SourceFile{Path: p, Blob: fi.blob})
-			}
-		}
 		for _, l := range mr.Layers {
 			switch l.Layer {
 			case store.Results:
@@ -792,6 +797,17 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				req.Coverage = l.Run
 			case store.Footprints:
 				req.Footprints = l.Run
+			}
+		}
+		files, err := siteFiles(ctx, s, opts, j, req.Coverage)
+		if err != nil {
+			return err
+		}
+		fs := newFiles(tree)
+		for _, f := range files {
+			p := rel(opts.Root, f)
+			if fi := fs.info(p); fi.err == nil {
+				req.Files = append(req.Files, SourceFile{Path: p, Blob: fi.blob})
 			}
 		}
 		res, err := opts.Mutator(ctx, s, req)

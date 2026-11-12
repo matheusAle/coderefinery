@@ -66,11 +66,13 @@ func (s *Store) SuiteRuns(ctx context.Context, suite int64) ([]Run, error) {
 	return out, rows.Err()
 }
 
-// RunFiles is the repo paths a run names: the files of its coverage rows
-// and of its test rows, sorted, each once.
+// RunFiles is the repo paths a run names: the files its coverage rows hit
+// (a file the run never executed is no input of it, design-monorepo §13.2
+// G2: with repo-wide coverage every source file has a row) and the files
+// of its test rows, sorted, each once.
 func (s *Store) RunFiles(ctx context.Context, runID int64) ([]string, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT f.path FROM cov c JOIN file_version v ON v.id = c.fv_id JOIN file f ON f.id = v.file_id
-		WHERE c.run_id = ? UNION SELECT file FROM test WHERE run_id = ? AND file != '' ORDER BY 1`, runID, runID)
+		WHERE c.run_id = ? AND bits_count(c.hit) > 0 UNION SELECT file FROM test WHERE run_id = ? AND file != '' ORDER BY 1`, runID, runID)
 	if err != nil {
 		return nil, err
 	}

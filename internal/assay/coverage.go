@@ -9,7 +9,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/footprint"
@@ -22,29 +21,22 @@ import (
 type covState int
 
 const (
-	covNone   covState = iota // no coverage layer for the file's module: CRAP N/A
+	covNone   covState = iota // no suite judges the file: CRAP N/A
 	covStale                  // the file changed since its coverage was measured: CRAP N/A
-	covJudged                 // coverage applies (a file the report does not name scores 0%, as in crapper)
+	covJudged                 // coverage applies (a file no suite names scores 0%, as in crapper)
 )
 
-// covModule is one module's coverage run.
-type covModule struct {
-	dir, lang string
-	ok        bool                          // the run stored coverage (status not error)
-	note      string                        // the run's note: why it is an error run
-	files     map[string]store.FileCoverage // by path
-	run       int64
-}
-
 // covSource is the coverage assay reads: the working tree's snapshot when
-// it has a coverage layer, else the newest snapshot that has one.
+// it has a coverage layer, else the newest snapshot that has one, read as
+// the union over its suites (union.go).
 type covSource struct {
-	s       *store.Store
-	tree    *measure.Tree
-	snap    *store.Snapshot // nil: no snapshot has coverage
-	results bool            // some snapshot holds a results layer (measure ran)
-	modules []covModule
-	methods map[int64][]store.Method // by run, loaded on demand
+	s        *store.Store
+	tree     *measure.Tree
+	snap     *store.Snapshot // nil: no snapshot has coverage
+	results  bool            // some snapshot holds a results layer (measure ran)
+	runs     []CoverageRun
+	projects []string                 // the project dirs the snapshot's suites name
+	methods  map[int64][]store.Method // by run, loaded on demand
 }
 
 // loadCoverage picks the coverage snapshot and reads its coverage runs.
@@ -55,35 +47,16 @@ func loadCoverage(ctx context.Context, s *store.Store, tree *measure.Tree) (*cov
 		return nil, err
 	}
 	for _, snap := range candidates {
-		runs, err := s.Runs(ctx, snap.ID)
+		runs, projects, results, err := SnapshotCoverage(ctx, s, snap.ID)
 		if err != nil {
 			return nil, err
 		}
-		var mods []covModule
-		for _, r := range runs {
-			c.results = c.results || r.Key.Layer == store.Results
-			if r.Key.Layer == store.Coverage {
-				mods = append(mods, covModule{dir: r.Module.Dir, lang: r.Module.Lang, ok: r.Status != store.RunError, note: r.Note, run: r.ID})
-			}
-		}
-		if len(mods) == 0 {
+		c.results = c.results || results
+		if len(runs) == 0 {
 			continue
 		}
-		for i := range mods {
-			if !mods[i].ok {
-				continue
-			}
-			rows, err := s.Coverage(ctx, mods[i].run)
-			if err != nil {
-				return nil, err
-			}
-			mods[i].files = map[string]store.FileCoverage{}
-			for _, row := range rows {
-				mods[i].files[row.Path] = row
-			}
-		}
 		snap := snap
-		c.snap, c.modules = &snap, mods
+		c.snap, c.runs, c.projects = &snap, runs, projects
 		return c, nil
 	}
 	return c, nil
@@ -113,47 +86,77 @@ func readable(ctx context.Context, s *store.Store, tree *measure.Tree) ([]store.
 	return out, nil
 }
 
-// module is the deepest coverage module of lang holding rel (a
-// --test-command module, lang "command", holds every language).
-func (c *covSource) module(rel, lang string) *covModule {
-	var best *covModule
-	for i := range c.modules {
-		m := &c.modules[i]
-		if m.lang != lang && m.lang != measure.CommandLang || !(m.dir == "." || strings.HasPrefix(rel, m.dir+"/")) {
+// fileCov is one file's union: the OR'ed row and the suites behind it.
+type fileCov struct {
+	row  store.FileCoverage
+	runs []*CoverageRun
+	note string // how the union is approximate (BranchCountMaxNote), "" when exact
+}
+
+// own is the coverage run of the file's own project (ProjectOf) that can
+// measure lang, not e2e: one that stored coverage when there is one, else
+// an error run (its note says why), else nil.
+func (c *covSource) own(rel, lang string) *CoverageRun {
+	project := ProjectOf(rel, c.projects)
+	var failed *CoverageRun
+	for i := range c.runs {
+		r := &c.runs[i]
+		if r.Project != project || r.E2E() || !r.holds(lang) {
 			continue
 		}
-		if best == nil || len(m.dir) > len(best.dir) || best.dir == "." {
-			best = m
+		if r.OK {
+			return r
+		}
+		if failed == nil {
+			failed = r
 		}
 	}
-	return best
+	return failed
 }
 
 // file is the coverage of one source file (rel repo-relative, lang its
-// crapper language): the state, and the stored row when the report names it.
-// A file of a module whose coverage run is an error is covNone with that
-// module (its note says why).
-func (c *covSource) file(ctx context.Context, rel, lang string) (covState, *store.FileCoverage, *covModule, error) {
-	m := c.module(rel, lang)
-	if m == nil || !m.ok {
-		return covNone, nil, m, nil
+// crapper language): the state, and the union of the rows of every non-e2e
+// suite that names the working tree's version of it. A file no such suite
+// names is judged at 0% when its own project has a coverage suite, else it
+// is covNone with that project's error run (or nil: no suite covers it).
+func (c *covSource) file(ctx context.Context, rel, lang string) (covState, *fileCov, *CoverageRun, error) {
+	var named []*CoverageRun
+	for i := range c.runs {
+		r := &c.runs[i]
+		if _, ok := r.Files[rel]; ok && !r.E2E() {
+			named = append(named, r)
+		}
 	}
-	row, ok := m.files[rel]
-	if !ok {
-		return covJudged, nil, m, nil
+	if len(named) > 0 {
+		blob, err := c.tree.BlobOf(rel)
+		if err != nil {
+			return covNone, nil, nil, err
+		}
+		fv, found, err := c.s.FindFileVersion(ctx, rel, blob)
+		if err != nil {
+			return covNone, nil, nil, err
+		}
+		u := &fileCov{}
+		var rows []store.FileCoverage
+		for _, r := range named {
+			if row := r.Files[rel]; found && row.FileVersion == fv.ID {
+				rows, u.runs = append(rows, row), append(u.runs, r)
+			}
+		}
+		if len(rows) == 0 {
+			return covStale, nil, named[0], nil
+		}
+		u.row = UnionOf(rows)
+		if branchCounted(rows) {
+			u.note = BranchCountMaxNote
+		}
+		return covJudged, u, u.runs[0], nil
 	}
-	blob, err := c.tree.BlobOf(rel)
-	if err != nil {
-		return covNone, nil, nil, err
+	own := c.own(rel, lang)
+	if own == nil || !own.OK {
+		return covNone, nil, own, nil
 	}
-	fv, found, err := c.s.FindFileVersion(ctx, rel, blob)
-	if err != nil {
-		return covNone, nil, nil, err
-	}
-	if !found || fv.ID != row.FileVersion {
-		return covStale, nil, m, nil
-	}
-	return covJudged, &row, m, nil
+	return covJudged, nil, own, nil
 }
 
 // percents is crapper's coverage percent of each function of one file
@@ -169,38 +172,43 @@ func (c *covSource) file(ctx context.Context, rel, lang string) (covState, *stor
 //     without --branch and reads llvm-cov's line records), plus BRDA when
 //     the layer came from an LCOV report (a --test-command's lcov.info).
 //
-// A file the report does not name (row nil) scores 0 for every function.
-func (c *covSource) percents(ctx context.Context, rel, lang string, src []byte, row *store.FileCoverage, m *covModule,
-	fns []model.Function) ([]float64, error) {
-	out := make([]float64, len(fns))
-	if row == nil {
-		return out, nil
+// A file no suite names (u nil) scores 0 for every function. approx is,
+// per function, whether its percent is approximate: Java method counters
+// do not union, so a method more than one suite covers takes the counters
+// of the suite with the most covered instructions (design-monorepo §8.2).
+func (c *covSource) percents(ctx context.Context, rel, lang string, src []byte, u *fileCov,
+	fns []model.Function) (pcts []float64, approx []bool, err error) {
+	pcts, approx = make([]float64, len(fns)), make([]bool, len(fns))
+	if u == nil {
+		return pcts, approx, nil
 	}
-	b, err := c.bundle(ctx, rel, lang, src, row, m, fns)
+	b, approxNames, err := c.bundle(ctx, rel, lang, src, u, fns)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	b.BindSources([]string{rel})
 	for i, fn := range fns {
 		if pct, ok := b.PercentFor(fn); ok {
-			out[i] = pct
+			pcts[i] = pct
 		}
+		approx[i] = approxNames[fn.Name]
 	}
-	return out, nil
+	return pcts, approx, nil
 }
 
-func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, row *store.FileCoverage, m *covModule,
-	fns []model.Function) (*coverage.Bundle, error) {
+func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, u *fileCov,
+	fns []model.Function) (*coverage.Bundle, map[string]bool, error) {
 	b := coverage.NewBundle()
+	row := &u.row
 	switch lang {
 	case "go":
 		units, err := c.s.Units(ctx, row.FileVersion)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		stmts, err := coverage.GoBlockStatements(src)
 		if err != nil {
-			return b, nil // crapper's report would name the file; an unparsable one has no functions either
+			return b, nil, nil // crapper's report would name the file; an unparsable one has no functions either
 		}
 		b.GoProfile = &coverage.GoProfile{Keys: []string{rel}, Segments: map[string][]coverage.Segment{}}
 		for _, u := range units {
@@ -214,17 +222,15 @@ func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, ro
 			b.GoProfile.Segments[rel] = append(b.GoProfile.Segments[rel],
 				coverage.Segment{Start: u.Line, End: u.EndLine, Statements: stmts[u.UID], Hits: hits})
 		}
-		return b, nil
+		return b, nil, nil
 	case "java":
-		methods, err := c.runMethods(ctx, m.run)
+		methods, approx, err := c.unionMethods(ctx, u)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		pool := map[string][]coverage.JacocoMethod{}
 		for _, mm := range methods {
-			if mm.FileVersion == row.FileVersion {
-				pool[mm.Name] = append(pool[mm.Name], coverage.JacocoMethod{Missed: mm.Missed, Covered: mm.Covered, Line: mm.Line})
-			}
+			pool[mm.Name] = append(pool[mm.Name], coverage.JacocoMethod{Missed: mm.Missed, Covered: mm.Covered, Line: mm.Line})
 		}
 		b.Jacoco = coverage.Jacoco{}
 		for _, fn := range fns {
@@ -234,7 +240,7 @@ func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, ro
 				}
 			}
 		}
-		return b, nil
+		return b, approx, nil
 	}
 	rec := &coverage.FileCoverage{Lines: map[int]coverage.Hits{}, Branches: map[int]coverage.Hits{}}
 	for _, line := range row.Exec.Ints() {
@@ -247,7 +253,7 @@ func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, ro
 	if len(row.Units) > 0 {
 		units, err := c.s.Units(ctx, row.FileVersion)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, u := range units {
 			// LCOV branch counts (a --test-command's lcov.info) for any
@@ -265,7 +271,46 @@ func (c *covSource) bundle(ctx context.Context, rel, lang string, src []byte, ro
 		}
 	}
 	b.Lcov.Set(rel, rec)
-	return b, nil
+	return b, nil, nil
+}
+
+// unionMethods is the method counters of a file over the suites behind
+// its union: per method (name and line), the counters of the suite with
+// the most covered instructions; approx names the methods more than one
+// suite has counters for.
+func (c *covSource) unionMethods(ctx context.Context, u *fileCov) ([]store.Method, map[string]bool, error) {
+	type key struct {
+		name string
+		line int
+	}
+	best, seen := map[key]store.Method{}, map[key]int{}
+	var order []key
+	for _, r := range u.runs {
+		ms, err := c.runMethods(ctx, r.Run)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range ms {
+			if m.FileVersion != u.row.FileVersion {
+				continue
+			}
+			k := key{m.Name, m.Line}
+			if seen[k] == 0 {
+				order = append(order, k)
+			}
+			if seen[k]++; seen[k] == 1 || m.Covered > best[k].Covered {
+				best[k] = m
+			}
+		}
+	}
+	out, approx := make([]store.Method, 0, len(order)), map[string]bool{}
+	for _, k := range order {
+		out = append(out, best[k])
+		if seen[k] > 1 {
+			approx[k.name] = true
+		}
+	}
+	return out, approx, nil
 }
 
 func (c *covSource) runMethods(ctx context.Context, run int64) ([]store.Method, error) {

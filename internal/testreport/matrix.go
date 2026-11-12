@@ -33,6 +33,10 @@ type Matrix struct {
 	Runs         map[string]map[string]bool // test ID -> functions executed (contexts); nil when unknown
 	Stale        []string                   // killer ids missing from the results (dropped)
 	caseCounts   map[string]int             // ByBase: cases per group row
+
+	// Kinds is the declared kind of each test's suite (measure --kind),
+	// by test ID; a test without one has its level inferred (§4).
+	Kinds map[string]Level
 }
 
 // Fold collapses cases onto the row rowOf names ("" = the case's own ID):
@@ -46,6 +50,9 @@ func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix {
 	out.Tests = nil
 	out.Flaky = map[string]bool{}
 	out.Runs = nil
+	if m.Kinds != nil {
+		out.Kinds = map[string]Level{}
+	}
 	if m.Runs != nil {
 		out.Runs = map[string]map[string]bool{}
 	}
@@ -72,6 +79,9 @@ func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix {
 			g.Duration += c.Duration
 		}
 		counts[base]++
+		if k := m.Kinds[c.ID]; k != "" {
+			out.Kinds[base] = k
+		}
 		if m.Flaky[c.ID] {
 			out.Flaky[base] = true
 		}

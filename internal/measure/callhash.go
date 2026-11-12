@@ -106,7 +106,8 @@ func (j *job) callHash(t *Tree, opts Options, named []string) string {
 	return callFilesDigest(t, j.env.Module.Rel, j.plan.Inputs, opts.Config.Measure.Inputs, named) + j.callToolDigest()
 }
 
-// outcomeFiles are the repo files a run's results and coverage name.
+// outcomeFiles are the repo files a run's results name and its coverage
+// hit (store.RunFiles: a file with no hit line is no input of the run).
 func outcomeFiles(o outcome) []string {
 	var out []string
 	if o.results != nil {
@@ -115,8 +116,10 @@ func outcomeFiles(o outcome) []string {
 		}
 	}
 	if o.coverage != nil {
-		for p := range o.coverage.Files {
-			out = append(out, p)
+		for p, f := range o.coverage.Files {
+			if len(f.Hit) > 0 {
+				out = append(out, p)
+			}
 		}
 	}
 	return out
