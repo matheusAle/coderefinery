@@ -10,7 +10,7 @@ import (
 
 // lib/lib.go: line 10 is Clamp's `return hi` (the n > hi arm), 20 is
 // ToCents, 27 is PercentOf.
-func TestDependentSuiteCoversTheInternalPackage(t *testing.T) {
+func TestDependentSuiteCoversTheInternalPackageOnMonorepoGo(t *testing.T) {
 	needTools(t, "go")
 	root := copyFixture(t, "monorepo-go")
 	gitRoot(t, root)
@@ -33,7 +33,7 @@ func TestDependentSuiteCoversTheInternalPackage(t *testing.T) {
 // leaves it alive, and lib's tests plus svc's, run in a worker that mirrors
 // the go.work root, kill it: svc resolves the mutated lib through
 // `use ./lib` (design-monorepo §9.3, "a test proves it per language").
-func TestCoreMutantIsKilledByTheDependentsTest(t *testing.T) {
+func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoGo(t *testing.T) {
 	needTools(t, "go")
 	root := copyFixture(t, "monorepo-go")
 	gitRoot(t, root)

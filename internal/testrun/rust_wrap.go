@@ -9,6 +9,7 @@ package testrun
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,6 +33,9 @@ type RustWrap struct {
 	// Report is the llvm-cov JSON report the run leaves ("" without
 	// coverage). With footprints it exists only after Aggregate.
 	Report string
+	// ReportArgv is the step after the run that writes Report over every
+	// crate of the workspace ("" per-test: the aggregate already does).
+	ReportArgv []string
 	// Note is how the wrap adapted the command ("" when it did not).
 	Note string
 	run  *footprint.RustRun // per-test footprints only
@@ -138,12 +142,52 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		if !hasFlag(head, "--fail-fast", "--no-fail-fast", "--max-fail") {
 			args = append(args, "--ignore-run-fail")
 		}
-		args = append(args, "--json", "--output-path", w.Report)
+		// the run leaves its profiles (--no-report) and a second step reports
+		// them: `cargo llvm-cov nextest -p app` alone reports only app's crate,
+		// `report` names every workspace crate the binaries ran (§5.3)
+		args = append(args, "--no-report")
 		w.Argv = append(append([]string{prog, "llvm-cov", "nextest"}, args...), tail...)
+		// --no-report accumulates the profiles of earlier runs, which the
+		// report would count: they go before the run
+		clean := []string{prog, "llvm-cov", "clean", "--profraw-only"}
+		if v, ok := flagValue(head, "--manifest-path"); ok && v != "" {
+			clean = append(clean, "--manifest-path", v)
+		}
+		var cleanEnv []string
+		if v, ok := flagValue(head, "--target-dir"); ok && v != "" { // clean has no such flag
+			cleanEnv = []string{"CARGO_TARGET_DIR=" + v}
+		}
+		config := w.Prepare
+		w.Prepare = func() error {
+			if err := config(); err != nil {
+				return err
+			}
+			cmd := exec.Command(clean[0], clean[1:]...)
+			cmd.Dir, cmd.Env = inv.Dir, append(os.Environ(), cleanEnv...)
+			_ = cmd.Run() // no earlier run (or no cargo yet): nothing stale
+			return nil
+		}
+		w.ReportArgv = reportArgv(prog, head, w.Report)
 	default:
 		w.Argv = append(append([]string{prog, "nextest", "run"}, args...), tail...)
 	}
 	return w, nil
+}
+
+// reportArgv is `cargo llvm-cov report --json` into path, with the user's
+// flags that decide where the run built (--release, --cargo-profile,
+// --target-dir, --manifest-path, --target) and what the report leaves out.
+func reportArgv(prog string, head []string, path string) []string {
+	argv := []string{prog, "llvm-cov", "report", "--json", "--output-path", path}
+	if hasFlag(head, "--release") {
+		argv = append(argv, "--release")
+	}
+	for _, f := range []string{"--cargo-profile", "--target-dir", "--manifest-path", "--target", "--ignore-filename-regex"} {
+		if v, ok := flagValue(head, f); ok && v != "" {
+			argv = append(argv, f, v)
+		}
+	}
+	return argv
 }
 
 // NextestJUnitConfig is a nextest tool config that runs profile without

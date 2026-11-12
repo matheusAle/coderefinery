@@ -13,6 +13,7 @@ package footprint
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -45,24 +46,32 @@ type rustUniverse struct {
 // rustModule is a Cargo module's place in the repo.
 type rustModule struct {
 	dir, rel, prefix string // absolute; "." at the root; rel + "/" or ""
+	root             string // absolute: the repo, whose crates the coverage names (§5.3)
 }
 
 func newRustModule(root, dir string) rustModule {
-	m := rustModule{dir: discover.Resolve(dir), rel: "."}
+	m := rustModule{dir: discover.Resolve(dir), rel: ".", root: discover.Resolve(root)}
 	if rel, ok := discover.RelativeTo(m.dir, discover.Resolve(root)); ok && rel != "" && rel != "." {
 		m.rel, m.prefix = rel, rel+"/"
 	}
 	return m
 }
 
-// fileOf is the repo-relative path of a source file of the module (not a
-// test file).
+// fileOf is the repo-relative path of a source file of the repo (not a test
+// file): the report names every workspace crate the test binaries ran, the
+// module's own and the crates it depends on alike. Registry crates are not
+// under the root; build output and dot dirs are skipped.
 func (m rustModule) fileOf(abs string) (string, bool) {
-	rel, ok := discover.RelativeTo(discover.Resolve(abs), m.dir)
+	rel, ok := discover.RelativeTo(discover.Resolve(abs), m.root)
 	if !ok || discover.IsTestFile(rel) {
 		return "", false
 	}
-	return m.prefix + rel, true
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "target" || strings.HasPrefix(seg, ".") {
+			return "", false
+		}
+	}
+	return rel, true
 }
 
 // testID is the canonical id of nextest's binary::name: an integration test
@@ -153,17 +162,18 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 }
 
 // rustCrateRel is the dir (repo-relative) of the crate a nextest binary id
-// names: in a cargo workspace module, the member package's dir.
+// names: the member package of the module's workspace, else of the repo (a
+// call from one project can run another project's crates).
 func rustCrateRel(root, moduleRel, binary string) string {
 	pkg, _, _ := strings.Cut(binary, "::")
-	member := testresult.RustPackageDirs(filepath.Join(root, filepath.FromSlash(moduleRel)))[pkg]
-	if member == "" || member == "." {
-		return moduleRel
+	modDir := filepath.Join(root, filepath.FromSlash(moduleRel))
+	if member := testresult.RustPackageDirs(modDir)[pkg]; member != "" {
+		return path.Join(moduleRel, member)
 	}
-	if moduleRel == "." || moduleRel == "" {
-		return member
+	if rel, ok := testresult.RustPackageDirs(discover.Resolve(root))[pkg]; ok {
+		return rel
 	}
-	return moduleRel + "/" + member
+	return moduleRel
 }
 
 // RustCoverage reads a module's merged llvm-cov JSON export as the coverage
