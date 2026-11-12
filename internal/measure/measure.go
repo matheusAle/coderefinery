@@ -794,6 +794,17 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				req.Footprints = l.Run
 			}
 		}
+		if j.call != nil { // sites in the other projects the suite runs (design-monorepo §9.1)
+			others, err := crossProjectFiles(ctx, s, opts, j.inv, req.Coverage)
+			if err != nil {
+				return err
+			}
+			for _, p := range others {
+				if fi := fs.info(p); fi.err == nil {
+					req.Files = append(req.Files, SourceFile{Path: p, Blob: fi.blob})
+				}
+			}
+		}
 		res, err := opts.Mutator(ctx, s, req)
 		if err != nil {
 			return fmt.Errorf("%s: mutants: %w", j.label(), err)
