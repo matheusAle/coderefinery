@@ -296,12 +296,13 @@ func (s *Store) FindRun(ctx context.Context, key RunKey) (Run, bool, error) {
 	return r, err == nil, err
 }
 
-// LatestRun is the newest complete run of a module's layer, whatever its
-// input hash, producer or options (ok = false when none): the previous
-// mutants run a differential run compares function digests with.
-func (s *Store) LatestRun(ctx context.Context, module int64, layer Layer) (Run, bool, error) {
-	r, err := scanRun(s.r.QueryRowContext(ctx, runSelect+` WHERE r.complete = 1 AND r.module_id = ? AND r.layer = ?
-		ORDER BY r.id DESC LIMIT 1`, module, layer), false)
+// LatestRun is the newest complete run of a module's suite's layer (suite
+// 0: the runs stored without one), whatever its input hash, producer or
+// options (ok = false when none): the previous mutants run a differential
+// run compares function digests with.
+func (s *Store) LatestRun(ctx context.Context, module, suite int64, layer Layer) (Run, bool, error) {
+	r, err := scanRun(s.r.QueryRowContext(ctx, runSelect+` WHERE r.complete = 1 AND r.module_id = ? AND r.suite_id IS ? AND r.layer = ?
+		ORDER BY r.id DESC LIMIT 1`, module, suiteID(suite), layer), false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, false, nil
 	}

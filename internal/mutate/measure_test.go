@@ -465,7 +465,7 @@ func TestAnInterruptedRunWritesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
-	if _, ok, err := d.s.LatestRun(context.Background(), d.mod, store.Mutants); ok || err != nil {
+	if _, ok, err := d.s.LatestRun(context.Background(), d.mod, 0, store.Mutants); ok || err != nil {
 		t.Fatalf("a mutants run was written: %v %v", ok, err)
 	}
 	if discover.Exists(filepath.Join(d.root, ".coderefinery", "work", "workers")) {

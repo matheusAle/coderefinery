@@ -60,6 +60,7 @@ type data struct {
 	modules   []string
 	notes     []string
 	runsOfMod map[string]map[store.Layer]store.Run
+	ids       store.TestIDs // how test keys read: " @<suite>" on a key two suites of a project share
 }
 
 // why is, per layer, why measure could not store it, from the error
@@ -100,8 +101,14 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 	if err != nil {
 		return nil, err
 	}
+	if d.ids, err = s.SnapshotTestIDs(ctx, snap.ID); err != nil {
+		return nil, err
+	}
 	for _, r := range runs {
 		mod := r.Module.Lang + " " + r.Module.Dir
+		if r.Suite.Name != store.DefaultSuite { // a project's suites are read apart (design-monorepo §7)
+			mod += " " + r.Suite.Name
+		}
 		if d.runsOfMod[mod] == nil {
 			d.runsOfMod[mod] = map[store.Layer]store.Run{}
 			d.modules = append(d.modules, mod)
@@ -135,6 +142,7 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 			}
 			for _, t := range tests {
 				if !t.Parent {
+					t.Key = d.ids.ID(r, t.Key)
 					d.tests = append(d.tests, t)
 				}
 			}
@@ -170,6 +178,9 @@ func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) err
 	}
 	for _, m := range ms {
 		f := funcs[m.Func]
+		for k, t := range m.KilledBy {
+			m.KilledBy[k] = d.ids.ID(r, t)
+		}
 		d.mutants = append(d.mutants, mutant{Mutant: m, Path: f.Path, Namespace: f.Namespace, Name: f.Name, Form: f.Form})
 	}
 	tests, err := s.Tests(ctx, r.ID)
@@ -179,7 +190,7 @@ func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) err
 	for _, t := range tests {
 		for _, class := range []string{unstableWhy, flakyWhy} {
 			if why, ok := strings.CutPrefix(t.Failure, class+": "); ok {
-				t.Failure = why
+				t.Failure, t.Key = why, d.ids.ID(r, t.Key)
 				d.apart[t.Key] = apartTest{t, class}
 				break
 			}
@@ -325,7 +336,7 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 		return t
 	}
 	for _, fp := range fps {
-		t := test(fp.Test)
+		t := test(d.ids.ID(r, fp.Test))
 		if units[fp.FileVersion] == nil {
 			continue // changed since measure
 		}
@@ -339,7 +350,7 @@ func (d *data) loadFootprints(ctx context.Context, s *store.Store, r store.Run, 
 		t.Covered[fp.Path] = c
 	}
 	for _, g := range targets {
-		t := test(g.Test)
+		t := test(d.ids.ID(r, g.Test))
 		if units[g.FileVersion] != nil {
 			t.Targets = append(t.Targets, footprint.Target{File: g.Path, Line: g.Line, Name: g.Name})
 		}

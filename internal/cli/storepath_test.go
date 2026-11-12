@@ -72,7 +72,7 @@ func TestStorePathPrecedence(t *testing.T) {
 	run("--store", "stores/assay.db", "assay")
 	eq(t, "--store: assay wrote its findings there", at("stores/assay.db"), true)
 	testutil.WriteFile(t, filepath.Join(dir, "calc.py"), "def add(a, b):\n    return a + b\n")
-	run("--store", "stores/measure.db", "measure", "--no-coverage", "--test-command",
+	run("--store", "stores/measure.db", "measure", "--no-coverage", "--suite", "test", "--", "sh", "-c",
 		`printf '<testsuite tests="1"><testcase classname="t" name="adds"/></testsuite>' > "$CODEREFINERY_RESULTS"`)
 	eq(t, "--store: measure wrote its runs there", at("stores/measure.db"), true)
 	_, stdout, _ := mainIn(t, dir, "--json", "--store", "stores/measure.db", "refine")

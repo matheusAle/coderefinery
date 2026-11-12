@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -156,4 +157,128 @@ func TestOldBundleReadsAsOneSuiteTestPerModule(t *testing.T) {
 
 	// Smoke: the migrated bundle bundles again (GC prunes suites too).
 	must(t, s.BundleSnapshot(ctx, snaps[0].ID, filepath.Join(t.TempDir(), "again.db")))
+}
+
+// storeSuiteRun writes a run of a suite with these test keys into the
+// snapshot, its options naming the suite.
+func storeSuiteRun(t *testing.T, s *Store, snap, module int64, suite, hash string, layer Layer, keys ...string) Run {
+	t.Helper()
+	var id int64
+	must(t, s.Update(context.Background(), func(tx *Tx) error {
+		u, err := tx.Suite(module, suite, "vitest", "")
+		if err != nil {
+			return err
+		}
+		rw, err := tx.NewRun(snap, RunKey{Module: module, Suite: u.ID, Layer: layer, InputHash: hash, Producer: 1, Options: `{"suite":"` + suite + `"}`})
+		if err != nil {
+			return err
+		}
+		var tests []Test
+		for _, k := range keys {
+			tests = append(tests, Test{Key: k, Status: TestPass})
+		}
+		if err := rw.Tests(tests); err != nil {
+			return err
+		}
+		id = rw.ID()
+		return rw.Finish(RunOK, "", 1)
+	}))
+	runs, err := s.SuiteRuns(context.Background(), 0)
+	must(t, err)
+	eq(t, "no suite 0 runs", len(runs), 0)
+	r, ok, err := s.FindRun(context.Background(), RunKey{Module: module, Suite: suiteOf(t, s, module, suite).ID, Layer: layer, InputHash: hash,
+		Producer: 1, Options: `{"suite":"` + suite + `"}`})
+	must(t, err)
+	eq(t, "stored", []any{ok, r.ID}, []any{true, id})
+	return r
+}
+
+func suiteOf(t *testing.T, s *Store, module int64, name string) Suite {
+	t.Helper()
+	u, ok, err := s.FindSuite(context.Background(), module, name)
+	must(t, err)
+	if !ok {
+		t.Fatalf("no suite %s", name)
+	}
+	return u
+}
+
+// design-monorepo §7: a key two suites of one project ran reads with its
+// suite in each; one suite's own keys, and another project's same key,
+// read as stored.
+func TestSnapshotTestIDsAppendTheSuiteOnlyOnACollision(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t, t.TempDir())
+	var snap, web, core int64
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		sn, err := tx.Snapshot("c1", "tree1", false)
+		if err != nil {
+			return err
+		}
+		w, err := tx.Module("apps/web", "typescript", "vitest")
+		if err != nil {
+			return err
+		}
+		c, err := tx.Module("packages/core", "typescript", "vitest")
+		snap, web, core = sn.ID, w.ID, c.ID
+		return err
+	}))
+	unit := storeSuiteRun(t, s, snap, web, "unit", "h1", Results, "test/price.test.js::a", "test/unit.test.js::u")
+	dom := storeSuiteRun(t, s, snap, web, "dom", "h2", Results, "test/price.test.js::a", "test/render.test.js::r")
+	other := storeSuiteRun(t, s, snap, core, "unit", "h3", Results, "test/price.test.js::a")
+	ids, err := s.SnapshotTestIDs(ctx, snap)
+	must(t, err)
+	read := func(r Run, keys ...string) []string {
+		var out []string
+		for _, k := range keys {
+			out = append(out, ids.ID(r, k))
+		}
+		return out
+	}
+	eq(t, "web unit", read(unit, "test/price.test.js::a", "test/unit.test.js::u"), []string{"test/price.test.js::a @unit", "test/unit.test.js::u"})
+	eq(t, "web dom", read(dom, "test/price.test.js::a", "test/render.test.js::r"), []string{"test/price.test.js::a @dom", "test/render.test.js::r"})
+	eq(t, "core: another project's same key", read(other, "test/price.test.js::a"), []string{"test/price.test.js::a"})
+	eq(t, "shared", ids.Shared(), true)
+	eq(t, "the stored keys are untouched", strs(t, s, "SELECT key FROM test WHERE run_id = ? ORDER BY key", unit.ID),
+		[]string{"test/price.test.js::a", "test/unit.test.js::u"})
+	eq(t, "RunFiles: no file column set", func() int { f, err := s.RunFiles(ctx, unit.ID); must(t, err); return len(f) }(), 0)
+	suites, err := s.Suites(ctx)
+	must(t, err)
+	var names []string
+	for _, u := range suites {
+		names = append(names, u.Module.Dir+" "+u.Name)
+	}
+	eq(t, "every suite with its project", names, []string{"apps/web dom", "apps/web unit", "packages/core unit"})
+}
+
+// A call replaces its suite's runs in the head snapshot (UnlinkSuite): runs
+// of another input hash and of the layers it writes leave the snapshot,
+// the suite's other runs and every other suite's stay.
+func TestUnlinkSuiteKeepsOneRunSetPerSuite(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t, t.TempDir())
+	var snap, web int64
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		sn, err := tx.Snapshot("c1", "tree1", false)
+		if err != nil {
+			return err
+		}
+		w, err := tx.Module("apps/web", "typescript", "vitest")
+		snap, web = sn.ID, w.ID
+		return err
+	}))
+	old := storeSuiteRun(t, s, snap, web, "dom", "old", Results)
+	mut := storeSuiteRun(t, s, snap, web, "dom", "new", Mutants)
+	res := storeSuiteRun(t, s, snap, web, "dom", "new", Results)
+	unit := storeSuiteRun(t, s, snap, web, "unit", "old", Results)
+	must(t, s.Update(ctx, func(tx *Tx) error { return tx.UnlinkSuite(snap, suiteOf(t, s, web, "dom").ID, "new", []Layer{Results}) }))
+	linked := strs(t, s, "SELECT run_id FROM snapshot_run WHERE snapshot_id = ? ORDER BY run_id", snap)
+	eq(t, "dom's old hash and its results left; its mutants run of the new hash and unit's stay", linked,
+		[]string{itoa(mut.ID), itoa(unit.ID)})
+	eq(t, "unlinked: the old hash's run and the rewritten layer's", []bool{slices.Contains(linked, itoa(old.ID)), slices.Contains(linked, itoa(res.ID))},
+		[]bool{false, false})
+	runs, err := s.SuiteRuns(ctx, suiteOf(t, s, web, "dom").ID)
+	must(t, err)
+	eq(t, "the runs stay stored, newest first", len(runs), 3)
+	eq(t, "newest first", runs[0].ID > runs[1].ID && runs[1].ID > runs[2].ID, true)
 }

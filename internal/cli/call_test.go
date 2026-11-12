@@ -54,8 +54,8 @@ func TestMeasureFlagsParseIntoTheCall(t *testing.T) {
 	eq(t, "defaults: project ., no gate", *opts.Call, measure.Call{Project: ".", Suite: "test", Command: []string{"go", "test", "./..."}})
 }
 
-// design-monorepo §4.3, one line per mistake, exit 1; a valid call is
-// Day 0's "not implemented yet (P2)", also exit 1.
+// design-monorepo §4.3, one line per mistake, exit 1; a valid call asking
+// for --affected or --gate is "not implemented yet (P5/P6)", also exit 1.
 func TestMeasureCallValidation(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "apps", "web"), 0o777); err != nil {
@@ -77,7 +77,7 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --project apps/api -- go test ./...", `--project "apps/api" is not a dir under the root`},
 		{"measure --suite unit --project ../x -- go test ./...", `--project "../x" is not a dir under the root`},
 		{"measure --suite unit --project apps/web/price.js -- go test ./...", `--project "apps/web/price.js" is not a dir under the root`},
-		{"measure --suite unit --project ./apps/web/ -- go test ./...", "measure --suite is not implemented yet (P2): apps/web unit would run go test;"},
+		{"measure --suite unit --project ./apps/web/ --gate -- go test ./...", "measure --gate: not implemented yet (P5/P6)"},
 		{"measure --suite unit --kind smoke -- go test ./...", `--kind needs unit, integration or e2e, got "smoke"`},
 		{"measure --suite unit --affected -- go test ./...", "--affected needs --base REF"},
 		{"measure --suite e2e --kind e2e --mutants -- npx playwright test", "--kind e2e is never mutated: drop --mutants (and --lines)"},
@@ -87,10 +87,9 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --test-command true -- go test ./...", "--test-command does not combine with --suite: the command after -- replaces it"},
 		{"measure --suite unit --changed -- go test ./...", "--changed does not combine with --suite: use --base HEAD --affected"},
 		{"measure --project apps/web --suite dom --kind unit --gate coverage.min=80 --record -- pnpm exec vitest run --project dom",
-			"measure --suite is not implemented yet (P2): apps/web dom would run vitest (behind pnpm exec); " +
-				"without --suite, measure runs every module as before"},
-		{"measure --suite e2e --kind e2e -- npm run e2e",
-			"measure --suite is not implemented yet (P2): . e2e would run command; without --suite"},
+			"measure --gate: not implemented yet (P5/P6)"},
+		{"measure --suite e2e --kind e2e --base main --affected -- npm run e2e", "measure --affected: not implemented yet (P5/P6)"},
+		{"measure --suite unit --base main --affected --gate -- go test ./...", "measure --affected and --gate: not implemented yet (P5/P6)"},
 	}
 	for _, c := range cases {
 		code, stdout, stderr := mainIn(t, root, strings.Fields(c.args)...)
@@ -99,9 +98,10 @@ func TestMeasureCallValidation(t *testing.T) {
 		}
 	}
 
-	// Without --suite the old path runs unchanged.
-	code, stdout, stderr := mainIn(t, root, "measure", "--plan", "--json", "--test-command", "true")
-	if code != report.ExitOK || !strings.Contains(stdout, `"action": "would run"`) {
-		t.Fatalf("old path: %d %q %q", code, stdout, stderr)
+	for _, args := range []string{"measure", "measure --plan", "measure --per-test --mutants src", "measure --base main"} {
+		code, stdout, stderr := mainIn(t, root, strings.Fields(args)...)
+		if code != report.ExitError || stdout != "" || stderr != "coderefinery: "+guidance+"\nRun \"coderefinery measure --help\" for its flags.\n" {
+			t.Errorf("%s without --suite: %d %q", args, code, stderr)
+		}
 	}
 }

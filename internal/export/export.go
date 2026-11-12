@@ -31,6 +31,8 @@ type Run struct {
 	Module    string          `json:"module"` // dir relative to the root, "." the root
 	Lang      string          `json:"lang"`
 	Runner    string          `json:"runner"` // pytest, go, vitest ...
+	Suite     string          `json:"suite"`  // the (project, suite) the run belongs to; "test" for a run stored without one
+	Kind      string          `json:"kind"`   // the suite's kind ("" inferred per file)
 	Layer     store.Layer     `json:"layer"`
 	Status    store.RunStatus `json:"status"`
 	Note      string          `json:"note"`
@@ -186,11 +188,17 @@ func Document(ctx context.Context, s *store.Store, snap store.Snapshot) (*report
 	outRuns := make([]Run, 0, len(runs))
 	layers := Layers{Results: []Result{}, Coverage: []Coverage{}, Methods: []Method{}, Footprints: []Footprint{},
 		Targets: []Target{}, Mutants: []Mutant{}, Renders: []Render{}}
+	ids, err := s.SnapshotTestIDs(ctx, snap.ID)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range runs {
 		outRuns = append(outRuns, runOf(r))
+		before := counts(layers)
 		if err := addLayer(ctx, s, r, &layers); err != nil {
 			return nil, fmt.Errorf("run %d (%s %s %s): %w", r.ID, r.Module.Lang, r.Module.Dir, r.Key.Layer, err)
 		}
+		readIDs(&layers, before, func(key string) string { return ids.ID(r, key) })
 	}
 	doc.Sections["runs"] = outRuns
 	doc.Sections["layers"] = layers
@@ -214,9 +222,37 @@ func runOf(r store.Run) Run {
 	if !r.Created.IsZero() {
 		created = r.Created.UTC().Format("2006-01-02T15:04:05Z")
 	}
-	return Run{ID: r.ID, Module: r.Module.Dir, Lang: r.Module.Lang, Runner: r.Module.Tool, Layer: r.Key.Layer, Status: r.Status,
+	return Run{ID: r.ID, Module: r.Module.Dir, Lang: r.Module.Lang, Runner: r.Module.Tool, Suite: r.Suite.Name, Kind: r.Suite.Kind,
+		Layer: r.Key.Layer, Status: r.Status,
 		Note: r.Note, Seconds: r.Seconds, Carried: r.Carried, InputHash: r.Key.InputHash, Producer: r.Key.Producer,
 		Options: opts, Tool: r.Tool, Created: created}
+}
+
+// rowCounts are the lengths of the layers that name tests.
+type rowCounts struct{ results, footprints, targets, mutants int }
+
+func counts(l Layers) rowCounts {
+	return rowCounts{len(l.Results), len(l.Footprints), len(l.Targets), len(l.Mutants)}
+}
+
+// readIDs gives the rows a run added (after from) their test ids as the
+// snapshot reads them (store.TestIDs: " @<suite>" on a key two suites of
+// one project share).
+func readIDs(l *Layers, from rowCounts, id func(string) string) {
+	for i := from.results; i < len(l.Results); i++ {
+		l.Results[i].Key = id(l.Results[i].Key)
+	}
+	for i := from.footprints; i < len(l.Footprints); i++ {
+		l.Footprints[i].Test = id(l.Footprints[i].Test)
+	}
+	for i := from.targets; i < len(l.Targets); i++ {
+		l.Targets[i].Test = id(l.Targets[i].Test)
+	}
+	for i := from.mutants; i < len(l.Mutants); i++ {
+		for k, t := range l.Mutants[i].KilledBy {
+			l.Mutants[i].KilledBy[k] = id(t)
+		}
+	}
 }
 
 // addLayer appends run r's rows to the layer it measured.

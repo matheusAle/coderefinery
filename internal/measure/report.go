@@ -13,11 +13,14 @@ import (
 	"github.com/matheusAle/coderefinery/internal/report"
 )
 
-// summary is the stderr line after a module.
+// summary is the stderr line after a module or a call.
 func summary(mr ModuleReport) string {
-	line := fmt.Sprintf("%s %s: %s", mr.Lang, mr.Dir, mr.Tool)
-	if mr.Tool == "" {
-		line = fmt.Sprintf("%s %s: tests", mr.Lang, mr.Dir)
+	line := fmt.Sprintf("%s: %s", mr.label(), mr.Tool)
+	switch {
+	case mr.Suite != "":
+		line = fmt.Sprintf("%s: %s", mr.label(), mr.Runner)
+	case mr.Tool == "":
+		line = fmt.Sprintf("%s: tests", mr.label())
 	}
 	line += " " + mr.Tests.String()
 	var layers []string
@@ -38,6 +41,15 @@ func summary(mr ModuleReport) string {
 		line += "\n  " + n
 	}
 	return line
+}
+
+// label names the line: "lang dir" for a module, "project suite" for a
+// call.
+func (mr ModuleReport) label() string {
+	if mr.Suite != "" {
+		return mr.Dir + " " + mr.Suite
+	}
+	return mr.Lang + " " + mr.Dir
 }
 
 // notes are the module's and its runs' notes, each once.
@@ -82,7 +94,12 @@ func (r *Report) WriteText(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
+	call := r.Modules[0].Suite != ""
+	if call {
+		fmt.Fprintln(tw, "Project\tSuite\tRunner\tAction\tTests\tLayers")
+	} else {
+		fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
+	}
 	for _, m := range r.Modules {
 		var layers []string
 		for _, l := range m.Layers {
@@ -96,20 +113,31 @@ func (r *Report) WriteText(w io.Writer) {
 		if len(m.Layers) == 0 {
 			tests = "-"
 		}
+		if call {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Suite, m.Runner, m.Action, tests, dash(strings.Join(layers, " ")))
+			continue
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Lang, dash(m.Tool), m.Action, tests, dash(strings.Join(layers, " ")))
 	}
 	tw.Flush()
+	if len(r.Carried) > 0 {
+		fmt.Fprintf(w, "\nCarried into the snapshot: %s\n", strings.Join(r.Carried, ", "))
+	}
 	r.writeNotes(w)
 }
 
 func (r *Report) writePlan(w io.Writer) {
 	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", report.ShortHash(r.Snapshot.Tree))
 	for _, m := range r.Modules {
-		fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
+		if m.Suite != "" { // design-monorepo §5.1: what was recognised, then the full wrapped steps
+			fmt.Fprintf(w, "\n%s: %s: %s, inputs %s\n", m.label(), m.Runner, m.Action, report.ShortHash(m.InputHash))
+		} else {
+			fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
+		}
 		if m.Impact != nil {
 			writeSelection(w, m.Impact, r.Verbose)
 		}
-		if m.Action == ActionWouldRun || m.Action == ActionWouldImpact {
+		if m.Action == ActionWouldRun || m.Action == ActionWouldImpact || m.Suite != "" && m.Action != ActionCannot {
 			for _, c := range m.Commands {
 				fmt.Fprintf(w, "  $ %s\n", c)
 			}
@@ -183,7 +211,7 @@ func (r *Report) writeNotes(w io.Writer) {
 			break
 		}
 		for _, n := range notes(m) {
-			lines = append(lines, fmt.Sprintf("%s %s: %s", m.Lang, m.Dir, n))
+			lines = append(lines, fmt.Sprintf("%s: %s", m.label(), n))
 		}
 	}
 	for _, u := range r.Unmeasured {
@@ -224,6 +252,9 @@ func (r *Report) Doc() *report.Doc {
 	}
 	doc.Sections["modules"] = modules
 	doc.Sections["unmeasured"] = r.Unmeasured
+	if r.Carried != nil {
+		doc.Sections["carried"] = r.Carried
+	}
 	if r.Cannot != "" {
 		doc.Sections["cannot"] = r.Cannot
 	}

@@ -28,60 +28,58 @@ func init() {
 // callFlags are the flags of a (project, suite) call: they need --suite.
 var callFlags = []string{"project", "kind", "affected", "gate", "record"}
 
-const measureUsage = `Usage: coderefinery measure [flags] [path|filter ...]
-       coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
+const measureUsage = `Usage: coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
                             [--base REF] [--affected] [--gate [KEY=VALUE]] [--record]
-                            [level and mutant flags] -- <command> [args...]
+                            [level and mutant flags] [path|filter ...] -- <command> [args...]
 
-The second form measures one suite of one project with the test command after --
-(docs/design-monorepo.md §4). It is not implemented yet: it validates the call,
-names the runner it recognises and exits 1.
+Measures one suite of one project: it runs the test command after -- from the
+project dir, with what its runner needs appended (the JUnit reporter, coverage, the
+per-test hook), and stores the results, coverage and footprints as runs of
+(project, suite) in the store (.coderefinery/coderefinery.db unless --store says
+otherwise). One call per suite; the head snapshot carries the project's and the
+repo's other suites, so assay and refine see the whole repo
+(docs/design-monorepo.md §4).
 
   --project DIR          the project dir, relative to the root (default .): the
                          command's working directory
-  --suite NAME           the suite's name, [a-z0-9][a-z0-9_.-]*
+  --suite NAME           the suite's name, [a-z0-9][a-z0-9_.-]* (required)
   --kind K               unit, integration or e2e for every test of the suite
                          (default: inferred per file); e2e is never mutated
+  --base REF             the baseline: the head snapshot carries the other suites'
+                         runs from the store's snapshot of merge-base(HEAD, REF)
   --affected             run only the tests the change since --base can affect
-  --gate [KEY=VALUE]     judge the suite against the gates; KEY=VALUE overrides one
-                         gates key (--gate coverage.min=80); repeatable
+                         (not implemented yet: P6)
+  --gate [KEY=VALUE]     judge the suite against the gates (not implemented yet: P5)
   --record               append this call's history line
 
-Without --suite, measure runs each module's tests once and stores what they do in
-the store (.coderefinery/coderefinery.db unless --store says otherwise).
-A module whose inputs (its files, lockfiles, toolchain versions) are unchanged since a
-stored run is reused, not re-run. Levels are cumulative data:
+Recognised runners (also behind npx, pnpm exec, yarn, bunx, uv run, poetry run,
+python -m and K=V assignments): vitest, jest, mocha, node --test, pytest, go test,
+mvn/./mvnw, gradle/./gradlew, cargo test, cargo nextest, kaocha. Any other command
+runs as given and must write JUnit or go test -json to $CODEREFINERY_RESULTS; it may
+write coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR.
+
+A call whose command and inputs (the project's files, the files its last run
+covered, lockfiles, toolchain versions) are unchanged since a stored run is reused,
+not re-run. Levels are cumulative data:
 
   (none)                 level 0: the results (JUnit / go test -json) and line + branch coverage
   --per-test             level 1: per-test footprints (lines, arms, direct targets) instead of
-                         the plain run (Python with pytest-cov, Go, Jest, Vitest, Maven, Rust)
-  --mutants[=MODE]       level 2: the kill matrix; MODE changed (default: functions changed
-                         since the last mutants run) or all
+                         the plain run (pytest-cov, go test, Jest, Vitest, Maven, cargo)
+  --mutants[=MODE]       level 2: the kill matrix, each mutant run with the call's own
+                         command narrowed to its covering tests; MODE changed (default:
+                         functions changed since the last mutants run) or all
 
 Flags:
-  --renders              React render profile: one more Vitest or Jest run per module that
-                         depends on react, without coverage (read by assay --only react)
+  --renders              React render profile: one more Vitest or Jest run, without
+                         coverage, when the project depends on react (assay --only react)
   --lines N,...          restrict mutants to these lines (implies --mutants)
   --include-uncovered    also mutate lines no test covers
+  path|filter ...        restrict mutants to these source files
   --repeat N             run the tests N times; a test whose status changes is flaky
-  --changed              measure only modules with added, modified or untracked files;
-                         unchanged modules keep their stored runs
-  --base REF             impact mode: against the snapshot of merge-base(HEAD, REF) in
-                         the store, run only the tests the change can affect (their
-                         footprint touches a changed function, they live in a new or
-                         changed test file, or they have no footprint); carry every
-                         other test's results, coverage and footprints onto the head;
-                         with --mutants, mutate only changed functions. A module whose
-                         base has no footprints, or where a build file changed
-                         (impact.full-run-on), runs whole. --plan lists the selection
-  --base-bundle F|URL    the base snapshot from a bundle (coderefinery export --bundle,
-                         e.g. CI's cache) when the store has none
-  --fresh                ignore stored runs: re-run every measured module
-  --plan                 print the modules, commands and reuse decisions (with --mutants,
-                         the mutation sites per file and function; --verbose lists each); run nothing
-  --test-command CMD     run CMD (/bin/sh -c, in the root) instead of the plans; it must
-                         write JUnit or go test -json to $CODEREFINERY_RESULTS and may write
-                         coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR
+  --fresh                ignore stored runs: re-run the suite
+  --plan                 print the recognised runner, the wrapped commands and the reuse
+                         decision (with --mutants, the mutation sites per file and
+                         function; --verbose lists each); run nothing
   --no-coverage          results only
   --max-workers N        parallel mutant workers per file (default: cores)
   --timeout-factor X     mutant timeout = max(min-timeout, X × baseline) (default 10)
@@ -112,9 +110,9 @@ func runMeasure(ctx context.Context, c *Context) int {
 	return rep.Exit
 }
 
-// measureCall is the (project, suite) call of the flags, nil without
-// --suite. The call's flags or a command after -- without --suite is a
-// usage error; measure.Run validates the rest of the call.
+// measureCall is the (project, suite) call of the flags. Every measure is
+// a call: without --suite it is a usage error naming what is missing
+// (design-monorepo §4.3); measure.Run validates the rest of the call.
 func measureCall(c *Context) (*measure.Call, error) {
 	f := c.Flags
 	suite, ok := f["suite"]
@@ -127,7 +125,7 @@ func measureCall(c *Context) (*measure.Call, error) {
 		if len(c.Command) > 0 {
 			return nil, &usageError{"a command after -- needs --suite: " + measure.NeedsCall}
 		}
-		return nil, nil
+		return nil, &usageError{measure.NeedsCall}
 	}
 	call := &measure.Call{Project: ".", Suite: suite, Kind: f["kind"], Command: c.Command,
 		Affected: f["affected"] == "true", Record: f["record"] == "true"}
@@ -159,11 +157,11 @@ func measureOptions(c *Context) (measure.Options, error) {
 		}
 		opts.Base = v
 	}
-	if call, err := measureCall(c); err != nil {
+	call, err := measureCall(c)
+	if err != nil {
 		return opts, err
-	} else if call != nil {
-		call.Base, opts.Base, opts.Call = opts.Base, "", call
 	}
+	call.Base, opts.Base, opts.Call = opts.Base, "", call
 	if v, ok := f["base-bundle"]; ok {
 		if v == "" {
 			return opts, &usageError{"--base-bundle needs a file or URL"}
@@ -188,7 +186,6 @@ func measureOptions(c *Context) (measure.Options, error) {
 			opts.Mutants = measure.MutantsChanged
 		}
 	}
-	var err error
 	if n, ok, e := intFlag(c, "repeat", 1); e != nil {
 		return opts, e
 	} else if ok {

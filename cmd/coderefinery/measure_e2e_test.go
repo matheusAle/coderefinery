@@ -38,6 +38,7 @@ type measureDoc struct {
 	Sections struct {
 		Modules []struct {
 			Dir, Lang, Tool, Action string
+			Suite, Runner, Kind     string
 			InputHash               string   `json:"input_hash"`
 			Commands                []string `json:"commands"`
 			Layers                  []struct {
@@ -51,6 +52,7 @@ type measureDoc struct {
 			Note  string                                       `json:"note"`
 		} `json:"modules"`
 		Unmeasured []struct{ File, Note string } `json:"unmeasured"`
+		Carried    []string                      `json:"carried"`
 	} `json:"sections"`
 	Findings  []any `json:"findings"`
 	NotJudged []any `json:"not_judged"`

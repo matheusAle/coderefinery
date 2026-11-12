@@ -30,9 +30,9 @@ const (
 type Options struct {
 	Root   string // absolute
 	Config config.Config
-	// Call is the (project, suite) call (--suite given); nil runs every
-	// module as before suites, so every existing caller keeps working
-	// until P2 makes the call required.
+	// Call is the (project, suite) call (call.go). nil runs every module as
+	// before suites: the CLI always passes a call (a bare measure exits 1),
+	// diff still runs the module path until R1 and R3.
 	Call             *Call
 	Positionals      []string
 	PerTest          bool
@@ -127,7 +127,13 @@ type MutantsRequest struct {
 	// From config: mutants.react false (NoReact), mutants.confirm-survivors
 	// false (NoConfirmSurvivors), mutants.confirm-kills false (NoConfirmKills).
 	NoReact, NoConfirmSurvivors, NoConfirmKills bool
-	TestCommand                                 string
+	// TestCommand is the module path's config measure.test-command (a shell
+	// command; until R1).
+	TestCommand string
+	// Suite is a call's suite id (store.Tx.Suite), SuiteName and CommandSHA
+	// what its run options hold; 0 and "" on the module path.
+	Suite                 int64
+	SuiteName, CommandSHA string
 	// Run ids of this snapshot's layers for the module (0 = not measured).
 	Results, Coverage, Footprints int64
 	MaxWorkers                    int
@@ -170,6 +176,9 @@ type Report struct {
 	Verbose    bool            `json:"-"` // --plan lists each mutation site
 	Modules    []ModuleReport  `json:"modules"`
 	Unmeasured []Unmeasured    `json:"unmeasured"`
+	// Carried are the other (project, suite) pairs a call's head snapshot
+	// carries ("project suite", design-monorepo §6.1).
+	Carried []string `json:"carried,omitempty"`
 	// Cannot is why nothing could be measured (exit 2): every selected
 	// source file is unmeasured, "" otherwise.
 	Cannot string `json:"cannot,omitempty"`
@@ -188,10 +197,15 @@ const (
 	ActionWouldUse = "would reuse"
 )
 
-// ModuleReport is one module's line.
+// ModuleReport is one module's line, or a call's.
 type ModuleReport struct {
-	Dir       string        `json:"dir"`
-	Lang      string        `json:"lang"`
+	Dir  string `json:"dir"`
+	Lang string `json:"lang"`
+	// Suite, Runner and Kind are a call's: its suite, the runner recognised
+	// in its command as --plan prints it ("vitest (behind npx)"), its kind.
+	Suite     string        `json:"suite,omitempty"`
+	Runner    string        `json:"runner,omitempty"`
+	Kind      string        `json:"kind,omitempty"`
 	Tool      string        `json:"tool"`
 	Action    string        `json:"action"`
 	InputHash string        `json:"input_hash"`
@@ -264,7 +278,7 @@ func (o Options) runOptions(command string) (runOptions, error) {
 		res["repeat"] = o.Repeat
 	}
 	cov := map[string]any{}
-	if command != "" {
+	if command != "" { // config measure.test-command
 		res["test-command"], cov["test-command"] = command, command
 	}
 	var r runOptions
@@ -279,14 +293,15 @@ func (o Options) runOptions(command string) (runOptions, error) {
 	return r, err
 }
 
-// job is one module with its plan.
+// job is one module with its plan, or a call's.
 type job struct {
 	env     Env
 	plan    *Plan
-	command string // the shell command replacing the plan's steps ("" = the language plan)
+	command string // config measure.test-command: the shell command replacing the plan's steps ("" = the language plan)
 	hash    string
 	opts    runOptions
-	changed bool // --changed: the module holds a changed file
+	changed bool     // --changed: the module holds a changed file
+	call    *callJob // a call's; nil on the module path
 }
 
 // Run measures. The returned error is an internal, git or usage failure
@@ -307,7 +322,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		if err := opts.Call.validate(root, opts); err != nil {
 			return nil, err
 		}
-		return nil, opts.Call.notYet()
+		if err := opts.Call.notYet(); err != nil {
+			return nil, err
+		}
 	}
 	opts.Root = root
 	tree, err := ReadTree(root)
@@ -324,6 +341,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		if moved := s.Rebuilt(); moved != "" {
 			fmt.Fprintf(stderr, "coderefinery: the store was unreadable, moved to %s and rebuilt\n", moved)
 		}
+	}
+	if opts.Call != nil {
+		return runCall(ctx, s, tree, opts, rep, stderr)
 	}
 	var im *impactMode
 	if opts.Base != "" || opts.BaseFrom != nil {
@@ -496,7 +516,7 @@ func (r runOptions) of(l store.Layer) string {
 }
 
 func (j *job) key(module int64, l store.Layer) store.RunKey {
-	return store.RunKey{Module: module, Layer: l, InputHash: j.hash, Producer: producer(l), Options: j.opts.of(l)}
+	return store.RunKey{Module: module, Suite: j.suiteID(), Layer: l, InputHash: j.hash, Producer: producer(l), Options: j.opts.of(l)}
 }
 
 // reusable is the stored runs that cover every needed layer (nil when one
@@ -504,10 +524,7 @@ func (j *job) key(module int64, l store.Layer) store.RunKey {
 // tool must be retried; a Missing layer's error run is what the plan
 // expects, its reason is in the input hash).
 func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) {
-	if s == nil {
-		return nil, nil
-	}
-	mod, ok, err := s.FindModule(ctx, j.env.Module.Rel, j.env.Module.Lang)
+	mod, ok, err := j.findSuite(ctx, s)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -528,6 +545,9 @@ func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) 
 func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer, im *impactMode) (ModuleReport, error) {
 	m, p := j.env.Module, j.plan
 	mr := ModuleReport{Dir: m.Rel, Lang: m.Lang, Tool: p.Tool, InputHash: j.hash, Commands: []string{}, Layers: []LayerReport{}}
+	if j.call != nil {
+		mr.Suite, mr.Runner, mr.Kind = j.call.call.Suite, j.call.inv.Runner.String(), j.call.call.Kind
+	}
 	for _, st := range p.Steps {
 		mr.Commands = append(mr.Commands, st.Display())
 	}
@@ -598,7 +618,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		return mr, nil
 	}
 	if !opts.Quiet && mr.Action != ActionSkipped {
-		fmt.Fprintf(stderr, "%s %s: %s\n", m.Lang, m.Rel, progressWord(mr.Action, j.hash))
+		fmt.Fprintf(stderr, "%s: %s\n", j.label(), progressWord(mr.Action, j.hash))
 	}
 	var err error
 	switch mr.Action {
@@ -690,8 +710,12 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
-	if j.env.Level.PerTest && j.plan.Footprints == nil && j.plan.Missing[store.Footprints] == "" {
+	if j.env.Level.PerTest && j.plan.Footprints == nil && j.plan.Missing[store.Footprints] == "" && j.call == nil {
 		mr.Note = joinNotes(mr.Note, "no per-test footprints for "+j.env.Module.Lang+" yet: level 0 data only")
+	}
+	if j.call != nil { // the input hash folds the repo files the run named (design-monorepo §6.3)
+		j.hash = j.callHash(tree, opts, outcomeFiles(o))
+		mr.InputHash = j.hash
 	}
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
 }
@@ -708,9 +732,9 @@ func prepareRun(tree *Tree, opts Options, j *job, mr *ModuleReport) error {
 		return nil
 	}
 	m := j.env.Module
-	failed := fmt.Errorf("%s %s: preparing the run: %v", m.Lang, m.Rel, err)
+	failed := fmt.Errorf("%s: preparing the run: %v", j.label(), err)
 	l, known := Lookup(m.Lang)
-	if !known || j.command != "" || !j.env.Level.PerTest || j.plan.Footprints == nil {
+	if !known || j.command != "" || j.call != nil || !j.env.Level.PerTest || j.plan.Footprints == nil {
 		return failed
 	}
 	p, env, ok, perr := withoutPerTest(l, j.env, err.Error())
@@ -742,6 +766,13 @@ func store1(ctx context.Context, s *store.Store, tree *Tree, j *job, writes []la
 		if err != nil {
 			return err
 		}
+		layers := make([]store.Layer, len(writes))
+		for i, w := range writes {
+			layers[i] = w.layer
+		}
+		if err := j.storeSuite(tx, snap.ID, mod.ID, layers); err != nil {
+			return err
+		}
 		for _, w := range writes {
 			rw, err := tx.NewRun(snap.ID, j.key(mod.ID, w.layer))
 			if err != nil {
@@ -749,7 +780,7 @@ func store1(ctx context.Context, s *store.Store, tree *Tree, j *job, writes []la
 			}
 			extra, err := w.write(tx, rw)
 			if err != nil {
-				return fmt.Errorf("%s %s: storing %s: %w", j.env.Module.Lang, j.env.Module.Rel, w.layer, err)
+				return fmt.Errorf("%s: storing %s: %w", j.label(), w.layer, err)
 			}
 			if err := rw.Finish(w.status, joinNotes(w.note, extra), seconds); err != nil {
 				return err
@@ -759,12 +790,22 @@ func store1(ctx context.Context, s *store.Store, tree *Tree, j *job, writes []la
 	})
 }
 
-// carry links stored runs to this snapshot.
+// carry links stored runs to this snapshot (a call's suite keeps only
+// them: storeSuite).
 func carry(ctx context.Context, s *store.Store, tree *Tree, j *job, runs []store.Run) error {
 	return s.Update(ctx, func(tx *store.Tx) error {
 		snap, err := tx.Snapshot(tree.Commit, tree.Hash, tree.Dirty)
 		if err != nil {
 			return err
+		}
+		if j.call != nil && len(runs) > 0 {
+			layers := make([]store.Layer, len(runs))
+			for i, r := range runs {
+				layers[i] = r.Key.Layer
+			}
+			if err := j.storeSuite(tx, snap.ID, runs[0].Key.Module, layers); err != nil {
+				return err
+			}
 		}
 		for _, r := range runs {
 			if err := tx.CarryRun(snap.ID, r.ID); err != nil {
@@ -852,12 +893,21 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 	if im != nil {
 		im.guardLayers(opts, rep, jobs)
 	}
+	if opts.Call != nil && len(jobs) == 1 && jobs[0].call.suite != 0 {
+		carried, notes, err := carryOtherSuites(ctx, s, tree, opts, jobs[0], snap.ID)
+		if err != nil {
+			return err
+		}
+		rep.Carried, rep.Notes = carried, append(rep.Notes, notes...)
+	}
 	if err := s.Update(ctx, func(tx *store.Tx) error { return tx.CompleteSnapshot(snap.ID) }); err != nil {
 		return err
 	}
 	rep.Snapshot.Complete = true
-	if err := history.Measured(ctx, s, snap, opts.Tool); err != nil {
-		return err
+	if opts.Call == nil || opts.Call.Record { // a call writes history only with --record (R2 finishes it)
+		if err := history.Measured(ctx, s, snap, opts.Tool); err != nil {
+			return err
+		}
 	}
 	protect := []int64{snap.ID}
 	if im != nil && im.base.Store == s {
@@ -867,10 +917,13 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {
 		return err
 	}
-	if !opts.KeepRaw {
-		return store.ClearWork(opts.Root, store.Raw)
+	switch {
+	case opts.KeepRaw:
+		return nil
+	case opts.Call != nil:
+		return removeCallRaw(opts.Root, jobs[0].env.Out)
 	}
-	return nil
+	return store.ClearWork(opts.Root, store.Raw)
 }
 
 // ErrNoMutator is --mutants before the mutate engine is wired.
@@ -886,15 +939,18 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		if mr.Action == ActionSkipped || mr.Action == ActionCannot {
 			continue
 		}
-		mod, _, err := s.FindModule(ctx, j.env.Module.Rel, j.env.Module.Lang)
+		mod, _, err := j.findSuite(ctx, s)
 		if err != nil {
 			return err
 		}
-		req := MutantsRequest{Root: opts.Root, Snapshot: snap, Module: mod,
+		req := MutantsRequest{Root: opts.Root, Snapshot: snap, Module: mod, Suite: j.suiteID(),
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, TestCommand: j.command, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
+		if j.call != nil {
+			req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
+		}
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err
@@ -919,7 +975,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		}
 		res, err := opts.Mutator(ctx, s, req)
 		if err != nil {
-			return fmt.Errorf("%s %s: mutants: %w", j.env.Module.Lang, j.env.Module.Rel, err)
+			return fmt.Errorf("%s: mutants: %w", j.label(), err)
 		}
 		layer := LayerReport{Layer: store.Mutants, Run: res.RunID, Status: res.Status, Carried: res.Carried, Note: res.Note}
 		replaced := false

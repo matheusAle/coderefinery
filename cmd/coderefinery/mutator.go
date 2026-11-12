@@ -17,6 +17,8 @@ import (
 // run key holds them, so a run with other lines or an override is not
 // reused. --mutants=changed|all is not one: both store the same verdicts.
 type mutantsOptions struct {
+	Suite            string `json:"suite,omitempty"`   // a call's suite name and command sha256 (design-monorepo §11.1)
+	Command          string `json:"command,omitempty"` // (never the command itself)
 	Lines            []int  `json:"lines,omitempty"`
 	IncludeUncovered bool   `json:"include_uncovered,omitempty"`
 	TestCommand      string `json:"test_command,omitempty"`
@@ -48,12 +50,12 @@ func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSi
 // input hash, options, producer) is already stored complete is carried: the
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
-	opts, err := store.CanonicalJSON(mutantsOptions{Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand,
+	opts, err := store.CanonicalJSON(mutantsOptions{Suite: r.SuiteName, Command: r.CommandSHA, Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand,
 		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills})
 	if err != nil {
 		return measure.MutantsResult{}, err
 	}
-	key := store.RunKey{Module: r.Module.ID, Layer: store.Mutants, InputHash: r.InputHash, Producer: mutate.Producer, Options: opts}
+	key := store.RunKey{Module: r.Module.ID, Suite: r.Suite, Layer: store.Mutants, InputHash: r.InputHash, Producer: mutate.Producer, Options: opts}
 	if r.Mode != measure.MutantsAll {
 		run, ok, err := s.FindRun(ctx, key)
 		if err != nil {

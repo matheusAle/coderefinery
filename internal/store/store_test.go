@@ -335,10 +335,10 @@ func TestEveryLayerRoundTrips(t *testing.T) {
 	must(t, err)
 	withPath := func(f Func) Func { f.Path = "src/calc.py"; return f }
 	eq(t, "mutant functions with their path", owners, map[int64]Func{fx.funcs[0].ID: withPath(fx.funcs[0]), fx.funcs[1].ID: withPath(fx.funcs[1])})
-	latest, ok, err := s.LatestRun(ctx, fx.mod.ID, Mutants)
+	latest, ok, err := s.LatestRun(ctx, fx.mod.ID, 0, Mutants)
 	must(t, err)
 	eq(t, "latest mutants run of the module", []any{ok, latest.ID, latest.Key.Layer}, []any{true, fx.mu, Mutants})
-	_, ok, err = s.LatestRun(ctx, fx.mod.ID+1, Mutants)
+	_, ok, err = s.LatestRun(ctx, fx.mod.ID+1, 0, Mutants)
 	must(t, err)
 	eq(t, "no run of another module", ok, false)
 

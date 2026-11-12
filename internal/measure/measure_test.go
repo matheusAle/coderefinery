@@ -275,6 +275,12 @@ func TestLoadCoverageDirReadsLcovRelativeToTheModuleAndNeedsAReport(t *testing.T
 	}
 }
 
+// shCall is the call of the suite test at the root running a shell
+// command opaque (the env contract).
+func shCall(cmd string) *Call {
+	return &Call{Project: ".", Suite: "test", Command: []string{"sh", "-c", cmd}}
+}
+
 func TestRunStoresCommandLayersWithBitsetsAndFlakyTests(t *testing.T) {
 	root := t.TempDir()
 	testutil.WriteFile(t, filepath.Join(root, "calc.py"), "def f(x):\n    if x:\n        return 1\n    return 2\n")
@@ -284,7 +290,7 @@ func TestRunStoresCommandLayersWithBitsetsAndFlakyTests(t *testing.T) {
 if [ $n -eq 2 ]; then st='<failure message="x">x</failure>'; else st=''; fi
 printf '<testsuite><testcase classname="t" name="test_f" file="test_calc.py">%s</testcase><testcase classname="t" name="test_g" file="test_calc.py"/></testsuite>' "$st" > "$CODEREFINERY_RESULTS"
 printf '{"meta":{"version":"7.6","branch_coverage":true},"files":{"calc.py":{"executed_lines":[1,2,3],"missing_lines":[4],"executed_branches":[[2,3]],"missing_branches":[[2,4]]}}}' > "$CODEREFINERY_COVERAGE_DIR/coverage.json"`
-	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), TestCommand: cmd, Repeat: 2, Quiet: true})
+	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), Call: shCall(cmd), Repeat: 2, Quiet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +412,7 @@ func TestMeasureFailsWhenTheRunnerExitsNonZeroWithoutAFailingCase(t *testing.T) 
 echo 'first line' >&2
 echo 'Error: Cannot find package playwright' >&2
 exit 1`
-	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), TestCommand: cmd, NoCoverage: true, Repeat: 1, Quiet: true})
+	rep, err := Run(context.Background(), Options{Root: root, Config: config.Default(), Call: shCall(cmd), NoCoverage: true, Repeat: 1, Quiet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +427,7 @@ exit 1`
 	// smoke: the same runner exiting 0 is ok
 	fine := t.TempDir()
 	testutil.WriteFile(t, filepath.Join(fine, "calc.py"), "def f(x):\n    return x\n")
-	ok, err := Run(context.Background(), Options{Root: fine, Config: config.Default(), TestCommand: `printf '<testsuite/>' > "$CODEREFINERY_RESULTS"`, NoCoverage: true, Repeat: 1, Quiet: true})
+	ok, err := Run(context.Background(), Options{Root: fine, Config: config.Default(), Call: shCall(`printf '<testsuite/>' > "$CODEREFINERY_RESULTS"`), NoCoverage: true, Repeat: 1, Quiet: true})
 	if err != nil {
 		t.Fatal(err)
 	}

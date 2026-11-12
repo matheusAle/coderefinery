@@ -73,12 +73,12 @@ func TestMainExitCodesAndHelp(t *testing.T) {
 		!strings.Contains(stdout, "4 a layer gate.require lists is missing") {
 		t.Fatalf("help: %d %q", code, stdout)
 	}
-	code, stdout, stderr := run("--root", filepath.Join(root, "absent"), "measure")
+	code, stdout, stderr := run("--root", filepath.Join(root, "absent"), "measure", "--suite", "test", "--", "go", "test", "./...")
 	if code != report.ExitError || stdout != "" || !strings.Contains(stderr, "is not a directory") {
 		t.Fatalf("bad root: %d %q", code, stderr)
 	}
 	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"), `{"thresholds":{"crap":"x"}}`)
-	code, _, stderr = run("measure", "--plan")
+	code, _, stderr = run("measure", "--plan", "--suite", "test", "--", "go", "test", "./...")
 	if code != report.ExitError || !strings.HasSuffix(stderr, "config.json: thresholds.crap: want a number, got string\n") {
 		t.Fatalf("bad config: %d %q", code, stderr)
 	}
@@ -86,7 +86,7 @@ func TestMainExitCodesAndHelp(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WriteFile(t, filepath.Join(root, "x.py"), "X = 1\n")
-	code, stdout, stderr = run("measure", "--plan", "--json", "--test-command", "true")
+	code, stdout, stderr = run("measure", "--plan", "--json", "--suite", "test", "--", "true")
 	if code != report.ExitOK || !strings.Contains(stdout, `"command": "measure --plan"`) || !strings.Contains(stdout, `"action": "would run"`) {
 		t.Fatalf("plan json: %d %q %q", code, stdout, stderr)
 	}

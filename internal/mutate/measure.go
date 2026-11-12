@@ -384,7 +384,8 @@ func formRanks(fs []store.Func) []int {
 	return out
 }
 
-// loadPrevious reads the module's previous mutants run (any key).
+// loadPrevious reads the previous mutants run of the module's suite (any
+// other key).
 func (e *engine) loadPrevious() error {
 	src, runID := e.s, e.req.BaseMutants
 	switch {
@@ -393,7 +394,7 @@ func (e *engine) loadPrevious() error {
 	case e.req.Changed != nil:
 		src = e.req.BaseStore
 	default:
-		run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, store.Mutants)
+		run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, e.req.Key.Suite, store.Mutants)
 		if err != nil || !ok {
 			return err
 		}

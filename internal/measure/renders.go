@@ -66,7 +66,7 @@ func renders(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		}
 		layer, err := rendersModule(ctx, s, tree, opts, j, stderr)
 		if err != nil {
-			return fmt.Errorf("%s %s: renders: %w", j.env.Module.Lang, j.env.Module.Rel, err)
+			return fmt.Errorf("%s: renders: %w", j.label(), err)
 		}
 		replaced := false
 		for k := range mr.Layers { // describe lists the snapshot's renders run of a reused module
@@ -83,7 +83,11 @@ func renders(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 
 func rendersModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer) (LayerReport, error) {
 	key := func(module int64) store.RunKey {
-		return store.RunKey{Module: module, Layer: store.Renders, InputHash: j.hash, Producer: ProducerRenders, Options: rendersOptions}
+		k := store.RunKey{Module: module, Layer: store.Renders, InputHash: j.hash, Producer: ProducerRenders, Options: rendersOptions}
+		if j.call != nil { // a call's renders run is its suite's (suite name and command in the options)
+			k.Suite, k.Options = j.call.suite, j.opts.footprints
+		}
+		return k
 	}
 	mod, _, err := s.FindModule(ctx, j.env.Module.Rel, j.env.Module.Lang)
 	if err != nil {
@@ -104,7 +108,7 @@ func rendersModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		out = io.Discard
 	}
 	if !opts.Quiet {
-		fmt.Fprintf(stderr, "%s %s: profiling renders (%s)\n", j.env.Module.Lang, j.env.Module.Rel, j.plan.Tool)
+		fmt.Fprintf(stderr, "%s: profiling renders (%s)\n", j.label(), j.plan.Tool)
 	}
 	start := time.Now()
 	status, note, rows := profileModule(j, opts.Verbose, out, stderr)
