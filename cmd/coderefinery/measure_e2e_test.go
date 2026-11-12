@@ -358,6 +358,8 @@ func TestMeasureExitCodes(t *testing.T) {
 		{[]string{"--mutants=some"}, "coderefinery: --mutants=some: want changed or all\n"},
 		{[]string{"--base", "main", "--changed"}, "coderefinery: unknown flag --changed\n"},
 		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: --base-bundle does not combine with --suite: point --store at the baseline's store\n"},
+		{[]string{"--set", "measure.test-command.svc=make test"},
+			"coderefinery: --set measure.test-command.svc=make test: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)\n"},
 		{[]string{"--set", "store.keep=0"}, "coderefinery: config: store.keep must be ≥ 1, got 0\n"},
 		{[]string{"--set", "thresholds.crapp=3"}, "coderefinery: --set thresholds.crapp=3: unknown key thresholds.crapp\n"},
 		{[]string{"--config", filepath.Join(root, "missing.json")}, "coderefinery: " + filepath.Join(root, "missing.json") + ": cannot read: no such file or directory\n"},

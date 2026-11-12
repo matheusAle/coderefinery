@@ -49,8 +49,8 @@ func TestMissingFileIsDefaultsUnlessRequired(t *testing.T) {
 
 func TestFileOverridesDefaultsAndSetOverridesTheFile(t *testing.T) {
 	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"),
-		`{"thresholds": {"crap": 8}, "ratchet": {"worsened": "fail"}, "react": {"props": null}, "measure": {"test-command": {"svc": "make test"}}}`)
-	c, err := Load(path, true, []string{"thresholds.crap=6", "gate.require=coverage,mutants", "measure.test-command.web=npm t"})
+		`{"thresholds": {"crap": 8}, "ratchet": {"worsened": "fail"}, "react": {"props": null}, "measure": {"inputs": ["a.lock"]}}`)
+	c, err := Load(path, true, []string{"thresholds.crap=6", "gate.require=coverage,mutants", "gates.projects.apps/web.v2.coverage.min=70"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,11 @@ func TestFileOverridesDefaultsAndSetOverridesTheFile(t *testing.T) {
 	if !reflect.DeepEqual(c.Gate.Require, []string{"coverage", "mutants"}) {
 		t.Fatalf("gate.require = %v", c.Gate.Require)
 	}
-	if want := map[string]string{"svc": "make test", "web": "npm t"}; !reflect.DeepEqual(c.Measure.TestCommand, want) {
-		t.Fatalf("test-command = %v", c.Measure.TestCommand)
+	if !reflect.DeepEqual(c.Measure.Inputs, []string{"a.lock"}) {
+		t.Fatalf("measure.inputs = %v", c.Measure.Inputs)
+	}
+	if min := c.Gates.Projects["apps/web.v2"].Coverage.Min; min == nil || *min != 70 {
+		t.Fatalf("a dotted project entry: coverage.min = %v", min)
 	}
 }
 
@@ -97,7 +100,10 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{}`, []string{"ratchet.worsened=maybe"}, `config: ratchet.worsened must be "warn" or "fail", got "maybe"`},
 		{`{"gate": {"require": ["coverage", "vibes"]}}`, nil, `config: gate.require: unknown layer "vibes"`},
 		{`{"thresholds": {"dry": 1.5, "crap": 0}}`, nil, "config: thresholds.crap must be > 0, got 0; thresholds.dry must be in (0, 1], got 1.5"},
-		{`{"measure": {"test-command": {"../x": "make"}}}`, nil, `config: measure.test-command: "../x" must be a dir relative to the root`},
+		{`{"measure": {"test-command": {".": "make test"}}}`, nil,
+			"config.json: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)"},
+		{`{}`, []string{"measure.test-command.svc=make test"},
+			"--set measure.test-command.svc=make test: measure.test-command was removed: pass the test command after --"},
 	}
 	for _, c := range cases {
 		path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"), c.file)

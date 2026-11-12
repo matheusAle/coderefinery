@@ -96,11 +96,9 @@ const (
 	AttributionOwnProjectFirst = "own-project-first"
 )
 
-// Measure: extra root input files of every module's input hash, and a
-// test command per module dir (root-relative, "." the root).
+// Measure: extra root input files of every suite's input hash.
 type Measure struct {
-	Inputs      []string          `json:"inputs"`
-	TestCommand map[string]string `json:"test-command"`
+	Inputs []string `json:"inputs"`
 }
 
 // Impact is the diff impact rules (Phase 4).
@@ -160,7 +158,7 @@ func Default() Config {
 		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
 		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: AttributionComplete},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
-			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}, TestCommand: map[string]string{}},
+			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
 			FullRunOn: []string{"go.mod", "go.sum", "go.work", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 				"pyproject.toml", "setup.cfg", "pytest.ini", "conftest.py", "tox.ini", "pom.xml", "build.gradle", "build.gradle.kts",
@@ -220,9 +218,52 @@ func unwrapPath(err error) string {
 	return err.Error()
 }
 
+// removed are the keys earlier versions read, with what replaces each: a
+// config naming one is an error saying so, as any unknown key is.
+var removed = map[string]string{
+	"measure.test-command": "pass the test command after -- (coderefinery measure --suite NAME -- <command>)",
+}
+
+// removedKey is the error of a dotted key at or below a removed one.
+func removedKey(key string) error {
+	for old, instead := range removed {
+		if key == old || strings.HasPrefix(key, old+".") {
+			return fmt.Errorf("%s was removed: %s", old, instead)
+		}
+	}
+	return nil
+}
+
+// removedIn is the error of the first removed key the JSON object sets.
+func removedIn(raw []byte) error {
+	var tree map[string]any
+	if json.Unmarshal(raw, &tree) != nil {
+		return nil // decode says what is wrong
+	}
+	for old := range removed {
+		node, segs := tree, strings.Split(old, ".")
+		for i, seg := range segs {
+			v, ok := node[seg]
+			if !ok {
+				break
+			}
+			if i == len(segs)-1 {
+				return removedKey(old)
+			}
+			if node, ok = v.(map[string]any); !ok {
+				break
+			}
+		}
+	}
+	return nil
+}
+
 // decode reads JSON into cfg over its current values; unknown keys and
 // trailing data are errors.
 func decode(raw []byte, cfg *Config) error {
+	if err := removedIn(raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(cfg); err != nil {
@@ -273,6 +314,9 @@ func (c *Config) Set(kv string) error {
 	if !ok || key == "" {
 		return &Error{src, "want key=value"}
 	}
+	if err := removedKey(key); err != nil {
+		return &Error{src, err.Error()}
+	}
 	tree, err := toTree(*c)
 	if err != nil {
 		return err
@@ -303,9 +347,7 @@ func (c *Config) Set(kv string) error {
 // freeForm are the objects keyed by names (dirs, suites) rather than config
 // keys: --set may add entries below them. The value is the keys an entry
 // holds; they end an entry name of several dotted parts ("apps/web.v2").
-// nil is a map of strings, whose entry name is the rest of the key.
 var freeForm = map[string]map[string]bool{
-	"measure.test-command":    nil,
 	"gates.projects":          projectFields,
 	"gates.projects.*.suites": gateFields,
 }
@@ -321,10 +363,9 @@ func walk(tree map[string]any, key string) (map[string]any, string, bool, error)
 		part, partShape := segs[i], segs[i]
 		fields, free := freeForm[shape]
 		if free {
-			j := len(segs)
-			if fields != nil {
-				for j = i + 1; j < len(segs) && !fields[segs[j]]; j++ {
-				}
+			j := i + 1
+			for j < len(segs) && !fields[segs[j]] {
+				j++
 			}
 			part, partShape, inEntry = strings.Join(segs[i:j], "."), "*", true
 			i = j - 1
@@ -334,7 +375,7 @@ func walk(tree map[string]any, key string) (map[string]any, string, bool, error)
 			if !exists && !inEntry {
 				return nil, "", false, fmt.Errorf("unknown key %s", key)
 			}
-			return node, part, free && fields != nil, nil
+			return node, part, free, nil
 		}
 		childShape := strings.TrimPrefix(shape+"."+partShape, ".")
 		next, ok := v.(map[string]any)
@@ -422,14 +463,6 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Store.Path) == "" {
 		bad("store.path must not be empty")
-	}
-	for dir, cmd := range c.Measure.TestCommand {
-		if strings.TrimSpace(cmd) == "" {
-			bad("measure.test-command.%s must not be empty", dir)
-		}
-		if filepath.IsAbs(dir) || dir == ".." || strings.HasPrefix(dir, "../") {
-			bad("measure.test-command: %q must be a dir relative to the root", dir)
-		}
 	}
 	for _, in := range c.Measure.Inputs {
 		if filepath.IsAbs(in) || strings.HasPrefix(in, "../") {
