@@ -35,6 +35,9 @@ func rustWrapPlan(inv runner.Invocation, level Level, sel runner.Selection) *Pla
 	}
 	p.Note = w.Note
 	p.Steps = []Step{{Argv: w.Argv, Env: w.Env}}
+	if w.ReportArgv != nil {
+		p.Steps = append(p.Steps, Step{Argv: w.ReportArgv, Env: w.Env, Optional: true})
+	}
 	p.Prepare, p.Collect = w.Prepare, w.Aggregate
 	if level.Coverage {
 		p.Coverage = func() (*Coverage, error) {

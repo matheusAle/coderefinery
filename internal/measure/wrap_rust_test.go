@@ -56,7 +56,7 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 		{"nextest coverage", []string{"cargo", "nextest", "run", "-p", "app", "-E", "binary(price)"}, runner.Level{Coverage: true},
 			runner.Selection{}, func(inv runner.Invocation) []string {
 				return []string{"cargo", "llvm-cov", "nextest", "-p", "app", "-E", "binary(price)", "--no-tests=pass", "--tool-config-file", tool(inv),
-					"--profile", "coderefinery", "--ignore-run-fail", "--json", "--output-path", filepath.Join(inv.CoverageDir, "llvm-cov.json")}
+					"--profile", "coderefinery", "--ignore-run-fail", "--no-report"}
 			}, nil},
 		{"cargo test is run as nextest", []string{"cargo", "test", "-p", "app", "price", "--", "--nocapture"}, runner.Level{},
 			runner.Selection{}, func(inv runner.Invocation) []string {
@@ -65,7 +65,7 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 		{"cargo test coverage is cargo llvm-cov nextest", []string{"cargo", "test", "--features", "x"}, runner.Level{Coverage: true},
 			runner.Selection{}, func(inv runner.Invocation) []string {
 				return []string{"cargo", "llvm-cov", "nextest", "--features", "x", "--no-tests=pass", "--tool-config-file", tool(inv), "--profile", "coderefinery",
-					"--ignore-run-fail", "--json", "--output-path", filepath.Join(inv.CoverageDir, "llvm-cov.json")}
+					"--ignore-run-fail", "--no-report"}
 			}, nil},
 		{"selection is an -E filterset", []string{"cargo", "nextest", "run", "-p", "app"}, runner.Level{},
 			runner.Selection{Tests: []string{"app/tests/price.rs::price_caps", "app/tests/checkout.rs::total"}}, func(inv runner.Invocation) []string {
@@ -80,7 +80,7 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 		{"the user's profile, no-tests and fail-fast are kept", []string{"CI=1", "cargo", "nextest", "run", "--profile", "ci", "--no-tests=fail", "--fail-fast"}, runner.Level{Coverage: true},
 			runner.Selection{}, func(inv runner.Invocation) []string {
 				return []string{"cargo", "llvm-cov", "nextest", "--profile", "ci", "--no-tests=fail", "--fail-fast", "--tool-config-file", tool(inv),
-					"--json", "--output-path", filepath.Join(inv.CoverageDir, "llvm-cov.json")}
+					"--no-report"}
 			}, []string{"CI=1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -92,6 +92,15 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 			}
 			if !reflect.DeepEqual(env, c.env) {
 				t.Errorf("env %q, want %q", env, c.env)
+			}
+			// coverage adds the report step, over every workspace crate the run built
+			if c.level.Coverage {
+				report := []string{"cargo", "llvm-cov", "report", "--json", "--output-path", filepath.Join(inv.CoverageDir, "llvm-cov.json")}
+				if len(p.Steps) != 2 || !reflect.DeepEqual(p.Steps[1].Argv, report) || !p.Steps[1].Optional || !reflect.DeepEqual(p.Steps[1].Env, c.env) {
+					t.Errorf("steps %+v, want a second optional step %q", p.Steps, report)
+				}
+			} else if len(p.Steps) != 1 {
+				t.Errorf("a run without coverage is one step: %+v", p.Steps)
 			}
 			cfg, err := os.ReadFile(filepath.Join(inv.CoverageDir, "nextest.toml"))
 			profile := "coderefinery"
@@ -157,12 +166,18 @@ func runRustWrapped(t *testing.T, fixture, project string, argv []string, level 
 	if err := w.wrap.Prepare(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = inv.Dir
-	cmd.Env = append(os.Environ(), env...)
 	var log bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &log, &log
-	w.failed = cmd.Run() != nil
+	steps := []Step{{Argv: argv, Env: env}}
+	if w.wrap.ReportArgv != nil {
+		steps = append(steps, Step{Argv: w.wrap.ReportArgv, Env: env})
+	}
+	for _, st := range steps {
+		cmd := exec.Command(st.Argv[0], st.Argv[1:]...)
+		cmd.Dir = inv.Dir
+		cmd.Env = append(os.Environ(), st.Env...)
+		cmd.Stdout, cmd.Stderr = &log, &log
+		w.failed = w.failed || cmd.Run() != nil
+	}
 	w.out = log.String()
 	return w
 }
@@ -237,9 +252,10 @@ func TestWrapRustRunsEachSuiteOfTheMonorepoFixtureNatively(t *testing.T) {
 		// app/unit: price and price_in_cents run, checkout_total (12-14) only app/integration reaches;
 		// app/integration runs price (3-6) through checkout_total but never price_in_cents (8-10)
 		{"app/unit", "app", []string{"cargo", "nextest", "run", "-p", "app", "-E", "binary(price)"}, runner.Level{Coverage: true}, runner.Selection{},
-			price, map[string][]int{"app/src/lib.rs": {12, 13, 14}}},
+			price, map[string][]int{"app/src/lib.rs": {12, 13, 14}, "core_lib/src/lib.rs": {3, 19, 20, 21, 22, 23, 24}}},
 		{"app/integration", "app", []string{"cargo", "nextest", "run", "-p", "app", "-E", "binary(checkout)"}, runner.Level{Coverage: true}, runner.Selection{},
-			[]string{"app/tests/checkout.rs::checkout_adds_the_lines"}, map[string][]int{"app/src/lib.rs": {8, 9, 10}}},
+			[]string{"app/tests/checkout.rs::checkout_adds_the_lines"},
+			map[string][]int{"app/src/lib.rs": {8, 9, 10}, "core_lib/src/lib.rs": {3, 6, 15, 16, 17, 19, 20, 21, 22, 23, 24}}},
 		// cargo test is the same suite, run as nextest
 		{"core_lib/unit as cargo test", "core_lib", []string{"cargo", "test", "-p", "core_lib"}, runner.Level{Coverage: true}, runner.Selection{},
 			core, map[string][]int{"core_lib/src/lib.rs": {6, 15, 16, 17, 19, 20, 21, 22, 23, 24}}},
@@ -315,8 +331,13 @@ func TestWrapRustPerTestFootprintsOfTheMonorepoFixture(t *testing.T) {
 	if cov := doc.Tests["app/tests/price.rs::price_in_cents_converts_the_price"].Covered["app/src/lib.rs"]; cov == nil || !containsInt(cov.Lines, 9) || containsInt(cov.Lines, 13) {
 		t.Errorf("the test covers price_in_cents's body: %+v", cov)
 	}
-	// Cross-project coverage (to_cents in core_lib when only app's tests ran) needs repo-wide
-	// coverage, which is P3 (design-monorepo §13.4): not asserted here.
+	// repo-wide coverage: core_lib's high arm (6) and to_cents (15-17) run through app's tests
+	if got := w.missing(t, "core_lib/src/lib.rs"); !reflect.DeepEqual(got, []int{3, 19, 20, 21, 22, 23, 24}) {
+		t.Errorf("core_lib's lines the per-test profiles of app leave unexecuted: %v", got)
+	}
+	if cov := doc.Tests["app/tests/price.rs::price_in_cents_converts_the_price"].Covered["core_lib/src/lib.rs"]; cov == nil || !containsInt(cov.Lines, 16) || containsInt(cov.Lines, 20) {
+		t.Errorf("the test covers to_cents in core_lib: %+v", cov)
+	}
 }
 
 func TestWrapRustFailingTestsKeepTheirCoverageReport(t *testing.T) {
@@ -333,11 +354,14 @@ func TestWrapRustFailingTestsKeepTheirCoverageReport(t *testing.T) {
 	}
 	inv := rustInvocation(t, root, filepath.Join(root, "core_lib"), []string{"cargo", "nextest", "run", "-p", "core_lib"})
 	p := prepared(t, inv, runner.Level{Coverage: true}, runner.Selection{})
-	argv, env := p.Steps[0].Argv, p.Steps[0].Env
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = inv.Dir
-	cmd.Env = append(os.Environ(), env...)
-	out, _ := cmd.CombinedOutput()
+	var out []byte
+	for _, st := range p.Steps {
+		cmd := exec.Command(st.Argv[0], st.Argv[1:]...)
+		cmd.Dir = inv.Dir
+		cmd.Env = append(os.Environ(), st.Env...)
+		o, _ := cmd.CombinedOutput()
+		out = append(out, o...)
+	}
 	run, err := testresult.Load(inv.Results, inv.Dir, "nextest")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
