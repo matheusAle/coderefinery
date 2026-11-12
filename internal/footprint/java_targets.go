@@ -1,6 +1,6 @@
 package footprint
 
-// Direct targets of a Java test, statically: the module methods its @Test
+// Direct targets of a Java test, statically: the repo's methods its @Test
 // method's body calls (lambdas and anonymous classes included; a call to a
 // helper method of the test class is followed into the helper). `foo()`
 // resolves through the file's static imports; `Type.foo()` to the module
@@ -45,10 +45,12 @@ type javaImport struct {
 
 var javaImportLine = regexp.MustCompile(`(?m)^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;`)
 
-// newJavaTargets indexes the functions of the module's main sources by class.
-func newJavaTargets(ix *index, root, moduleDir string) *javaTargets {
+// newJavaTargets indexes the functions of every main source of the repo by
+// class: a test's FQCNs resolve in any project (design-monorepo §8.3), so a
+// dependent's test calling an internal module's class names it as a target.
+func newJavaTargets(ix *index, root string) *javaTargets {
 	t := &javaTargets{ix: ix, root: root, classes: map[string][]*Func{}, pkgs: map[string][]string{}, files: map[string]*javaTestFile{}}
-	for _, paths := range javaSources(moduleDir) {
+	for _, paths := range javaSources(root) {
 		for _, abs := range paths {
 			rel, ok := discover.RelativeTo(abs, root)
 			if !ok {

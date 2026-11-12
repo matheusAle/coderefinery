@@ -3,11 +3,12 @@ package testrun
 // The JVM family of runner wrapping (docs/design-monorepo.md §5.2): the
 // user's mvn / ./mvnw or gradle / ./gradlew command with what the Java plan
 // adds to its default command. Maven: Surefire and Failsafe reports of every
-// reactor module, JaCoCo's prepare-agent (+ prepare-agent-integration when
-// the goals reach the integration tests) and report, the JUnit Platform
-// listener with --per-test, -Dtest= / -Dit.test= for a selection. Gradle:
-// build/test-results/<task> of every test task the command names, a
-// generated JaCoCo init script per test task, --tests for a selection.
+// module under the project dir, JaCoCo's prepare-agent (+
+// prepare-agent-integration when the goals reach the integration tests),
+// then its report over every module of the reactor (§5.3), the JUnit
+// Platform listener with --per-test, -Dtest= / -Dit.test= for a selection.
+// Gradle: build/test-results/<task> of every test task the command names,
+// one generated JaCoCo init script for them all, --tests for a selection.
 
 import (
 	"fmt"
@@ -28,11 +29,12 @@ import (
 const jacocoGoal = "org.jacoco:jacoco-maven-plugin:" + footprint.JacocoVersion + ":"
 
 // WrapJava is the plan of a wrapped mvn or gradle command (inv.Runner.Name):
-// one step, the user's argv with measure's arguments, run in inv.Dir. The
-// results land in inv.Results, a dir of JUnit files (Collect copies them
-// from the build dirs); the JaCoCo XML reports in the dir ModulePlan.Coverage
-// names, one per Maven module or Gradle project and test task; generated
-// files (the listener, init scripts) under inv.CoverageDir.
+// the user's argv with measure's arguments, run in inv.Dir, and with Maven
+// coverage the report step after it. The results land in inv.Results, a
+// dir of JUnit files (Collect copies them from the build dirs); the JaCoCo
+// XML reports in the dir ModulePlan.Coverage names, one per module of the
+// Maven reactor or per Gradle project; generated files (the listener, the
+// init script) under inv.CoverageDir.
 func WrapJava(inv runner.Invocation, level runner.Level, sel runner.Selection) *ModulePlan {
 	p := &plan{module: module{language: "java", dir: inv.Dir}, out: inv.CoverageDir, cov: inv.CoverageDir, results: inv.Results}
 	noCov := !level.Coverage
@@ -48,15 +50,16 @@ func WrapJava(inv runner.Invocation, level runner.Level, sel runner.Selection) *
 	return p.export()
 }
 
-// mavenArgs is argv (the default `mvn -q test` or the user's command) with
-// measure's Maven arguments: JaCoCo's agent goals before argv's first goal
-// (an agent set after the tests is never used), the report goal after its
-// goals, test failures ignored and, with footprints, the listener. The
-// project's own prepare-agent is reused (bug 3 of docs/design-cli.md §6).
-// exec, when set, is the one exec file every agent of the run writes and
-// the report reads (a reactor's modules and the integration tests share
-// it); with footprints the listener's exec is that file.
-func mavenArgs(p *plan, root string, argv []string, noCov, footprints bool, files footprint.JavaFiles, exec string) []string {
+// mavenArgs is the user's argv with measure's Maven arguments: JaCoCo's
+// agent goals before argv's first goal (an agent set after the tests is
+// never used), test failures ignored and, with footprints, the listener.
+// The project's own prepare-agent is reused (bug 3 of docs/design-cli.md
+// §6). exec, when set, is the one exec file every agent of the run writes
+// (a reactor's modules and the integration tests share it); with
+// footprints the listener's exec is that file. report is the JaCoCo report
+// goal at the agent's version ("" without coverage): mavenReportStep runs it
+// once every test of the reactor has run.
+func mavenArgs(p *plan, root, reactor string, argv []string, noCov, footprints bool, files footprint.JavaFiles, exec string) (args []string, report string) {
 	var own jacocoAgent
 	hasOwn := false
 	if !noCov {
@@ -74,23 +77,34 @@ func mavenArgs(p *plan, root string, argv []string, noCov, footprints bool, file
 	if len(goals) > 0 {
 		at = goals[0]
 	}
-	args := append(append(append([]string(nil), argv[:at]...), pre...), argv[at:]...)
+	args = append(append(append([]string(nil), argv[:at]...), pre...), argv[at:]...)
 	if !noCov {
-		report := jacocoGoal + "report"
+		report = jacocoGoal + "report"
 		if hasOwn {
 			report = own.reportGoal()
 			p.note = "the project binds JaCoCo's prepare-agent: its agent is reused"
 		}
-		args = append(args, report)
 	}
 	args = append(args, "-Dmaven.test.failure.ignore=true", "-Dsurefire.skipAfterFailureCount=0")
 	switch {
 	case footprints && !noCov:
-		args = javaFootprints(p, root, args, own.PropertyName, files)
+		args = javaFootprints(p, root, reactor, args, own.PropertyName, files)
 	case !noCov && exec != "":
 		args = append(args, "-Djacoco.destFile="+exec, "-Djacoco.dataFile="+exec)
 	}
-	return args
+	return args, report
+}
+
+// mavenReportStep is the JaCoCo report over every module of the reactor
+// the user's command builds (design-monorepo §5.3), run after it: the
+// user's options (-f, -pl, -am, -o, -s, -P: the same reactor) with the
+// report goal alone, reading the run's one exec file. Run inside the
+// user's command, a module's report would come before the tests of the
+// modules built after it, and an internal module's report would miss its
+// dependents' tests. A report step: its failure leaves the coverage
+// missing, not the run failed.
+func mavenReportStep(argv []string, report, exec string) step {
+	return step{argv: append(mavenOptions(argv), report, "-Djacoco.dataFile="+exec), optional: true}
 }
 
 // mavenValueOptions are the mvn options whose value is the next word.
@@ -194,34 +208,50 @@ var mavenReportDirs = []string{filepath.Join("target", "surefire-reports"), file
 // mavenJacocoXML is a module's JaCoCo XML report, below its dir.
 var mavenJacocoXML = filepath.Join("target", "site", "jacoco", "jacoco.xml")
 
+// isMavenModule is whether dir holds a pom.xml.
+func isMavenModule(dir string) bool { return discover.IsFile(filepath.Join(dir, "pom.xml")) }
+
+// wrapMaven reads the results of the modules under the project dir and the
+// coverage of every module of the reactor the command builds (its -f POM's
+// dir, design-monorepo §5.3): an internal module's classes are reported
+// from its dependents' tests too, each module's report named by its dir
+// (JacocoReportName).
 func wrapMaven(p *plan, root string, argv []string, noCov, footprints bool, tests []string) {
 	p.tool = "surefire"
-	modules := buildDirs(p.dir, func(dir string) bool { return discover.IsFile(filepath.Join(dir, "pom.xml")) })
+	reactor := mavenReactor(root, p.dir, argv)
+	modules := buildDirs(p.dir, isMavenModule)
 	for _, m := range modules {
 		for _, reports := range mavenReportDirs {
 			p.cleanup = append(p.cleanup, filepath.Join(m, reports, "TEST-*.xml"))
 		}
 	}
+	built := buildDirs(reactor, isMavenModule)
 	exec := ""
 	if !noCov {
 		reports := filepath.Join(p.covDir(), "jacoco")
 		exec = filepath.Join(p.covDir(), "jacoco.exec")
 		p.coverageRep, p.granularity = reports, "branch-count"
 		p.cleanup = append(p.cleanup, filepath.Join(reports, "*.xml"), exec)
-		for _, m := range modules {
+		for _, m := range built {
 			p.cleanup = append(p.cleanup, filepath.Join(m, mavenJacocoXML))
 		}
 	}
+	p.note = joinNote(p.note, mavenShadowNote(root, reactor, argv))
 	files := footprint.JavaFilesAt(filepath.Join(p.out, "footprints"), p.covDir())
-	args := mavenArgs(p, root, argv, noCov, footprints, files, exec)
+	args, report := mavenArgs(p, root, reactor, argv, noCov, footprints, files, exec)
 	p.steps = []step{{argv: append(args, mavenSelectArgs(tests, reachesIntegrationTests(argv))...)}}
+	if report != "" {
+		p.steps = append(p.steps, mavenReportStep(argv, report, exec))
+	}
 	p.collect = func() error {
 		for _, m := range modules {
 			for _, reports := range mavenReportDirs {
 				copyGlob(filepath.Join(m, reports), "TEST-*.xml", p.results)
 			}
-			if p.coverageRep != "" {
-				_ = copyFile(filepath.Join(m, mavenJacocoXML), filepath.Join(p.coverageRep, dirSlug(p.dir, m)+".xml"))
+		}
+		if p.coverageRep != "" {
+			for _, m := range built {
+				_ = copyFile(filepath.Join(m, mavenJacocoXML), filepath.Join(p.coverageRep, JacocoReportName(root, m)))
 			}
 		}
 		return nil
@@ -246,15 +276,6 @@ func buildDirs(dir string, keep func(dir string) bool) []string {
 		return nil
 	})
 	return out
-}
-
-// dirSlug names a dir below base in one path segment ("." is "root").
-func dirSlug(base, dir string) string {
-	rel, err := filepath.Rel(base, dir)
-	if err != nil || rel == "." {
-		return "root"
-	}
-	return strings.ReplaceAll(filepath.ToSlash(rel), "/", "__")
 }
 
 // gradleValueOptions are the gradle options whose value is the next word.
@@ -384,26 +405,41 @@ func gradleSelectArgs(argv []string, tasks []gradleTask, tests []string) []strin
 	return out
 }
 
-// gradleInitTemplate applies JaCoCo to every Java project and finalizes the
-// test task %[1]s (a Groovy string) with a report whose XML lands in the
-// dir %[2]s (Gradle 7+: the reports' required and outputLocation).
-const gradleInitTemplate = `// Generated by coderefinery measure (design-monorepo §5.2): JaCoCo for the
-// test task %[1]s of every Java project, its XML report in the call's
-// coverage dir.
+// gradleInitTemplate applies JaCoCo to every Java project for the test
+// tasks %[1]s (a Groovy list): each of them, in every project, writes one
+// exec file, %[3]s, and every Java project gets a report of its main
+// classes over that file, run after all those tasks, its XML in the dir
+// %[2]s (Gradle 7+: the reports' required and outputLocation). So an
+// internal project's classes are reported from its dependents' tests too
+// (design-monorepo §5.3), and a class two test tasks run is in one report.
+// The reports name the class dirs as files, not as the source set's output:
+// a project the command does not build is not compiled for them.
+const gradleInitTemplate = `// Generated by coderefinery measure (design-monorepo §5.2, §5.3): JaCoCo for
+// the test tasks %[1]s of every Java project, one exec file for all of them,
+// and a report of each project's main classes over it, run after them all.
+def coderefineryTests = []
+def coderefineryReports = []
 allprojects { p ->
     p.pluginManager.withPlugin('java') {
         p.apply plugin: 'jacoco'
         p.afterEvaluate {
-            def test = p.tasks.findByName(%[1]s)
-            if (!(test instanceof Test)) {
-                return
+            def exec = p.file(%[3]s)
+            %[1]s.each { name ->
+                def test = p.tasks.findByName(name)
+                if (test instanceof Test) {
+                    test.jacoco.destinationFile = exec
+                    coderefineryTests << test
+                }
             }
             def slug = p.path == ':' ? 'root' : p.path.substring(1).replace(':', '__')
-            def xmlFile = p.file(%[2]s + '/' + slug + '-' + %[1]s + '.xml')
+            def xmlFile = p.file(%[2]s + '/' + slug + '.xml')
             def main = p.sourceSets.main
-            def report = p.tasks.register('coderefineryJacoco_' + %[1]s, JacocoReport) {
-                executionData(test)
-                sourceSets(main)
+            def classes = main.output.classesDirs.files
+            coderefineryReports << p.tasks.register('coderefineryJacoco', JacocoReport) {
+                executionData(exec)
+                sourceDirectories.from(main.java.srcDirs)
+                classDirectories.from(classes)
+                onlyIf { exec.exists() && classes.any { it.exists() } }
                 reports {
                     xml.required = true
                     xml.outputLocation = xmlFile
@@ -411,16 +447,25 @@ allprojects { p ->
                     csv.required = false
                 }
             }
-            test.finalizedBy(report)
         }
     }
 }
+gradle.projectsEvaluated {
+    coderefineryReports.each { report -> report.configure { mustRunAfter(coderefineryTests) } }
+    coderefineryTests.each { test -> test.finalizedBy(coderefineryReports) }
+}
 `
 
-// gradleInitScript is the generated JaCoCo init script of one test task,
-// its reports written to the dir reports.
-func gradleInitScript(task, reports string) string {
-	return fmt.Sprintf(gradleInitTemplate, groovyString(task), groovyString(filepath.ToSlash(reports)))
+// gradleInitScript is the generated JaCoCo init script of the test tasks
+// named, their exec file exec and their reports written to the dir
+// reports.
+func gradleInitScript(tasks []string, reports, exec string) string {
+	list := make([]string, len(tasks))
+	for i, t := range tasks {
+		list[i] = groovyString(t)
+	}
+	return fmt.Sprintf(gradleInitTemplate, "["+strings.Join(list, ", ")+"]", groovyString(filepath.ToSlash(reports)),
+		groovyString(filepath.ToSlash(exec)))
 }
 
 // groovyString is s as a single-quoted Groovy string (no interpolation).
@@ -440,11 +485,12 @@ func wrapGradle(p *plan, argv []string, noCov bool, tests []string) {
 	}
 	if !noCov {
 		reports := filepath.Join(p.covDir(), "jacoco")
+		exec := filepath.Join(p.covDir(), "jacoco.exec")
 		p.coverageRep, p.granularity = reports, "branch-count"
-		p.cleanup = append(p.cleanup, filepath.Join(reports, "*.xml"))
-		for _, name := range names {
-			script := filepath.Join(p.out, "gradle", "jacoco-"+name+".gradle")
-			text := gradleInitScript(name, reports)
+		p.cleanup = append(p.cleanup, filepath.Join(reports, "*.xml"), exec) // the agent appends to exec
+		if len(names) > 0 {
+			script := filepath.Join(p.out, "gradle", "jacoco.gradle")
+			text := gradleInitScript(names, reports, exec)
 			p.setup(func() error {
 				if err := os.MkdirAll(filepath.Dir(script), 0o777); err != nil {
 					return err

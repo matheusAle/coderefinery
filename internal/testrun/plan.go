@@ -131,8 +131,9 @@ func copyGlob(dir, pattern, dest string) int {
 // javaFootprints adds the collector (docs/design-footprints.md §6d): the
 // listener, compiled under files.Dir, on the test classpath; the JaCoCo
 // agent, extended through a composed argLine, writes into our exec file,
-// which the report goal reads.
-func javaFootprints(p *plan, root string, args []string, property string, files footprint.JavaFiles) []string {
+// which the report goal reads. The agent records, and the footprints read,
+// the classes of every module of the reactor (design-monorepo §8.1).
+func javaFootprints(p *plan, root, reactor string, args []string, property string, files footprint.JavaFiles) []string {
 	javac := footprint.JavaCompiler()
 	if !onPath(javac) {
 		p.hint = "per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH"
@@ -145,8 +146,8 @@ func javaFootprints(p *plan, root string, args []string, property string, files 
 		return nil
 	})
 	p.cleanup = append(p.cleanup, files.Stale()...)
-	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildJava(root, p.dir, files) }
-	return append(args, files.MavenArgsFor(footprint.JavaIncludes(p.dir), property)...)
+	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildJava(root, p.dir, reactor, files) }
+	return append(args, files.MavenArgsFor(footprint.JavaIncludes(reactor), property)...)
 }
 
 // NextestProfile is the generated nextest profile's name.

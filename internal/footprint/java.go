@@ -203,9 +203,11 @@ func javaSources(moduleDir string) map[string][]string {
 	return out
 }
 
-// JavaIncludes is the agent's includes for the module's packages
-// (`a.b.*:c.*`, no package nested in another), "" when a source file has
-// no package (every class is then instrumented and filtered afterwards).
+// JavaIncludes is the agent's includes for the packages of every main
+// source under dir, a reactor's root, so a dependent's tests record the
+// classes of every module they run (`a.b.*:c.*`, no package nested in
+// another); "" when a source file has no package (every class is then
+// instrumented and filtered afterwards).
 func JavaIncludes(moduleDir string) string {
 	var pkgs []string
 	for key := range javaSources(moduleDir) {
@@ -456,7 +458,7 @@ func (rt javaRuntime) jacocoClasspath() (string, error) {
 	return strings.Join(jars, string(os.PathListSeparator)), nil
 }
 
-// classDirs is every target/classes under the module (reactor modules too).
+// classDirs is every target/classes under dir (each module of a reactor).
 func classDirs(moduleDir string) []string {
 	var out []string
 	_ = filepath.WalkDir(moduleDir, func(path string, d fs.DirEntry, err error) error {
@@ -476,7 +478,8 @@ func classDirs(moduleDir string) []string {
 	return out
 }
 
-// probeMap compiles (once) and runs the helper over the module's classes.
+// probeMap compiles (once) and runs the helper over the classes of every
+// module under dir.
 func (f JavaFiles) probeMap(moduleDir string) ([]*probeClass, error) {
 	rt, err := readJavaRuntime(f.Runtime)
 	if err != nil {
@@ -566,13 +569,16 @@ type javaClass struct {
 	edges map[int]probeEdge // kept probes by index
 }
 
-// BuildJava is the standard file of one Maven module: the universe and the
-// probe edges from the probe map (classes whose source is a main file of the
-// module), each test's probes from its exec session, its lines the union of
-// what those probes credit alone, and its direct targets (java_targets.go).
-func BuildJava(root, moduleDir string, f JavaFiles) (*Doc, error) {
-	root, moduleDir = discover.Resolve(root), discover.Resolve(moduleDir)
-	classes, err := f.probeMap(moduleDir)
+// BuildJava is the standard file of one call's Maven run (design-monorepo
+// §8.1): the universe and the probe edges from the probe map of every
+// classes dir of the reactor (classes whose source is a main file under
+// reactorDir, whichever project holds it), each test's probes from its exec
+// session, its lines the union of what those probes credit alone, and its
+// direct targets in any main source of the repo (java_targets.go, §8.3).
+// Test ids are the results', read from the project dir moduleDir.
+func BuildJava(root, moduleDir, reactorDir string, f JavaFiles) (*Doc, error) {
+	root, moduleDir, reactorDir = discover.Resolve(root), discover.Resolve(moduleDir), discover.Resolve(reactorDir)
+	classes, err := f.probeMap(reactorDir)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +586,7 @@ func BuildJava(root, moduleDir string, f JavaFiles) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc := buildJava(root, moduleDir, classes, sessions)
+	doc := buildJava(root, moduleDir, reactorDir, classes, sessions)
 	if len(doc.Tests) == 0 {
 		return nil, errors.New("no per-test sessions in " + f.Exec)
 	}
@@ -589,13 +595,13 @@ func BuildJava(root, moduleDir string, f JavaFiles) (*Doc, error) {
 
 // buildJava crosses the probe map with the exec sessions. Sessions outside
 // every test and tests the results cannot name are left out.
-func buildJava(root, moduleDir string, classes []*probeClass, sessions []execSession) *Doc {
+func buildJava(root, moduleDir, reactorDir string, classes []*probeClass, sessions []execSession) *Doc {
 	doc := &Doc{Language: "java", Module: moduleRelOf(root, moduleDir), Tool: "JaCoCo " + JacocoVersion + " (per-test sessions)",
 		Granularity: GranProbe, Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}}
 	ix := newIndex(root)
-	byID := javaUniverse(root, moduleDir, classes, ix, doc)
+	byID := javaUniverse(root, reactorDir, classes, ix, doc)
 	ids := &javaIDs{moduleDir: moduleDir, moduleRel: doc.Module, cache: map[string]Case{}}
-	targets := newJavaTargets(ix, root, moduleDir)
+	targets := newJavaTargets(ix, root)
 	for _, s := range sessions {
 		classname, name, ok := javaTest(s.id)
 		if !ok {
@@ -623,10 +629,11 @@ func moduleRelOf(root, moduleDir string) string {
 }
 
 // javaUniverse fills doc.Files from the probe map and returns the classes
-// it kept, by class id. A probe that credits no line (code JaCoCo filters)
-// or has no line is left out.
-func javaUniverse(root, moduleDir string, classes []*probeClass, ix *index, doc *Doc) map[uint64]*javaClass {
-	sources := javaSources(moduleDir)
+// it kept, by class id: those whose source is a main file under
+// reactorDir. A probe that credits no line (code JaCoCo filters) or has no
+// line is left out.
+func javaUniverse(root, reactorDir string, classes []*probeClass, ix *index, doc *Doc) map[uint64]*javaClass {
+	sources := javaSources(reactorDir)
 	byID := map[uint64]*javaClass{}
 	for _, c := range classes {
 		key := c.source

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -74,14 +75,62 @@ type jacocoReport struct {
 	} `xml:"package"`
 }
 
-// LoadJacocoXML reads a JaCoCo XML report: per source file its lines with
+// jacocoSources resolves the key JaCoCo gives a source file (package path
+// + file name) to a repo-relative main source: the sources ending with the
+// key, by file name. A key several sources end with (one package in two
+// modules) is the one under the report's module, else the first in path
+// order.
+type jacocoSources map[string][]string
+
+// newJacocoSources indexes files (absolute) by file name; test files and
+// files outside root are left out.
+func newJacocoSources(root string, files []string) jacocoSources {
+	out := jacocoSources{}
+	rootAbs := discover.Resolve(root)
+	for _, f := range files {
+		rel, ok := discover.RelativeTo(discover.Resolve(f), rootAbs)
+		if !ok || discover.IsTestFile(rel) {
+			continue
+		}
+		out[path.Base(rel)] = append(out[path.Base(rel)], rel)
+	}
+	for _, rels := range out {
+		sort.Strings(rels)
+	}
+	return out
+}
+
+// resolve is the source the key names, "" when none does; module is the
+// report's module dir (repo-relative), "" when unknown.
+func (s jacocoSources) resolve(key, module string) string {
+	var match []string
+	for _, rel := range s[path.Base(key)] {
+		if rel == key || strings.HasSuffix(rel, "/"+key) {
+			match = append(match, rel)
+		}
+	}
+	if len(match) == 0 {
+		return ""
+	}
+	if module != "" {
+		for _, rel := range match {
+			if module == "." || strings.HasPrefix(rel, module+"/") {
+				return rel
+			}
+		}
+	}
+	return match[0]
+}
+
+// loadJacocoXML reads a JaCoCo XML report: per source file its lines with
 // instructions (hit when one ran) and, per line with branches, one unit per
 // branch (kind branch-count, id "<line>/<k>"; the first cb of mb+cb taken:
 // JaCoCo counts a line's branches, it does not name them), plus every
 // method's instruction counters (CRAP's coverage for Java). Report keys
-// (package path + file name) resolve to the module's source files.
-func LoadJacocoXML(path, root string, files []string) (*Coverage, error) {
-	raw, err := os.ReadFile(path)
+// (package path + file name) resolve to the repo's main sources, those of
+// the report's module first.
+func loadJacocoXML(file string, sources jacocoSources, module string) (*Coverage, error) {
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
@@ -90,25 +139,9 @@ func LoadJacocoXML(path, root string, files []string) (*Coverage, error) {
 	dec.Entity = xml.HTMLEntity
 	var report jacocoReport
 	if err := dec.Decode(&report); err != nil {
-		return nil, fmt.Errorf("%s: %v", path, err)
+		return nil, fmt.Errorf("%s: %v", file, err)
 	}
-	bySuffix := map[string]string{}
-	rootAbs := discover.Resolve(root)
-	for _, f := range files {
-		rel, ok := discover.RelativeTo(discover.Resolve(f), rootAbs)
-		if !ok || discover.IsTestFile(rel) {
-			continue
-		}
-		bySuffix[rel] = rel
-	}
-	resolve := func(key string) string {
-		for rel := range bySuffix {
-			if rel == key || strings.HasSuffix(rel, "/"+key) {
-				return rel
-			}
-		}
-		return ""
-	}
+	resolve := func(key string) string { return sources.resolve(key, module) }
 	cov := &Coverage{Tool: "jacoco", Granularity: footprint.GranBranchCount, Files: map[string]*CoverageFile{}}
 	unresolved := 0
 	for _, pkg := range report.Packages {
@@ -152,7 +185,7 @@ func LoadJacocoXML(path, root string, files []string) (*Coverage, error) {
 		}
 	}
 	if unresolved > 0 {
-		cov.Note = fmt.Sprintf("%d source files of the JaCoCo report are not among the module's sources", unresolved)
+		cov.Note = fmt.Sprintf("%d source files of the JaCoCo report are not among the repo's main sources", unresolved)
 	}
 	return cov, nil
 }
