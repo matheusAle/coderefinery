@@ -13,6 +13,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -26,6 +27,7 @@ type Base struct {
 	Commit string // the merge base the snapshot measured
 	From   string // FromStore, or the caller's word (diff: store, bundle, cache, checkout)
 	runs   map[string]ModuleRuns
+	suites map[string]ModuleRuns // by module and suite name (Suite)
 }
 
 // ModuleRuns are a module's runs in the base snapshot (ID 0 = not measured).
@@ -56,6 +58,8 @@ func (m ModuleRuns) of(l store.Layer) store.Run {
 
 func moduleKey(dir, lang string) string { return lang + "\x00" + dir }
 
+func suiteKey(dir, lang, suite string) string { return moduleKey(dir, lang) + "\x00" + suite }
+
 // NewBase wraps an open store and its snapshot of the base commit (diff's
 // base: the store's, a bundle's or a checkout's).
 func NewBase(ctx context.Context, s *store.Store, snap store.Snapshot, from string) (*Base, error) {
@@ -68,28 +72,40 @@ func (b *Base) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.runs = map[string]ModuleRuns{}
+	b.runs, b.suites = map[string]ModuleRuns{}, map[string]ModuleRuns{}
 	for _, r := range runs {
-		k := moduleKey(r.Module.Dir, r.Module.Lang)
-		m := b.runs[k]
-		switch r.Key.Layer {
-		case store.Results:
-			m.Results = r
-		case store.Coverage:
-			m.Coverage = r
-		case store.Footprints:
-			m.Footprints = r
-		case store.Mutants:
-			m.Mutants = r
-		}
-		b.runs[k] = m
+		k, u := moduleKey(r.Module.Dir, r.Module.Lang), suiteKey(r.Module.Dir, r.Module.Lang, r.Suite.Name)
+		b.runs[k] = b.runs[k].with(r)
+		b.suites[u] = b.suites[u].with(r)
 	}
 	return nil
+}
+
+// with is m holding r as its run of r's layer.
+func (m ModuleRuns) with(r store.Run) ModuleRuns {
+	switch r.Key.Layer {
+	case store.Results:
+		m.Results = r
+	case store.Coverage:
+		m.Coverage = r
+	case store.Footprints:
+		m.Footprints = r
+	case store.Mutants:
+		m.Mutants = r
+	}
+	return m
 }
 
 // Module is the base runs of a module (ok false: the base never measured it).
 func (b *Base) Module(dir, lang string) (ModuleRuns, bool) {
 	m, ok := b.runs[moduleKey(dir, lang)]
+	return m, ok
+}
+
+// Suite is the base runs of a (project, suite) of a call (ok false: the
+// base never measured it): the project's module of the runner's language.
+func (b *Base) Suite(dir, lang, suite string) (ModuleRuns, bool) {
+	m, ok := b.suites[suiteKey(dir, lang, suite)]
 	return m, ok
 }
 
@@ -131,6 +147,37 @@ func Locate(ctx context.Context, local *store.Store, commit string) (*Base, erro
 		}
 	}
 	return nil, nil
+}
+
+// Baseline is the baseline of --base ref (docs/design-monorepo.md §10.1):
+// the store's snapshot of merge-base(HEAD, ref) (Locate), else the newest
+// complete, clean snapshot of an ancestor of the merge base, whose commit
+// is then the base (and the change set's). It returns the merge base too;
+// a nil Base without an error: the store has no usable snapshot.
+func Baseline(ctx context.Context, s *store.Store, root, ref string) (*Base, string, error) {
+	commit, err := change.MergeBase(root, ref)
+	if err != nil || s == nil {
+		return nil, commit, err
+	}
+	if b, err := Locate(ctx, s, commit); err != nil || b != nil {
+		return b, commit, err
+	}
+	snaps, err := s.Snapshots(ctx)
+	if err != nil {
+		return nil, commit, err
+	}
+	tried := map[string]bool{commit: true}
+	for _, snap := range snaps { // newest first
+		if snap.Dirty || !snap.Complete || tried[snap.Commit] {
+			continue
+		}
+		tried[snap.Commit] = true
+		if _, err := change.Git(root, "merge-base", "--is-ancestor", snap.Commit, commit); err == nil {
+			b, err := NewBase(ctx, s, snap, FromStore)
+			return b, commit, err
+		}
+	}
+	return nil, commit, nil
 }
 
 // trimModule is path relative to the module dir ("." = the root).
