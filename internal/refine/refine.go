@@ -180,18 +180,17 @@ func readSnapshot(ctx context.Context, s *store.Store, tree *measure.Tree, res *
 	if n := len(d.stale); n > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("refine: %d %s changed since measure: their arms and footprints are left out", n, plural(n, "file", "files")))
 	}
-	for _, l := range []store.Layer{store.Footprints, store.Mutants} {
-		if d.has[l] && len(d.partial[l]) > 0 {
-			mods := make([]string, len(d.partial[l]))
-			for i, mod := range d.partial[l] {
-				mods[i] = mod
-				if note := d.failed[l][mod]; note != "" {
-					mods[i] += " (" + note + ")"
-				}
+	// a suite without a mutants run is listed by the kills section, not warned about here
+	if l := store.Footprints; d.has[l] && len(d.partial[l]) > 0 {
+		mods := make([]string, len(d.partial[l]))
+		for i, mod := range d.partial[l] {
+			mods[i] = mod
+			if note := d.failed[l][mod]; note != "" {
+				mods[i] += " (" + note + ")"
 			}
-			res.Notes = append(res.Notes, fmt.Sprintf("refine: no %s layer for %s: their tests and functions are judged without it",
-				l, strings.Join(mods, ", ")))
 		}
+		res.Notes = append(res.Notes, fmt.Sprintf("refine: no %s layer for %s: their tests and functions are judged without it",
+			l, strings.Join(mods, ", ")))
 	}
 	res.Notes = append(res.Notes, d.notes...)
 	return d, nil
@@ -346,6 +345,9 @@ func (j *judge) matrix() {
 		case d.kinds[t.Key] == store.KindE2E: // an e2e suite is never mutated (design-monorepo §13.1)
 			j.leftOut[e2eWhy] = append(j.leftOut[e2eWhy], t.Key)
 			continue
+		case d.has[store.Mutants] && d.noMutants[t.Key] != (suiteRef{}): // its suite ran no mutants: nothing to judge it by
+			j.leftOut[notMutatedWhy] = append(j.leftOut[notMutatedWhy], t.Key)
+			continue
 		case t.Flaky:
 			m.Flaky[t.Key] = true
 		case t.Status == store.TestSkip:
@@ -397,7 +399,7 @@ func (j *judge) matrix() {
 				tm.KilledBy = append(tm.KilledBy, id)
 				m.Kills[id] = append(m.Kills[id], i)
 			case d.apart[id].Key != "" || contains(j.leftOut["failing"], id) || contains(j.leftOut["skipped"], id) || typeOnly[id] ||
-				d.kinds[id] == store.KindE2E:
+				d.kinds[id] == store.KindE2E || d.noMutants[id] != (suiteRef{}):
 			default:
 				stale[id] = true
 			}
@@ -458,6 +460,10 @@ const typeOnlyWhy = "type-only"
 // e2eWhy is the left-out reason of the tests of e2e suites: never mutated,
 // so the kill matrix cannot judge them.
 const e2eWhy = "e2e"
+
+// notMutatedWhy is the left-out reason of the tests of a suite with no
+// mutants run in the snapshot: not judged, never zero-kill or shadowed.
+const notMutatedWhy = "no-mutants"
 
 // typeOnly is the passing tests that assert types and nothing at run time
 // (footprint.TypeOnly): mutation cannot judge them, so they are left out

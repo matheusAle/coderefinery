@@ -207,6 +207,7 @@ func jestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 	}
 	if level.Coverage {
 		p.Coverage = istanbulCoverage(inv, "jest")
+		p.Note = joinNotes(p.Note, jestReachNote(inv))
 	}
 	if setup != "" {
 		c := &testrun.JSCollector{Root: inv.Root, Dir: inv.Dir, Runner: "jest", Files: files, Tool: testrun.JestFootprintTool(inv.Dir, inv.Root),
@@ -216,6 +217,26 @@ func jestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 		p.Footprints = c.Build
 	}
 	return p
+}
+
+// jestReachNote is the note of a Jest call whose coverage cannot reach the
+// other projects: Jest only instruments files under its working directory.
+// Empty when the call runs at the repo root or no JS/TS source file lies
+// outside its dir.
+func jestReachNote(inv runner.Invocation) string {
+	if discover.Resolve(inv.Dir) == discover.Resolve(inv.Root) {
+		return ""
+	}
+	for _, f := range discover.IterSourceFiles([]string{inv.Root}) {
+		if discover.LanguageOf(f) != "typescript" {
+			continue
+		}
+		if _, in := discover.RelativeTo(f, discover.Resolve(inv.Dir)); !in {
+			dir, _ := discover.RelativeTo(discover.Resolve(inv.Dir), discover.Resolve(inv.Root))
+			return "jest covers only files under " + dir + ": run it from the workspace root with --selectProjects to cover other projects"
+		}
+	}
+	return ""
 }
 
 // mochaPlan appends mocha-junit-reporter and the exclusion of
