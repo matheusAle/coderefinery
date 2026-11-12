@@ -8,10 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matheusAle/coderefinery/internal/assay"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
@@ -105,7 +106,8 @@ type decide struct {
 	s       *store.Store
 	now     time.Time
 	tree    *measure.Tree
-	current []findings.Finding // over their threshold, on the working tree's snapshot
+	current []findings.Finding     // over their threshold, on the working tree's snapshot
+	judged  map[findings.Kind]bool // the kinds the snapshot's stored findings and not-judged rows say were judged
 	set     *decisions.Set
 }
 
@@ -141,6 +143,11 @@ func (d *decide) load(ctx context.Context) error {
 				d.current = append(d.current, f)
 			}
 		}
+		njs, err := d.s.NotJudged(ctx, snap.ID)
+		if err != nil {
+			return err
+		}
+		d.judged = judgedKinds(fs, njs)
 	}
 	d.set, err = decisions.Load(ctx, d.s, d.now)
 	return err
@@ -314,19 +321,58 @@ func writeEntries(w io.Writer, entries []decisions.Entry) {
 // stale is the accepted or expired decisions no current finding matches,
 // among the kinds assay and refine judged on the working tree.
 func (d *decide) stale() ([]decisions.Entry, error) {
-	lines, err := d.s.History(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	judged := history.Judged(lines, d.tree.Commit, d.tree.Hash)
-	if len(judged) == 0 {
+	if len(d.judged) == 0 {
 		fmt.Fprintln(d.c.Stderr, "decide: nothing judged on the working tree yet: run coderefinery assay and refine, then prune")
 	}
 	current := map[findings.Key]bool{}
 	for _, f := range d.current {
 		current[f.Key] = true
 	}
-	return d.set.Stale(current, judged), nil
+	return d.set.Stale(current, d.judged), nil
+}
+
+// judgedKinds is the finding kinds a snapshot's stored rows say were
+// judged: a layer that stored any finding or not-judged row ran, and each
+// of its kinds counts unless a not-judged section of that layer writes it.
+func judgedKinds(fs []findings.Finding, njs []store.NotJudged) map[findings.Kind]bool {
+	ran := map[findings.Layer]bool{}
+	for _, f := range fs {
+		ran[f.Layer] = true
+	}
+	for _, nj := range njs {
+		ran[nj.Layer] = true
+	}
+	missing := map[findings.Kind]bool{}
+	for _, nj := range njs {
+		sections := assay.SectionKinds()
+		if nj.Layer == findings.Refine {
+			sections = refine.SectionKinds()
+		}
+		for _, k := range sections[nj.Section] {
+			missing[k] = true
+		}
+	}
+	out := map[findings.Kind]bool{}
+	for _, layer := range []findings.Layer{findings.Assay, findings.Refine} {
+		if !ran[layer] {
+			continue
+		}
+		all := assay.SectionKinds()
+		if layer == findings.Refine {
+			all = refine.SectionKinds()
+		}
+		for _, kinds := range all {
+			for _, k := range kinds {
+				out[k] = !missing[k]
+			}
+		}
+	}
+	for k, ok := range out {
+		if !ok {
+			delete(out, k)
+		}
+	}
+	return out
 }
 
 func (d *decide) prune() error {

@@ -21,7 +21,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,7 +30,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -122,7 +120,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		if err := j.decide(ctx, s); err != nil {
 			return nil, err
 		}
-		var written int64
 		if err := s.Update(ctx, func(tx *store.Tx) error {
 			snap, err := tx.Snapshot(tree.Commit, tree.Hash, tree.Dirty)
 			if err != nil {
@@ -131,13 +128,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			if res.Snapshot == nil {
 				res.Snapshot = report.SnapshotOf(snap)
 			}
-			written = snap.ID
 			return tx.WriteFindings(snap.ID, findings.Refine, res.Findings, report.ToStore(res.NotJudged))
 		}); err != nil {
-			return nil, err
-		}
-		if err := history.Append(ctx, s, history.Entry{Event: history.Refine, Commit: tree.Commit, Tree: tree.Hash, Snapshot: written,
-			Totals: history.Counts(res.Findings, j.judged()), Tool: opts.Tool}); err != nil {
 			return nil, err
 		}
 	}
@@ -499,17 +491,12 @@ var sectionKinds = map[string][]findings.Kind{
 	Levels:     {findings.Level},
 }
 
-// judged is the kinds of the sections refine judged: wanted, and not
-// (even partly) not judged.
-func (j *judge) judged() map[findings.Kind]bool {
-	out := map[findings.Kind]bool{}
-	for _, name := range SectionNames {
-		if !j.opts.wants(name) || slices.ContainsFunc(j.res.NotJudged, func(nj report.NotJudged) bool { return nj.Section == name }) {
-			continue
-		}
-		for _, k := range sectionKinds[name] {
-			out[k] = true
-		}
+// SectionKinds is the finding kinds each refine section writes, by
+// section name.
+func SectionKinds() map[string][]findings.Kind {
+	out := make(map[string][]findings.Kind, len(sectionKinds))
+	for name, kinds := range sectionKinds {
+		out[name] = append([]findings.Kind(nil), kinds...)
 	}
 	return out
 }
