@@ -283,11 +283,11 @@ func TestDiffWorsenedWarnsAndFailsWhenConfigured(t *testing.T) {
 		t.Fatalf("worsened entry %+v", e)
 	}
 	_, stdout, _ := runCapture([]string{"diff", "--root", dir, "--base", "main", "--no-measure"}, "v0.0.0-test")
-	if !strings.Contains(stdout, "Worsened: reported, passes (ratchet.worsened=warn) (1)") {
+	if !strings.Contains(stdout, "Worsened: reported, passes (gates.findings.worsened=warn) (1)") {
 		t.Fatalf("text report:\n%s", stdout)
 	}
 
-	d = diffRun(t, dir, "--base", "main", "--no-measure", "--set", "ratchet.worsened=fail")
+	d = diffRun(t, dir, "--base", "main", "--no-measure", "--set", "gates.findings.worsened=fail")
 	wantExit(t, d, 3)
 	wantClasses(t, d, "worsened "+crapGrade)
 	if !d.r.Ratchet.Entries[0].Gates || d.r.Ratchet.Regressions != 1 {
@@ -619,8 +619,8 @@ func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
 	if totals := lastDiffTotals(t, dir); totals["newly-judged"] != float64(judged) || totals["new"] != 0 || totals["regressions"] != 0 {
 		t.Fatalf("history line totals %v, want %d newly judged, no new", totals, judged)
 	}
-	// ratchet.worsened=fail fails on Grade only: newly judged never fails.
-	d = diffRun(t, dir, "--base", "main", "--no-measure", "--set", "ratchet.worsened=fail")
+	// gates.findings.worsened=fail fails on Grade only: newly judged never fails.
+	d = diffRun(t, dir, "--base", "main", "--no-measure", "--set", "gates.findings.worsened=fail")
 	wantExit(t, d, 3)
 	var gating []string
 	for _, e := range d.r.Ratchet.Entries {
@@ -629,7 +629,7 @@ func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
 		}
 	}
 	if !slices.Equal(gating, []string{"worsened " + crapGrade}) || d.r.Ratchet.Regressions != 1 {
-		t.Fatalf("with ratchet.worsened=fail, gating %q (regressions %d)", gating, d.r.Ratchet.Regressions)
+		t.Fatalf("with gates.findings.worsened=fail, gating %q (regressions %d)", gating, d.r.Ratchet.Regressions)
 	}
 
 	// (c) Merged, and main mutation-tested in full: the next change that

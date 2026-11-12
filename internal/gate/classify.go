@@ -1,4 +1,4 @@
-package diff
+package gate
 
 // The ratchet (docs/design-cli.md §4.4 step 5, docs/product-direction.md
 // §5): every gate finding of the head snapshot is compared, by its
@@ -8,6 +8,9 @@ package diff
 // or a move keeps its findings instead of turning them into new + fixed.
 // A head survivor in a function the base never mutation-tested is new
 // only on a line the change wrote; elsewhere it is newly judged (warn).
+// What each class does is gates.findings (new fails, worsened and newly
+// judged warn by default); a new survivor the baseline shows another suite
+// covering is deferred (design-monorepo §9.2) and never fails.
 
 import (
 	"encoding/json"
@@ -17,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/change"
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -66,11 +70,39 @@ func (s Side) reason(section string) string {
 // Input is one comparison.
 type Input struct {
 	Base, Head Side
-	Changes    *change.Changes          // nil: nothing changed (no renames, no changed code)
-	Decisions  *decisions.Set           // nil: none
-	Worsened   string                   // ratchet.worsened: "warn" (default) or "fail"
-	Require    []string                 // gate.require
-	Labels     map[findings.Kind]string // totals labels; DefaultLabels when nil
+	Changes    *change.Changes     // nil: nothing changed (no renames, no changed code)
+	Decisions  *decisions.Set      // nil: none
+	Rules      config.FindingsGate // gates.findings: "fail" or "warn" per class; "" is the default (new fails, the others warn)
+	Require    []string            // gates.require
+	// Lenient is the per-call gate's rule (design-monorepo §11.4): a
+	// section judged on one side only blocks (exit 4) only through Require,
+	// and the head's findings in a section the base did not judge are
+	// first-judged: new on a line the change added or edited, newly judged
+	// elsewhere. Without it (diff) such a section blocks and only the head
+	// findings in changed code are compared.
+	Lenient bool
+	// Defer says why a new survivor is deferred ("" when it is not): the
+	// baseline shows another suite covering its function, so this call
+	// cannot judge it (design-monorepo §9.2). nil defers nothing.
+	Defer  func(Entry) string
+	Labels map[findings.Kind]string // totals labels; DefaultLabels when nil
+}
+
+// Deferred is the class of a new survivor another suite may kill: listed,
+// never gating, judged by store merge (design-monorepo §9.2, §11.3).
+const Deferred findings.Status = "deferred"
+
+// rules is r with every unset class at its default.
+func rules(r config.FindingsGate) config.FindingsGate {
+	for _, f := range []struct {
+		v   *string
+		def string
+	}{{&r.New, config.Fail}, {&r.Worsened, config.Warn}, {&r.NewlyJudged, config.Warn}, {&r.CoverageIgnore, config.Warn}} {
+		if *f.v == "" {
+			*f.v = f.def
+		}
+	}
+	return r
 }
 
 // Acceptance is the decision that accepts an entry.
@@ -83,7 +115,7 @@ type Acceptance struct {
 
 // Entry is one classified finding.
 type Entry struct {
-	Class    findings.Status   `json:"class"` // new, newly-judged, worsened, improved, unchanged, fixed
+	Class    findings.Status   `json:"class"` // new, newly-judged, deferred, worsened, improved, unchanged, fixed
 	Key      findings.Key      `json:"key"`   // the head key (the base key, renamed, for fixed)
 	Short    findings.Short    `json:"short"`
 	Kind     findings.Kind     `json:"kind"`
@@ -118,12 +150,12 @@ type SectionState struct {
 
 // Outcome is the ratchet's verdict.
 type Outcome struct {
-	Entries     []Entry        `json:"entries"` // by class, then worst first
-	Totals      []Total        `json:"totals"`
-	NotJudged   []SectionState `json:"not_judged"`
-	Regressions int            `json:"regressions"` // entries that gate
-	Worsened    string         `json:"worsened_mode"`
-	Exit        int            `json:"exit"`
+	Entries     []Entry             `json:"entries"` // by class, then worst first
+	Totals      []Total             `json:"totals"`
+	NotJudged   []SectionState      `json:"not_judged"`
+	Regressions int                 `json:"regressions"` // entries that gate
+	Rules       config.FindingsGate `json:"rules"`
+	Exit        int                 `json:"exit"`
 }
 
 // Class lists the entries of one class.
@@ -176,16 +208,13 @@ func DefaultLabels(crap, dry, jsx float64) map[findings.Kind]string {
 	}
 }
 
-// Classify applies the ratchet. The exit is 3 when an entry gates (a new
-// unaccepted finding; a worsened one too with Worsened "fail"; never a
-// newly judged one), else 4
-// when a gate section was judged on one side only or a gate.require layer
-// is missing, else 0.
+// Classify applies the ratchet. The exit is 3 when an entry gates (an
+// unaccepted entry of a class its rule fails: new by default, worsened or
+// newly judged when set to "fail"; never a deferred one), else 4 when a
+// gate section was judged on one side only (Lenient: only through
+// Require) or a gates.require layer is missing, else 0.
 func Classify(in Input) *Outcome {
-	out := &Outcome{Worsened: in.Worsened, Entries: []Entry{}, NotJudged: []SectionState{}}
-	if out.Worsened == "" {
-		out.Worsened = "warn"
-	}
+	out := &Outcome{Rules: rules(in.Rules), Entries: []Entry{}, NotJudged: []SectionState{}}
 	changes := in.Changes
 	if changes == nil {
 		changes = &change.Changes{Files: map[string]*change.File{}, Deleted: map[string]bool{}, Renames: map[string]string{}}
@@ -229,10 +258,16 @@ func Classify(in Input) *Outcome {
 		}
 		e := Entry{Key: k, Kind: kind, From: from[k], Head: h, Base: b}
 		if !in.Base.judged(sec) {
-			if h == nil || !inChangedCode(*h, changes) {
+			switch {
+			case h == nil:
+				continue
+			case inChangedCode(*h, changes):
+				e.Class, e.Note = findings.New, "base not judged ("+sec+"); in changed code"
+			case in.Lenient:
+				e.Class, e.Note = findings.NewlyJudged, "base not judged ("+sec+")"
+			default:
 				continue // compared only where the change wrote the code
 			}
-			e.Class, e.Note = findings.New, "base not judged ("+sec+"); in changed code"
 		} else {
 			e.Class = findings.Classify(b, h)
 			if e.Class == "" {
@@ -245,13 +280,18 @@ func Classify(in Input) *Outcome {
 				e.Class, e.Note = findings.Worsened, "newly shadowed: the test exists on the base"
 			}
 		}
+		if e.Class == findings.New && kind == findings.Survivor && in.Defer != nil {
+			if why := in.Defer(e); why != "" {
+				e.Class, e.Note = Deferred, why
+			}
+		}
 		out.Entries = append(out.Entries, e)
 	}
 	if in.Base.judged("gaps") && in.Head.judged("gaps") {
 		out.Entries = append(out.Entries, scoreEntries(in.Base.Scores, in.Head.Scores, changes.Renames)...)
 	}
 	for i := range out.Entries {
-		finish(&out.Entries[i], in.Decisions, out.Worsened == "fail")
+		finish(&out.Entries[i], in.Decisions, out.Rules)
 		if out.Entries[i].Gates {
 			out.Regressions++
 		}
@@ -491,8 +531,8 @@ func scoreEntries(base, head map[string]Score, renames map[string]string) []Entr
 }
 
 // finish fills the display fields, applies decisions and decides whether
-// the entry gates.
-func finish(e *Entry, set *decisions.Set, failWorsened bool) {
+// the entry gates: its class's rule is "fail".
+func finish(e *Entry, set *decisions.Set, r config.FindingsGate) {
 	e.Short = e.Key.Short()
 	shown := e.Head
 	if shown == nil {
@@ -525,12 +565,13 @@ func finish(e *Entry, set *decisions.Set, failWorsened bool) {
 	if e.Accepted != nil {
 		return
 	}
-	e.Gates = e.Class == findings.New || (e.Class == findings.Worsened && failWorsened)
+	rule := map[findings.Status]string{findings.New: r.New, findings.Worsened: r.Worsened, findings.NewlyJudged: r.NewlyJudged}[e.Class]
+	e.Gates = rule == config.Fail
 }
 
 // classOrder is the report order of the classes.
-var classOrder = map[findings.Status]int{findings.New: 0, findings.NewlyJudged: 1, findings.Worsened: 2, findings.Fixed: 3,
-	findings.Improved: 4, findings.Unchanged: 5}
+var classOrder = map[findings.Status]int{findings.New: 0, findings.NewlyJudged: 1, Deferred: 2, findings.Worsened: 3, findings.Fixed: 4,
+	findings.Improved: 5, findings.Unchanged: 6}
 
 // sortEntries orders by class, then gating first, then kind (report
 // order), then worst value first, then key.
@@ -616,28 +657,32 @@ func totals(in Input) []Total {
 }
 
 // sections is every gate section not judged on a side. One-sided ones
-// block (exit 4): the two snapshots cannot be compared there. A section
-// neither side judged blocks only when gate.require names a missing layer.
+// block (exit 4): the two snapshots cannot be compared there (Lenient: the
+// head's are first-judged, and only gates.require blocks). A section
+// neither side judged blocks only when gates.require names a missing layer.
 func sections(in Input) []SectionState {
 	out := []SectionState{}
 	for _, sec := range GateSections {
 		bj, hj := in.Base.judged(sec), in.Head.judged(sec)
+		var njs []report.NotJudged
+		for _, nj := range in.Head.NotJudged {
+			if nj.Section == sec {
+				njs = append(njs, nj)
+			}
+		}
+		required := len(report.Required(njs, in.Require)) > 0
 		switch {
 		case bj && hj:
 		case !hj && bj:
-			out = append(out, SectionState{Section: sec, Side: "head", Reason: in.Head.reason(sec), Blocks: true})
+			out = append(out, SectionState{Section: sec, Side: "head", Reason: in.Head.reason(sec), Blocks: !in.Lenient || required})
+		case hj && !bj && in.Lenient:
+			out = append(out, SectionState{Section: sec, Side: "base", Reason: in.Base.reason(sec) +
+				"; head findings first-judged: new on changed lines, newly judged elsewhere"})
 		case hj && !bj:
 			out = append(out, SectionState{Section: sec, Side: "base", Reason: in.Base.reason(sec) +
 				"; only head findings in changed code were compared", Blocks: true})
 		default:
-			var njs []report.NotJudged
-			for _, nj := range in.Head.NotJudged {
-				if nj.Section == sec {
-					njs = append(njs, nj)
-				}
-			}
-			out = append(out, SectionState{Section: sec, Side: "both", Reason: in.Head.reason(sec),
-				Blocks: len(report.Required(njs, in.Require)) > 0})
+			out = append(out, SectionState{Section: sec, Side: "both", Reason: in.Head.reason(sec), Blocks: required})
 		}
 	}
 	return out

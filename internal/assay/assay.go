@@ -180,11 +180,11 @@ func scope(only []string) ([]string, error) {
 	return out, nil
 }
 
-// required is gate.require plus, for sections named with --only, the
+// required is gates.require plus, for sections named with --only, the
 // layers they missed: asking for a section by name requires its data
 // (shared with refine).
 func required(opts Options, njs []report.NotJudged) []string {
-	out := append([]string(nil), opts.Config.Gate.Require...)
+	out := append([]string(nil), opts.Config.Gates.Require...)
 	for _, nj := range njs {
 		if slices.Contains(opts.Only, nj.Section) {
 			for _, l := range nj.Missing {

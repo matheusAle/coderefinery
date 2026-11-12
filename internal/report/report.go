@@ -25,14 +25,14 @@ const (
 	ExitError     = 1 // usage, config, git or internal error
 	ExitCannot    = 2 // cannot measure: a test or build failed, no results, a tool missing
 	ExitGate      = 3 // gate failed: an unaccepted finding at/over threshold (diff: a regression)
-	ExitNotJudged = 4 // a layer listed in gate.require is missing or stale
+	ExitNotJudged = 4 // a layer listed in gates.require is missing or stale
 )
 
 // Exit maps what a command judged onto its exit code. reportOnly
 // (--report-only) always exits 0. Otherwise a finding that gates
 // (findings.Finding.Gates) and is not accepted is ExitGate; else a
 // not-judged section whose missing layers include one of require
-// (config gate.require) is ExitNotJudged; else ExitOK. A failed gate wins
+// (config gates.require) is ExitNotJudged; else ExitOK. A failed gate wins
 // over a missing layer: judging more could only add findings.
 func Exit(fs []findings.Finding, notJudged []NotJudged, require []string, reportOnly bool) int {
 	if reportOnly {

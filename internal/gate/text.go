@@ -1,9 +1,9 @@
-package diff
+package gate
 
-// The diff's text report: PR-friendly, the verdict first, then the totals
-// before → after, then one table per class (new, newly judged, worsened,
-// fixed, improved, accepted; unchanged as a count), then what was not
-// judged.
+// The ratchet's text: the totals before → after, then one table per class
+// (new, newly judged, deferred, worsened, fixed, improved, accepted;
+// unchanged as a count), then what was not judged. measure --gate prints
+// it under its gates block; diff (until R3) under its own header.
 
 import (
 	"fmt"
@@ -14,28 +14,10 @@ import (
 	"github.com/matheusAle/coderefinery/internal/report"
 )
 
-// WriteText prints r on w. verbose also lists the unchanged findings.
-func (r *Result) WriteText(w io.Writer, verbose bool) {
-	fmt.Fprintf(w, "diff · base %s (merge base %s", r.Ref, short(r.BaseCommit))
-	if r.BaseFrom != "" {
-		fmt.Fprintf(w, ", from %s", r.BaseFrom)
-	}
-	fmt.Fprint(w, ")")
-	if r.Head != nil {
-		tree := "tree " + report.ShortHash(r.Head.Tree)
-		if r.Head.Dirty {
-			tree += " (dirty)"
-		}
-		fmt.Fprintf(w, " → head %s", tree)
-	}
-	fmt.Fprintln(w)
-	o := r.Outcome
-	if o == nil {
-		fmt.Fprintf(w, "ratchet: NOT JUDGED · %s\n", r.Hint)
-		return
-	}
-	fmt.Fprintf(w, "ratchet: %s · %s\n", verdict(r.Exit, o), counts(o))
-
+// WriteTables prints o's totals, entries and sections not judged on w.
+// verbose also lists the unchanged findings and the sections neither side
+// judged.
+func (o *Outcome) WriteTables(w io.Writer, verbose bool) {
 	if len(o.Totals) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Totals (base → head)")
@@ -50,18 +32,16 @@ func (r *Result) WriteText(w io.Writer, verbose bool) {
 		}
 		writeRows(w, tb)
 	}
-	worsened := "reported, passes (ratchet.worsened=warn)"
-	if o.Worsened == "fail" {
-		worsened = "fails (ratchet.worsened=fail)"
-	}
 	var accepted []Entry
 	for _, c := range []struct {
 		class findings.Status
 		title string
 	}{
-		{findings.New, "New: fails the ratchet"},
-		{findings.NewlyJudged, "Newly judged: never judged on the base, on lines this change did not touch; reported, passes"},
-		{findings.Worsened, "Worsened: " + worsened},
+		{findings.New, "New: " + ruled(o.Rules.New, "new", "fails the ratchet")},
+		{findings.NewlyJudged, "Newly judged: never judged on the base, on lines this change did not touch; " +
+			ruled(o.Rules.NewlyJudged, "newly-judged", "")},
+		{Deferred, "Deferred: another suite covers the function in the baseline; judged by store merge, never fails this call"},
+		{findings.Worsened, "Worsened: " + ruled(o.Rules.Worsened, "worsened", "")},
 		{findings.Fixed, "Fixed: the floor moves when this merges"},
 		{findings.Improved, "Improved: still over, but better"},
 		{findings.Unchanged, "Unchanged: old debt, not this change's"},
@@ -105,7 +85,22 @@ func (r *Result) WriteText(w io.Writer, verbose bool) {
 	}
 }
 
-func verdict(exit int, o *Outcome) string {
+// ruled says what a class's rule does: "reported, passes
+// (gates.findings.worsened=warn)" or "fails (gates.findings.worsened=fail)";
+// fails replaces "fails" when given.
+func ruled(rule, key, fails string) string {
+	if rule == "fail" {
+		if fails != "" {
+			return fails
+		}
+		return "fails (gates.findings." + key + "=fail)"
+	}
+	return "reported, passes (gates.findings." + key + "=warn)"
+}
+
+// Verdict is the ratchet's word for exit: FAIL, NOT JUDGED or PASS (PASS
+// (--report-only) when an entry gates but the exit says otherwise).
+func (o *Outcome) Verdict(exit int) string {
 	switch exit {
 	case report.ExitGate:
 		return "FAIL"
@@ -118,9 +113,11 @@ func verdict(exit int, o *Outcome) string {
 	return "PASS"
 }
 
-func counts(o *Outcome) string {
+// Summary is the count of each class, "1 new · 2 fixed", or what says
+// there is nothing over a threshold.
+func (o *Outcome) Summary() string {
 	var parts []string
-	for _, c := range []findings.Status{findings.New, findings.NewlyJudged, findings.Worsened, findings.Fixed, findings.Improved,
+	for _, c := range []findings.Status{findings.New, findings.NewlyJudged, Deferred, findings.Worsened, findings.Fixed, findings.Improved,
 		findings.Unchanged} {
 		if n := o.Count(c); n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ReplaceAll(string(c), "-", " ")))
@@ -198,31 +195,26 @@ func writeRows(w io.Writer, tb *report.Table) {
 	fmt.Fprint(w, rest)
 }
 
-// Doc is the --json document: the shared envelope with the head snapshot,
-// the classified findings (Status = their class, or accepted) and, in
-// sections.ratchet, the base, the totals, every entry and the sections
-// not judged on either side.
-func (r *Result) Doc() *report.Doc {
-	doc := report.NewDoc("diff", r.Head)
-	doc.Sections["ratchet"] = r
-	doc.NotJudged = r.HeadNotJudged
-	if r.Outcome == nil {
-		return doc
-	}
-	for _, e := range r.Outcome.Entries {
+// Findings is the classified findings of the --json envelope: each
+// entry's head finding (its base one when fixed) with Status set to its
+// class, or accepted. A function's mutation score has no finding: it is in
+// the entries only.
+func (o *Outcome) Findings() []findings.Finding {
+	out := []findings.Finding{}
+	for _, e := range o.Entries {
 		f := e.Head
 		if f == nil {
 			f = e.Base
 		}
 		if f == nil {
-			continue // a function's mutation score: in sections.ratchet only
+			continue
 		}
 		c := *f
 		c.Status = e.Class
 		if e.Accepted != nil {
 			c.Status = findings.Accepted
 		}
-		doc.Findings = append(doc.Findings, c)
+		out = append(out, c)
 	}
-	return doc
+	return out
 }

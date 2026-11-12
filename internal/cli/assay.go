@@ -43,7 +43,7 @@ Flags:
   --report-only    exit 0 even with findings
 
 A section that could not be judged says why and which measure command adds the
-missing layer; gate.require turns that into exit 4.
+missing layer; gates.require turns that into exit 4.
 `
 
 func runAssay(ctx context.Context, c *Context) int {

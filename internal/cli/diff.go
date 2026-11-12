@@ -25,7 +25,7 @@ on what this change made worse. Old debt never blocks; every fix becomes the flo
              line it changed: new)
   worsened   over on both, worse here (CRAP up, mutation score of a
              function down, an existing test now shadowed)          reported; fails
-                                                                    with ratchet.worsened=fail
+                                                                    with gates.findings.worsened=fail
   fixed      over on the base, gone here                            passes; the floor moves
   improved   over on both, better here                              passes
   unchanged  over on both, the same                                 passes: old debt
@@ -49,7 +49,7 @@ Flags:
                           still judge the head); a base not in the store is not judged
   --report-only           exit 0 whatever the ratchet says
 
-Exit status: 0 pass; 3 a new finding (or a worsened one with ratchet.worsened=fail);
+Exit status: 0 pass; 3 a new finding (or a worsened one with gates.findings.worsened=fail);
 4 not judged: a gate section measured on one side only (the hint names the measure
 command), or the base could not be found with --no-measure.
 `

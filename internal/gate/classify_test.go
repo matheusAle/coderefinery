@@ -1,4 +1,4 @@
-package diff
+package gate
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/change"
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -90,7 +91,7 @@ func TestClassifyEachClassByKey(t *testing.T) {
 		t.Fatalf("crap total %+v", got)
 	}
 
-	o = Classify(Input{Base: base, Head: head, Worsened: "fail"})
+	o = Classify(Input{Base: base, Head: head, Rules: config.FindingsGate{Worsened: "fail"}})
 	want(t, o, report.ExitGate,
 		"unchanged crap:a.go#pkg/Same", "worsened crap:a.go#pkg/Worse gates", "improved crap:a.go#pkg/Better",
 		"fixed crap:a.go#pkg/Gone", "new crap:a.go#pkg/Fresh gates")
@@ -236,9 +237,9 @@ func TestClassifySurvivorsOfAFunctionTheBaseNeverMutated(t *testing.T) {
 	}
 
 	// Only the untouched line's survivor: it never fails, not even with
-	// ratchet.worsened=fail.
+	// gates.findings.worsened=fail.
 	head.Findings = head.Findings[1:2]
-	o = Classify(Input{Base: base, Head: head, Changes: changes, Worsened: "fail"})
+	o = Classify(Input{Base: base, Head: head, Changes: changes, Rules: config.FindingsGate{Worsened: "fail"}})
 	want(t, o, report.ExitOK, "newly-judged survivor:a.go#pkg/G#logical:||→&&#1")
 	if o.Regressions != 0 || o.Entries[0].Gates {
 		t.Fatalf("newly judged gates: %+v", o.Entries[0])
@@ -262,7 +263,7 @@ func TestClassifyDecisions(t *testing.T) {
 		crapAt(t, "a.go", "New", 40, 1, 9), crapAt(t, "a.go", "Expired", 40, 10, 19), crapAt(t, "new.go", "Moved", 30, 1, 9),
 	}}
 	changes := &change.Changes{Files: map[string]*change.File{}, Deleted: map[string]bool{}, Renames: map[string]string{"old.go": "new.go"}}
-	o := Classify(Input{Base: base, Head: head, Changes: changes, Decisions: set, Worsened: "fail"})
+	o := Classify(Input{Base: base, Head: head, Changes: changes, Decisions: set, Rules: config.FindingsGate{Worsened: "fail"}})
 	want(t, o, report.ExitGate,
 		"new crap:a.go#pkg/New accepted", "new crap:a.go#pkg/Expired gates",
 		"worsened crap:new.go#pkg/Moved accepted") // accepted under its old-path key
@@ -309,13 +310,13 @@ func TestClassifySectionsNotJudged(t *testing.T) {
 		t.Fatalf("gaps not judged %+v", nj)
 	}
 
-	// Neither side: reported, blocking only when gate.require names it.
+	// Neither side: reported, blocking only when gates.require names it.
 	both := Side{NotJudged: []report.NotJudged{missingMutants}}
 	if o = Classify(Input{Base: both, Head: both}); o.Exit != report.ExitOK || gapsOf(t, o).Side != "both" || gapsOf(t, o).Blocks {
 		t.Fatalf("both sides: exit %d %+v", o.Exit, gapsOf(t, o))
 	}
 	if o = Classify(Input{Base: both, Head: both, Require: []string{"mutants"}}); o.Exit != report.ExitNotJudged {
-		t.Fatalf("gate.require mutants: exit %d", o.Exit)
+		t.Fatalf("gates.require mutants: exit %d", o.Exit)
 	}
 }
 

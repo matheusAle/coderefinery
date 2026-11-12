@@ -137,7 +137,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if res.Shown, err = j.shown(); err != nil {
 		return nil, err
 	}
-	require := append([]string(nil), opts.Config.Gate.Require...)
+	require := append([]string(nil), opts.Config.Gates.Require...)
 	for name := range opts.Only {
 		for _, l := range needs[name] {
 			require = append(require, string(l))

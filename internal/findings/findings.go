@@ -326,7 +326,7 @@ type Status string
 // Statuses. Accepted is set by the diff when a decision covers the key.
 const (
 	New       Status = "new"       // over in head, absent or under in base: a regression
-	Worsened  Status = "worsened"  // over in both, head worse: ratchet.worsened decides
+	Worsened  Status = "worsened"  // over in both, head worse: gates.findings.worsened decides
 	Improved  Status = "improved"  // over in both, head better: still debt, but less
 	Unchanged Status = "unchanged" // over in both, same value: old debt
 	Fixed     Status = "fixed"     // over in base, absent or under in head: an improvement
