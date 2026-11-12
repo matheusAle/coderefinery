@@ -120,10 +120,17 @@ type TestIDs struct {
 // ID is how key reads in run r (a run of any layer of the snapshot).
 func (ids TestIDs) ID(r Run, key string) string {
 	if ids.shared[r.Module.Dir][key] {
-		return key + " @" + r.Suite.Name
+		return TestIDWithSuite(key, r.Suite.Name)
 	}
 	return key
 }
+
+// TestIDWithSuite is key with the " @<suite>" a collision appends (§7).
+func TestIDWithSuite(key, suite string) string { return key + " @" + suite }
+
+// BareTestID is id without the " @<suite>" a collision appended (§7); an id
+// that does not end in it reads as given.
+func BareTestID(id, suite string) string { return strings.TrimSuffix(id, " @"+suite) }
 
 // Shared is whether some key of the snapshot reads with its suite.
 func (ids TestIDs) Shared() bool { return len(ids.shared) > 0 }

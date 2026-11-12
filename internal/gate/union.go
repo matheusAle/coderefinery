@@ -412,7 +412,7 @@ func unmutatedTests(ctx context.Context, s *store.Store, runs []store.Run) (map[
 			return nil, err
 		}
 		for _, t := range tests {
-			out[t.Key], out[t.Key+" @"+r.Suite.Name] = true, true
+			out[t.Key], out[store.TestIDWithSuite(t.Key, r.Suite.Name)] = true, true
 		}
 	}
 	return out, nil

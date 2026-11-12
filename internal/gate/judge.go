@@ -396,8 +396,7 @@ func (j *judgement) scope(side *Side, tests map[string]bool) {
 func (j *judgement) inScope(f findings.Finding, tests map[string]bool) bool {
 	switch f.Kind {
 	case findings.ZeroKill, findings.Shadowed:
-		id := strings.TrimSuffix(f.Key.Subject(), "@"+j.o.Suite) // @suite on a collision (§7)
-		return tests[id]
+		return tests[store.BareTestID(f.Key.Subject(), j.o.Suite)]
 	}
 	for _, sp := range spans(f) {
 		if j.inProject(sp.file) {
@@ -443,7 +442,8 @@ func (j *judgement) deferSurvivor(e Entry) string {
 
 // coveredElsewhere names the first other non-e2e suite whose baseline
 // coverage hits a line of the head range [lo, hi] of path, mapped from the
-// base through the change set ("covered by apps/web unit in the
+// base through the change set (a covered line the change edited maps to its
+// new lines, so a changed line of a function covered elsewhere defers; "covered by apps/web unit in the
 // baseline"); "" when none does or there is no baseline snapshot.
 func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
 	if j.base == nil {
@@ -470,13 +470,15 @@ func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
 			continue
 		}
 		for _, l := range row.Hit.Ints() {
-			hl := l
+			hlo, hhi := l, l
 			if f != nil {
-				if hl, ok = f.MapLine(l); !ok {
+				// A baseline line the change edited stands for the edited head lines:
+				// the function stays covered elsewhere though its covered line changed.
+				if hlo, hhi, ok = f.MapSpan(l); !ok {
 					continue
 				}
 			}
-			if hl >= lo && hl <= hi {
+			if hlo <= hi && hhi >= lo {
 				return fmt.Sprintf("covered by %s %s in the baseline", r.Module.Dir, r.Suite.Name)
 			}
 		}

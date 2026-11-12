@@ -152,3 +152,27 @@ func TestReadChangesLeavesOutToolAndDependencyDirs(t *testing.T) {
 		t.Fatalf("only the project's own change: %v", paths)
 	}
 }
+
+func TestMapSpanStandsAModifiedLineForItsNewLines(t *testing.T) {
+	f := &File{Path: "calc.go", Hunks: []Hunk{{2, 0, 3, 2}, {10, 1, 12, 3}, {20, 3, 21, 0}}}
+	cases := []struct {
+		old, lo, hi int
+		ok          bool
+	}{
+		{1, 1, 1, true},    // before every hunk
+		{9, 11, 11, true},  // shifted by the insertion
+		{10, 12, 14, true}, // modified: its three new lines
+		{20, 0, 0, false},  // deleted outright
+		{25, 26, 26, true}, // shifted by insertion and deletion
+	}
+	for _, c := range cases {
+		lo, hi, ok := f.MapSpan(c.old)
+		if lo != c.lo || hi != c.hi || ok != c.ok {
+			t.Errorf("MapSpan(%d) = %d-%d, %v; want %d-%d, %v", c.old, lo, hi, ok, c.lo, c.hi, c.ok)
+		}
+	}
+	// smoke: MapSpan agrees with MapLine on unchanged lines
+	if n, _ := f.MapLine(1); n != 1 {
+		t.Errorf("MapLine(1) = %d", n)
+	}
+}

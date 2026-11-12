@@ -76,6 +76,22 @@ func (f *File) MapLine(old int) (int, bool) {
 	return old + shift, true
 }
 
+// MapSpan maps a base-side line onto the head lines it stands for: the line
+// itself when it is unchanged, the new lines of its hunk when it was
+// modified. ok is false when it was deleted outright (nothing stands for
+// it) or the whole file is new.
+func (f *File) MapSpan(old int) (lo, hi int, ok bool) {
+	if n, mapped := f.MapLine(old); mapped {
+		return n, n, true
+	}
+	for _, h := range f.Hunks {
+		if h.OldLines > 0 && h.NewLines > 0 && old >= h.OldStart && old < h.OldStart+h.OldLines {
+			return h.NewStart, h.NewStart + h.NewLines - 1, true
+		}
+	}
+	return 0, 0, false
+}
+
 // Changes is the change set between a base commit and the working tree.
 type Changes struct {
 	Base    string           // the base commit

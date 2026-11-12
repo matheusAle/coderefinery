@@ -353,6 +353,49 @@ func TestNotRunByAnySuiteIsListedAndNeverGates(t *testing.T) {
 	eqCall(t, "the list never changed an exit code", []int{assayCode, refineCode}, []int{assayCodeAfter, refineCodeAfter})
 }
 
+// A survivor on a CHANGED body line is deferred as well (§13.3 G3): the
+// baseline has no counterpart for line 16, but web covered toCents there, so
+// the function is covered elsewhere.
+func TestCoreDefersASurvivorOnAnEditedBodyLine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest and mutants")
+	}
+	pinAsdfNode(t)
+	root := copyWorkspace(t, "monorepo-js")
+	gitRoot(t, root)
+	testutil.Git(t, root, "branch", "-M", "main")
+	core := []string{"--project", "packages/core", "--suite", "unit"}
+	web := []string{"--project", "apps/web", "--suite", "unit"}
+	vitest := []string{"--", "npx", "vitest", "run"}
+	baseline := jobStore(t, "main.db")
+	callOK(t, root, withStore(baseline, append(append(append([]string{}, core...), "--mutants", "--min-timeout", "60"), vitest...)...)...)
+	callOK(t, root, withStore(baseline, append(append(append([]string{}, web...), vitest...), "--project", "unit")...)...)
+	for _, cmd := range []string{"assay", "refine"} {
+		if code, _, stderr := runCapture([]string{cmd, "--root", root, "--store", baseline, "--report-only"}, "v0.0.0-test"); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
+		}
+	}
+	testutil.Git(t, root, "checkout", "-q", "-b", "feature")
+	editLine(t, root, "packages/core/src/index.js", 16, "  return Math.round(n * 100); // whole cents")
+	commitAll(t, root, "toCents body comment")
+	a := jobStore(t, "core.db")
+	copyFile(t, baseline, a)
+	lines := []string{"--base", "main", "--mutants", "--lines", "16", "--min-timeout", "60"}
+
+	g := gateRun(t, root, withStore(a, append(append(append(append([]string{}, core...), "--gate", "--include-uncovered"), lines...), vitest...)...)...)
+	wantGateExit(t, g, 0)
+	var deferred []string
+	for _, e := range g.v.Ratchet.Entries {
+		if string(e.Class) == "deferred" {
+			deferred = append(deferred, string(e.Key)+" "+e.Note)
+		}
+	}
+	eqCall(t, "core's call defers the survivor on the edited line", deferred,
+		[]string{"survivor:packages/core/src/index.js#index/defn/toCents#arithmetic:*→/#0 covered by apps/web unit in the baseline"})
+	// smoke: the verdict says so in text and nothing failed
+	eqCall(t, "nothing fails", g.v.Ratchet.Regressions, 0)
+}
+
 // §9.2: core's (lib's) unit suite on main leaves toCents' `n * 100 -> n /
 // 100` alive only because it never runs it (--include-uncovered makes it
 // run and survive); web's unit suite kills it. The pull request changes

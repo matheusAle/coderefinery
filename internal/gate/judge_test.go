@@ -1,6 +1,10 @@
 package gate
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/findings"
+)
 
 // design-cli §2.7: 2 (cannot measure) wins over 3 (a gate failed), 3 over
 // 4 (not judged); without --gate the measure exit stands.
@@ -31,6 +35,28 @@ func TestExitTwoBeatsThreeBeatsFour(t *testing.T) {
 	for _, c := range cases {
 		if got := Exit(c.measured, c.v); got != c.want {
 			t.Errorf("%s: exit %d, want %d", c.what, got, c.want)
+		}
+	}
+}
+
+// design-monorepo §7: a test id that collides across suites reads
+// "<id> @<suite>"; its finding is in scope for its own suite's call only.
+func TestInScopeReadsATestIDWithItsSuite(t *testing.T) {
+	const id = "apps/web/test/price.test.js::priceInCents converts the price"
+	tests := map[string]bool{id: true, "apps/web/test/other.test.js::plain": true}
+	unit := &judgement{o: Options{Suite: "unit"}}
+	dom := &judgement{o: Options{Suite: "dom"}}
+	for _, kind := range []findings.Kind{findings.ZeroKill, findings.Shadowed} {
+		own := findings.Finding{Kind: kind, Key: findings.TestKey(kind, id+" @unit")}
+		plain := findings.Finding{Kind: kind, Key: findings.TestKey(kind, "apps/web/test/other.test.js::plain")}
+		if !unit.inScope(own, tests) {
+			t.Errorf("%s: the colliding test is out of scope for its own suite", kind)
+		}
+		if dom.inScope(own, tests) {
+			t.Errorf("%s: the colliding test is in scope for the other suite", kind)
+		}
+		if !unit.inScope(plain, tests) || !dom.inScope(plain, tests) {
+			t.Errorf("%s: a non-colliding id of the suite's tests is out of scope", kind)
 		}
 	}
 }
