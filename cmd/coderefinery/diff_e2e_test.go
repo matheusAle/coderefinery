@@ -202,7 +202,7 @@ func TestDiffNewOffenderFails(t *testing.T) {
 	if got := d.total("crap"); got != "0 → 1" {
 		t.Fatalf("crap total %s, want 0 → 1", got)
 	}
-	if d.r.BaseFrom != "store" { // a clean base: its assay and refine history lines say it was judged
+	if d.r.BaseFrom != "store" { // a clean base: the store says assay and refine judged it
 		t.Fatalf("base from %q, want store", d.r.BaseFrom)
 	}
 

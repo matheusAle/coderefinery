@@ -70,9 +70,10 @@ func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 	if f := funcs[ms[0].Func]; f.Form == "" || len(f.Digest) != 64 {
 		t.Fatalf("func rows carry the form and digest: %+v", f)
 	}
-	// measure's history line (--record) totals the mutants layer: 6 of 7 killed.
-	if h := historyFile(t, root); len(h) != 1 || h[0].Event != "measure" || h[0].Totals["mutants"] != 7 || h[0].Totals["killed"] != 6 ||
-		h[0].Totals["survived"] != 1 || h[0].Totals["uncovered"] != 0 || h[0].Totals["score"] != 85.7 || h[0].Totals["tests"] != 8 ||
+	// measure's record line (--record) carries the mutants layer: 6 of 7 killed.
+	if h := historyFile(t, root); len(h) != 1 || h[0].Event != "record" || h[0].Suite != "test" || h[0].Metrics["mutants"] != 7 || h[0].Metrics["killed"] != 6 ||
+		h[0].Metrics["survived"] != 1 || h[0].Metrics["uncovered"] != 0 || h[0].Metrics["score"] != 85.7 || h[0].Metrics["tests"] != 8 ||
+		h[0].Totals["score"] != 85.7 ||
 		!reflect.DeepEqual(h[0].Layers, []string{"coverage", "footprints", "mutants", "results"}) {
 		t.Fatalf("history = %+v", h)
 	}

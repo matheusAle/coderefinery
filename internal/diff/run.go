@@ -299,32 +299,12 @@ func cleanSnapshot(ctx context.Context, s *store.Store, commit string) (store.Sn
 	return store.Snapshot{}, false, nil
 }
 
-// assayedAndRefined reports whether both judging layers ran on snap: a
-// history line of each for its (commit, tree), or stored rows of each.
+// assayedAndRefined reports whether both judging layers ran on snap: the
+// store says which layers wrote findings for it.
 func assayedAndRefined(ctx context.Context, s *store.Store, snap store.Snapshot) (bool, error) {
-	ran := map[findings.Layer]bool{}
-	lines, err := s.History(ctx)
+	ran, err := s.JudgedLayers(ctx, snap.ID)
 	if err != nil {
 		return false, err
-	}
-	for _, l := range lines {
-		if l.Commit == snap.Commit && l.Tree == snap.Tree && (l.Event == history.Assay || l.Event == history.Refine) {
-			ran[findings.Layer(l.Event)] = true // the event names are the layers'
-		}
-	}
-	fs, err := s.Findings(ctx, snap.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, f := range fs {
-		ran[f.Layer] = true
-	}
-	njs, err := s.NotJudged(ctx, snap.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, nj := range njs {
-		ran[nj.Layer] = true
 	}
 	return ran[findings.Assay] && ran[findings.Refine], nil
 }

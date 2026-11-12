@@ -147,7 +147,11 @@ func (d *decide) load(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		d.judged = judgedKinds(fs, njs)
+		ran, err := d.s.JudgedLayers(ctx, snap.ID)
+		if err != nil {
+			return err
+		}
+		d.judged = judgedKinds(ran, njs)
 	}
 	d.set, err = decisions.Load(ctx, d.s, d.now)
 	return err
@@ -331,17 +335,10 @@ func (d *decide) stale() ([]decisions.Entry, error) {
 	return d.set.Stale(current, d.judged), nil
 }
 
-// judgedKinds is the finding kinds a snapshot's stored rows say were
-// judged: a layer that stored any finding or not-judged row ran, and each
-// of its kinds counts unless a not-judged section of that layer writes it.
-func judgedKinds(fs []findings.Finding, njs []store.NotJudged) map[findings.Kind]bool {
-	ran := map[findings.Layer]bool{}
-	for _, f := range fs {
-		ran[f.Layer] = true
-	}
-	for _, nj := range njs {
-		ran[nj.Layer] = true
-	}
+// judgedKinds is the finding kinds a snapshot's store says were judged:
+// each kind of a layer that ran counts unless a not-judged section of that
+// layer writes it.
+func judgedKinds(ran map[findings.Layer]bool, njs []store.NotJudged) map[findings.Kind]bool {
 	missing := map[findings.Kind]bool{}
 	for _, nj := range njs {
 		sections := assay.SectionKinds()
