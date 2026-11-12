@@ -463,7 +463,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	}
 	if opts.PlanOnly {
 		if opts.Mutants != "" {
-			sites, err := planSites(opts, j)
+			sites, err := planSites(ctx, s, opts, j)
 			if err != nil {
 				return mr, err
 			}
@@ -499,12 +499,16 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 
 // planSites is the module's mutation sites, restricted to --lines,
 // grouped by file and function in source order.
-func planSites(opts Options, j *job) (*SitesPlan, error) {
+func planSites(ctx context.Context, s *store.Store, opts Options, j *job) (*SitesPlan, error) {
 	if opts.Sites == nil {
 		return nil, errors.New("--mutants --plan: the mutation engine is not wired into measure")
 	}
+	files, err := plannedSiteFiles(ctx, s, opts, j)
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	for _, f := range j.env.Module.Files {
+	for _, f := range files {
 		paths = append(paths, rel(opts.Root, f))
 	}
 	sites, err := opts.Sites(opts.Root, paths, !opts.Config.Mutants.React)
@@ -785,13 +789,6 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				return err
 			}
 		}
-		fs := newFiles(tree)
-		for _, f := range j.env.Module.Files {
-			p := rel(opts.Root, f)
-			if fi := fs.info(p); fi.err == nil {
-				req.Files = append(req.Files, SourceFile{Path: p, Blob: fi.blob})
-			}
-		}
 		for _, l := range mr.Layers {
 			switch l.Layer {
 			case store.Results:
@@ -800,6 +797,17 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				req.Coverage = l.Run
 			case store.Footprints:
 				req.Footprints = l.Run
+			}
+		}
+		files, err := siteFiles(ctx, s, opts, j, req.Coverage)
+		if err != nil {
+			return err
+		}
+		fs := newFiles(tree)
+		for _, f := range files {
+			p := rel(opts.Root, f)
+			if fi := fs.info(p); fi.err == nil {
+				req.Files = append(req.Files, SourceFile{Path: p, Blob: fi.blob})
 			}
 		}
 		res, err := opts.Mutator(ctx, s, req)
