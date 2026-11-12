@@ -303,6 +303,40 @@ func TestOnlyCoveredByE2eIsListed(t *testing.T) {
 	}
 }
 
+// design-monorepo §8.4: the dependents named are the suites that run the
+// function. api's integration suite runs round2 of the same file (and its
+// def lines on import) but not to_cents' body, so only api unit is named.
+func TestDependentsOnlyNamesTheSuitesThatRunTheFunction(t *testing.T) {
+	w := monoWorld(t)
+	seed(t, w,
+		suiteRun{project: "core", name: "unit", tests: []store.Test{pyTest("core/tests/test_core.py", "test_x")},
+			cov: &covRows{hit: []int{1, 2, 3, 4, 6, 9, 10, 13, 17}, taken: []string{"2>3", "2>4", "4>6"}}},
+		suiteRun{project: "api", name: "unit", tests: []store.Test{pyTest("api/tests/test_price.py", "test_y")},
+			cov: &covRows{hit: []int{1, 2, 4, 5, 6, 9, 10, 13, 14, 17}, taken: []string{"2>4", "4>5", "4>6"}}},
+		suiteRun{project: "api", name: "integration", kind: store.KindIntegration, tests: []store.Test{pyTest("api/tests/test_checkout.py", "test_z")},
+			cov: &covRows{hit: []int{1, 9, 10, 13, 17}}},
+	)
+	res := run(t, w, nil)
+	if got, want := gapTexts(t, res, findings.DependentsOnly), []string{
+		"mcore/to_cents: tested by dependents only: core to_cents ← api unit: push a test down into core"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("dependents only %v, want %v", got, want)
+	}
+	// smoke: one finding, whose detail names the one dependent suite
+	var d struct {
+		Dependents []string `json:"dependents"`
+	}
+	for _, f := range res.Findings {
+		if f.Kind == findings.DependentsOnly {
+			if err := json.Unmarshal(f.Detail, &d); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !reflect.DeepEqual(d.Dependents, []string{"api unit"}) || res.Sections[Gaps].(map[string]any)["dependents_only"] != 1 {
+		t.Errorf("detail %v, section %v", d.Dependents, res.Sections[Gaps])
+	}
+}
+
 // design-tests §4, design-monorepo §2: a suite's declared kind is the
 // level of each of its tests, over the path rule and fan-out inference;
 // without one the level stays inferred. Both suites kill clamp's mutant:

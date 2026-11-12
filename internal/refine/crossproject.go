@@ -65,7 +65,8 @@ func (j *judge) crossRows() (rows []gapRow, e2eOnly, depOnly int) {
 	e2eHit, e2eBy := map[string]store.Bits{}, map[string][]string{}
 	type side struct {
 		hit    store.Bits
-		suites []string
+		suites []string              // the project's suites that hit the file, in run order
+		bySuit map[string]store.Bits // suite label -> its hits in the file
 	}
 	byProject := map[string]map[string]*side{} // path -> project -> its suites' hits
 	for _, rc := range j.d.covRuns {
@@ -89,7 +90,11 @@ func (j *judge) crossRows() (rows []gapRow, e2eOnly, depOnly int) {
 			}
 			s.hit = store.Or(s.hit, c.hit)
 			if c.hit.Count() > 0 {
+				if s.bySuit == nil {
+					s.bySuit = map[string]store.Bits{}
+				}
 				s.suites = appendOnce(s.suites, rc.label())
+				s.bySuit[rc.label()] = store.Or(s.bySuit[rc.label()], c.hit)
 			}
 		}
 	}
@@ -127,8 +132,14 @@ func (j *judge) crossRows() (rows []gapRow, e2eOnly, depOnly int) {
 			}
 			var dependents []string
 			for _, other := range sortedKeys(byProject[p]) {
-				if s := byProject[p][other]; other != project && store.Any(f.body, s.hit) {
-					dependents = append(dependents, s.suites...)
+				if other == project {
+					continue
+				}
+				s := byProject[p][other]
+				for _, suite := range s.suites { // the suites that run the function, not only its file
+					if store.Any(f.body, s.bySuit[suite]) {
+						dependents = append(dependents, suite)
+					}
 				}
 			}
 			if len(dependents) > 0 {
