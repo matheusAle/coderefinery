@@ -14,6 +14,7 @@ package refine
 // its only line.
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -191,4 +192,27 @@ func appendOnce(list []string, s string) []string {
 		return list
 	}
 	return append(list, s)
+}
+
+// across names both projects of a footprint finding whose test and
+// dependency belong to different projects (design-monorepo §8.4): "only
+// guard: packages/core clamp ← apps/web test/price.test.js", and adds
+// "projects" (the dependency's, the test's) to its detail. Within one
+// project the finding is unchanged.
+func (j *judge) across(what, file, function, test string, finding any) (string, any) {
+	testFile := j.caseFile(test)
+	dep, own := assay.ProjectOf(file, j.d.projects), assay.ProjectOf(testFile, j.d.projects)
+	if dep == own || testFile == "" {
+		return what, finding
+	}
+	name := function
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	var d map[string]any
+	if err := json.Unmarshal(detail(finding), &d); err != nil {
+		panic(err) // detail is a JSON object of plain fields
+	}
+	d["projects"] = []string{dep, own}
+	return fmt.Sprintf("%s: %s %s ← %s %s", what, dep, name, own, strings.TrimPrefix(testFile, own+"/")), d
 }

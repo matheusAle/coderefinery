@@ -642,14 +642,16 @@ func (j *judge) footprints() error {
 		return nil
 	}
 	for _, f := range rep.Retested {
+		what, d := j.across("re-tested dependency", f.File, f.Function, f.Test, f)
 		if err := add(findings.AdviceKey(findings.Retested, f.Test+"|"+f.File+"#"+f.Function), f.File, []string{f.Test},
-			"re-tested dependency", f.Line(), f); err != nil {
+			what, f.Line(), d); err != nil {
 			return err
 		}
 	}
 	for _, f := range rep.OnlyGuard {
+		what, d := j.across("only guard", f.File, f.Function, f.Test, f)
 		if err := add(findings.AdviceKey(findings.OnlyGuard, f.Test+"|"+f.File+"#"+f.Function), f.File, []string{f.Test},
-			"only guard", f.Line(), f); err != nil {
+			what, f.Line(), d); err != nil {
 			return err
 		}
 	}

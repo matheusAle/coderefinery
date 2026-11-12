@@ -12,6 +12,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -372,4 +373,26 @@ func TestCoverageIgnorePragmaIsAFinding(t *testing.T) {
 	if f.Severity != findings.Advice || f.Line != 17 || string(f.Detail) != `{"lines":2,"pragma":"# pragma: no cover"}` {
 		t.Errorf("finding %+v %s", f, f.Detail)
 	}
+}
+
+// design-monorepo §8.4: a footprint finding whose test and dependency are
+// in different projects names both; within one project it is unchanged.
+func TestFootprintAdviceAcrossProjectsNamesBoth(t *testing.T) {
+	j := &judge{d: &data{projects: []string{"apps/web", "packages/core"}},
+		testFile: map[string]string{"web": "apps/web/test/price.test.js", "core": "packages/core/test/core.test.js"}}
+	g := footprint.OnlyGuard{Test: "web", Function: "index/clamp", File: "packages/core/src/index.js", Mutants: []string{"m1"}}
+	what, d := j.across("only guard", g.File, g.Function, g.Test, g)
+	eq := func(what string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %#v\nwant %#v", what, got, want)
+		}
+	}
+	eq("text", what, "only guard: packages/core clamp ← apps/web test/price.test.js")
+	m := d.(map[string]any)
+	eq("detail", []any{m["projects"], m["Test"], m["File"]}, []any{[]string{"packages/core", "apps/web"}, "web", "packages/core/src/index.js"})
+	// smoke: core's own test on core is no cross-project finding
+	g.Test = "core"
+	what, d = j.across("re-tested dependency", g.File, g.Function, g.Test, g)
+	eq("same project", []any{what, d}, []any{"re-tested dependency", any(g)})
 }
