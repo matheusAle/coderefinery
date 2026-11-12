@@ -321,3 +321,19 @@ func eqWrap[T any](t *testing.T, what string, got, want T) {
 		t.Fatalf("%s\n got %#v\nwant %#v", what, got, want)
 	}
 }
+
+// Jest only instruments files under its working dir: a call from a project
+// dir notes it when other projects have JS/TS source outside it.
+func TestJestCallNotesThatItCoversOnlyFilesUnderItsDir(t *testing.T) {
+	const note = "jest covers only files under apps/web: run it from the workspace root with --selectProjects to cover other projects"
+	files := map[string]string{"jest.config.js": "module.exports = {};\n", "apps/web/jest.config.js": "module.exports = {};\n",
+		"apps/web/src/price.js": "exports.p = 1;\n", "packages/core/src/clamp.js": "exports.c = 1;\n", "packages/core/vitest.config.ts": "export default {};\n"}
+	root, dir := jsProject(t, "apps/web", jestPackages, files)
+	web := prepared(t, call(t, root, dir, "npx jest"), runner.Level{Coverage: true}, runner.Selection{})
+	eqWrap(t, "from a project dir with another project's source", web.Note, note)
+	eqWrap(t, "results only: no coverage, no note", prepared(t, call(t, root, dir, "npx jest"), runner.Level{}, runner.Selection{}).Note, "")
+	eqWrap(t, "from the workspace root", prepared(t, call(t, root, root, "npx jest --selectProjects web"), runner.Level{Coverage: true}, runner.Selection{}).Note, "")
+	// only a runner config outside the dir: nothing to reach
+	lone, loneDir := jsProject(t, "apps/web", jestPackages, map[string]string{"apps/web/src/price.js": "exports.p = 1;\n", "packages/core/vitest.config.ts": "export default {};\n"})
+	eqWrap(t, "no source of another project", prepared(t, call(t, lone, loneDir, "npx jest"), runner.Level{Coverage: true}, runner.Selection{}).Note, "")
+}
