@@ -2,6 +2,7 @@ package testrun
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,12 +26,46 @@ func nodeModuleProject(t *testing.T, script string, packages map[string]string, 
 	return root, module{language: "typescript", dir: root, files: []string{src}}
 }
 
-func TestJestFootprintsAddTheHookAfterTheUsersSetupFiles(t *testing.T) {
+// A JavaScript config, or none, is wrapped by a generated config that puts
+// the hook last in every project's setupFilesAfterEnv (no jest --showConfig).
+func TestJestFootprintsPutTheHookInTheGeneratedConfig(t *testing.T) {
+	root, m := nodeModuleProject(t, "jest --ci", map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"},
+		map[string]string{"node_modules/.bin/jest": "#!/bin/sh\nexit 1\n"})
+	p := preparedPlan(t, root, m, Options{Footprints: true})
+	setup := filepath.Join(p.out, "footprints", "setup.jest.cjs")
+	config := filepath.Join(p.out, "jest.config.cjs")
+	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
+		t.Fatalf("plan: hint %q, %d steps", p.hint, len(p.steps))
+	}
+	argv := strings.Join(p.steps[0].argv, " ")
+	if !strings.HasPrefix(argv, "npm test -- --ci --reporters=default --reporters=jest-junit --coverage ") ||
+		!strings.HasSuffix(argv, " --config="+config) || strings.Contains(argv, "setupFilesAfterEnv") {
+		t.Errorf("jest argv: %s", argv)
+	}
+	generated := testutil.ReadFile(t, config)
+	for _, want := range []string{"const USER = \"\";", "const SETUP = " + strconv.Quote(setup) + ";", `coverageProvider: "babel"`} {
+		if !strings.Contains(generated, want) {
+			t.Errorf("generated config lacks %q", want)
+		}
+	}
+	if !discover.IsFile(setup) || !discover.IsFile(filepath.Join(p.out, "footprints", "v8_convert.mjs")) || discover.Exists(filepath.Join(root, "jest.config.js")) {
+		t.Error("the hook is written under .coderefinery/work, the project is untouched")
+	}
+	// smoke: without the flag the config wraps the user's without a hook
+	plain := preparedPlan(t, root, m, Options{})
+	if plain.footprints != nil || !strings.Contains(testutil.ReadFile(t, config), "const SETUP = \"\";") {
+		t.Errorf("plain plan changed: %v", plain.steps[0].argv)
+	}
+}
+
+// A TypeScript config cannot be loaded by the generated one: the hook goes
+// on the command line after the user's setup files, read from --showConfig.
+func TestJestFootprintsWithATypeScriptConfigAddTheHookAfterTheUsersSetupFiles(t *testing.T) {
 	show := `#!/bin/sh
-echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js"]}]}'
+echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js"],"testPathIgnorePatterns":["/node_modules/"]}]}'
 `
 	root, m := nodeModuleProject(t, "jest --ci", map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"},
-		map[string]string{"node_modules/.bin/jest": show})
+		map[string]string{"node_modules/.bin/jest": show, "jest.config.ts": "export default {};\n"})
 	p := preparedPlan(t, root, m, Options{Footprints: true})
 	setup := filepath.Join(p.out, "footprints", "setup.jest.cjs")
 	if p.hint != "" || p.footprints == nil || len(p.steps) != 1 {
@@ -38,22 +73,23 @@ echo '{"configs":[{"setupFiles":["/u/env.js"],"setupFilesAfterEnv":["/u/after.js
 	}
 	argv := strings.Join(p.steps[0].argv, " ")
 	if !strings.HasPrefix(argv, "npm test -- --ci --reporters=default --reporters=jest-junit --coverage ") ||
-		!strings.HasSuffix(argv, " --coverageProvider=babel --setupFilesAfterEnv /u/after.js --setupFilesAfterEnv "+setup) {
+		!strings.HasSuffix(argv, ` --testPathIgnorePatterns=/node_modules/ --testPathIgnorePatterns=<rootDir>/\.coderefinery/`+
+			" --coverageProvider=babel --setupFilesAfterEnv /u/after.js --setupFilesAfterEnv "+setup) {
 		t.Errorf("jest argv: %s", argv)
 	}
-	if !discover.IsFile(setup) || !discover.IsFile(filepath.Join(p.out, "footprints", "v8_convert.mjs")) || discover.Exists(filepath.Join(root, "jest.config.js")) {
-		t.Error("the hook is written under .coderefinery/work, the project is untouched")
+	if discover.Exists(filepath.Join(p.out, "jest.config.cjs")) {
+		t.Error("a TypeScript config got a generated config")
 	}
-	// smoke: without the flag the plan is today's
+	// smoke: without the flag only the ignore list is added
 	plain := preparedPlan(t, root, m, Options{})
 	if plain.footprints != nil || strings.Contains(strings.Join(plain.steps[0].argv, " "), "setupFilesAfterEnv") {
 		t.Errorf("plain plan changed: %v", plain.steps[0].argv)
 	}
 }
 
-func TestJestFootprintsNeedOneJestConfig(t *testing.T) {
+func TestJestFootprintsWithATypeScriptConfigNeedOneJestProject(t *testing.T) {
 	root, m := nodeModuleProject(t, "jest", map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"},
-		map[string]string{"node_modules/.bin/jest": "#!/bin/sh\necho '{\"configs\":[{},{}]}'\n"})
+		map[string]string{"node_modules/.bin/jest": "#!/bin/sh\necho '{\"configs\":[{},{}]}'\n", "jest.config.ts": "export default {};\n"})
 	if p := preparedPlan(t, root, m, Options{Footprints: true}); p.hint != "cannot set up per-test footprints: Jest projects (2 configs) are not supported" {
 		t.Errorf("hint %q", p.hint)
 	}

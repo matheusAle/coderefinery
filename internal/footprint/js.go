@@ -38,9 +38,17 @@ type JSFiles struct {
 
 // NewJSFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
 func NewJSFiles(out string) JSFiles {
-	cov := filepath.Join(out, "coverage")
-	return JSFiles{Dir: filepath.Join(out, "footprints"), Raw: filepath.Join(cov, "pertest"),
-		Converted: filepath.Join(cov, "pertest-istanbul"), Fallback: filepath.Join(cov, "pertest-fallback")}
+	return jsFilesIn(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
+}
+
+// JSFilesAt lays every file out under dir (a wrapped call's, outside the
+// coverage dir a runner may empty).
+func JSFilesAt(dir string) JSFiles { return jsFilesIn(dir, dir) }
+
+// jsFilesIn puts the generated files in dir and the hooks' outputs in out.
+func jsFilesIn(dir, out string) JSFiles {
+	return JSFiles{Dir: dir, Raw: filepath.Join(out, "pertest"),
+		Converted: filepath.Join(out, "pertest-istanbul"), Fallback: filepath.Join(out, "pertest-fallback")}
 }
 
 // Stale is the collector's previous outputs (globs), removed before a run.
