@@ -236,6 +236,7 @@ func wrapMaven(p *plan, root string, argv []string, noCov, footprints bool, test
 			p.cleanup = append(p.cleanup, filepath.Join(m, mavenJacocoXML))
 		}
 	}
+	p.note = joinNote(p.note, mavenShadowNote(root, reactor, argv))
 	files := footprint.JavaFilesAt(filepath.Join(p.out, "footprints"), p.covDir())
 	args, report := mavenArgs(p, root, reactor, argv, noCov, footprints, files, exec)
 	p.steps = []step{{argv: append(args, mavenSelectArgs(tests, reachesIntegrationTests(argv))...)}}
