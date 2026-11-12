@@ -25,6 +25,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/lang"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
 // rustSource is one parsed .rs file.
@@ -174,6 +175,7 @@ type rustScope struct {
 	module  []string
 	aliases map[string][]string // name -> path (unresolved)
 	globs   [][]string
+	crates  map[string]bool // other crates of the repo: a path headed by one is absolute
 }
 
 // addUse records one use tree under prefix.
@@ -228,6 +230,9 @@ func (s *rustScope) resolve(path []string, crateName string, depth int) []string
 	case crateName:
 		return path
 	}
+	if _, aliased := s.aliases[head]; !aliased && s.crates[head] {
+		return path
+	}
 	if alias, ok := s.aliases[head]; ok && !(len(alias) == 1 && alias[0] == head) {
 		return s.resolve(append(append([]string{}, alias...), rest...), crateName, depth+1)
 	}
@@ -243,6 +248,7 @@ type rustTargets struct {
 	funcs     []*Func                // every function crap scores under the crate's src/
 	parsed    map[string]*rustSource // test files, parsed once
 	reexports map[string][]string    // "crate::m::Name" -> the path a `pub use` in module m names
+	crates    map[string]bool        // the other crates below the root, by crate name
 }
 
 func (t *rustTargets) parse(root, rel string) *rustSource {
@@ -257,11 +263,36 @@ func (t *rustTargets) parse(root, rel string) *rustSource {
 func newRustTargets(ix *index, root, moduleRel string) *rustTargets {
 	dir := filepath.Join(root, filepath.FromSlash(moduleRel))
 	name, _, _ := crap.RustCrateName(filepath.Join(dir, "Cargo.toml"))
-	t := &rustTargets{ix: ix, root: root, moduleRel: moduleRel, crateName: name, parsed: map[string]*rustSource{}}
+	t := &rustTargets{ix: ix, root: root, moduleRel: moduleRel, crateName: name, parsed: map[string]*rustSource{},
+		crates: map[string]bool{}, reexports: map[string][]string{}}
+	// the other crates below the root: a test calls what its dependencies
+	// export by crate name (design-monorepo §8.3)
+	others := map[string]string{} // crate name -> dir
+	for pkg, rel := range testresult.RustPackageDirs(discover.Resolve(root)) {
+		if other := strings.ReplaceAll(pkg, "-", "_"); other != name {
+			t.crates[other] = true
+			others[other] = filepath.Join(root, filepath.FromSlash(rel))
+		}
+	}
+	t.addCrate(dir, name)
+	names := make([]string, 0, len(others))
+	for other := range others {
+		names = append(names, other)
+	}
+	sort.Strings(names)
+	for _, other := range names {
+		t.addCrate(others[other], other)
+	}
+	return t
+}
+
+// addCrate adds the functions of the crate at dir (named name) and its
+// `pub use` table to the targets.
+func (t *rustTargets) addCrate(dir, name string) {
 	var rels []string
 	_ = filepath.WalkDir(filepath.Join(dir, "src"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".rs") {
-			if rel, ok := discover.RelativeTo(path, discover.Resolve(root)); ok {
+			if rel, ok := discover.RelativeTo(path, discover.Resolve(t.root)); ok {
 				rels = append(rels, rel)
 			}
 		}
@@ -269,19 +300,20 @@ func newRustTargets(ix *index, root, moduleRel string) *rustTargets {
 	})
 	sort.Strings(rels)
 	for _, rel := range rels {
-		if sf := ix.file(rel); sf != nil {
+		if sf := t.ix.file(rel); sf != nil {
 			t.funcs = append(t.funcs, sf.funcs...)
 		}
 	}
-	t.reexports = rustReexports(root, dir, name, rels)
-	return t
+	for k, v := range rustReexports(t.root, dir, name, rels, t.crates) {
+		t.reexports[k] = v
+	}
 }
 
 // rustReexports is the crate's `pub use` table (bug 7 of docs/design-cli.md
 // §6): per module file of src/ (lib.rs/main.rs the crate root, a.rs and
 // a/mod.rs module a), each name a top-level `pub use` (pub(crate) too)
 // brings in, with the path it names resolved from that module.
-func rustReexports(root, dir, crateName string, rels []string) map[string][]string {
+func rustReexports(root, dir, crateName string, rels []string, crates map[string]bool) map[string][]string {
 	out := map[string][]string{}
 	srcRel, _ := discover.RelativeTo(filepath.Join(dir, "src"), discover.Resolve(root))
 	for _, rel := range rels {
@@ -311,12 +343,12 @@ func rustReexports(root, dir, crateName string, rels []string) map[string][]stri
 			if arg == nil {
 				continue
 			}
-			scope := &rustScope{module: module, aliases: map[string][]string{}}
+			scope := &rustScope{module: module, aliases: map[string][]string{}, crates: crates}
 			scope.addUse(arg, file.src, nil)
 			for name, path := range scope.aliases {
 				// `use a::b` paths are crate-relative in edition 2018+ only through crate::/self::/super::
 				full := scope.resolve(path, crateName, 0)
-				if len(path) > 0 && path[0] != "crate" && path[0] != "self" && path[0] != "super" && path[0] != crateName {
+				if len(path) > 0 && path[0] != "crate" && path[0] != "self" && path[0] != "super" && path[0] != crateName && !crates[path[0]] {
 					full = append(append([]string{}, module...), path...)
 				}
 				out[strings.Join(append(append([]string{}, module...), name), "::")] = full
@@ -378,7 +410,7 @@ func (t *rustTargets) of(binary, name string) []Target {
 	if test == nil {
 		return nil
 	}
-	scope := &rustScope{module: test.module, aliases: map[string][]string{}}
+	scope := &rustScope{module: test.module, aliases: map[string][]string{}, crates: t.crates}
 	for _, n := range test.scope.Children {
 		if n.Type == "use_declaration" {
 			if arg := n.ChildByFieldName("argument"); arg != nil {
