@@ -51,10 +51,9 @@ def in_setup(label):
 def relative(path, base):
     if not os.path.isabs(path):
         path = os.path.join(base, path)
-    rel = os.path.relpath(os.path.realpath(path), base)
-    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
-        return None
-    return rel.replace(os.sep, "/")
+    # files of other projects of the repo come back as ../core/src/x.py: the
+    # reader decides what lies inside the repo
+    return os.path.relpath(os.path.realpath(path), base).replace(os.sep, "/")
 
 
 def numbits_lines(blob):

@@ -303,7 +303,7 @@ func TestMeasurePlanRunsNothingAndCreatesNoStore(t *testing.T) {
 	if code != 0 || strings.Contains(stderr, "test session starts") {
 		t.Fatalf("exit %d\n%s", code, stderr)
 	}
-	for _, want := range []string{". test: pytest (behind .venv/bin/python -m): would run", "--cov=src --cov-branch --cov-context=test", "-p coderefinery_targets"} {
+	for _, want := range []string{". test: pytest (behind .venv/bin/python -m): would run", "--cov=" + filepath.Join(root, "src", "shop") + " --cov-branch --cov-context=test", "-p coderefinery_targets"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("plan lacks %q:\n%s", want, stdout)
 		}

@@ -268,12 +268,24 @@ func BuildPython(root, moduleDir, coverageJSON, py string, f PythonFiles) (*Doc,
 	if module != "." {
 		prefix = module + "/"
 	}
+	// repoPath is a report or helper key as a repo-relative path: coverage.py
+	// keys files below the run's directory relative to it and the rest by
+	// absolute path, the helper's are relative to the run's directory
+	// (../core/src/x.py); a file outside the repo is not the repo's.
+	repoPath := func(key string) (string, bool) {
+		abs := key
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(dirAbs, filepath.FromSlash(key))
+		}
+		rel, ok := discover.RelativeTo(discover.Resolve(abs), rootAbs)
+		return rel, ok && rel != "."
+	}
 	doc := &Doc{Format: Format, Language: "python", Module: module, Tool: "coverage.py " + report.Meta.Version + " (pytest-cov contexts)",
 		Granularity: gran, Targets: TargetFunction, Files: map[string]*File{}, Tests: map[string]*Test{}, Note: note}
 	lines, arcs := map[string]map[int]bool{}, map[string]map[string]bool{}
 	for path, rec := range report.Files {
-		rel := prefix + path
-		if discover.IsTestFile(rel) {
+		rel, ok := repoPath(path)
+		if !ok || discover.IsTestFile(rel) {
 			continue
 		}
 		file := &File{Lines: append(append([]int(nil), rec.ExecutedLines...), rec.MissingLines...)}
@@ -298,8 +310,8 @@ func BuildPython(root, moduleDir, coverageJSON, py string, f PythonFiles) (*Doc,
 	for nodeID, files := range tests {
 		t := &Test{Covered: map[string]*Covered{}}
 		for path, ctx := range files {
-			rel := prefix + path
-			if doc.Files[rel] == nil {
+			rel, ok := repoPath(path)
+			if !ok || doc.Files[rel] == nil {
 				continue
 			}
 			c := &Covered{Lines: []int{}, Units: []string{}}
@@ -342,11 +354,11 @@ func BuildPython(root, moduleDir, coverageJSON, py string, f PythonFiles) (*Doc,
 		}
 		seen := map[Target]bool{}
 		for _, call := range calls {
-			rel, ok := discover.RelativeTo(discover.Resolve(call.file), dirAbs)
-			if !ok || doc.Files[prefix+rel] == nil {
-				continue // outside the module, a test file, or not measured
+			rel, ok := repoPath(call.file)
+			if !ok || doc.Files[rel] == nil {
+				continue // outside the repo, a test file, or not measured
 			}
-			target := Target{File: prefix + rel, Line: call.line, Name: call.name}
+			target := Target{File: rel, Line: call.line, Name: call.name}
 			if !seen[target] {
 				seen[target] = true
 				t.Targets = append(t.Targets, target)

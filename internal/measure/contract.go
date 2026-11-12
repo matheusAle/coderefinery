@@ -27,7 +27,7 @@ func LoadCoverageDir(root, moduleRel, dir string) (*Coverage, error) {
 	cov := &Coverage{Files: map[string]*CoverageFile{}}
 	var tools []string
 	if py := filepath.Join(dir, "coverage.json"); discover.IsFile(py) {
-		got, err := LoadCoveragePy(py, modulePrefix(moduleRel))
+		got, err := LoadCoveragePy(py, root, modulePrefix(moduleRel))
 		if err != nil {
 			return nil, err
 		}

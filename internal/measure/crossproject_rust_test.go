@@ -35,7 +35,7 @@ func mutantExit(t *testing.T, worker, project string, argv []string) (killed boo
 // README table of fixtures/monorepo-rust: the clamp high-arm and to_cents
 // mutants of core_lib are killed only by app's unit suite (the dependent's
 // tests), the percent_of mutant (on a line no suite runs) by none.
-func TestCoreMutantIsKilledByTheDependentsTest(t *testing.T) {
+func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoRust(t *testing.T) {
 	requireTools(t, "cargo", "cargo-nextest")
 	suites := []struct {
 		name, project string

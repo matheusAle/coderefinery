@@ -14,6 +14,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/runner"
+	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -65,7 +66,7 @@ func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {
 	cov := filepath.Join(raw, "coverage")
 	reporter := []string{"--junitxml=" + filepath.Join(raw, "results.xml"), "-o", "junit_family=xunit1", "--maxfail=0",
 		"--ignore=" + filepath.Join(root, ".coderefinery")}
-	covFlags := []string{"--cov=src", "--cov-branch", "--cov-context=test", "--cov-report=json:" + filepath.Join(cov, "coverage.json")}
+	covFlags := []string{"--cov=" + filepath.Join(root, "api", "src", "mapi"), "--cov-branch", "--cov-context=test", "--cov-report=json:" + filepath.Join(cov, "coverage.json")}
 	plugins := filepath.Join(raw, "footprints")
 	perTestEnv := []string{"COVERAGE_FILE=" + filepath.Join(cov, ".coverage"), "COVERAGE_CORE=ctrace",
 		"CODEREFINERY_TARGETS_DIR=" + filepath.Join(cov, "targets"), "PYTHONPATH=" + plugins + ":/site",
@@ -137,7 +138,7 @@ func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {
 	// no source root, and the env contract is not what a pytest run gets
 	inv := pytestInvocation(t, root, ".", "unit", "pytest")
 	argv, env := wrapStep(t, inv, runner.Level{Coverage: true}, runner.Selection{})
-	wantEq(t, "root: one --cov for the project api", argv[len(argv)-4], "--cov=api")
+	wantEq(t, "root: one --cov for the package of the repo", argv[len(argv)-4], "--cov="+filepath.Join(root, "api", "src", "mapi"))
 	for _, e := range env {
 		if strings.HasPrefix(e, runner.EnvResults+"=") {
 			t.Errorf("a recognised pytest got the env contract: %v", env)
@@ -216,9 +217,8 @@ func monorepoPython(t *testing.T) (root, py string) {
 }
 
 // The README's three suites, wrapped and run natively: each suite's own
-// project coverage as the README lists it. What api's suites cover of
-// core is cross-project coverage (repo-wide --cov, P3): today's --cov per
-// root of the project dir measures only the project's own files.
+// coverage as the README lists it. Coverage is repo-wide (P3): a suite
+// reports the files of every project, those it never loads at 0%.
 func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 	root, py := monorepoPython(t)
 	full := runner.Level{Coverage: true, PerTest: true}
@@ -230,7 +230,9 @@ func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 		"core/tests/test_core.py::test_clamp_keeps_a_value_inside_the_range": "pass",
 		"core/tests/test_core.py::test_round2_keeps_two_decimals":            "pass",
 	})
-	wantEq(t, "core/unit: core's files only", covKeys(coreUnit.cov), []string{core})
+	wantEq(t, "core/unit: repo-wide: api's files are in the report, unexecuted", covKeys(coreUnit.cov),
+		[]string{"api/src/mapi/__init__.py", checkout, pricing, core})
+	wantEq(t, "core/unit: api's files are at 0%", []int{len(coreUnit.cov.Files[pricing].Hit), len(coreUnit.cov.Files[checkout].Hit)}, []int{0, 0})
 	c := coreUnit.cov.Files[core]
 	wantEq(t, "core/unit: clamp's high arm (5), to_cents (14) and percent_of (18) unexecuted",
 		[]bool{hasLine(c.Hit, 3), hasLine(c.Hit, 5), hasLine(c.Hit, 10), hasLine(c.Hit, 14), hasLine(c.Hit, 18)},
@@ -261,11 +263,13 @@ func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 	wantEq(t, "api/unit: checkout_total (checkout.py 5) at 0%, pricing all run",
 		[]bool{hasLine(apiUnit.cov.Files[checkout].Hit, 5), hasLine(apiUnit.cov.Files[pricing].Hit, 6), hasLine(apiUnit.cov.Files[pricing].Hit, 10)},
 		[]bool{false, true, true})
-	wantEq(t, "api/unit: api's files only (core's coverage by api is P3)", covKeys(apiUnit.cov),
-		[]string{"api/src/mapi/__init__.py", checkout, pricing})
+	wantEq(t, "api/unit: repo-wide: core's file is in the report", covKeys(apiUnit.cov),
+		[]string{"api/src/mapi/__init__.py", checkout, pricing, core})
 	cents := apiUnit.doc.Tests["api/tests/test_price.py::test_price_in_cents_converts_the_price"]
-	wantEq(t, "api/unit: the cents test targets price_in_cents (core's to_cents is outside the project)", cents.Targets,
+	wantEq(t, "api/unit: the cents test calls price_in_cents only (to_cents is its callee, not a target)", cents.Targets,
 		[]footprint.Target{{File: pricing, Line: 9, Name: "price_in_cents"}})
+	wantEq(t, "api/unit: the footprint of the cents test names core's to_cents body (14)",
+		hasLine(cents.Covered[core].Lines, 14), true)
 
 	apiIntegration := runWrappedPython(t, pytestInvocation(t, root, "api", "integration", py, "-m", "pytest", "-c", "pytest-integration.ini"),
 		runner.Level{Coverage: true}, runner.Selection{})
@@ -326,4 +330,141 @@ func TestWrappedPytestPerTestFootprintsMatchTheResults(t *testing.T) {
 	vip := w.doc.Tests["tests/unit/test_pricing.py::test_vip_customers_get_their_rate"]
 	wantEq(t, "smoke: the VIP test targets the service it builds and price", vip.Targets,
 		[]footprint.Target{{File: "src/shop/pricing.py", Line: 5, Name: "__init__"}, {File: "src/shop/pricing.py", Line: 8, Name: "price"}})
+}
+
+// design-monorepo §5.3 and §8.1 on monorepo-python: api's unit suite covers
+// core's functions, and core's own tests do not.
+func TestDependentSuiteCoversTheInternalPackageOnMonorepoPython(t *testing.T) {
+	root, py := monorepoPython(t)
+	full := runner.Level{Coverage: true, PerTest: true}
+	const core = "core/src/mcore/__init__.py"
+	apiUnit := runWrappedPython(t, pytestInvocation(t, root, "api", "unit", py, "-m", "pytest"), full, runner.Selection{})
+	coreUnit := runWrappedPython(t, pytestInvocation(t, root, "core", "unit", py, "-m", "pytest"), runner.Level{Coverage: true}, runner.Selection{})
+
+	byApi, byCore := apiUnit.cov.Files[core], coreUnit.cov.Files[core]
+	if byApi == nil || byCore == nil {
+		t.Fatalf("core's file is in both reports: %v %v", covKeys(apiUnit.cov), covKeys(coreUnit.cov))
+	}
+	wantEq(t, "to_cents (14): api/unit covers it, core/unit does not",
+		[]bool{hasLine(byApi.Hit, 14), hasLine(byCore.Hit, 14)}, []bool{true, false})
+	wantEq(t, "clamp's n > hi arm (4>5): taken by api/unit only",
+		[]bool{slices.Contains(byApi.Taken, "4>5"), slices.Contains(byCore.Taken, "4>5")}, []bool{true, false})
+	wantEq(t, "clamp's low arm (2>3): taken by core/unit only",
+		[]bool{slices.Contains(byApi.Taken, "2>3"), slices.Contains(byCore.Taken, "2>3")}, []bool{false, true})
+	wantEq(t, "percent_of (18): covered by nobody", []bool{hasLine(byApi.Hit, 18), hasLine(byCore.Hit, 18)}, []bool{false, false})
+	wantEq(t, "round2 (10) is covered by both", []bool{hasLine(byApi.Hit, 10), hasLine(byCore.Hit, 10)}, []bool{true, true})
+	wantEq(t, "the footprints agree with the coverage: api's price test took clamp's high arm",
+		slices.Contains(apiUnit.doc.Tests["api/tests/test_price.py::test_price_caps_the_discount_at_50_percent"].Covered[core].Units, "4>5"), true)
+}
+
+// A test that imports another project's package directly gets that
+// function as a target (design-monorepo §8.3).
+func TestTargetsResolveWorkspaceImports(t *testing.T) {
+	root, py := monorepoPython(t)
+	testutil.WriteFile(t, filepath.Join(root, "api", "tests", "test_direct.py"),
+		"from mcore import to_cents\n\n\ndef test_direct():\n    assert to_cents(1) == 100\n")
+	w := runWrappedPython(t, pytestInvocation(t, root, "api", "unit", py, "-m", "pytest"),
+		runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	wantEq(t, "the direct test targets core's to_cents", w.doc.Tests["api/tests/test_direct.py::test_direct"].Targets,
+		[]footprint.Target{{File: "core/src/mcore/__init__.py", Line: 13, Name: "to_cents"}})
+}
+
+// design-monorepo §9.3: a mutation worker mirrors the repo, but an editable
+// install of core puts the REAL tree on sys.path (a .pth in the site dir,
+// emulated here by a sitecustomize on the user's PYTHONPATH). The worker's
+// run puts its own import roots first, so api's tests import the mutated
+// copy of core.
+func TestWorkerSeesTheMutatedInternalPackageThroughEditableInstalls(t *testing.T) {
+	realRoot, py := monorepoPython(t)
+	// api's pytest config no longer reaches core itself: only the install does
+	apiToml := filepath.Join(realRoot, "api", "pyproject.toml")
+	testutil.WriteFile(t, apiToml, strings.Replace(testutil.ReadFile(t, apiToml), `"src", "../core/src"`, `"src"`, 1))
+	site := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(site, "mcore.pth"), filepath.Join(realRoot, "core", "src")+"\n")
+	testutil.WriteFile(t, filepath.Join(site, "sitecustomize.py"), "import site, os\nsite.addsitedir(os.path.dirname(__file__))\n")
+	t.Setenv("PYTHONPATH", site)
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "1")
+
+	worker := discover.Resolve(t.TempDir())
+	copyProject(t, realRoot, worker, ".venv")
+	core := filepath.Join(worker, "core", "src", "mcore", "__init__.py")
+	testutil.WriteFile(t, core, strings.Replace(testutil.ReadFile(t, core), "def to_cents(n):\n    return round(n * 100)", "def to_cents(n):\n    return round(n * 10)", 1)) // the to_cents mutant
+
+	inv := pytestInvocation(t, realRoot, "api", "unit", py, "-m", "pytest")
+	m := callMutate(inv)
+	run := func(c testplan.Command) (string, error) {
+		if c.Prepare != nil {
+			if err := c.Prepare(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(c.Argv[0], c.Argv[1:]...)
+		cmd.Dir, cmd.Env = filepath.Join(worker, "api"), append(os.Environ(), c.Env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run(m.Command(filepath.Join(worker, "api"), filepath.Join(worker, "res", "results.xml"), nil))
+	if err == nil || !strings.Contains(out, "test_price_in_cents_converts_the_price") {
+		t.Fatalf("the dependent's test kills the core mutant in the worker: err %v\n%s", err, out)
+	}
+	// smoke: without the relinking the same run imports the unmutated core and survives
+	plain := m.Command(filepath.Join(worker, "api"), filepath.Join(worker, "res", "results.xml"), nil)
+	var env []string
+	for _, e := range plain.Env {
+		if !strings.HasPrefix(e, "PYTHONPATH=") {
+			env = append(env, e)
+		}
+	}
+	plain.Env = append(env, "PYTHONPATH="+site)
+	if out, err := run(plain); err != nil {
+		t.Fatalf("smoke: the editable install alone shows the real core, so the mutant survives: %v\n%s", err, out)
+	}
+}
+
+// The README's mutant table, judged the way a worker does: each suite's
+// wrapped command from its project dir in a mirror holding the mutant.
+// clamp's high arm and to_cents are killed only by api's unit suite.
+func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoPython(t *testing.T) {
+	realRoot, py := monorepoPython(t)
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "1")
+	mutants := []struct{ name, from, to string }{
+		{"clamp", "        return hi", "        return lo"},
+		{"to_cents", "def to_cents(n):\n    return round(n * 100)", "def to_cents(n):\n    return round(n * 10)"},
+		{"percent_of", "part / total * 100", "part / total * 10"},
+		{"round2", "round(n * 100) / 100", "round(n * 100) / 10"},
+	}
+	suites := []struct{ project, suite string }{{"core", "unit"}, {"api", "unit"}}
+	verdicts := map[string]string{}
+	for _, m := range mutants {
+		worker := discover.Resolve(t.TempDir())
+		copyProject(t, realRoot, worker, ".venv")
+		core := filepath.Join(worker, "core", "src", "mcore", "__init__.py")
+		src := testutil.ReadFile(t, core)
+		if !strings.Contains(src, m.from) {
+			t.Fatalf("%s: %q is not in core", m.name, m.from)
+		}
+		testutil.WriteFile(t, core, strings.Replace(src, m.from, m.to, 1))
+		for _, s := range suites {
+			c := callMutate(pytestInvocation(t, realRoot, s.project, s.suite, py, "-m", "pytest")).
+				Command(filepath.Join(worker, s.project), filepath.Join(worker, "res", s.project, "results.xml"), nil)
+			cmd := exec.Command(c.Argv[0], c.Argv[1:]...)
+			cmd.Dir, cmd.Env = filepath.Join(worker, s.project), append(os.Environ(), c.Env...)
+			verdict := "survives"
+			if c.Prepare != nil {
+				if err := c.Prepare(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cmd.Run(); err != nil {
+				verdict = "killed"
+			}
+			verdicts[m.name+" "+s.project+"/"+s.suite] = verdict
+		}
+	}
+	wantEq(t, "the README's mutant table", verdicts, map[string]string{
+		"clamp core/unit": "survives", "clamp api/unit": "killed",
+		"to_cents core/unit": "survives", "to_cents api/unit": "killed",
+		"percent_of core/unit": "survives", "percent_of api/unit": "survives",
+		"round2 core/unit": "killed", "round2 api/unit": "killed",
+	})
 }
