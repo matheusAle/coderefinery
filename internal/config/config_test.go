@@ -18,13 +18,13 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 	if !c.React.Split || *c.React.Props != 7 || *c.React.Nested != 0 || c.React.Elements != nil || c.React.InlineObjects != nil {
 		t.Fatalf("react = %+v", c.React)
 	}
-	if c.Ratchet.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Work.MaxMB != 4096 ||
+	if c.Gates.Findings.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Work.MaxMB != 4096 ||
 		c.Store != (Store{Keep: 20, MaxMB: 1024, Path: ".coderefinery/coderefinery.db"}) {
-		t.Fatalf("ratchet/diff/store = %+v %+v %+v", c.Ratchet, c.Diff, c.Store)
+		t.Fatalf("gates/diff/store = %+v %+v %+v", c.Gates.Findings, c.Diff, c.Store)
 	}
-	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gate.Require) != 0 ||
+	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
 		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: "complete"}) {
-		t.Fatalf("refine/mutants/gate = %+v %+v %+v", c.Refine, c.Mutants, c.Gate)
+		t.Fatalf("refine/mutants/gates = %+v %+v %+v", c.Refine, c.Mutants, c.Gates.Require)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {
 		t.Fatalf("impact.ignore = %v", c.Impact.Ignore)
@@ -49,19 +49,19 @@ func TestMissingFileIsDefaultsUnlessRequired(t *testing.T) {
 
 func TestFileOverridesDefaultsAndSetOverridesTheFile(t *testing.T) {
 	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"),
-		`{"thresholds": {"crap": 8}, "ratchet": {"worsened": "fail"}, "react": {"props": null}, "measure": {"inputs": ["a.lock"]}}`)
-	c, err := Load(path, true, []string{"thresholds.crap=6", "gate.require=coverage,mutants", "gates.projects.apps/web.v2.coverage.min=70"})
+		`{"thresholds": {"crap": 8}, "gates": {"findings": {"worsened": "fail"}}, "react": {"props": null}, "measure": {"inputs": ["a.lock"]}}`)
+	c, err := Load(path, true, []string{"thresholds.crap=6", "gates.require=coverage,mutants", "gates.projects.apps/web.v2.coverage.min=70"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Thresholds.Crap != 6 || c.Thresholds.Dry != 0.8 {
 		t.Fatalf("thresholds = %+v (want crap from --set, dry from defaults)", c.Thresholds)
 	}
-	if c.Ratchet.Worsened != "fail" || c.React.Props != nil || *c.React.State != 5 {
-		t.Fatalf("file values lost: ratchet %q props %v state %v", c.Ratchet.Worsened, c.React.Props, *c.React.State)
+	if c.Gates.Findings.Worsened != "fail" || c.React.Props != nil || *c.React.State != 5 {
+		t.Fatalf("file values lost: worsened %q props %v state %v", c.Gates.Findings.Worsened, c.React.Props, *c.React.State)
 	}
-	if !reflect.DeepEqual(c.Gate.Require, []string{"coverage", "mutants"}) {
-		t.Fatalf("gate.require = %v", c.Gate.Require)
+	if !reflect.DeepEqual(c.Gates.Require, []string{"coverage", "mutants"}) {
+		t.Fatalf("gates.require = %v", c.Gates.Require)
 	}
 	if !reflect.DeepEqual(c.Measure.Inputs, []string{"a.lock"}) {
 		t.Fatalf("measure.inputs = %v", c.Measure.Inputs)
@@ -97,8 +97,8 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{}`, []string{"nope.x=1"}, "--set nope.x=1: unknown key nope"},
 		{`{}`, []string{"thresholds.crap"}, "--set thresholds.crap: want key=value"},
 		{`{}`, []string{"thresholds.crap=abc"}, "--set thresholds.crap=abc: thresholds.crap: want a number, got string"},
-		{`{}`, []string{"ratchet.worsened=maybe"}, `config: ratchet.worsened must be "warn" or "fail", got "maybe"`},
-		{`{"gate": {"require": ["coverage", "vibes"]}}`, nil, `config: gate.require: unknown layer "vibes"`},
+		{`{}`, []string{"gates.findings.worsened=maybe"}, `config: gates.findings.worsened must be "fail" or "warn", got "maybe"`},
+		{`{"gates": {"require": ["coverage", "vibes"]}}`, nil, `config: gates.require: unknown layer "vibes"`},
 		{`{"thresholds": {"dry": 1.5, "crap": 0}}`, nil, "config: thresholds.crap must be > 0, got 0; thresholds.dry must be in (0, 1], got 1.5"},
 		{`{"measure": {"test-command": {".": "make test"}}}`, nil,
 			"config.json: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)"},
@@ -116,5 +116,42 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		if !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s %v:\n got %q\nwant %q", c.file, c.sets, got, c.want)
 		}
+	}
+}
+
+// The ratchet's and gate.require's keys moved into gates (design-monorepo
+// §11.3): a config or a --set naming one exits 1 naming its replacement.
+func TestOldRatchetKeyExitsNamingTheNewKey(t *testing.T) {
+	cases := []struct {
+		file string
+		sets []string
+		want string
+	}{
+		{`{"ratchet": {"worsened": "fail"}}`, nil, "config.json: ratchet.worsened was removed: use gates.findings.worsened"},
+		{`{"ratchet": {}}`, nil, "config.json: ratchet was removed: use gates.findings"},
+		{`{"gate": {"require": ["coverage"]}}`, nil, "config.json: gate.require was removed: use gates.require"},
+		{`{}`, []string{"ratchet.worsened=fail"}, "--set ratchet.worsened=fail: ratchet.worsened was removed: use gates.findings.worsened"},
+		{`{}`, []string{"gate.require=coverage"}, "--set gate.require=coverage: gate.require was removed: use gates.require"},
+	}
+	for _, c := range cases {
+		path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"), c.file)
+		_, err := Load(path, true, c.sets)
+		var ce *Error
+		if !errors.As(err, &ce) {
+			t.Errorf("%s %v: error %v, want a config error", c.file, c.sets, err)
+			continue
+		}
+		if got := strings.Replace(err.Error(), path, "config.json", 1); got != c.want {
+			t.Errorf("%s %v:\n got %q\nwant %q", c.file, c.sets, got, c.want)
+		}
+	}
+	// the new keys load
+	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"), `{"gates": {"findings": {"worsened": "fail"}, "require": ["mutants"]}}`)
+	c, err := Load(path, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Gates.Findings.Worsened != "fail" || !reflect.DeepEqual(c.Gates.Require, []string{"mutants"}) {
+		t.Fatalf("gates.findings.worsened %q, gates.require %v", c.Gates.Findings.Worsened, c.Gates.Require)
 	}
 }

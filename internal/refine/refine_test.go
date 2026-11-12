@@ -323,9 +323,9 @@ func TestWithoutMutantsKillsAreNotJudged(t *testing.T) {
 	if only.Exit != report.ExitNotJudged || len(only.NotJudged) != 1 {
 		t.Errorf("--only kills without mutants: exit %d, %v", only.Exit, only.NotJudged)
 	}
-	cfg := run(t, w, func(o *Options) { o.Config.Gate.Require = []string{"mutants"} })
+	cfg := run(t, w, func(o *Options) { o.Config.Gates.Require = []string{"mutants"} })
 	if cfg.Exit != report.ExitNotJudged {
-		t.Errorf("gate.require mutants: exit %d", cfg.Exit)
+		t.Errorf("gates.require mutants: exit %d", cfg.Exit)
 	}
 	if ro := run(t, w, func(o *Options) { o.Only = map[string]bool{Kills: true}; o.ReportOnly = true }); ro.Exit != report.ExitOK {
 		t.Errorf("--report-only: exit %d", ro.Exit)

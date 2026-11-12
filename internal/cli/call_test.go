@@ -54,7 +54,7 @@ func TestMeasureFlagsParseIntoTheCall(t *testing.T) {
 }
 
 // design-monorepo §4.3, one line per mistake, exit 1; a valid call asking
-// for --affected or --gate is "not implemented yet (P5/P6)", also exit 1.
+// for --affected is "not implemented yet (P6)", also exit 1.
 func TestMeasureCallValidation(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "apps", "web"), 0o777); err != nil {
@@ -76,19 +76,19 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --project apps/api -- go test ./...", `--project "apps/api" is not a dir under the root`},
 		{"measure --suite unit --project ../x -- go test ./...", `--project "../x" is not a dir under the root`},
 		{"measure --suite unit --project apps/web/price.js -- go test ./...", `--project "apps/web/price.js" is not a dir under the root`},
-		{"measure --suite unit --project ./apps/web/ --gate -- go test ./...", "measure --gate: not implemented yet (P5/P6)"},
+		{"measure --suite unit --project ./apps/web/ --gate -- go test ./...", "--gate needs --base REF"},
 		{"measure --suite unit --kind smoke -- go test ./...", `--kind needs unit, integration or e2e, got "smoke"`},
 		{"measure --suite unit --affected -- go test ./...", "--affected needs --base REF"},
 		{"measure --suite e2e --kind e2e --mutants -- npx playwright test", "--kind e2e is never mutated: drop --mutants (and --lines)"},
 		{"measure --suite e2e --kind e2e --lines 3 -- npx playwright test", "--kind e2e is never mutated"},
-		{"measure --suite unit --gate coverage.minimum=1 -- go test ./...", "--gate coverage.minimum=1: unknown key gates.coverage.minimum"},
-		{"measure --suite unit --gate coverage.min=120 -- go test ./...", "--gate: gates.coverage.min must be a percentage in [0, 100]"},
+		{"measure --suite unit --base main --gate coverage.minimum=1 -- go test ./...", "--gate coverage.minimum=1: unknown key gates.coverage.minimum"},
+		{"measure --suite unit --base main --gate coverage.min=120 -- go test ./...", "--gate: gates.coverage.min must be a percentage in [0, 100]"},
 		{"measure --suite unit --test-command true -- go test ./...", "unknown flag --test-command"},
 		{"measure --suite unit --changed -- go test ./...", "unknown flag --changed"},
 		{"measure --project apps/web --suite dom --kind unit --gate coverage.min=80 --record -- pnpm exec vitest run --project dom",
-			"measure --gate: not implemented yet (P5/P6)"},
-		{"measure --suite e2e --kind e2e --base main --affected -- npm run e2e", "measure --affected: not implemented yet (P5/P6)"},
-		{"measure --suite unit --base main --affected --gate -- go test ./...", "measure --affected and --gate: not implemented yet (P5/P6)"},
+			"--gate needs --base REF"},
+		{"measure --suite e2e --kind e2e --base main --affected -- npm run e2e", "measure --affected: not implemented yet (P6)"},
+		{"measure --suite unit --base main --affected --gate -- go test ./...", "measure --affected: not implemented yet (P6)"},
 	}
 	for _, c := range cases {
 		code, stdout, stderr := mainIn(t, root, strings.Fields(c.args)...)

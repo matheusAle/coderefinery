@@ -46,9 +46,9 @@ type Gate struct {
 const NeedsCall = "measure needs --suite NAME and the test command after --, e.g. " +
 	"coderefinery measure --suite unit -- npx vitest run (see the skill's Measure section)"
 
-// ErrNotYet is a valid call asking for what later phases build: --affected
-// (P6) and --gate (P5) parse and validate, then stop here.
-var ErrNotYet = errors.New("not implemented yet (P5/P6)")
+// ErrNotYet is a valid call asking for what a later phase builds:
+// --affected (P6) parses and validates, then stops here.
+var ErrNotYet = errors.New("not implemented yet (P6)")
 
 // validate checks the call (design-monorepo §4.3) against the root and
 // the other options.
@@ -65,6 +65,8 @@ func (c *Call) validate(root string, o Options) error {
 		return &UsageError{fmt.Sprintf("--kind needs unit, integration or e2e, got %q", c.Kind)}
 	case c.Affected && c.Base == "":
 		return &UsageError{"--affected needs --base REF"}
+	case c.Gate != nil && c.Base == "":
+		return &UsageError{"--gate needs --base REF: the gates judge the call against the baseline"}
 	case c.Kind == store.KindE2E && o.Mutants != "":
 		return &UsageError{"--kind e2e is never mutated: drop --mutants (and --lines)"}
 	case o.BaseBundle != "":
@@ -86,17 +88,10 @@ func (c *Call) validate(root string, o Options) error {
 
 // notYet is the error of a valid call that asks for a later phase.
 func (c *Call) notYet() error {
-	var flags []string
-	if c.Affected {
-		flags = append(flags, "--affected")
-	}
-	if c.Gate != nil {
-		flags = append(flags, "--gate")
-	}
-	if len(flags) == 0 {
+	if !c.Affected {
 		return nil
 	}
-	return fmt.Errorf("measure %s: %w", strings.Join(flags, " and "), ErrNotYet)
+	return fmt.Errorf("measure --affected: %w", ErrNotYet)
 }
 
 // errorMsg is a config error without its source (the caller names --gate).

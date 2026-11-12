@@ -27,8 +27,6 @@ type Config struct {
 	Impact     Impact     `json:"impact"`
 	Paths      Paths      `json:"paths"`
 	Diff       Diff       `json:"diff"`
-	Ratchet    Ratchet    `json:"ratchet"`
-	Gate       Gate       `json:"gate"`
 	Gates      Gates      `json:"gates"`
 	Store      Store      `json:"store"`
 	Work       Work       `json:"work"`
@@ -118,16 +116,6 @@ type Diff struct {
 	Base string `json:"base"`
 }
 
-// Ratchet says what a worsened finding does: warn or fail.
-type Ratchet struct {
-	Worsened string `json:"worsened"`
-}
-
-// Gate lists layers whose absence is exit 4.
-type Gate struct {
-	Require []string `json:"require"`
-}
-
 // Store bounds the store and says where it lives.
 type Store struct {
 	Keep  int `json:"keep"`
@@ -163,13 +151,11 @@ func Default() Config {
 			FullRunOn: []string{"go.mod", "go.sum", "go.work", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 				"pyproject.toml", "setup.cfg", "pytest.ini", "conftest.py", "tox.ini", "pom.xml", "build.gradle", "build.gradle.kts",
 				"Cargo.toml", "Cargo.lock", "deps.edn", "vitest.config.*", "jest.config.*", "tsconfig.json", "fixtures/**", "testdata/**"}},
-		Paths:   Paths{Include: []string{}, Exclude: []string{}},
-		Diff:    Diff{Base: "origin/main"},
-		Ratchet: Ratchet{Worsened: "warn"},
-		Gate:    Gate{Require: []string{}},
-		Gates:   defaultGates(),
-		Store:   Store{Keep: 20, MaxMB: 1024, Path: DefaultStorePath},
-		Work:    Work{MaxMB: 4096},
+		Paths: Paths{Include: []string{}, Exclude: []string{}},
+		Diff:  Diff{Base: "origin/main"},
+		Gates: defaultGates(),
+		Store: Store{Keep: 20, MaxMB: 1024, Path: DefaultStorePath},
+		Work:  Work{MaxMB: 4096},
 	}
 }
 
@@ -222,25 +208,43 @@ func unwrapPath(err error) string {
 // config naming one is an error saying so, as any unknown key is.
 var removed = map[string]string{
 	"measure.test-command": "pass the test command after -- (coderefinery measure --suite NAME -- <command>)",
+	// the gates section replaced the ratchet's keys (design-monorepo §11.3)
+	"ratchet":          "use gates.findings",
+	"ratchet.worsened": "use gates.findings.worsened",
+	"gate":             "use gates",
+	"gate.require":     "use gates.require",
 }
 
-// removedKey is the error of a dotted key at or below a removed one.
+// removedKey is the error of a dotted key at or below a removed one; the
+// longest removed key that matches names the replacement.
 func removedKey(key string) error {
-	for old, instead := range removed {
-		if key == old || strings.HasPrefix(key, old+".") {
-			return fmt.Errorf("%s was removed: %s", old, instead)
+	best := ""
+	for old := range removed {
+		if (key == old || strings.HasPrefix(key, old+".")) && len(old) > len(best) {
+			best = old
 		}
 	}
-	return nil
+	if best == "" {
+		return nil
+	}
+	return fmt.Errorf("%s was removed: %s", best, removed[best])
 }
 
-// removedIn is the error of the first removed key the JSON object sets.
+// removedIn is the error of a removed key the JSON object sets (the
+// deepest one, so it names the most precise replacement).
 func removedIn(raw []byte) error {
 	var tree map[string]any
 	if json.Unmarshal(raw, &tree) != nil {
 		return nil // decode says what is wrong
 	}
+	olds := make([]string, 0, len(removed))
 	for old := range removed {
+		olds = append(olds, old)
+	}
+	sort.Slice(olds, func(i, j int) bool {
+		return len(olds[i]) > len(olds[j]) || len(olds[i]) == len(olds[j]) && olds[i] < olds[j]
+	})
+	for _, old := range olds {
 		node, segs := tree, strings.Split(old, ".")
 		for i, seg := range segs {
 			v, ok := node[seg]
@@ -444,14 +448,6 @@ func (c Config) Validate() error {
 	for k, v := range c.React.Limits() {
 		if v != nil && *v < 0 {
 			bad("react.%s must be ≥ 0 or null (off), got %d", k, *v)
-		}
-	}
-	if c.Ratchet.Worsened != "warn" && c.Ratchet.Worsened != "fail" {
-		bad(`ratchet.worsened must be "warn" or "fail", got %q`, c.Ratchet.Worsened)
-	}
-	for _, l := range c.Gate.Require {
-		if !contains(Layers, l) {
-			bad("gate.require: unknown layer %q (one of %s)", l, strings.Join(Layers, ", "))
 		}
 	}
 	if c.Diff.Base == "" {

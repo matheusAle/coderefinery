@@ -39,6 +39,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/export"
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/gate"
 	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/measure"
@@ -86,7 +87,7 @@ type Result struct {
 	BaseFrom   string           `json:"base_from"`   // store, bundle, cache or checkout ("" when none)
 	Base       *report.Snapshot `json:"base"`
 	Head       *report.Snapshot `json:"head"`
-	Outcome    *Outcome         `json:"ratchet"`
+	Outcome    *gate.Outcome    `json:"ratchet"`
 	Hint       string           `json:"hint,omitempty"` // why the diff could not judge, and what to run
 	Exit       int              `json:"exit"`
 	// HeadNotJudged is the head snapshot's not-judged sections (the
@@ -163,12 +164,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, errors.New("diff: assay and refine stored no snapshot for the working tree")
 	}
 	res.Head = report.SnapshotOf(headSnap)
-	headSide, err := ReadSide(ctx, local, headSnap)
+	headSide, err := gate.ReadSide(ctx, local, headSnap)
 	if err != nil {
 		return nil, err
 	}
 	res.HeadNotJudged = headSide.NotJudged
-	baseSide, err := ReadSide(ctx, base.s, base.snap)
+	baseSide, err := gate.ReadSide(ctx, base.s, base.snap)
 	if err != nil {
 		return nil, err
 	}
@@ -181,9 +182,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	th := opts.Config.Thresholds
-	res.Outcome = Classify(Input{Base: baseSide, Head: headSide, Changes: changes, Decisions: set,
-		Worsened: opts.Config.Ratchet.Worsened, Require: opts.Config.Gate.Require,
-		Labels: DefaultLabels(th.Crap, th.Dry, th.JSX)})
+	res.Outcome = gate.Classify(gate.Input{Base: baseSide, Head: headSide, Changes: changes, Decisions: set,
+		Rules: config.FindingsGate{Worsened: opts.Config.Gates.Findings.Worsened}, Require: opts.Config.Gates.Require,
+		Labels: gate.DefaultLabels(th.Crap, th.Dry, th.JSX)})
 	res.Exit = res.Outcome.Exit
 	if opts.ReportOnly {
 		res.Exit = report.ExitOK
@@ -535,79 +536,10 @@ func (d *run) removeWorktree() error {
 	return err
 }
 
-// ReadSide reads what the ratchet compares from one snapshot.
-func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot) (Side, error) {
-	var side Side
-	var err error
-	if side.Findings, err = s.Findings(ctx, snap.ID); err != nil {
-		return side, err
-	}
-	rows, err := s.NotJudged(ctx, snap.ID)
-	if err != nil {
-		return side, err
-	}
-	for _, r := range rows {
-		side.NotJudged = append(side.NotJudged, report.FromStore(r))
-	}
-	runs, err := s.Runs(ctx, snap.ID)
-	if err != nil {
-		return side, err
-	}
-	for _, r := range runs {
-		switch r.Key.Layer {
-		case store.Results:
-			tests, err := s.Tests(ctx, r.ID)
-			if err != nil {
-				return side, err
-			}
-			if side.Tests == nil {
-				side.Tests = map[string]bool{}
-			}
-			for _, t := range tests {
-				side.Tests[t.Key] = true
-			}
-		case store.Mutants:
-			if err := addScores(ctx, s, r.ID, &side); err != nil {
-				return side, err
-			}
-		}
-	}
-	return side, nil
-}
-
-// addScores adds a mutants run's per-function counts.
-func addScores(ctx context.Context, s *store.Store, runID int64, side *Side) error {
-	ms, err := s.Mutants(ctx, runID)
-	if err != nil {
-		return err
-	}
-	funcs, err := s.MutantFuncs(ctx, runID)
-	if err != nil {
-		return err
-	}
-	if side.Scores == nil {
-		side.Scores = map[string]Score{}
-	}
-	for _, m := range ms {
-		f, ok := funcs[m.Func]
-		if !ok {
-			continue
-		}
-		ref := findings.Ref(f.Path, f.Namespace, f.Form)
-		sc := side.Scores[ref]
-		sc.Total++
-		if m.Outcome == store.Killed {
-			sc.Killed++
-		}
-		side.Scores[ref] = sc
-	}
-	return nil
-}
-
 // appendHistory appends the diff's history line (§4.1): the head's
 // totals (a kind judged on the head only), the regressions and the
 // count of each class.
-func appendHistory(ctx context.Context, s *store.Store, snap store.Snapshot, tool string, o *Outcome) error {
+func appendHistory(ctx context.Context, s *store.Store, snap store.Snapshot, tool string, o *gate.Outcome) error {
 	totals := map[string]float64{store.TotalRegressions: float64(o.Regressions)}
 	for _, t := range o.Totals {
 		key := history.TotalKey(findings.Kind(t.Name))
@@ -670,4 +602,44 @@ func skipDir(e fs.DirEntry) error {
 		return filepath.SkipDir
 	}
 	return nil
+}
+
+// WriteText prints r on w: the base and head, the ratchet's verdict, then
+// its tables (gate.Outcome.WriteTables). verbose also lists the unchanged
+// findings. R3: deleted with diff.
+func (r *Result) WriteText(w io.Writer, verbose bool) {
+	fmt.Fprintf(w, "diff · base %s (merge base %s", r.Ref, short(r.BaseCommit))
+	if r.BaseFrom != "" {
+		fmt.Fprintf(w, ", from %s", r.BaseFrom)
+	}
+	fmt.Fprint(w, ")")
+	if r.Head != nil {
+		tree := "tree " + report.ShortHash(r.Head.Tree)
+		if r.Head.Dirty {
+			tree += " (dirty)"
+		}
+		fmt.Fprintf(w, " → head %s", tree)
+	}
+	fmt.Fprintln(w)
+	o := r.Outcome
+	if o == nil {
+		fmt.Fprintf(w, "ratchet: NOT JUDGED · %s\n", r.Hint)
+		return
+	}
+	fmt.Fprintf(w, "ratchet: %s · %s\n", o.Verdict(r.Exit), o.Summary())
+	o.WriteTables(w, verbose)
+}
+
+// Doc is the --json document: the shared envelope with the head snapshot,
+// the classified findings (Status = their class, or accepted) and, in
+// sections.ratchet, the base, the totals, every entry and the sections
+// not judged on either side. R3: deleted with diff.
+func (r *Result) Doc() *report.Doc {
+	doc := report.NewDoc("diff", r.Head)
+	doc.Sections["ratchet"] = r
+	doc.NotJudged = r.HeadNotJudged
+	if r.Outcome != nil {
+		doc.Findings = r.Outcome.Findings()
+	}
+	return doc
 }

@@ -119,7 +119,7 @@ func (w *work) react(ctx context.Context, res *Result) (sectionOut, error) {
 				MaxMs: r.Stats.MaxMs, Inline: r.Inline, Ambiguous: r.Ambiguous, Flagged: r.Flagged})
 		}
 		sum.NotRendered = notRendered
-	} else if slices.Contains(w.opts.Config.Gate.Require, string(store.Renders)) {
+	} else if slices.Contains(w.opts.Config.Gates.Require, string(store.Renders)) {
 		out.notJudged = append(out.notJudged, report.Missing(findings.Assay, SectionReact, store.Renders))
 	}
 	res.React = sum

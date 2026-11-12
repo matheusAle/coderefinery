@@ -190,11 +190,11 @@ func TestAssayWithoutCoverageScoresComplexityOnlyAndSaysWhatIsNotJudged(t *testi
 	if r := assayRun(t, root, "--only", "crap", "--report-only"); r.code != 0 {
 		t.Fatalf("--report-only exit %d", r.code)
 	}
-	// plain assay: the dup pair gates; gate.require only matters with nothing over
+	// plain assay: the dup pair gates; gates.require only matters with nothing over
 	if r := assayRun(t, root); r.code != report.ExitGate || !strings.Contains(r.stdout, "Duplicates: 1 pairs at score ≥ 0.80") {
 		t.Fatalf("plain: exit %d\n%s", r.code, r.stdout)
 	}
-	if r := assayRun(t, root, "--only", "jsx", "--set", `gate.require=["coverage"]`); r.code != 0 {
+	if r := assayRun(t, root, "--only", "jsx", "--set", `gates.require=["coverage"]`); r.code != 0 {
 		t.Fatalf("jsx needs no coverage: exit %d\n%s", r.code, r.stdout)
 	}
 }

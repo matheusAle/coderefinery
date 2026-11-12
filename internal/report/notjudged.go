@@ -13,7 +13,7 @@ import (
 // NotJudged is a section a command could not judge (§2.5): the measure
 // layers it needed and did not find (or found stale), and the one-line
 // reason printed in text and stored in the not_judged table. A section
-// that is not judged never counts as clean in diff, and gate.require
+// that is not judged never counts as clean in diff, and gates.require
 // turns it into ExitNotJudged.
 type NotJudged struct {
 	Layer   findings.Layer `json:"layer"`   // assay or refine
@@ -154,7 +154,7 @@ func ToStore(njs []NotJudged) []store.NotJudged {
 
 // FromStore reads a stored row back: Missing and Stale are parsed from a
 // reason Missing or Stale wrote. A reason in any other form keeps
-// Missing empty (it then never matches gate.require).
+// Missing empty (it then never matches gates.require).
 func FromStore(row store.NotJudged) NotJudged {
 	nj := NotJudged{Layer: row.Layer, Section: row.Section, Reason: row.Reason, Missing: []store.Layer{}}
 	rest, stale := strings.CutPrefix(row.Reason, "stale ")
@@ -187,7 +187,7 @@ func FromStoreAll(rows []store.NotJudged) []NotJudged {
 }
 
 // Required is the not-judged sections that miss a layer require lists
-// (config gate.require): the ones that make ExitNotJudged.
+// (config gates.require): the ones that make ExitNotJudged.
 func Required(njs []NotJudged, require []string) []NotJudged {
 	var out []NotJudged
 	for _, nj := range njs {

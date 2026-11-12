@@ -92,9 +92,9 @@ func TestScopeAndRequired(t *testing.T) {
 	}
 	nj := []report.NotJudged{report.Missing(findings.Assay, SectionCrap, store.Results, store.Coverage)}
 	cfg := config.Default()
-	cfg.Gate.Require = []string{"mutants"}
+	cfg.Gates.Require = []string{"mutants"}
 	if got := required(Options{Config: cfg}, nj); !reflect.DeepEqual(got, []string{"mutants"}) {
-		t.Fatalf("plain run requires gate.require only: %v", got)
+		t.Fatalf("plain run requires gates.require only: %v", got)
 	}
 	if got := required(Options{Config: cfg, Only: []string{"crap"}}, nj); !reflect.DeepEqual(got, []string{"mutants", "results", "coverage"}) {
 		t.Fatalf("--only crap requires its layers: %v", got)
@@ -236,9 +236,9 @@ func TestRunHonoursAcceptedDecisionsAndGateRequire(t *testing.T) {
 		t.Fatalf("text:\n%s", text.String())
 	}
 	cfg := config.Default()
-	cfg.Gate.Require = []string{"coverage"}
+	cfg.Gates.Require = []string{"coverage"}
 	if res := run(t, root, Options{Config: cfg}); res.Exit != report.ExitNotJudged {
-		t.Fatalf("gate.require coverage: exit %d", res.Exit)
+		t.Fatalf("gates.require coverage: exit %d", res.Exit)
 	}
 }
 

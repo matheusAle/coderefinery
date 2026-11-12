@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/gate"
 	"github.com/matheusAle/coderefinery/internal/measure"
 )
 
@@ -45,10 +46,18 @@ repo's other suites, so assay and refine see the whole repo
   --kind K               unit, integration or e2e for every test of the suite
                          (default: inferred per file); e2e is never mutated
   --base REF             the baseline: the head snapshot carries the other suites'
-                         runs from the store's snapshot of merge-base(HEAD, REF)
+                         runs from the store's snapshot of merge-base(HEAD, REF);
+                         without --gate it only reports
   --affected             run only the tests the change since --base can affect
                          (not implemented yet: P6)
-  --gate [KEY=VALUE]     judge the suite against the gates (not implemented yet: P5)
+  --gate [KEY=VALUE]     judge this (project, suite) against the baseline with the
+                         gates.* config (needs --base): prints the gates block and
+                         exits 3 when a gate fails, 4 when a gates.require layer
+                         was not measured (2 wins over 3, 3 over 4). KEY=VALUE
+                         (repeatable) beats every gates level: coverage.min=80,
+                         findings.worsened=fail, projects.apps/web.mutation.min=85.
+                         Without a baseline snapshot in the store, no-drop falls
+                         back to the newest history line of the base branch
   --record               append this call's history line
 
 Recognised runners (also behind npx, pnpm exec, yarn, bunx, uv run, poetry run,
@@ -99,14 +108,31 @@ func runMeasure(ctx context.Context, c *Context) int {
 		}
 		return fail(c.Stderr, err, nil)
 	}
+	var v *gate.Verdict
+	if call := opts.Call; call.Gate != nil && !opts.PlanOnly && rep.Snapshot.ID != 0 {
+		v, err = gate.Judge(ctx, gate.Options{Root: opts.Root, Config: c.Config, Overrides: call.Gate.Overrides, Project: call.Project,
+			Suite: call.Suite, Base: call.Base, Snapshot: rep.Snapshot.ID, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr})
+		if err != nil {
+			return fail(c.Stderr, err, nil)
+		}
+	}
 	if c.JSON {
-		if err := rep.Doc().Write(c.Stdout); err != nil {
+		doc := rep.Doc()
+		if v != nil {
+			doc.Sections["gates"] = v
+			doc.Findings = v.Ratchet.Findings()
+		}
+		if err := doc.Write(c.Stdout); err != nil {
 			return fail(c.Stderr, err, nil)
 		}
 	} else {
 		rep.WriteText(c.Stdout)
+		if v != nil {
+			fmt.Fprintln(c.Stdout)
+			v.WriteText(c.Stdout, c.Verbose)
+		}
 	}
-	return rep.Exit
+	return gate.Exit(rep.Exit, v)
 }
 
 // measureCall is the (project, suite) call of the flags. Every measure is

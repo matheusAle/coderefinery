@@ -44,7 +44,7 @@ Flags:
 
 Exit status: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed test,
 or a duplicated test pair; 4 (when nothing gates) a section named in --only or a
-gate.require layer was not judged.
+gates.require layer was not judged.
 `
 
 func runRefine(ctx context.Context, c *Context) int {

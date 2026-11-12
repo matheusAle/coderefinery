@@ -70,7 +70,7 @@ func TestMainExitCodesAndHelp(t *testing.T) {
 	}
 	code, stdout, _ := run("measure", "--help")
 	if code != report.ExitOK || !strings.HasPrefix(stdout, "Usage: coderefinery measure") || !strings.Contains(stdout, "Global flags:") ||
-		!strings.Contains(stdout, "4 a layer gate.require lists is missing") {
+		!strings.Contains(stdout, "4 a layer gates.require lists is missing") {
 		t.Fatalf("help: %d %q", code, stdout)
 	}
 	code, stdout, stderr := run("--root", filepath.Join(root, "absent"), "measure", "--suite", "test", "--", "go", "test", "./...")
