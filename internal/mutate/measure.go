@@ -807,7 +807,17 @@ func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.
 		}
 	}
 	cmd := g.tc.Command(dir, results, tests)
+	if cmd.Prepare != nil {
+		if err := cmd.Prepare(); err != nil {
+			return CommandResult{}, nil, fmt.Errorf("preparing the run: %v", err)
+		}
+	}
 	res := e.runner.Run(e.ctx, cmd, dir, timeout)
+	if cmd.Collect != nil {
+		if err := cmd.Collect(); err != nil {
+			return res, nil, fmt.Errorf("collecting the reports: %v", err)
+		}
+	}
 	var run *testresult.Run
 	var err error
 	if g.tc.GoJSON {

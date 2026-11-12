@@ -56,14 +56,14 @@ func TestJvmFamilyIsRegisteredForMavenAndGradle(t *testing.T) {
 	root := jvmProject(t, "<project/>")
 	for _, command := range []string{"mvn test", "./mvnw test", "gradle test", "./gradlew test"} {
 		inv := jvmInvocation(t, root, ".", "unit", command)
-		argv, env := inv.Wrap(runner.Level{}, runner.Selection{})
+		argv, env := wrapStep(t, inv, runner.Level{}, runner.Selection{})
 		if env != nil || len(argv) <= 2 || argv[0] != inv.Argv[0] {
-			t.Errorf("%s: a registered family wraps it, without the env contract: %q %q", command, argv, env)
+			t.Errorf("%s: a family wraps it, without the env contract: %q %q", command, argv, env)
 		}
 	}
 	// smoke: an opaque command still gets the env contract
 	inv := runner.Invocation{Runner: runner.Runner{Name: runner.Opaque}, Argv: []string{"make", "test"}, Results: "r"}
-	if _, env := inv.Wrap(runner.Level{}, runner.Selection{}); !reflect.DeepEqual(env, []string{"CODEREFINERY_RESULTS=r"}) {
+	if _, env := wrapStep(t, inv, runner.Level{}, runner.Selection{}); !reflect.DeepEqual(env, []string{"CODEREFINERY_RESULTS=r"}) {
 		t.Errorf("opaque env %q", env)
 	}
 }
@@ -121,7 +121,7 @@ func TestWrapMavenAppendsReportsCoverageListenerAndSelection(t *testing.T) {
 	}
 	for _, c := range cases {
 		inv := jvmInvocation(t, root, ".", "unit", c.command)
-		argv, env := inv.Wrap(c.level, runner.Selection{Tests: c.tests})
+		argv, env := wrapStep(t, inv, c.level, runner.Selection{Tests: c.tests})
 		if !reflect.DeepEqual(argv, c.argv) || !reflect.DeepEqual(env, c.env) {
 			t.Errorf("%s:\n got %q %q\nwant %q %q", c.name, argv, env, c.argv, c.env)
 		}
@@ -196,7 +196,7 @@ func TestWrapGradleAppendsInitScriptsPerTestTaskAndTestsFilters(t *testing.T) {
 	}
 	for _, c := range cases {
 		inv := jvmInvocation(t, root, ".", "unit", c.command)
-		argv, env := inv.Wrap(c.level, runner.Selection{Tests: c.tests})
+		argv, env := wrapStep(t, inv, c.level, runner.Selection{Tests: c.tests})
 		if got := strings.Join(argv, " "); got != c.argv || env != nil {
 			t.Errorf("%s:\n got %s %q\nwant %s", c.name, got, env, c.argv)
 		}

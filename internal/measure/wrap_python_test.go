@@ -37,9 +37,25 @@ func pytestInvocation(t *testing.T, root, rel, suite string, argv ...string) run
 		Results: filepath.Join(raw, "results.xml"), CoverageDir: filepath.Join(raw, "coverage")}
 }
 
+// fakePythons puts interpreters and launchers on PATH whose probe finds
+// pytest, coverage and pytest-cov (versions), whatever they are asked.
+func fakePythons(t *testing.T, versions string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, name := range []string{"python", "python3", "uv", "poetry"} {
+		testutilWrite(t, filepath.Join(bin, name), "#!/bin/sh\necho '"+versions+"'\n")
+	}
+	testutilWrite(t, filepath.Join(bin, "pytest"), "#!"+filepath.Join(bin, "python")+"\n") // its shebang names the fake
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// fullPython is a probe of a modern toolchain.
+const fullPython = `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.17.1", "pytest_cov": "7.0.0"}`
+
 // The pytest family of design-monorepo §5.2 on each level and launcher:
 // the user's words first and untouched, measure's appended.
 func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {
+	fakePythons(t, fullPython)
 	root := discover.Resolve(t.TempDir())
 	testutil.WriteFile(t, filepath.Join(root, "api", "src", "mapi", "pricing.py"), "def price():\n    return 1\n")
 	testutil.WriteFile(t, filepath.Join(root, "api", "tests", "test_price.py"), "def test_price():\n    pass\n")
@@ -95,7 +111,8 @@ func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {
 	}
 	for _, c := range cases {
 		inv := pytestInvocation(t, root, "api", "unit", c.command...)
-		argv, env := inv.Wrap(c.level, runner.Selection{Tests: c.tests})
+		p := prepared(t, inv, c.level, runner.Selection{Tests: c.tests})
+		argv, env := p.Steps[0].Argv, p.Steps[0].Env
 		wantEq(t, c.name+": argv", argv, c.argv)
 		wantEq(t, c.name+": env", env, c.env)
 	}
@@ -118,7 +135,7 @@ func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {
 	// smoke: at the repo root the plugins just written under the store are
 	// no source root, and the env contract is not what a pytest run gets
 	inv := pytestInvocation(t, root, ".", "unit", "pytest")
-	argv, env := inv.Wrap(runner.Level{Coverage: true}, runner.Selection{})
+	argv, env := wrapStep(t, inv, runner.Level{Coverage: true}, runner.Selection{})
 	wantEq(t, "root: one --cov for the project api", argv[len(argv)-4], "--cov=api")
 	for _, e := range env {
 		if strings.HasPrefix(e, runner.EnvResults+"=") {
@@ -160,28 +177,18 @@ type wrappedRun struct {
 // the coverage (Coverage) and the footprints (PerTest).
 func runWrappedPython(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) wrappedRun {
 	t.Helper()
-	argv, env := inv.Wrap(level, sel)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = inv.Dir, append(os.Environ(), env...)
-	out, err := cmd.CombinedOutput()
-	w := wrappedRun{inv: inv, argv: argv, output: string(out)}
-	if err != nil {
-		t.Fatalf("%s: %v\n%s", strings.Join(argv, " "), err, out)
+	r := runFamily(t, inv, level, sel)
+	w := wrappedRun{inv: inv, argv: r.plan.Steps[0].Argv, output: r.log, run: r.out.results}
+	if r.out.exit != 0 || w.run == nil {
+		t.Fatalf("%s: exit %d %s\n%s", strings.Join(w.argv, " "), r.out.exit, r.out.resultErr, r.log)
 	}
-	if w.run, err = testresult.Load(inv.Results, inv.Dir, "pytest"); err != nil {
-		t.Fatalf("results: %v\n%s", err, out)
-	}
-	rel := pytestPrefix(inv)
-	w.run.Rebase(strings.TrimSuffix(rel, "/"))
 	if level.Coverage {
-		if w.cov, err = LoadCoverageDir(inv.Root, strings.TrimSuffix(rel, "/"), inv.CoverageDir); err != nil {
-			t.Fatalf("coverage: %v\n%s", err, out)
+		if w.cov = r.out.coverage; w.cov == nil {
+			t.Fatalf("coverage: %s\n%s", r.out.covErr, r.log)
 		}
 	}
 	if level.PerTest {
-		if w.doc, err = footprint.BuildPython(inv.Root, inv.Dir, filepath.Join(inv.CoverageDir, "coverage.json"), "python", pytestFiles(inv)); err != nil {
-			t.Fatalf("footprints: %v\n%s", err, out)
-		}
+		w.doc = r.footprints(t)
 	}
 	return w
 }

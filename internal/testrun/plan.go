@@ -378,9 +378,9 @@ const NextestProfile = "coderefinery"
 // junit.xml in the profile's store dir.
 const NextestConfig = "[profile." + NextestProfile + "]\nfail-fast = false\n\n[profile." + NextestProfile + ".junit]\npath = \"junit.xml\"\n"
 
-// rustToolsHint names the Rust tool the run needs and is missing ("" when
+// RustToolsHint names the Rust tool the run needs and is missing ("" when
 // all are there): cargo-nextest, and cargo-llvm-cov with coverage.
-func rustToolsHint(coverage bool) string {
+func RustToolsHint(coverage bool) string {
 	switch {
 	case !onPath("cargo-nextest"):
 		return "install cargo-nextest: cargo install cargo-nextest --locked"
@@ -392,7 +392,7 @@ func rustToolsHint(coverage bool) string {
 
 func rustPlan(p *plan, root string, noCov, footprints bool) {
 	p.tool = "nextest"
-	if p.hint = rustToolsHint(!noCov); p.hint != "" {
+	if p.hint = RustToolsHint(!noCov); p.hint != "" {
 		return
 	}
 	p.results = filepath.Join(p.out, "results.xml")

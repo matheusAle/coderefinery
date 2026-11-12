@@ -1,13 +1,11 @@
 package measure
 
-// The wrapping of a user's Vitest, Jest, Mocha and node --test commands
-// (docs/design-monorepo.md §5.2): the user's arguments first and never
-// removed, measure's after them (node's options go right after `node`,
-// where node reads them), or through a generated config wrapping the
-// user's, built from the pieces the default plan uses (plan_typescript.go,
-// internal/testrun/node.go and reporters.go). WrapFunc has no setup step
-// and no error: the generated files are written here, and a missing plugin
-// shows when the runner fails (P2 adds the install hint).
+// The Vitest, Jest, Mocha and node --test families (docs/design-monorepo.md
+// §5.2, family.go): the user's arguments first and never removed,
+// measure's after them (node's options go right after `node`, where node
+// reads them), or through a generated config wrapping the user's, built
+// from the pieces the default plan uses (plan_typescript.go,
+// internal/testrun/node.go and reporters.go).
 
 import (
 	"os"
@@ -17,16 +15,11 @@ import (
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/runner"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
-
-func init() {
-	runner.Register("vitest", wrapVitest)
-	runner.Register("jest", wrapJest)
-	runner.Register("mocha", wrapMocha)
-	runner.Register("node --test", wrapNodeTest)
-}
 
 // jsWork is the dir of a JS call's generated files (the jest-junit wrapper,
 // the configs wrapping the user's) and per-test outputs: beside the
@@ -42,69 +35,115 @@ func JSPerTestFiles(inv runner.Invocation) footprint.JSFiles {
 	return footprint.JSFilesAt(filepath.Join(jsWork(inv), "footprints"))
 }
 
-// footprintRun is true when the per-test footprints of a Vitest call need a
-// run of their own, Wrap(Level{PerTest: true}) after the coverage run:
-// with coverage-v8 only, the hook's V8 takes would starve Vitest's report
-// (design-footprints §8), so a Level{Coverage, PerTest} run carries no
-// hook. The footprint run's V8 takes are converted by JSPerTestFiles'
-// Converter (node <converter> <dir> <Raw> <Converted>).
-func footprintRun(inv runner.Invocation) bool {
-	if inv.Runner.Name != "vitest" {
-		return false
-	}
-	v8, _, err := testrun.VitestPerTest(inv.Dir, inv.Root)
-	return v8 && err == nil
-}
-
 // selectedFiles is the selection's test files relative to the call's dir
 // (testplan.NodeTestFiles: Jest gets path regexps, Mocha nothing).
 func selectedFiles(name string, inv runner.Invocation, sel runner.Selection) []string {
 	return testplan.NodeTestFiles(name, testrun.ModuleRel(inv.Root, inv.Dir), sel.Tests)
 }
 
-// wrapVitest appends the selected test files (Vitest filters), the JUnit
+// jsPlan is what every JS family's plan starts with: the tool, results
+// and toolchain.
+func jsPlan(inv runner.Invocation, tool, runnerName string) *Plan {
+	return &Plan{Tool: tool, Results: inv.Results, Toolchain: nodeToolchain(inv.Dir, inv.Root, runnerName)}
+}
+
+// istanbulCoverage reads the Istanbul JSON a JS run wrote into the call's
+// coverage dir (Vitest's provider, Jest's babel, c8).
+func istanbulCoverage(inv runner.Invocation, tool string) func() (*Coverage, error) {
+	report := filepath.Join(inv.CoverageDir, "coverage-final.json")
+	return func() (*Coverage, error) {
+		files, ran, err := footprint.ReadIstanbulReport(report, inv.Root)
+		if err != nil {
+			return nil, err
+		}
+		return coverageOf("istanbul ("+tool+")", footprint.GranBranch, files, ran), nil
+	}
+}
+
+// staleJS removes what an earlier run of the call left: the hooks' outputs
+// (a test since deleted must not come back) and the coverage reports.
+func staleJS(inv runner.Invocation, files footprint.JSFiles) error {
+	for _, pattern := range append(files.Stale(), filepath.Join(inv.CoverageDir, "coverage-final.json"),
+		filepath.Join(inv.CoverageDir, "lcov.info"), inv.Results) {
+		matches, _ := filepath.Glob(pattern)
+		for _, m := range matches {
+			_ = os.Remove(m)
+		}
+	}
+	return os.MkdirAll(inv.CoverageDir, 0o777)
+}
+
+// vitestPlan appends the selected test files (Vitest filters), the JUnit
 // reporter, the exclusion of coderefinery's dir and, with coverage, the
 // default plan's coverage flags into inv.CoverageDir. With PerTest the hook
 // goes into every project's setupFiles through a generated config wrapping
 // the user's (B1): the user's --config value is replaced by it, or
 // --config is added. With @vitest/coverage-istanbul the hook diffs its
-// counters in this run; with coverage-v8 only it runs without Vitest's
-// coverage, so a coverage run carries no hook (footprintRun).
-func wrapVitest(inv runner.Invocation, level runner.Level, sel runner.Selection) (argv, env []string) {
-	argv = append(append([]string(nil), inv.Argv...), selectedFiles("vitest", inv, sel)...)
-	argv = append(append(argv, testrun.VitestReporter(inv.Results)...), "--exclude="+jsIgnore)
-	perTest, v8 := level.PerTest, false
-	if perTest {
-		var err error
-		if v8, _, err = testrun.VitestPerTest(inv.Dir, inv.Root); err != nil {
-			perTest = false // no collector: the run goes on without footprints
+// counters in the run itself; with coverage-v8 only a second run (no
+// Vitest coverage, its own results) carries the hook, and the converter
+// turns its V8 takes into Istanbul.
+func vitestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
+	p := jsPlan(inv, "vitest", "vitest")
+	if level.Coverage {
+		if _, _, hint := testrun.NodeCoverage("vitest", inv.Dir, inv.Root, inv.CoverageDir); hint != "" {
+			p.Hint = hint
+			return p
 		}
 	}
+	files := JSPerTestFiles(inv)
+	perTest, v8, version := level.PerTest && level.Coverage, false, ""
+	if perTest {
+		var err error
+		if v8, version, err = testrun.VitestPerTest(inv.Dir, inv.Root); err != nil {
+			p.missing(store.Footprints, oneLine("cannot set up per-test footprints: "+err.Error())+" (level 0 data only)")
+			perTest = false
+		}
+	}
+	user, at := testrun.ConfigFlag(inv.Argv)
+	if user == "" {
+		user = react.VitestConfigFile(inv.Dir)
+	}
+	config, write := testrun.VitestHookFiles(files, inv.Dir, absIn(inv.Dir, user), v8)
+	base := append(append([]string(nil), inv.Argv...), selectedFiles("vitest", inv, sel)...)
+	argv := append(append(append([]string(nil), base...), testrun.VitestReporter(inv.Results)...), "--exclude="+jsIgnore)
 	switch {
 	case perTest && !v8:
-		argv = append(argv, testrun.VitestIstanbulArgs(inv.CoverageDir)...)
+		argv = withConfig(append(argv, testrun.VitestIstanbulArgs(inv.CoverageDir)...), at, config)
 	case level.Coverage:
 		_, cov, _ := testrun.NodeCoverage("vitest", inv.Dir, inv.Root, inv.CoverageDir)
 		argv = append(argv, cov...)
 	}
-	if perTest && (!v8 || !level.Coverage) {
-		files := JSPerTestFiles(inv)
-		user, at := testrun.ConfigFlag(inv.Argv)
-		if user == "" {
-			user = react.VitestConfigFile(inv.Dir)
+	p.Steps = []Step{{Argv: argv, Env: []string{"CI=true"}}}
+	p.Prepare = func() error {
+		if err := staleJS(inv, files); err != nil {
+			return err
 		}
-		config, write := testrun.VitestHookFiles(files, inv.Dir, absIn(inv.Dir, user), v8)
-		removeStale(files)
-		_ = files.Install(write)
-		argv = withConfig(argv, at, config)
-		if v8 {
-			argv = append(argv, "--coverage.enabled=false")
+		if perTest {
+			return files.Install(write)
 		}
+		return nil
 	}
-	return argv, []string{"CI=true"}
+	if level.Coverage {
+		p.Coverage = istanbulCoverage(inv, "vitest")
+	}
+	if !perTest {
+		return p
+	}
+	hooked := withConfig(append(append([]string(nil), base...), "--exclude="+jsIgnore), at, config)
+	c := &testrun.JSCollector{Root: inv.Root, Dir: inv.Dir, Runner: "vitest", Files: files, V8: v8,
+		Tool: testrun.VitestFootprintTool(version, v8), Final: filepath.Join(inv.CoverageDir, "coverage-final.json"),
+		Rerun:   append(append([]string(nil), hooked...), testrun.VitestRerunArgs(v8)...),
+		Results: func() (*testresult.Run, error) { return loadResults(callEnv(inv, level), p) }}
+	if v8 {
+		p.Steps = append(p.Steps,
+			Step{Argv: append(append([]string(nil), c.Rerun...), "--reporter=dot"), Env: []string{"CI=true"}, Optional: true},
+			Step{Argv: append(c.Converter(), files.Raw, files.Converted), Optional: true})
+	}
+	p.Footprints = c.Build
+	return p
 }
 
-// wrapJest appends --ci (a boolean: it ends an array option the user's
+// jestPlan appends --ci (a boolean: it ends an array option the user's
 // argv may end with, which would swallow the files), the selected test
 // files (path regexps), the jest-junit reporter through the wrapper of the
 // default plan, and with coverage (or PerTest, whose hook reads the babel
@@ -113,22 +152,16 @@ func wrapVitest(inv runner.Invocation, level runner.Level, sel runner.Selection)
 // wrapping the user's that keeps every project's own patterns (C1,
 // testrun.JestRunIn): the user's --config value is replaced by it, or
 // --config is added; a TypeScript config gets CLI flags instead.
-func wrapJest(inv runner.Invocation, level runner.Level, sel runner.Selection) (argv, env []string) {
-	work := jsWork(inv)
-	wrapper := filepath.Join(work, "jest-junit-reporter.cjs")
-	_ = writeJestWrapper(wrapper, testrun.NodeModule(inv.Dir, inv.Root, "jest-junit"))
-	reporter, env := testrun.JestReporter(inv.Results) // --ci, then the reporters
-	argv = append(append(append([]string(nil), inv.Argv...), reporter[0]), selectedFiles("jest", inv, sel)...)
-	argv = append(argv, jestReporterArgs(reporter[1:], wrapper)...)
-	if level.Coverage || level.PerTest {
-		argv = append(argv, testrun.JestCoverageArgs(inv.CoverageDir)...)
+func jestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
+	p := jsPlan(inv, "jest", "jest")
+	if p.Hint = testrun.NodePluginHint("jest", inv.Dir, inv.Root); p.Hint != "" {
+		return p
 	}
+	work := jsWork(inv)
+	files := JSPerTestFiles(inv)
 	setup := ""
-	if level.PerTest {
-		files := JSPerTestFiles(inv)
+	if level.PerTest && level.Coverage {
 		setup = testrun.JestSetupFile(files)
-		removeStale(files)
-		_ = files.Install(map[string]string{setup: files.JestSetup()})
 	}
 	user, at := testrun.ConfigFlag(inv.Argv)
 	var show []string
@@ -138,40 +171,92 @@ func wrapJest(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 	} else {
 		user = testrun.JestUserConfig(inv.Dir)
 	}
-	if jr, err := testrun.JestRunIn(inv.Dir, inv.Root, user, work, setup, show); err == nil {
-		_ = react.WriteGenerated(jr.Files)
+	jr, err := testrun.JestRunIn(inv.Dir, inv.Root, user, work, setup, show)
+	if err != nil {
+		p.Hint = oneLine(err.Error())
+		return p
+	}
+	withJestRun := func(argv []string) []string {
 		if jr.Config != "" {
 			argv = withConfig(argv, at, jr.Config)
 		}
-		argv = append(argv, jr.Args...)
+		return append(argv, jr.Args...)
 	}
-	return argv, append([]string{"CI=true"}, env...)
+	wrapper := filepath.Join(work, "jest-junit-reporter.cjs")
+	junit := testrun.NodeModule(inv.Dir, inv.Root, "jest-junit")
+	reporter, env := testrun.JestReporter(inv.Results) // --ci, then the reporters
+	argv := append(append(append([]string(nil), inv.Argv...), reporter[0]), selectedFiles("jest", inv, sel)...)
+	argv = append(argv, jestReporterArgs(reporter[1:], wrapper)...)
+	if level.Coverage || level.PerTest {
+		argv = append(argv, testrun.JestCoverageArgs(inv.CoverageDir)...)
+	}
+	p.Steps = []Step{{Argv: withJestRun(argv), Env: append([]string{"CI=true"}, env...)}}
+	p.Prepare = func() error {
+		if err := staleJS(inv, files); err != nil {
+			return err
+		}
+		if err := writeJestWrapper(wrapper, junit); err != nil {
+			return err
+		}
+		if setup != "" {
+			if err := files.Install(map[string]string{setup: files.JestSetup()}); err != nil {
+				return err
+			}
+		}
+		return react.WriteGenerated(jr.Files)
+	}
+	if level.Coverage {
+		p.Coverage = istanbulCoverage(inv, "jest")
+	}
+	if setup != "" {
+		c := &testrun.JSCollector{Root: inv.Root, Dir: inv.Dir, Runner: "jest", Files: files, Tool: testrun.JestFootprintTool(inv.Dir, inv.Root),
+			Final:   filepath.Join(inv.CoverageDir, "coverage-final.json"),
+			Rerun:   withJestRun(append(append([]string(nil), inv.Argv...), testrun.JestRerunArgs...)),
+			Results: func() (*testresult.Run, error) { return loadResults(callEnv(inv, level), p) }}
+		p.Footprints = c.Build
+	}
+	return p
 }
 
-// wrapMocha appends mocha-junit-reporter and the exclusion of
+// mochaPlan appends mocha-junit-reporter and the exclusion of
 // coderefinery's dir, and with coverage runs the command under c8 writing
 // into inv.CoverageDir. Mocha has no per-test collector, and adds files to
 // its configured spec instead of narrowing it, so a selection runs it whole.
-func wrapMocha(inv runner.Invocation, level runner.Level, _ runner.Selection) (argv, env []string) {
-	argv = append(append(append([]string(nil), inv.Argv...), testrun.MochaReporter(inv.Results)...), "--ignore="+jsIgnore)
-	if level.Coverage {
-		before, _, _ := testrun.NodeCoverage("mocha", inv.Dir, inv.Root, inv.CoverageDir)
-		argv = append(before, argv...)
+func mochaPlan(inv runner.Invocation, level Level, _ runner.Selection) *Plan {
+	p := jsPlan(inv, "mocha", "mocha")
+	if p.Hint = testrun.NodePluginHint("mocha", inv.Dir, inv.Root); p.Hint != "" {
+		return p
 	}
-	return argv, nil
+	argv := append(append(append([]string(nil), inv.Argv...), testrun.MochaReporter(inv.Results)...), "--ignore="+jsIgnore)
+	if level.Coverage {
+		before, _, hint := testrun.NodeCoverage("mocha", inv.Dir, inv.Root, inv.CoverageDir)
+		if hint != "" {
+			p.Hint = hint
+			return p
+		}
+		argv = append(before, argv...)
+		p.Coverage = istanbulCoverage(inv, "mocha")
+	}
+	p.Steps = []Step{{Argv: argv}}
+	p.Prepare = func() error { return staleJS(inv, JSPerTestFiles(inv)) }
+	if level.PerTest {
+		p.Note = "mocha has no per-test collector (Jest and Vitest have one): level 0 data only"
+	}
+	return p
 }
 
-// wrapNodeTest puts node's reporter options right after `node` (node reads
-// its options before the first file): the junit reporter and, with
+// nodeTestFamily puts node's reporter options right after `node` (node
+// reads its options before the first file): the junit reporter and, with
 // coverage, V8 coverage through the lcov reporter into
 // inv.CoverageDir/lcov.info; the selected test files go last. node:test
 // has no per-test collector.
-func wrapNodeTest(inv runner.Invocation, level runner.Level, sel runner.Selection) (argv, env []string) {
-	_ = os.MkdirAll(filepath.Dir(inv.Results), 0o777) // node does not make the reporter's dir
+func nodeTestFamily(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
+	p := jsPlan(inv, "node", "node")
 	lcov := ""
 	if level.Coverage {
 		lcov = filepath.Join(inv.CoverageDir, "lcov.info")
-		_ = os.MkdirAll(inv.CoverageDir, 0o777)
+		prefix := modulePrefix(projectRel(inv))
+		p.Coverage = func() (*Coverage, error) { return loadNodeLcov(lcov, inv.Dir, prefix) }
 	}
 	at := 0
 	for i, a := range inv.Argv {
@@ -180,9 +265,22 @@ func wrapNodeTest(inv runner.Invocation, level runner.Level, sel runner.Selectio
 			break
 		}
 	}
-	argv = append(append([]string(nil), inv.Argv[:at+1]...), nodeTestArgs(inv.Results, lcov)...)
-	argv = append(append(argv, inv.Argv[at+1:]...), selectedFiles("node --test", inv, sel)...)
-	return argv, nil
+	argv := append(append([]string(nil), inv.Argv[:at+1]...), nodeTestArgs(inv.Results, lcov)...)
+	p.Steps = []Step{{Argv: append(append(argv, inv.Argv[at+1:]...), selectedFiles("node --test", inv, sel)...)}}
+	p.Prepare = func() error {
+		_ = os.Remove(inv.Results)
+		if lcov != "" {
+			_ = os.Remove(lcov)
+		}
+		if err := os.MkdirAll(filepath.Dir(inv.Results), 0o777); err != nil { // node does not make the reporter's dir
+			return err
+		}
+		return os.MkdirAll(inv.CoverageDir, 0o777)
+	}
+	if level.PerTest {
+		p.Note = "node:test has no per-test collector: level 0 data only"
+	}
+	return p
 }
 
 // withConfig points a --config at config: the user's value (at, from
@@ -208,13 +306,5 @@ func absIn(dir, path string) string {
 	return filepath.Join(dir, path)
 }
 
-// removeStale removes the hooks' outputs of an earlier run: a test since
-// deleted must not come back.
-func removeStale(files footprint.JSFiles) {
-	for _, pattern := range files.Stale() {
-		matches, _ := filepath.Glob(pattern)
-		for _, m := range matches {
-			_ = os.Remove(m)
-		}
-	}
-}
+// oneLine is s on one line (a hint or note).
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

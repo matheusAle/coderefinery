@@ -1,9 +1,7 @@
 package measure
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -25,7 +23,7 @@ func wrapInvocation(t *testing.T, command, root, dir, out string, level runner.L
 	}
 	inv := runner.Invocation{Runner: r, Argv: argv, Root: root, Dir: dir,
 		Results: filepath.Join(out, "results.json"), CoverageDir: filepath.Join(out, "coverage")}
-	wrapped, env := inv.Wrap(level, sel)
+	wrapped, env := wrapStep(t, inv, level, sel)
 	return inv, wrapped, env
 }
 
@@ -75,6 +73,14 @@ func TestWrapGoTestPerTestInstallsTheExecWrapper(t *testing.T) {
 	eq(t, "argv", argv, []string{"go", "test", "-tags", "integration", "./...", "-json", "-count=1",
 		"-covermode=count", "-coverpkg=./...", "-coverprofile=" + profile, "-exec", filepath.Join(out, "coverage", "footprints", "go-exec.sh")})
 	eq(t, "the collector reads the profiles beside the coverage", files.Tests, filepath.Join(out, "coverage", "tests"))
+	if _, err := os.Stat(files.Exec); !os.IsNotExist(err) {
+		t.Fatalf("the plan wrote the wrapper before Prepare: %v", err)
+	}
+	p := buildFamily(inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	eq(t, "go test -json goes to the results through stdout", p.Steps[0].Stdout, inv.Results)
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
 	script, err := os.ReadFile(files.Exec)
 	if err != nil || !strings.Contains(string(script), "__go-exec") || !strings.Contains(string(script), inv.Dir) {
 		t.Errorf("wrapper %s: %v\n%s", files.Exec, err, script)
@@ -86,6 +92,8 @@ func TestWrapGoTestPerTestInstallsTheExecWrapper(t *testing.T) {
 
 func TestWrapKaochaAppendsThePluginsAfterTheUsersArguments(t *testing.T) {
 	out := t.TempDir()
+	api := t.TempDir()
+	testutilWrite(t, filepath.Join(api, "deps.edn"), `{:aliases {:test {:extra-deps {lambdaisland/kaocha {} lambdaisland/kaocha-junit-xml {} lambdaisland/kaocha-cloverage {}}}}}`)
 	results := filepath.Join(out, "results.json")
 	junit := []string{"--plugin", "kaocha.plugin/junit-xml", "--junit-xml-file", results}
 	cloverage := []string{"--plugin", "cloverage", "--cov-output", filepath.Join(out, "coverage"), "--lcov", "--no-cov-html", "--no-cov-summary"}
@@ -119,7 +127,7 @@ func TestWrapKaochaAppendsThePluginsAfterTheUsersArguments(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			inv, argv, env := wrapInvocation(t, c.command, "/repo", "/repo/api", out, c.level, c.sel)
+			inv, argv, env := wrapInvocation(t, c.command, filepath.Dir(api), api, out, c.level, c.sel)
 			eq(t, "runner", inv.Runner.Name, "kaocha")
 			eq(t, "argv", argv, c.want)
 			eq(t, "env", env, c.env)
@@ -131,7 +139,7 @@ func TestWrapGivesAnOpaqueCommandTheEnvContractNotAFamily(t *testing.T) {
 	r, ok := runner.Recognise([]string{"make", "test"})
 	eq(t, "recognised", ok, false)
 	inv := runner.Invocation{Runner: r, Argv: []string{"make", "test"}, Root: "/repo", Dir: "/repo", Results: "/out/results.json", CoverageDir: "/out/coverage"}
-	argv, env := inv.Wrap(runner.Level{Coverage: true}, runner.Selection{})
+	argv, env := wrapStep(t, inv, runner.Level{Coverage: true}, runner.Selection{})
 	eq(t, "argv as given", argv, []string{"make", "test"})
 	eq(t, "env", env, runner.Contract("/out/results.json", "/out/coverage", nil))
 }
@@ -157,32 +165,15 @@ type goCall struct {
 
 func runGoCall(t *testing.T, root, project, command string, level runner.Level) goCall {
 	t.Helper()
-	dir := filepath.Join(root, filepath.FromSlash(project))
-	out := filepath.Join(root, ".coderefinery", "work", "raw", strings.ReplaceAll(project, "/", "-"))
-	if err := os.MkdirAll(filepath.Join(out, "coverage"), 0o777); err != nil {
-		t.Fatal(err)
+	inv := callInvocation(root, &Call{Project: project, Suite: "test", Command: strings.Fields(command)})
+	r := runFamily(t, inv, level, runner.Selection{})
+	if r.out.exit != 0 || r.out.results == nil {
+		t.Fatalf("%v: exit %d %s\n%s", r.plan.Steps[0].Argv, r.out.exit, r.out.resultErr, r.log)
 	}
-	inv, argv, env := wrapInvocation(t, command, root, dir, out, level, runner.Selection{})
-	sink, err := os.Create(inv.Results)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var log bytes.Buffer
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr = sink, &log
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("%v: %v\n%s", argv, err, log.String())
-	}
-	sink.Close()
-	c := goCall{inv: inv, log: log.String(), root: root, rel: project, dir: dir}
-	if c.run, err = testresult.Load(inv.Results, dir, "go"); err != nil {
-		t.Fatalf("results: %v", err)
-	}
-	c.run.Rebase(project)
+	c := goCall{inv: inv, log: r.log, root: root, rel: project, dir: inv.Dir, run: r.out.results}
 	if level.Coverage {
-		if c.files, c.ran, err = footprint.GoCoverage(root, dir, filepath.Join(inv.CoverageDir, "coverage.out")); err != nil {
+		var err error
+		if c.files, c.ran, err = footprint.GoCoverage(root, inv.Dir, filepath.Join(inv.CoverageDir, "coverage.out")); err != nil {
 			t.Fatalf("coverage: %v\n%s", err, c.log)
 		}
 	}
@@ -305,24 +296,10 @@ func TestWrappedGoTestSelectionRunsOnlyTheChosenTest(t *testing.T) {
 		t.Fatalf("fixture has %v", all.testIDs())
 	}
 	chosen := all.testIDs()[0]
-	dir := root
-	out := t.TempDir()
-	inv, argv, env := wrapInvocation(t, "go test ./...", root, dir, out, runner.Level{}, runner.Selection{Tests: []string{chosen}})
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
-	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("%v: %v", argv, err)
-	}
-	if err := os.WriteFile(inv.Results, raw, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	run, err := testresult.Load(inv.Results, dir, "go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	inv := callInvocation(root, &Call{Project: ".", Suite: "one", Command: []string{"go", "test", "./..."}})
+	one := runFamily(t, inv, runner.Level{}, runner.Selection{Tests: []string{chosen}})
 	var ran []string
-	for _, c := range run.Cases {
+	for _, c := range one.out.results.Cases {
 		if !c.Parent && c.Status != "skipped" {
 			ran = append(ran, c.ID)
 		}

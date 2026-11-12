@@ -60,6 +60,11 @@ func pythonVersions(py, dir string) (map[string]string, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parseProbe(raw)
+}
+
+// parseProbe reads pythonProbe's output.
+func parseProbe(raw []byte) (map[string]string, bool) {
 	var out map[string]string
 	if json.Unmarshal(raw, &out) != nil {
 		return nil, false

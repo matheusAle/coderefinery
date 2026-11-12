@@ -1,21 +1,18 @@
 // Package runner reads the test command of a measure call (the argv after
-// `--`) and wraps it (docs/design-monorepo.md §5). Recognise strips the known
-// launcher prefixes and names the runner; Invocation.Wrap appends what the
-// runner's family needs (reporter, coverage, per-test hook, selection) after
-// the user's arguments. A command no family wraps runs as given with the env
-// contract of §5.4.
-//
-// Day 0 freezes the interfaces: recognition is complete, the wrapping
-// registry is empty, so every command gets the env contract until P1
-// registers a family per runner.
+// `--`, docs/design-monorepo.md §5): Recognise strips the known launcher
+// prefixes and names the runner, an Invocation is the command with where its
+// run writes, and Contract is the env contract (§5.4) of a command no family
+// wraps. How each runner family is wrapped (its plan: check, prepare, steps,
+// collect) lives in internal/measure, beside the readers of what it writes.
 package runner
 
 import (
-	"fmt"
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
-	"sync"
 )
 
 // Runner is what Recognise read from a command.
@@ -45,7 +42,7 @@ const Opaque = "command"
 // Opaque with the prefix that was stripped. measure never reads
 // package.json scripts or Makefiles to look inside a command.
 func Recognise(argv []string) (Runner, bool) {
-	assigns, rest := splitAssignments(argv)
+	assigns, rest := SplitAssignments(argv)
 	prefix := assigns
 	for {
 		n := launcherLen(rest)
@@ -73,9 +70,9 @@ func (r Runner) String() string {
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-// splitAssignments splits leading K=V words off argv: the command runs
+// SplitAssignments splits leading K=V words off argv: the command runs
 // without a shell, so they become the child's environment.
-func splitAssignments(argv []string) (assigns, rest []string) {
+func SplitAssignments(argv []string) (assigns, rest []string) {
 	i := 0
 	for i < len(argv) && assignment.MatchString(argv[i]) {
 		i++
@@ -139,12 +136,16 @@ func runnerOf(argv []string) (name, lang string, ok bool) {
 	case "mocha":
 		return "mocha", "typescript", true
 	case "node":
-		for _, a := range args {
+		for i := 0; i < len(args); i++ {
+			a := args[i]
 			if !strings.HasPrefix(a, "-") {
 				break // the script: later flags are its own
 			}
 			if a == "--test" {
 				return "node --test", "typescript", true
+			}
+			if nodeValueOptions[a] {
+				i++ // `--import tsx`: the value is not the script
 			}
 		}
 	case "pytest", "py.test":
@@ -168,6 +169,36 @@ func runnerOf(argv []string) (name, lang string, ok bool) {
 		return "kaocha", "clojure", true
 	}
 	return "", "", false
+}
+
+// nodeValueOptions are node's options whose value is the next word (the
+// `--opt=value` form needs no entry).
+var nodeValueOptions = map[string]bool{
+	"--import": true, "-r": true, "--require": true, "--loader": true, "--experimental-loader": true,
+	"--env-file": true, "--env-file-if-exists": true, "-C": true, "--conditions": true, "--input-type": true,
+	"--test-reporter": true, "--test-reporter-destination": true, "--test-name-pattern": true,
+	"--test-skip-pattern": true, "--test-concurrency": true, "--test-timeout": true, "--test-shard": true,
+	"--watch-path": true, "--title": true, "--inspect-port": true, "--disable-warning": true,
+	"--experimental-config-file": true, "--max-http-header-size": true, "--stack-trace-limit": true,
+}
+
+// CommandSHA is the sha256 of a call's command after prefix normalisation
+// (design-monorepo §6.3): its leading K=V assignments sorted, the launcher
+// prefix dropped (`npx vitest run` and `pnpm exec vitest run` run the same
+// suite), the rest as given. The command text itself is never stored.
+func CommandSHA(argv []string) string {
+	assigns, rest := SplitAssignments(argv)
+	for {
+		n := launcherLen(rest)
+		if n == 0 {
+			break
+		}
+		rest = rest[n:]
+	}
+	words := append(append([]string(nil), assigns...), rest...)
+	sort.Strings(words[:len(assigns)])
+	sum := sha256.Sum256([]byte(strings.Join(words, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 // firstWord is the first argument that is not a flag ("" when none).
@@ -226,7 +257,8 @@ type Selection struct {
 // Invocation is one call's command, recognised, with where its run writes.
 type Invocation struct {
 	Runner Runner
-	// Argv is the command after --, as given (leading K=V included).
+	// Argv is the command after --, as given (leading K=V included); a
+	// family's plan sees it without them (they become every step's env).
 	Argv []string
 	// Root and Dir are absolute: the repo root and the project dir, the
 	// command's working directory.
@@ -234,48 +266,4 @@ type Invocation struct {
 	// Results is the file the results go to; CoverageDir the dir coverage
 	// reports go to (the call's raw-output dir, design-monorepo §6.1).
 	Results, CoverageDir string
-}
-
-// WrapFunc is one runner family's wrapping (design-monorepo §5.2): the
-// user's arguments first and never removed, measure's after them (or
-// through a generated config wrapping the user's), plus the extra
-// environment. inv.Argv reaches it without the leading K=V assignments,
-// which Wrap moves into the environment itself.
-type WrapFunc func(inv Invocation, level Level, sel Selection) (argv, env []string)
-
-var (
-	familiesMu sync.RWMutex
-	families   = map[string]WrapFunc{}
-)
-
-// Register adds the wrapping of one runner (a Runner.Name); P1 registers
-// one per family. Registering a runner twice panics.
-func Register(name string, wrap WrapFunc) {
-	familiesMu.Lock()
-	defer familiesMu.Unlock()
-	if _, dup := families[name]; dup {
-		panic(fmt.Sprintf("runner: %q registered twice", name))
-	}
-	families[name] = wrap
-}
-
-// Wrap is the argv to run from inv.Dir and the environment to add: the
-// family registered for inv.Runner when there is one, otherwise the
-// command as given with the env contract (no footprints, no trimming).
-// Leading K=V assignments of the command always become environment.
-func (inv Invocation) Wrap(level Level, sel Selection) (argv, env []string) {
-	assigns, rest := splitAssignments(inv.Argv)
-	inv.Argv = append([]string(nil), rest...)
-	familiesMu.RLock()
-	wrap, ok := families[inv.Runner.Name]
-	familiesMu.RUnlock()
-	if ok && inv.Runner.Name != Opaque {
-		argv, env = wrap(inv, level, sel)
-		return argv, append(assigns, env...)
-	}
-	coverageDir := ""
-	if level.Coverage {
-		coverageDir = inv.CoverageDir
-	}
-	return inv.Argv, append(assigns, Contract(inv.Results, coverageDir, sel.Tests)...)
 }

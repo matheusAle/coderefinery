@@ -21,9 +21,14 @@ import (
 // DoctestNote is said when `cargo test` is run as nextest.
 const DoctestNote = "cargo test runs as cargo nextest (JUnit): doctests do not run"
 
-// RustWrap is a wrapped cargo command and what comes after its run.
+// RustWrap is a wrapped cargo command and what comes before and after its
+// run.
 type RustWrap struct {
 	Argv, Env []string
+	// Prepare writes what the run needs: the nextest tool config sending the
+	// JUnit file to the results, and with footprints the runner. Building
+	// the wrap writes nothing.
+	Prepare func() error
 	// Report is the llvm-cov JSON report the run leaves ("" without
 	// coverage). With footprints it exists only after Aggregate.
 	Report string
@@ -51,11 +56,11 @@ func (w *RustWrap) Footprints(root string) (*footprint.Doc, error) {
 }
 
 // WrapRust wraps inv (runner "cargo test" or "cargo nextest", its argv
-// without leading K=V) for level and sel. It writes what the run needs
-// under inv.CoverageDir: the nextest tool config that sends the JUnit file
-// to inv.Results, and with PerTest the footprint runner. The error is a
-// footprint collector that cannot be set up; the caller may retry without
-// PerTest.
+// without leading K=V) for level and sel. What the run needs goes under
+// inv.CoverageDir when Prepare runs: the nextest tool config that sends the
+// JUnit file to inv.Results, and with PerTest the footprint runner. The
+// error is a footprint collector that cannot be set up; the caller may
+// retry without PerTest.
 //
 // Nextest takes the user's flags as they are: no --workspace is added (the
 // user chose the packages), the generated profile is a tool config, so the
@@ -84,11 +89,11 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		profile = NextestProfile
 	}
 	config := filepath.Join(inv.CoverageDir, "nextest.toml")
-	if err := os.MkdirAll(inv.CoverageDir, 0o777); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(config, []byte(NextestJUnitConfig(profile, inv.Results)), 0o666); err != nil {
-		return nil, err
+	w.Prepare = func() error {
+		if err := os.MkdirAll(inv.CoverageDir, 0o777); err != nil {
+			return err
+		}
+		return os.WriteFile(config, []byte(NextestJUnitConfig(profile, inv.Results)), 0o666)
 	}
 	args := append([]string(nil), head...)
 	if !hasFlag(head, "--no-tests") {
@@ -115,8 +120,15 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		if err != nil {
 			return nil, fmt.Errorf("cannot set up per-test footprints: %v", err)
 		}
-		if err := c.install(); err != nil {
-			return nil, fmt.Errorf("cannot write the footprint collector: %v", err)
+		config := w.Prepare
+		w.Prepare = func() error {
+			if err := config(); err != nil {
+				return err
+			}
+			if err := c.install(); err != nil {
+				return fmt.Errorf("cannot write the footprint collector: %v", err)
+			}
+			return nil
 		}
 		w.run, w.Env = c.run, c.env
 		w.Argv = append(append([]string{prog, "nextest", "run"}, args...), tail...)

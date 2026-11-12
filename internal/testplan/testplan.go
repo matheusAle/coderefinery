@@ -20,6 +20,10 @@ type Command struct {
 	Shell string
 	Argv  []string
 	Env   []string // extra KEY=VALUE for the child (attribution reporters); nil for upstream plans
+	// Prepare and Collect, when set, run in the caller's process right
+	// before and after the command (a measure call's family plan: its
+	// generated files, its reports copied into the results).
+	Prepare, Collect func() error
 }
 
 // Display is runner.display_command.

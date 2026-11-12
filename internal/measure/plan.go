@@ -1,6 +1,12 @@
 // Package measure is `coderefinery measure` (docs/design-cli.md §2.2): run
-// each module's tests once per input state and store the results, coverage
+// a suite's tests once per input state and store the results, coverage
 // and per-test footprints in the store (.coderefinery/coderefinery.db).
+//
+// Every CLI measure is a call (docs/design-monorepo.md §4, call.go): one
+// (project, suite) and the test command after --, wrapped by its runner's
+// family (family.go), whose plan is the Plan below. The module path that
+// groups files into modules and runs each language's default command is
+// what diff still measures with, until R1 and R3 delete it.
 //
 // # The per-language plan contract
 //
@@ -52,6 +58,7 @@ import (
 	"sync"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
@@ -108,11 +115,10 @@ func (m Module) sources() []string {
 	return m.Files
 }
 
-// Level is what measure asked for.
-type Level struct {
-	Coverage bool // line + branch coverage (false with --no-coverage)
-	PerTest  bool // --per-test: per-test footprints instead of the plain run
-}
+// Level is what measure asked for: line + branch coverage (false with
+// --no-coverage) and, with --per-test, per-test footprints instead of the
+// plain run. One type with the runner families' (runner.Level).
+type Level = runner.Level
 
 // Plan is how one module is measured.
 type Plan struct {
@@ -194,7 +200,7 @@ func (p *Plan) missingLayers() []store.Layer {
 // Step is one command of a plan.
 type Step struct {
 	Argv     []string // the argument vector; nil for Shell
-	Shell    string   // a /bin/sh -c command (--test-command)
+	Shell    string   // a /bin/sh -c command (config measure.test-command)
 	Env      []string // extra KEY=VALUE
 	Stdout   string   // capture stdout into this file (go test -json); the test output is echoed to stderr
 	Optional bool     // a report step: its failure does not fail the module

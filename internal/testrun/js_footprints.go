@@ -20,29 +20,43 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
-// jsCollector is one module's JS footprint run.
-type jsCollector struct {
-	p       *plan
-	root    string
-	runner  string
-	files   footprint.JSFiles
-	tool    string
-	v8      bool     // Vitest with coverage-v8: hooks in a second run, converted after
-	rerun   []string // argv of a footprint run (Jest/Vitest istanbul: the main run's coverage flags)
-	final   string   // coverage-final.json the safety net compares with
-	convert []string
+// JSCollector reads the per-test footprints of a Jest or Vitest run: the
+// hooks' files, with each test the hooks could not attribute rerun alone.
+// The default plan (nodeFootprints) and a wrapped user command
+// (internal/measure) build one each.
+type JSCollector struct {
+	Root, Dir string // the repo root and the run's dir (absolute)
+	Runner    string // jest or vitest
+	Files     footprint.JSFiles
+	Tool      string // what measured the footprints, e.g. "vitest 3.2.7 (istanbul, per-test hook)"
+	// V8 is Vitest with coverage-v8: the hooks' takes are converted after
+	// the run (Converter) before they are read.
+	V8 bool
+	// Rerun is the argv of a footprint run: a test's name pattern, its
+	// file and (Istanbul) a reports dir are appended to rerun it alone.
+	Rerun []string
+	// Final is the run's coverage-final.json the safety net compares with
+	// ("" without one).
+	Final string
+	// Results reads the run's results: a test the hooks never saw is rerun
+	// alone.
+	Results func() (*testresult.Run, error)
 }
+
+// Converter is the V8 converter's argv for the dirs appended (in, out).
+func (c *JSCollector) Converter() []string { return []string{"node", c.Files.Converter(), c.Dir} }
 
 // nodeFootprints adds the collector to a Jest or Vitest plan.
 func nodeFootprints(p *plan, root, runner string) {
-	c := &jsCollector{p: p, root: root, runner: runner, files: footprint.NewJSFiles(p.out)}
-	p.cleanup = append(p.cleanup, c.files.Stale()...)
+	c := &JSCollector{Root: root, Dir: p.dir, Runner: runner, Files: footprint.NewJSFiles(p.out), Final: p.coverageRep,
+		Results: func() (*testresult.Run, error) { return loadResults(root, p) }}
+	p.cleanup = append(p.cleanup, c.Files.Stale()...)
 	var err error
 	switch runner {
 	case "jest":
-		err = c.jest()
+		err = jestCollector(c, p)
 	case "vitest":
-		err = c.vitest()
+		err = vitestCollector(c, p)
 	default: // mocha: the run goes on, the module just has no footprints
 		p.footprints = func() (*footprint.Doc, error) {
 			return nil, fmt.Errorf("%s has no per-test collector yet (Jest and Vitest have one)", runner)
@@ -53,61 +67,81 @@ func nodeFootprints(p *plan, root, runner string) {
 		p.hint = "cannot set up per-test footprints: " + err.Error()
 		return
 	}
-	p.footprints = c.build
+	p.footprints = c.Build
 }
 
-// jest: the hook diffs `__coverage__` (babel-plugin-istanbul) per test in
-// the normal run, which jestConfig already pointed at the setup file (a
-// generated config wrapping the user's, or CLI flags).
-func (c *jsCollector) jest() error {
-	setup := JestSetupFile(c.files)
-	c.p.setup(func() error { return c.files.Install(map[string]string{setup: c.files.JestSetup()}) })
-	c.tool = "jest " + packageVersion(nodeModule(c.p.dir, c.root, "jest")) + " (babel-plugin-istanbul, per-test hook)"
-	c.final = c.p.coverageRep
-	c.rerun = append(append(react.NodeBin(c.p.dir, c.root, "jest"), "--ci", "--coverage", "--coverageReporters=json"), c.p.jest.hookArgs()...)
+// jestCollector: the hook diffs `__coverage__` (babel-plugin-istanbul) per
+// test in the normal run, which jestConfig already pointed at the setup
+// file (a generated config wrapping the user's, or CLI flags).
+func jestCollector(c *JSCollector, p *plan) error {
+	setup := JestSetupFile(c.Files)
+	p.setup(func() error { return c.Files.Install(map[string]string{setup: c.Files.JestSetup()}) })
+	c.Tool = JestFootprintTool(p.dir, c.Root)
+	c.Rerun = append(append(react.NodeBin(p.dir, c.Root, "jest"), JestRerunArgs...), p.jest.hookArgs()...)
 	return nil
 }
 
-// vitest: with @vitest/coverage-istanbul the hook diffs
+// JestFootprintTool names the Jest per-test collector of dir.
+func JestFootprintTool(dir, root string) string {
+	return "jest " + packageVersion(nodeModule(dir, root, "jest")) + " (babel-plugin-istanbul, per-test hook)"
+}
+
+// JestRerunArgs are what a Jest footprint rerun adds to the command: the
+// babel counters reported as Istanbul JSON.
+var JestRerunArgs = []string{"--ci", "--coverage", "--coverageReporters=json"}
+
+// VitestFootprintTool names the Vitest per-test collector.
+func VitestFootprintTool(version string, v8 bool) string {
+	if v8 {
+		return "vitest " + version + " (v8 + ast-v8-to-istanbul, per-test hook)"
+	}
+	return "vitest " + version + " (istanbul, per-test hook)"
+}
+
+// VitestRerunArgs are what a Vitest footprint rerun adds to the command
+// started on the hook's config: without Vitest's coverage (V8, whose report
+// the takes would starve), or with Istanbul reported as JSON.
+func VitestRerunArgs(v8 bool) []string {
+	if v8 {
+		return []string{"--coverage.enabled=false"}
+	}
+	return append(append([]string(nil), vitestIstanbul...), "--coverage.reporter=json")
+}
+
+// vitestCollector: with @vitest/coverage-istanbul the hook diffs
 // `__VITEST_COVERAGE__` in the run itself (Vitest started on the generated
 // config); with coverage-v8 only, the normal run stays as is and a second
 // run takes V8 precise coverage per test (it would starve Vitest's own
 // report), converted by the project's ast-v8-to-istanbul (VitestPerTest).
-func (c *jsCollector) vitest() error {
-	v8, version, err := VitestPerTest(c.p.dir, c.root)
+func vitestCollector(c *JSCollector, p *plan) error {
+	v8, version, err := VitestPerTest(p.dir, c.Root)
 	if err != nil {
 		return err
 	}
-	c.v8 = v8
-	config, write := VitestHookFiles(c.files, c.p.dir, react.VitestUserConfig(c.p.dir), v8)
-	c.p.setup(func() error { return c.files.Install(write) })
-	bin := append(react.NodeBin(c.p.dir, c.root, "vitest"), "run", "--config", config, "--root", c.p.dir)
-	if c.v8 {
-		c.tool = "vitest " + version + " (v8 + ast-v8-to-istanbul, per-test hook)"
-		c.final = c.p.coverageRep
-		c.rerun = append(bin, "--coverage.enabled=false")
-		c.convert = []string{"node", c.files.Converter(), c.p.dir}
-		c.p.steps = append(c.p.steps,
-			step{argv: append(append([]string(nil), c.rerun...), "--reporter=dot"), env: []string{"CI=true"}, optional: true},
-			step{argv: append(append([]string(nil), c.convert...), c.files.Raw, c.files.Converted), optional: true})
+	c.V8, c.Tool = v8, VitestFootprintTool(version, v8)
+	config, write := VitestHookFiles(c.Files, p.dir, react.VitestUserConfig(p.dir), v8)
+	p.setup(func() error { return c.Files.Install(write) })
+	bin := append(react.NodeBin(p.dir, c.Root, "vitest"), "run", "--config", config, "--root", p.dir)
+	c.Rerun = append(append([]string(nil), bin...), VitestRerunArgs(v8)...)
+	if v8 {
+		p.steps = append(p.steps,
+			step{argv: append(append([]string(nil), c.Rerun...), "--reporter=dot"), env: []string{"CI=true"}, optional: true},
+			step{argv: append(c.Converter(), c.Files.Raw, c.Files.Converted), optional: true})
 		return nil
 	}
-	c.tool = "vitest " + version + " (istanbul, per-test hook)"
-	c.final = c.p.coverageRep
-	c.rerun = append(append(append([]string(nil), bin...), vitestIstanbul...), "--coverage.reporter=json")
-	run := &c.p.steps[0]
-	reporter, _ := NodeReporter("vitest", c.p.results)
-	run.argv = append(append(append([]string(nil), bin...), reporter...), VitestIstanbulArgs(c.p.covDir())...)
+	run := &p.steps[0]
+	reporter, _ := NodeReporter("vitest", p.results)
+	run.argv = append(append(append([]string(nil), bin...), reporter...), VitestIstanbulArgs(p.covDir())...)
 	return nil
 }
 
-// build reads the hooks' files, reruns alone each test the hooks could not
+// Build reads the hooks' files, reruns alone each test the hooks could not
 // attribute (concurrent: Vitest flags it, Jest runs it without the hooks,
 // so it is missing), and merges everything.
-func (c *jsCollector) build() (*footprint.Doc, error) {
-	dir := c.files.Raw
-	if c.v8 {
-		dir = c.files.Converted
+func (c *JSCollector) Build() (*footprint.Doc, error) {
+	dir := c.Files.Raw
+	if c.V8 {
+		dir = c.Files.Converted
 	}
 	main, err := footprint.ReadJSRaw(dir)
 	if err != nil {
@@ -122,10 +156,10 @@ func (c *jsCollector) build() (*footprint.Doc, error) {
 		fallback = append(fallback, raw...)
 	}
 	final := ""
-	if c.final != "" && fileExists(c.final) {
-		final = c.final
+	if c.Final != "" && fileExists(c.Final) {
+		final = c.Final
 	}
-	return footprint.BuildJS(footprint.JSInput{Root: c.root, Module: ModuleRel(c.root, c.p.dir), Tool: c.tool,
+	return footprint.BuildJS(footprint.JSInput{Root: c.Root, Module: ModuleRel(c.Root, c.Dir), Tool: c.Tool,
 		Main: main, Fallback: fallback, CoverageFinal: final})
 }
 
@@ -133,15 +167,18 @@ func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 // unattributed is the concurrent tests the hooks flagged plus the results'
 // tests (not skipped) the hooks never saw.
-func (c *jsCollector) unattributed(main []*footprint.JSRaw) []footprint.JSTest {
+func (c *JSCollector) unattributed(main []*footprint.JSRaw) []footprint.JSTest {
 	out := footprint.Concurrent(main)
 	seen := map[string]bool{}
-	for _, list := range footprint.JSTestIDs(main, discover.Resolve(c.root)) {
+	for _, list := range footprint.JSTestIDs(main, discover.Resolve(c.Root)) {
 		for _, id := range list {
 			seen[id] = true
 		}
 	}
-	run, err := loadResults(c.root, c.p)
+	if c.Results == nil {
+		return out
+	}
+	run, err := c.Results()
 	if err != nil {
 		return out
 	}
@@ -149,7 +186,7 @@ func (c *jsCollector) unattributed(main []*footprint.JSRaw) []footprint.JSTest {
 		if k.Parent || k.Status == testresult.Skip || k.File == "" || seen[k.ID] {
 			continue
 		}
-		out = append(out, footprint.JSTest{File: filepath.Join(discover.Resolve(c.root), filepath.FromSlash(k.File)),
+		out = append(out, footprint.JSTest{File: filepath.Join(discover.Resolve(c.Root), filepath.FromSlash(k.File)),
 			Names: append(append([]string(nil), k.Suite...), k.Name)})
 	}
 	return out
@@ -159,8 +196,8 @@ func (c *jsCollector) unattributed(main []*footprint.JSRaw) []footprint.JSTest {
 // fallback dir: Vitest through the hook; Jest, which runs concurrent tests
 // without hooks, as the coverage of the test alone minus that of its file
 // with no test selected.
-func (c *jsCollector) alone(i int, t footprint.JSTest) ([]*footprint.JSRaw, error) {
-	out := filepath.Join(c.files.Fallback, strconv.Itoa(i))
+func (c *JSCollector) alone(i int, t footprint.JSTest) ([]*footprint.JSRaw, error) {
+	out := filepath.Join(c.Files.Fallback, strconv.Itoa(i))
 	if err := os.MkdirAll(out, 0o777); err != nil {
 		return nil, err
 	}
@@ -169,23 +206,23 @@ func (c *jsCollector) alone(i int, t footprint.JSTest) ([]*footprint.JSRaw, erro
 		name = strings.Join(t.Names, " ")
 	}
 	run := func(pattern, cov string) {
-		argv := append(append([]string(nil), c.rerun...), "-t", pattern)
-		if c.runner == "jest" {
+		argv := append(append([]string(nil), c.Rerun...), "-t", pattern)
+		if c.Runner == "jest" {
 			argv = append(argv, "--coverageDirectory="+cov, "--runTestsByPath", t.File)
 		} else {
-			if !c.v8 {
+			if !c.V8 {
 				argv = append(argv, "--coverage.reportsDirectory="+cov)
 			}
 			argv = append(argv, t.File)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = c.p.dir
+		cmd.Dir = c.Dir
 		cmd.Env = append(os.Environ(), "CI=true", footprint.JSOutEnv+"="+out)
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 		_ = cmd.Run() // a failing test still leaves its footprint
 	}
 	run("(^| )"+regexp.QuoteMeta(name)+"$", filepath.Join(out, "coverage"))
-	if c.runner == "jest" {
+	if c.Runner == "jest" {
 		run("a^", filepath.Join(out, "baseline")) // matches no test: module load time only
 		raw, err := footprint.JSRawFromReports(t, filepath.Join(out, "coverage", "coverage-final.json"),
 			filepath.Join(out, "baseline", "coverage-final.json"))
@@ -194,9 +231,10 @@ func (c *jsCollector) alone(i int, t footprint.JSTest) ([]*footprint.JSRaw, erro
 		}
 		return []*footprint.JSRaw{raw}, nil
 	}
-	if c.v8 {
-		conv := exec.Command(c.convert[0], append(c.convert[1:], out, filepath.Join(out, "converted"))...)
-		conv.Dir = c.p.dir
+	if c.V8 {
+		convert := c.Converter()
+		conv := exec.Command(convert[0], append(convert[1:], out, filepath.Join(out, "converted"))...)
+		conv.Dir = c.Dir
 		if msg, err := conv.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("converting the rerun of %s: %v %s", name, err, strings.TrimSpace(string(msg)))
 		}

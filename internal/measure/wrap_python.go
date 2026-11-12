@@ -1,50 +1,97 @@
 package measure
 
-// The pytest family of docs/design-monorepo.md §5.2: the user's pytest
-// command (behind uv run, poetry run, python -m ... or none) with what the
-// Python plan adds to its own default command appended after the user's
-// arguments: the JUnit reporter (xunit1, a fail-fast -x cancelled, the
-// store not collected), pytest-cov with one --cov per source root of the
-// project dir, branch arcs and per-test contexts, and with --per-test the
-// direct-target plugin and the footprint helper as pytest plugins. The
-// interpreter is the one the user's command runs pytest with: nothing is
-// looked up, and the helper runs inside that pytest process (at
-// pytest_unconfigure) instead of as a second command.
+// The pytest family of docs/design-monorepo.md §5.2 (family.go): the
+// user's pytest command (behind uv run, poetry run, python -m ... or none)
+// with what the Python plan adds to its own default command appended after
+// the user's arguments: the JUnit reporter (xunit1, a fail-fast -x
+// cancelled, the store not collected), pytest-cov with one --cov per source
+// root of the project dir, branch arcs and per-test contexts, and with
+// --per-test the direct-target plugin and the footprint helper as pytest
+// plugins. The interpreter is the one the user's command runs pytest with:
+// the Check probes it (pythonProbe), and the helper runs inside that pytest
+// process (at pytest_unconfigure) instead of as a second command.
 
 import (
+	"bytes"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/runner"
+	"github.com/matheusAle/coderefinery/internal/store"
 )
 
-func init() { runner.Register("pytest", wrapPytest) }
-
-// wrapPytest is the pytest WrapFunc. Its outputs, for the loaders:
+// pytestPlan is the pytest family's plan. Its outputs, for the readers:
 // inv.Results (JUnit XML, testresult.Load with "pytest");
-// inv.CoverageDir/coverage.json (LoadCoveragePy or LoadCoverageDir); with
-// level.PerTest the PythonFiles of pytestFiles(inv) for
-// footprint.BuildPython (per-test contexts need coverage: PerTest without
-// Coverage adds no hook). It writes the plugins it loads under the raw
-// dir (the dir of inv.Results) and creates inv.CoverageDir; when that
-// fails, pytest fails loading the plugin and the run is failed.
-func wrapPytest(inv runner.Invocation, level runner.Level, sel runner.Selection) (argv, env []string) {
+// inv.CoverageDir/coverage.json (LoadCoveragePy); with level.PerTest the
+// PythonFiles of pytestFiles(inv) for footprint.BuildPython (per-test
+// contexts need coverage: PerTest without Coverage adds no hook). The
+// plugins it loads are written by Prepare under the raw dir.
+func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
+	p := &Plan{Tool: "pytest", Results: inv.Results}
+	py, versions, probed := pytestProbe(inv)
+	if probed {
+		p.Toolchain = pythonToolchain(strings.Join(py, " "), versions)
+		if _, ok := versions["pytest"]; !ok {
+			p.Hint = fmt.Sprintf("pytest is not installed for %s: install it into the interpreter the command runs", strings.Join(py, " "))
+			return p
+		}
+	}
 	ours := pytestReporter(inv.Results, inv.Root)
+	var env []string
 	var writes []func() error
 	files := pytestFiles(inv)
 	onPath := false // measure's plugin dir is on the run's PYTHONPATH
-	if level.Coverage {
+	coverage, perTest := level.Coverage, level.PerTest && level.Coverage
+	if coverage && probed {
+		interpreter := strings.Join(py, " ")
+		covVersion, hasCoverage := versions["coverage"]
+		pluginVersion, hasPlugin := versions["pytest_cov"]
+		switch {
+		case !hasCoverage:
+			p.Hint = fmt.Sprintf("coverage is not installed for %s: install coverage and pytest-cov into the interpreter the command runs, or pass --no-coverage",
+				interpreter)
+			return p
+		case !versionAtLeast(covVersion, 5, 0):
+			p.missing(store.Coverage, fmt.Sprintf("coverage.py %s has no `coverage json` (5.0+ does): run %s -m pip install -U coverage pytest-cov",
+				covVersion, interpreter))
+			if level.PerTest {
+				p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
+			}
+			coverage, perTest = false, false
+		case !hasPlugin: // the default plan's fallback: coverage run around pytest, no per-test contexts
+			if level.PerTest {
+				p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
+			}
+			pytestCoverageRun(p, inv, py, covVersion, sel)
+			return p
+		case perTest && !versionAtLeast(pluginVersion, 2, 8):
+			p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
+			perTest = false
+		}
+	}
+	if coverage {
 		ours = append(ours, pytestCov(pytestCovRoots(inv), true)...)
 		ours = append(ours, "--cov-report=json:"+filepath.Join(inv.CoverageDir, "coverage.json"))
 		env = append(env, "COVERAGE_FILE="+filepath.Join(inv.CoverageDir, ".coverage"))
-		writes = append(writes, func() error { return os.MkdirAll(inv.CoverageDir, 0o777) })
-		if level.PerTest {
+		report, prefix := filepath.Join(inv.CoverageDir, "coverage.json"), modulePrefix(projectRel(inv))
+		p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, prefix) }
+		if perTest {
 			ours = append(ours, pytestPlugins(footprint.PythonPlugin, footprint.PythonHelperPlugin)...)
 			env = append(append(env, files.Env(pytestPythonPath(inv.Runner))...), footprint.PythonContextsEnv+"="+files.Contexts)
 			writes, onPath = append(writes, files.Install), true
+			interpreter := strings.Join(py, " ")
+			if interpreter == "" {
+				interpreter = "python"
+			}
+			p.Footprints = func() (*footprint.Doc, error) {
+				return footprint.BuildPython(inv.Root, inv.Dir, report, interpreter, files)
+			}
 		}
 	}
 	if keys, tests := pytestSelection(sel.Tests); len(keys)+len(tests) > 0 {
@@ -56,12 +103,177 @@ func wrapPytest(inv runner.Invocation, level runner.Level, sel runner.Selection)
 			env = append(env, footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner)))
 		}
 	}
-	for _, w := range writes {
-		if w() != nil {
-			break
+	p.Steps = []Step{{Argv: pytestAppend(inv.Argv, ours), Env: env}}
+	if perTest {
+		// pytest-cov's JSON report has no contexts: the report the default plan
+		// reads (coverage json --show-contexts) replaces it, so the line tier
+		// can read each test's lines when the helper cannot read its arcs
+		interpreter := py
+		if len(interpreter) == 0 {
+			interpreter = []string{"python"}
+		}
+		data, report := filepath.Join(inv.CoverageDir, ".coverage"), filepath.Join(inv.CoverageDir, "coverage.json")
+		json := coverageStep(versions["coverage"], data, append(append([]string(nil), interpreter...), "-m", "coverage", "json", "--show-contexts"))
+		json.Argv, json.Optional = append(json.Argv, "-o", report), true
+		p.Steps = append(p.Steps, json)
+	}
+	p.Prepare = func() error {
+		for _, stale := range []string{inv.Results, filepath.Join(inv.CoverageDir, "coverage.json"), files.Contexts} {
+			_ = os.Remove(stale)
+		}
+		if err := os.MkdirAll(inv.CoverageDir, 0o777); err != nil {
+			return err
+		}
+		for _, w := range writes {
+			if err := w(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return p
+}
+
+// pytestCoverageRun is the plan without pytest-cov (the default plan's
+// fallback, plan_python.go): pytest run under `coverage run --branch` with
+// one --source per source root, the user's pytest arguments and the
+// reporter after `-m pytest`, then `coverage json` read back. No per-test
+// contexts.
+func pytestCoverageRun(p *Plan, inv runner.Invocation, py []string, covVersion string, sel runner.Selection) {
+	data := filepath.Join(inv.CoverageDir, ".coverage")
+	report := filepath.Join(inv.CoverageDir, "coverage.json")
+	run := coverageStep(covVersion, data, append(append([]string(nil), py...), "-m", "coverage", "run", "--branch"))
+	if roots := pytestCovRoots(inv); len(roots) > 0 {
+		run.Argv = append(run.Argv, "--source="+strings.Join(roots, ","))
+	}
+	ours := pytestReporter(inv.Results, inv.Root)
+	var writes []func() error
+	if keys, tests := pytestSelection(sel.Tests); len(keys)+len(tests) > 0 {
+		files := pytestFiles(inv)
+		args, selEnv, write := pytestSelect(files.Dir, filepath.Dir(inv.Results), pytestPrefix(inv), keys, tests)
+		ours = append(ours, args...)
+		run.Env = append(append(run.Env, selEnv...), footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner)))
+		writes = append(writes, write)
+	}
+	run.Argv = append(append(run.Argv, "-m", "pytest"), pytestAppend(pytestArgs(inv.Argv), ours)...)
+	json := coverageStep(covVersion, data, append(append([]string(nil), py...), "-m", "coverage", "json", "--show-contexts"))
+	json.Argv, json.Optional = append(json.Argv, "-o", report), true
+	p.Steps = []Step{run, json}
+	prefix := modulePrefix(projectRel(inv))
+	p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, prefix) }
+	p.Prepare = func() error {
+		for _, stale := range []string{inv.Results, report, data} {
+			_ = os.Remove(stale)
+		}
+		if err := os.MkdirAll(inv.CoverageDir, 0o777); err != nil {
+			return err
+		}
+		for _, w := range writes {
+			if err := w(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// pytestArgs are the user's pytest arguments: the words after the pytest
+// word (after `-m pytest`, or the pytest script).
+func pytestArgs(argv []string) []string {
+	for i, a := range argv {
+		if base := filepath.Base(a); (base == "pytest" || base == "py.test") && (i == 0 || argv[i-1] == "-m" || !strings.HasPrefix(argv[i-1], "-")) {
+			return append([]string(nil), argv[i+1:]...)
 		}
 	}
-	return pytestAppend(inv.Argv, ours), env
+	return nil
+}
+
+// pytestProbe runs pythonProbe with the interpreter the command runs
+// pytest with: `X -m pytest` probes X (behind the same launchers), `uv run`
+// and `poetry run` probe their python, a pytest script its shebang's.
+// probed is false when it cannot tell (the run then says what is missing).
+func pytestProbe(inv runner.Invocation) (py []string, versions map[string]string, probed bool) {
+	py = pytestInterpreter(inv)
+	if len(py) == 0 {
+		return nil, nil, false
+	}
+	key := inv.Dir + "\x00" + strings.Join(py, "\x00")
+	if got, ok := probes.Load(key); ok {
+		r := got.(probeResult)
+		return py, r.versions, r.ok
+	}
+	cmd := exec.Command(py[0], append(append([]string(nil), py[1:]...), "-c", pythonProbe)...)
+	cmd.Dir = inv.Dir
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	ok := cmd.Run() == nil
+	var v map[string]string
+	if ok {
+		v, ok = parseProbe(out.Bytes())
+	}
+	probes.Store(key, probeResult{v, ok})
+	return py, v, ok
+}
+
+type probeResult struct {
+	versions map[string]string
+	ok       bool
+}
+
+// probes caches pytestProbe per dir and interpreter: a mutation worker
+// builds the plan once per mutant.
+var probes sync.Map
+
+// pytestInterpreter is the argv that runs the interpreter of the command
+// ("-c <probe>" appended), nil when there is none to probe.
+func pytestInterpreter(inv runner.Invocation) []string {
+	words := inv.Argv
+	r := inv.Runner
+	launch := strings.Fields(r.Prefix)
+	for len(launch) > 0 && strings.Contains(launch[0], "=") { // the assignments are not in inv.Argv
+		launch = launch[1:]
+	}
+	if n := len(launch); n >= 2 && launch[n-1] == "-m" { // [uv run] python -m pytest
+		py := append([]string(nil), launch[:n-1]...)
+		if n == 2 && strings.ContainsRune(py[0], filepath.Separator) && !filepath.IsAbs(py[0]) {
+			py[0] = filepath.Join(inv.Dir, py[0]) // .venv/bin/python: named in full, as the hints print it
+		}
+		return py
+	}
+	if len(launch) > 0 { // uv run pytest, poetry run pytest
+		return append(append([]string(nil), launch...), "python")
+	}
+	if len(words) == 0 {
+		return nil
+	}
+	script := words[0]
+	if strings.ContainsRune(script, filepath.Separator) && !filepath.IsAbs(script) {
+		script = filepath.Join(inv.Dir, script)
+	} else if found, err := exec.LookPath(script); err == nil {
+		script = found
+	}
+	return shebang(script)
+}
+
+// shebang is the interpreter argv of a script's #! line (nil when none).
+func shebang(script string) []string {
+	f, err := os.Open(script)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := f.Read(head)
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	rest, ok := strings.CutPrefix(line, "#!")
+	if !ok {
+		return nil
+	}
+	fields := strings.Fields(rest)
+	if len(fields) > 1 && filepath.Base(fields[0]) == "env" {
+		fields = fields[1:]
+	}
+	return fields
 }
 
 // pytestFiles is where the wrapped run's footprint collector writes: its
@@ -85,13 +297,7 @@ func pytestCovRoots(inv runner.Invocation) []string {
 
 // pytestPrefix is the repo-relative prefix of canonical ids that pytest's
 // node ids lack: the project dir's, pytest's rootdir being the project dir.
-func pytestPrefix(inv runner.Invocation) string {
-	rel, ok := discover.RelativeTo(discover.Resolve(inv.Dir), discover.Resolve(inv.Root))
-	if !ok {
-		return ""
-	}
-	return modulePrefix(rel)
-}
+func pytestPrefix(inv runner.Invocation) string { return modulePrefix(projectRel(inv)) }
 
 // pytestSelection splits selected canonical ids into test ids and whole
 // test files (an id without "::").
@@ -107,8 +313,8 @@ func pytestSelection(ids []string) (keys, files []string) {
 }
 
 // pytestPythonPath is the PYTHONPATH the user's command runs with: its
-// own leading PYTHONPATH=... (runner.Invocation.Wrap moves it into the
-// environment before measure's, which would replace it), else measure's.
+// own leading PYTHONPATH=... (familyPlan moves it into the environment
+// before measure's, which would replace it), else measure's.
 func pytestPythonPath(r runner.Runner) string {
 	for _, w := range strings.Fields(r.Prefix) {
 		k, v, ok := strings.Cut(w, "=")

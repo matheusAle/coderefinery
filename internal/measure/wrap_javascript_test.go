@@ -47,6 +47,27 @@ func call(t *testing.T, root, dir, command string) runner.Invocation {
 
 func words(s string) []string { return strings.Fields(s) }
 
+// built is inv's family plan (no generic Check), its hint failing the test.
+func built(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) *Plan {
+	t.Helper()
+	p := buildFamily(inv, level, sel)
+	if p.Hint != "" {
+		t.Fatalf("hint: %s", p.Hint)
+	}
+	return p
+}
+
+// prepared is inv's family plan with its Prepare run (the generated files
+// written).
+func prepared(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) *Plan {
+	t.Helper()
+	p := built(t, inv, level, sel)
+	if err := p.Prepare(); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	return p
+}
+
 var vitestPackages = map[string]string{"vitest": "3.2.7", "@vitest/coverage-v8": "3.2.7", "ast-v8-to-istanbul": "0.3.12"}
 
 func TestWrappedVitestAppendsAfterTheUsersArguments(t *testing.T) {
@@ -66,27 +87,41 @@ func TestWrappedVitestAppendsAfterTheUsersArguments(t *testing.T) {
 				"--coverage.experimentalAstAwareRemapping=true"},
 		{"a selection: the files as filters after the user's own", "bunx vitest run test/", runner.Level{}, sel,
 			"bunx vitest run test/ test/price.test.js test/render.dom.test.js --reporter=default --reporter=junit --outputFile.junit=$R --exclude=.coderefinery/**"},
-		{"per-test without coverage (coverage-v8): the hook through the generated config", "pnpm vitest run --project dom", runner.Level{PerTest: true}, runner.Selection{},
-			"pnpm vitest run --project dom --reporter=default --reporter=junit --outputFile.junit=$R --exclude=.coderefinery/** --config $G --coverage.enabled=false"},
 		{"per-test with coverage (coverage-v8): no hook in the coverage run", "yarn vitest run", runner.Level{Coverage: true, PerTest: true}, runner.Selection{},
 			"yarn vitest run --reporter=default --reporter=junit --outputFile.junit=$R --exclude=.coderefinery/** " +
 				"--coverage --coverage.reporter=json --coverage.reporter=lcov --coverage.reportsDirectory=$C --coverage.reportOnFailure=true " +
 				"--coverage.experimentalAstAwareRemapping=true"},
-		{"the user's --config value is replaced by the config wrapping it", "vitest run -c vitest.config.js --project unit", runner.Level{PerTest: true}, runner.Selection{},
-			"vitest run -c $G --project unit --reporter=default --reporter=junit --outputFile.junit=$R --exclude=.coderefinery/** --coverage.enabled=false"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inv := call(t, root, dir, c.command)
-			argv, env := inv.Wrap(c.level, c.sel)
+			argv, env := wrapStep(t, inv, c.level, c.sel)
 			generated := filepath.Join(jsWork(inv), "footprints", "vitest.config.mjs")
 			want := strings.NewReplacer("$R", inv.Results, "$C", inv.CoverageDir, "$G", generated).Replace(c.want)
 			eqWrap(t, "argv", argv, words(want))
 			eqWrap(t, "env", env, []string{"CI=true"})
 		})
 	}
+	// per-test on coverage-v8: the hook through the generated config in a run
+	// of its own (no JUnit, no Vitest coverage), then the converter
+	inv := call(t, root, dir, "pnpm vitest run --project dom")
+	p := built(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	files := JSPerTestFiles(inv)
+	generated := filepath.Join(files.Dir, "vitest.config.mjs")
+	eqWrap(t, "three steps", len(p.Steps), 3)
+	eqWrap(t, "the hook's run", p.Steps[1].Argv, words("pnpm vitest run --project dom --exclude=.coderefinery/** --config "+generated+
+		" --coverage.enabled=false --reporter=dot"))
+	eqWrap(t, "the hook's run is optional, its env CI=true", []any{p.Steps[1].Optional, p.Steps[1].Env}, []any{true, []string{"CI=true"}})
+	eqWrap(t, "the converter", p.Steps[2].Argv, []string{"node", files.Converter(), dir, files.Raw, files.Converted})
+	// the user's --config value is replaced by the config wrapping it
+	p = built(t, call(t, root, dir, "vitest run -c vitest.config.js --project unit"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	eqWrap(t, "the user's -c in the hook's run", p.Steps[1].Argv, words("vitest run -c "+generated+" --project unit --exclude=.coderefinery/** "+
+		"--coverage.enabled=false --reporter=dot"))
+	if _, err := os.Stat(generated); !os.IsNotExist(err) {
+		t.Fatalf("the generated config before Prepare: %v", err)
+	}
 	// the generated config imports the user's and reaches every inline project (B1)
-	inv := call(t, root, dir, "npx vitest run --project dom")
-	inv.Wrap(runner.Level{PerTest: true}, runner.Selection{})
+	inv = call(t, root, dir, "npx vitest run --project dom")
+	prepared(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	config := testutil.ReadFile(t, filepath.Join(JSPerTestFiles(inv).Dir, "vitest.config.mjs"))
 	for _, want := range []string{`import base from "` + filepath.Join(dir, "vitest.config.js") + `";`,
 		`const SETUP = "` + filepath.Join(JSPerTestFiles(inv).Dir, "setup.vitest.mjs") + `";`,
@@ -99,12 +134,9 @@ func TestWrappedVitestAppendsAfterTheUsersArguments(t *testing.T) {
 	if !strings.Contains(setup, `var ROOT = "`+dir+`";`) || !strings.Contains(setup, "takePreciseCoverage") {
 		t.Errorf("the V8 hook of the project dir:\n%.400s", setup)
 	}
-	if !footprintRun(inv) {
-		t.Error("coverage-v8 only: the footprints need their own run")
-	}
 	// smoke: an assignment before the command becomes environment ahead of the family's
 	inv = call(t, root, dir, "CI=1 npx vitest run")
-	argv, env := inv.Wrap(runner.Level{}, runner.Selection{})
+	argv, env := wrapStep(t, inv, runner.Level{}, runner.Selection{})
 	eqWrap(t, "argv without the assignment", argv[:3], []string{"npx", "vitest", "run"})
 	eqWrap(t, "env", env, []string{"CI=1", "CI=true"})
 }
@@ -112,14 +144,12 @@ func TestWrappedVitestAppendsAfterTheUsersArguments(t *testing.T) {
 func TestWrappedVitestWithIstanbulRunsTheHookInTheCoverageRun(t *testing.T) {
 	root, dir := jsProject(t, ".", map[string]string{"vitest": "3.2.7", "@vitest/coverage-istanbul": "3.2.7"}, nil)
 	inv := call(t, root, dir, "npx vitest run")
-	argv, _ := inv.Wrap(runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	p := prepared(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	generated := filepath.Join(JSPerTestFiles(inv).Dir, "vitest.config.mjs")
-	eqWrap(t, "argv", argv, words("npx vitest run --reporter=default --reporter=junit --outputFile.junit="+inv.Results+" --exclude=.coderefinery/** "+
+	eqWrap(t, "argv", p.Steps[0].Argv, words("npx vitest run --reporter=default --reporter=junit --outputFile.junit="+inv.Results+" --exclude=.coderefinery/** "+
 		"--coverage.enabled=true --coverage.provider=istanbul --coverage.reporter=json --coverage.reporter=lcov "+
 		"--coverage.reportsDirectory="+inv.CoverageDir+" --coverage.reportOnFailure=true --config "+generated))
-	if footprintRun(inv) {
-		t.Error("istanbul: the hook is in the coverage run")
-	}
+	eqWrap(t, "istanbul: the hook is in the coverage run, one step", len(p.Steps), 1)
 	if config := testutil.ReadFile(t, generated); !strings.Contains(config, "const base = {};") {
 		t.Errorf("no user config: an empty base\n%s", config)
 	}
@@ -142,14 +172,15 @@ func TestWrappedJestAppendsAfterTheUsersArguments(t *testing.T) {
 			"npx jest --ci --reporters=default --reporters=$W --coverage --coverageReporters=json --coverageReporters=lcov --coverageDirectory=$C --config $G"},
 		{"a selection: path regexps right after --ci", "pnpm exec jest --selectProjects unit integration", runner.Level{}, sel,
 			`pnpm exec jest --selectProjects unit integration --ci __tests__/a\.test\.js test/b\.spec\.ts --reporters=default --reporters=$W --config $G`},
-		{"per-test: coverage for the babel counters, the hook in the config", "bunx jest", runner.Level{PerTest: true}, runner.Selection{},
+		{"per-test: coverage for the babel counters, the hook in the config", "bunx jest", runner.Level{Coverage: true, PerTest: true}, runner.Selection{},
 			"bunx jest --ci --reporters=default --reporters=$W --coverage --coverageReporters=json --coverageReporters=lcov --coverageDirectory=$C --config $G"},
 		{"the user's --config value is replaced by the config wrapping it", "npx jest --config=jest.ci.config.js -i", runner.Level{}, runner.Selection{},
 			"npx jest --config=$G -i --ci --reporters=default --reporters=$W"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inv := call(t, root, dir, c.command)
-			argv, env := inv.Wrap(c.level, c.sel)
+			p := prepared(t, inv, c.level, c.sel)
+			argv, env := p.Steps[0].Argv, p.Steps[0].Env
 			wrapper, generated := filepath.Join(jsWork(inv), "jest-junit-reporter.cjs"), filepath.Join(jsWork(inv), "jest.config.cjs")
 			want := strings.NewReplacer("$R", inv.Results, "$C", inv.CoverageDir, "$W", wrapper, "$G", generated).Replace(c.want)
 			eqWrap(t, "argv", argv, words(want))
@@ -162,7 +193,7 @@ func TestWrappedJestAppendsAfterTheUsersArguments(t *testing.T) {
 		})
 	}
 	inv := call(t, root, dir, "npx jest --config=jest.ci.config.js")
-	inv.Wrap(runner.Level{PerTest: true}, runner.Selection{})
+	prepared(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	config := testutil.ReadFile(t, filepath.Join(jsWork(inv), "jest.config.cjs"))
 	setup := filepath.Join(JSPerTestFiles(inv).Dir, "setup.jest.cjs")
 	for _, want := range []string{`const USER = "` + filepath.Join(dir, "jest.ci.config.js") + `";`, `const ROOT = "` + dir + `";`,
@@ -186,7 +217,7 @@ func TestWrappedJestWithATypeScriptConfigGetsCLIFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := call(t, root, dir, "npx jest -c jest.unit.config.ts")
-	argv, _ := inv.Wrap(runner.Level{PerTest: true}, runner.Selection{})
+	argv, _ := wrapStep(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	setup := filepath.Join(JSPerTestFiles(inv).Dir, "setup.jest.cjs")
 	eqWrap(t, "argv", argv, words("npx jest -c jest.unit.config.ts --ci --reporters=default --reporters="+filepath.Join(jsWork(inv), "jest-junit-reporter.cjs")+
 		" --coverage --coverageReporters=json --coverageReporters=lcov --coverageDirectory="+inv.CoverageDir+
@@ -201,10 +232,10 @@ func TestWrappedMochaRunsUnderC8AndWhole(t *testing.T) {
 	root, dir := jsProject(t, ".", map[string]string{"mocha": "11.0.0", "mocha-junit-reporter": "2.2.1", "c8": "10.1.3"}, nil)
 	inv := call(t, root, dir, "npx mocha test/ --timeout 5000")
 	reporter := "--reporter mocha-junit-reporter --reporter-options mochaFile=" + inv.Results + ",useFullSuiteTitle=true,suiteTitleSeparatedBy=›,includePending=true"
-	argv, env := inv.Wrap(runner.Level{}, runner.Selection{Tests: []string{"test/a.spec.js::x"}})
+	argv, env := wrapStep(t, inv, runner.Level{}, runner.Selection{Tests: []string{"test/a.spec.js::x"}})
 	eqWrap(t, "results only; a selection runs it whole", argv, words("npx mocha test/ --timeout 5000 "+reporter+" --ignore=.coderefinery/**"))
 	eqWrap(t, "env", env, []string(nil))
-	argv, _ = inv.Wrap(runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	argv, _ = wrapStep(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	eqWrap(t, "coverage: c8 around the command; per-test adds nothing", argv,
 		words("npx --no-install c8 --reporter=json --reporter=lcov --reports-dir="+inv.CoverageDir+" npx mocha test/ --timeout 5000 "+reporter+" --ignore=.coderefinery/**"))
 }
@@ -213,18 +244,21 @@ func TestWrappedNodeTestPutsItsOptionsAfterNode(t *testing.T) {
 	root, dir := jsProject(t, "api", nil, nil)
 	inv := call(t, root, dir, "node --experimental-strip-types --test test/")
 	junit := "--test-reporter=junit --test-reporter-destination=" + inv.Results + " --test-reporter=spec --test-reporter-destination=stderr"
-	argv, env := inv.Wrap(runner.Level{}, runner.Selection{})
+	argv, env := wrapStep(t, inv, runner.Level{}, runner.Selection{})
 	eqWrap(t, "results only", argv, words("node "+junit+" --experimental-strip-types --test test/"))
 	eqWrap(t, "env", env, []string(nil))
-	argv, _ = inv.Wrap(runner.Level{Coverage: true, PerTest: true}, runner.Selection{Tests: []string{"api/test/a.test.js::x", "api/test/b.test.js::y"}})
-	eqWrap(t, "coverage through lcov, the selected files last", argv, words("node "+junit+" --experimental-test-coverage --test-reporter=lcov --test-reporter-destination="+
+	p := built(t, inv, runner.Level{Coverage: true, PerTest: true}, runner.Selection{Tests: []string{"api/test/a.test.js::x", "api/test/b.test.js::y"}})
+	eqWrap(t, "coverage through lcov, the selected files last", p.Steps[0].Argv, words("node "+junit+" --experimental-test-coverage --test-reporter=lcov --test-reporter-destination="+
 		filepath.Join(inv.CoverageDir, "lcov.info")+" --experimental-strip-types --test test/ test/a.test.js test/b.test.js"))
-	if !discover.IsDir(inv.CoverageDir) {
-		t.Error("node does not make the lcov reporter's dir: the wrap does")
+	if discover.IsDir(inv.CoverageDir) {
+		t.Error("the plan made the lcov reporter's dir before Prepare")
+	}
+	if err := p.Prepare(); err != nil || !discover.IsDir(inv.CoverageDir) {
+		t.Errorf("node does not make the lcov reporter's dir: Prepare does (%v)", err)
 	}
 	// smoke: behind an assignment
 	inv = call(t, root, dir, "NODE_ENV=test node --test")
-	argv, env = inv.Wrap(runner.Level{}, runner.Selection{})
+	argv, env = wrapStep(t, inv, runner.Level{}, runner.Selection{})
 	eqWrap(t, "behind an assignment", []any{argv, env}, []any{words("node " + junit + " --test"), []string{"NODE_ENV=test"}})
 }
 

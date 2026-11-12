@@ -85,7 +85,8 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inv := rustInvocation(t, root, dir, c.argv)
-			argv, env := inv.Wrap(c.level, c.sel)
+			p := prepared(t, inv, c.level, c.sel)
+			argv, env := p.Steps[0].Argv, p.Steps[0].Env
 			if want := c.want(inv); !reflect.DeepEqual(argv, want) {
 				t.Errorf("argv\n got %q\nwant %q", argv, want)
 			}
@@ -102,10 +103,11 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 			}
 		})
 	}
-	// smoke: the registry holds both runners, and a command no family wraps keeps the env contract
+	// smoke: the families hold both runners, and a command no family wraps keeps the env contract
+	eq(t, "families", []bool{families["cargo test"] != nil, families["cargo nextest"] != nil}, []bool{true, true})
 	r, _ := runner.Recognise([]string{"make", "test"})
 	inv := runner.Invocation{Runner: r, Argv: []string{"make", "test"}, Root: root, Dir: dir, Results: filepath.Join(root, "r.xml")}
-	if argv, env := inv.Wrap(runner.Level{}, runner.Selection{}); !reflect.DeepEqual(argv, []string{"make", "test"}) || len(env) != 1 || !strings.HasPrefix(env[0], runner.EnvResults+"=") {
+	if argv, env := wrapStep(t, inv, runner.Level{}, runner.Selection{}); !reflect.DeepEqual(argv, []string{"make", "test"}) || len(env) != 1 || !strings.HasPrefix(env[0], runner.EnvResults+"=") {
 		t.Errorf("opaque: %q %q", argv, env)
 	}
 }
@@ -143,14 +145,17 @@ func runRustWrapped(t *testing.T, fixture, project string, argv []string, level 
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, fixturePath(t, fixture), root)
 	inv := rustInvocation(t, root, filepath.Join(root, project), argv)
-	argv, env := inv.Wrap(level, sel)
+	argv, env := wrapStep(t, inv, level, sel)
 	w := rustWrapped{inv: inv, argv: argv}
 	var err error
 	if w.wrap, err = testrun.WrapRust(inv, level, sel); err != nil { // the handle for what comes after the run
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(w.wrap.Argv, argv) {
-		t.Fatalf("Wrap and WrapRust differ: %q %q", argv, w.wrap.Argv)
+		t.Fatalf("the family plan and WrapRust differ: %q %q", argv, w.wrap.Argv)
+	}
+	if err := w.wrap.Prepare(); err != nil {
+		t.Fatal(err)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = inv.Dir
@@ -327,7 +332,8 @@ func TestWrapRustFailingTestsKeepTheirCoverageReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := rustInvocation(t, root, filepath.Join(root, "core_lib"), []string{"cargo", "nextest", "run", "-p", "core_lib"})
-	argv, env := inv.Wrap(runner.Level{Coverage: true}, runner.Selection{})
+	p := prepared(t, inv, runner.Level{Coverage: true}, runner.Selection{})
+	argv, env := p.Steps[0].Argv, p.Steps[0].Env
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = inv.Dir
 	cmd.Env = append(os.Environ(), env...)

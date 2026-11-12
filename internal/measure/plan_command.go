@@ -1,9 +1,10 @@
 package measure
 
-// The command plan: `measure --test-command CMD` (one module "command" at
-// the root) and config measure.test-command (a module's own steps replaced
-// by a shell command in its dir). The command writes JUnit XML or go test
-// -json to $CODEREFINERY_RESULTS and may write coverage to
+// The command plan of the module path: config measure.test-command (a
+// module's own steps replaced by a shell command in its dir, until R1
+// deletes the key), and the readers of the env contract an opaque call's
+// command follows too (family.go contractPlan). The command writes JUnit
+// XML or go test -json to $CODEREFINERY_RESULTS and may write coverage to
 // $CODEREFINERY_COVERAGE_DIR: coverage.json (coverage.py), coverage.out (a
 // Go coverprofile) or lcov.info (any LCOV tool).
 
@@ -24,23 +25,11 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
-// CommandLang is the language of the --test-command module: an opaque
-// command's (design-monorepo §11.1).
-const CommandLang = runner.Opaque
-
 // commandPlan runs shell in env.Module.Dir (no per-test footprints).
 func commandPlan(env Env, shell string) *Plan {
-	results := filepath.Join(env.Out, "results")
-	covDir := filepath.Join(env.Out, "coverage")
-	contractDir := ""
-	if env.Level.Coverage {
-		contractDir = covDir
-	}
-	p := &Plan{Steps: []Step{{Shell: shell, Env: runner.Contract(results, contractDir, nil)}}, Results: results, Toolchain: "sh -c " + shell,
-		Prepare: func() error { return os.MkdirAll(covDir, 0o777) }}
-	if env.Level.Coverage {
-		p.Coverage = func() (*Coverage, error) { return LoadCoverageDir(env.Root, env.Module.Rel, covDir) }
-	}
+	p := contractPlan(Step{Shell: shell}, env.Root, env.Module.Rel, filepath.Join(env.Out, "results"),
+		filepath.Join(env.Out, "coverage"), env.Level, nil)
+	p.Toolchain = "sh -c " + shell
 	if env.Level.PerTest {
 		p.Note = "no per-test footprints with a test command"
 	}

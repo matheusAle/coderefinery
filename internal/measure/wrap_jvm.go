@@ -1,9 +1,9 @@
 package measure
 
-// The JVM family of runner wrapping (docs/design-monorepo.md §5.2): mvn /
-// ./mvnw and gradle / ./gradlew, registered with internal/runner. The
-// arguments come from internal/testrun's Java plan (testrun.WrapJava), the
-// coverage from the JaCoCo reader of plan_java.go.
+// The JVM families (docs/design-monorepo.md §5.2, family.go): mvn / ./mvnw
+// and gradle / ./gradlew. The arguments come from internal/testrun's Java
+// plan (testrun.WrapJava), the coverage from the JaCoCo reader of
+// plan_java.go.
 
 import (
 	"fmt"
@@ -17,33 +17,21 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
 
-func init() {
-	runner.Register("mvn", wrapJava)
-	runner.Register("gradle", wrapJava)
-}
-
-// wrapJava is the JVM family's runner.WrapFunc: the run step of
-// testrun.WrapJava.
-func wrapJava(inv runner.Invocation, level runner.Level, sel runner.Selection) (argv, env []string) {
-	run := testrun.WrapJava(inv, level, sel).Steps[0]
-	return run.Argv, run.Env
-}
-
-// javaWrapPlan is the whole plan of a wrapped JVM command: Wrap's argv as
-// the one step, then what runs around it (Prepare writes the listener or
-// the init scripts and clears stale reports, Collect copies the build dirs'
-// reports into inv.Results and the coverage dir, Coverage reads them).
-// Results are read from inv.Dir, as Plan.LoadResults' default does.
-func javaWrapPlan(inv runner.Invocation, level runner.Level, sel runner.Selection) *Plan {
-	l := Level{Coverage: level.Coverage, PerTest: level.PerTest}
+// javaWrapPlan is the mvn and gradle families' plan: testrun.WrapJava's
+// one step (the user's argv with measure's arguments), Prepare writing the
+// listener or the init scripts and clearing stale reports, Collect copying
+// the build dirs' reports into inv.Results and the coverage dir, Coverage
+// reading them. Results are read from inv.Dir, as Plan.LoadResults'
+// default does.
+func javaWrapPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 	mp := testrun.WrapJava(inv, level, sel)
-	p := fromTestrun(Env{Level: l}, mp)
+	p := fromTestrun(Env{Level: level}, mp)
 	if p.Hint != "" {
 		return p
 	}
 	p.Toolchain = javaToolchain()
 	if p.Tool == "gradle" {
-		gradleLevel0(p, l)
+		gradleLevel0(p, level)
 	}
 	if level.Coverage && mp.Coverage != "" {
 		files := javaSourcesUnder(inv.Dir)

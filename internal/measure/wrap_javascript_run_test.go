@@ -6,9 +6,7 @@ package measure
 // single-project fixtures are checked against today's default plan.
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -19,7 +17,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/testresult"
-	"github.com/matheusAle/coderefinery/internal/testrun"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -65,80 +62,53 @@ func linkPackages(t *testing.T, src, dst string) {
 	}
 }
 
-// wrapped is one wrapped call's run.
+// wrapped is one call's family plan, run.
 type wrapped struct {
 	inv    runner.Invocation
+	plan   *Plan
+	out    outcome
 	failed bool
 	output string
 }
 
-// runWrappedJS wraps command for the call in project rel (its own raw dir
-// per suite) and runs it there.
+// runWrappedJS runs command's family plan for the call in project rel (its
+// own raw dir per suite).
 func runWrappedJS(t *testing.T, root, rel, suite, command string, level runner.Level, sel runner.Selection) wrapped {
 	t.Helper()
-	dir := filepath.Join(root, filepath.FromSlash(rel))
-	inv := call(t, root, dir, command)
-	raw := filepath.Join(root, ".coderefinery", "work", "raw", strings.ReplaceAll(rel, "/", "__"), suite)
-	inv.Results, inv.CoverageDir = filepath.Join(raw, "results.xml"), filepath.Join(raw, "coverage")
-	return runInvocation(t, inv, level, sel)
+	inv := callInvocation(root, &Call{Project: rel, Suite: suite, Command: strings.Fields(command)})
+	r := runFamily(t, inv, level, sel)
+	var argv []string
+	for _, st := range r.plan.Steps {
+		argv = append(argv, st.Display())
+	}
+	return wrapped{inv: inv, plan: r.plan, out: r.out, failed: r.out.exit != 0 || r.out.results == nil,
+		output: strings.Join(argv, "\n") + "\n" + r.log}
 }
 
-func runInvocation(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) wrapped {
-	t.Helper()
-	argv, env := inv.Wrap(level, sel)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = inv.Dir
-	cmd.Env = append(os.Environ(), env...)
-	var log bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &log, &log
-	err := cmd.Run()
-	return wrapped{inv: inv, failed: err != nil, output: strings.Join(argv, " ") + "\n" + log.String()}
-}
-
-// results reads the call's JUnit with repo-relative ids.
+// results is the call's results, ids repo-relative.
 func (w wrapped) results(t *testing.T, tool string) *testresult.Run {
 	t.Helper()
-	run, err := testresult.Load(w.inv.Results, w.inv.Dir, tool)
-	if err != nil {
-		t.Fatalf("results: %v\n%s", err, w.output)
+	if w.out.results == nil {
+		t.Fatalf("results: %s\n%s", w.out.resultErr, w.output)
 	}
-	run.Rebase(testrun.ModuleRel(w.inv.Root, w.inv.Dir))
-	return run
+	eqWrap(t, "the plan's format hint", w.plan.Tool, tool)
+	return w.out.results
 }
 
 // istanbul reads the call's coverage-final.json.
 func (w wrapped) istanbul(t *testing.T) *Coverage {
 	t.Helper()
-	files, ran, err := footprint.ReadIstanbulReport(filepath.Join(w.inv.CoverageDir, "coverage-final.json"), w.inv.Root)
-	if err != nil {
-		t.Fatalf("coverage: %v\n%s", err, w.output)
+	if w.out.coverage == nil {
+		t.Fatalf("coverage: %s\n%s", w.out.covErr, w.output)
 	}
-	return coverageOf("istanbul", footprint.GranBranch, files, ran)
+	return w.out.coverage
 }
 
-// footprints reads the hooks' files of the call (V8 takes converted first).
-func (w wrapped) footprints(t *testing.T, v8 bool) *footprint.Doc {
+// footprints reads the call's per-test footprints (the plan's reader: V8
+// takes converted by its own step, fallback reruns included).
+func (w wrapped) footprints(t *testing.T) *footprint.Doc {
 	t.Helper()
-	files := JSPerTestFiles(w.inv)
-	dir := files.Raw
-	if v8 {
-		conv := exec.Command("node", files.Converter(), w.inv.Dir, files.Raw, files.Converted)
-		conv.Dir = w.inv.Dir
-		if out, err := conv.CombinedOutput(); err != nil {
-			t.Fatalf("converter: %v\n%s", err, out)
-		}
-		dir = files.Converted
-	}
-	raws, err := footprint.ReadJSRaw(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	final := filepath.Join(w.inv.CoverageDir, "coverage-final.json")
-	if !fileExists(final) {
-		final = ""
-	}
-	doc, err := footprint.BuildJS(footprint.JSInput{Root: w.inv.Root, Module: testrun.ModuleRel(w.inv.Root, w.inv.Dir), Tool: w.inv.Runner.Name,
-		Main: raws, CoverageFinal: final})
+	doc, err := w.plan.Footprints()
 	if err != nil {
 		t.Fatalf("footprints: %v\n%s", err, w.output)
 	}
@@ -210,7 +180,7 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 		t.Errorf("web/unit leaves render.js at 0%%: %+v", f)
 	}
 
-	dom := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", cov, runner.Selection{})
+	dom := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	if dom.failed {
 		t.Fatalf("web dom:\n%s", dom.output)
 	}
@@ -221,15 +191,12 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 		t.Errorf("web/dom covers render.js fully: %+v", f)
 	}
 
-	// --per-test: coverage-v8 only, so the hook runs in a run of its own
-	if !footprintRun(dom.inv) {
-		t.Fatal("coverage-v8 only: the footprints need their own run")
-	}
-	hook := runInvocation(t, dom.inv, runner.Level{PerTest: true}, runner.Selection{})
-	if hook.failed {
-		t.Fatalf("hook run:\n%s", hook.output)
-	}
-	doc := dom.footprints(t, true)
+	// --per-test: coverage-v8 only, so the hook runs in a run of its own,
+	// its V8 takes converted after it
+	eqWrap(t, "the coverage run, the hook's run and the converter", len(dom.plan.Steps), 3)
+	eqWrap(t, "the hook's run neither reports JUnit nor collects coverage", dom.plan.Steps[1].Argv[len(dom.plan.Steps[1].Argv)-2:],
+		[]string{"--coverage.enabled=false", "--reporter=dot"})
+	doc := dom.footprints(t)
 	eqWrap(t, "every test of the dom project has a footprint (the hook reached the inline project)", testIDs(doc),
 		[]string{priceTest + "price applies a discount", priceTest + "price caps the discount at 50 percent",
 			priceTest + "priceInCents converts the price", renderID})
@@ -261,7 +228,7 @@ func TestWrappedJestKeepsEachProjectsIgnoresAndHooksTheProject(t *testing.T) {
 	ids := []string{"test/integration/price.test.js::a discount lowers the price", "test/integration/price.test.js::a discount never goes below zero"}
 	eqWrap(t, "integration cases: flaky/ and the worker copy are ignored", sortedIDs(integration.results(t, "jest")), ids)
 	eqWrap(t, "integration coverage", covKeys(integration.istanbul(t)), []string{"src/clamp.js", "src/price.js"})
-	doc := integration.footprints(t, false)
+	doc := integration.footprints(t)
 	eqWrap(t, "both integration tests have footprints", testIDs(doc), ids)
 	if c := doc.Tests[ids[0]].Covered["src/price.js"]; c == nil || len(c.Lines) == 0 {
 		t.Errorf("a discount lowers the price executed price.js: %+v", doc.Tests[ids[0]].Covered)
@@ -309,11 +276,7 @@ func TestWrappedCommandsMatchTheDefaultPlan(t *testing.T) {
 			if !c.perTest {
 				return
 			}
-			v8 := footprintRun(w.inv)
-			if v8 && runInvocation(t, w.inv, runner.Level{PerTest: true}, runner.Selection{}).failed {
-				t.Fatal("hook run failed")
-			}
-			doc := w.footprints(t, v8)
+			doc := w.footprints(t)
 			if len(doc.Tests) != 8 {
 				t.Fatalf("footprints of %d tests, want 8: %v", len(doc.Tests), testIDs(doc))
 			}
@@ -341,10 +304,7 @@ func TestWrappedNodeTestMatchesTheDefaultPlan(t *testing.T) {
 		t.Fatalf("wrapped %v, plan %v:\n%s", w.failed, old.failed, w.output)
 	}
 	eqWrap(t, "cases", sortedIDs(w.results(t, "node")), sortedIDs(old.run))
-	cov, err := loadNodeLcov(filepath.Join(w.inv.CoverageDir, "lcov.info"), root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cov := w.istanbul(t) // the plan's reader: node's lcov
 	eqWrap(t, "coverage files", covKeys(cov), covKeys(old.cov))
 	eqWrap(t, "lib/calc.js lines hit", cov.Files["lib/calc.js"].Hit, old.cov.Files["lib/calc.js"].Hit)
 	// smoke: a selection names the file again, which node runs once

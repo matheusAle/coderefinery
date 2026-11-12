@@ -93,57 +93,31 @@ func TestRecogniseTable(t *testing.T) {
 	}
 }
 
-func TestUnrecognisedCommandGetsTheEnvContract(t *testing.T) {
-	argv := []string{"CI=1", "npm", "run", "e2e"}
-	r, ok := Recognise(argv)
-	eq(t, "recognition: opaque, the assignment stripped", []any{r, ok}, []any{Runner{Name: Opaque, Lang: Opaque, Prefix: "CI=1"}, false})
-
-	inv := Invocation{Runner: r, Argv: argv, Root: "/repo", Dir: "/repo/apps/web",
-		Results: "/repo/.coderefinery/work/raw/apps__web/e2e/results", CoverageDir: "/repo/.coderefinery/work/raw/apps__web/e2e/coverage"}
-	got, env := inv.Wrap(Level{Coverage: true}, Selection{})
-	eq(t, "argv runs as given, without a shell", got, []string{"npm", "run", "e2e"})
-	eq(t, "env: the assignment, results and coverage dir", env, []string{"CI=1",
-		"CODEREFINERY_RESULTS=/repo/.coderefinery/work/raw/apps__web/e2e/results",
-		"CODEREFINERY_COVERAGE_DIR=/repo/.coderefinery/work/raw/apps__web/e2e/coverage"})
-
-	_, env = inv.Wrap(Level{}, Selection{Tests: []string{"e2e/a.spec.ts::logs in", "e2e/b.spec.ts::pays"}})
-	eq(t, "no coverage dir without coverage; the selection one id per line", env, []string{"CI=1",
-		"CODEREFINERY_RESULTS=/repo/.coderefinery/work/raw/apps__web/e2e/results",
-		"CODEREFINERY_TESTS=e2e/a.spec.ts::logs in\ne2e/b.spec.ts::pays"})
-	eq(t, "the caller's argv is not modified", argv, []string{"CI=1", "npm", "run", "e2e"})
+// A node option that takes a value is not the script: `node --import tsx
+// --test` is node --test (P1's open item, design-monorepo §13.6).
+func TestRecognisesNodeTestBehindValueOptions(t *testing.T) {
+	for _, command := range []string{"node --import tsx --test", "node -r ts-node/register --test test/",
+		"node --import=tsx --test", "node --env-file .env.test --experimental-test-coverage --test"} {
+		r, ok := recognise(t, command)
+		eq(t, command, []any{r, ok}, []any{Runner{Name: "node --test", Lang: "typescript"}, true})
+	}
+	r, ok := recognise(t, "node --import tsx script.ts --test")
+	eq(t, "after the script, --test is the script's", []any{r.Name, ok}, []any{Opaque, false})
 }
 
-// Until P1 registers a family, a recognised runner gets the env contract
-// too; once registered, its wrapping replaces the contract and never sees
-// the leading assignments.
-func TestRegisteredFamilyWrapsItsRunner(t *testing.T) {
-	inv := Invocation{Argv: []string{"CI=1", "npx", "vitest", "run"}, Results: "/r/results.xml"}
-	inv.Runner, _ = Recognise(inv.Argv)
-	argv, env := inv.Wrap(Level{}, Selection{})
-	eq(t, "unregistered vitest: the contract", []any{argv, env},
-		[]any{[]string{"npx", "vitest", "run"}, []string{"CI=1", "CODEREFINERY_RESULTS=/r/results.xml"}})
-
-	t.Cleanup(func() {
-		familiesMu.Lock()
-		delete(families, "vitest")
-		familiesMu.Unlock()
-	})
-	var seen []string
-	Register("vitest", func(inv Invocation, level Level, sel Selection) ([]string, []string) {
-		seen = inv.Argv
-		return append(append([]string(nil), inv.Argv...), "--reporter=junit", "--outputFile="+inv.Results), []string{"VITEST_HOOK=1"}
-	})
-	argv, env = inv.Wrap(Level{Coverage: true}, Selection{})
-	eq(t, "the family saw the command without the assignment", seen, []string{"npx", "vitest", "run"})
-	eq(t, "the user's arguments first, measure's after", argv, []string{"npx", "vitest", "run", "--reporter=junit", "--outputFile=/r/results.xml"})
-	eq(t, "the assignment, then the family's env", env, []string{"CI=1", "VITEST_HOOK=1"})
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal("registering vitest twice did not panic")
-		}
-	}()
-	Register("vitest", nil)
+// The command's sha256 is of the command without its launcher: the same
+// suite run through another launcher keeps its key; any other word moves it.
+func TestCommandSHANormalisesThePrefix(t *testing.T) {
+	sha := func(command string) string { return CommandSHA(strings.Fields(command)) }
+	eq(t, "64 hex digits", len(sha("npx vitest run")), 64)
+	eq(t, "npx and pnpm exec", sha("npx vitest run"), sha("pnpm exec vitest run"))
+	eq(t, "assignments in any order", sha("A=1 B=2 npx jest"), sha("B=2 A=1 jest"))
+	if sha("npx vitest run --project dom") == sha("npx vitest run --project unit") {
+		t.Fatal("another argument kept the sha")
+	}
+	if sha("CI=1 npx jest") == sha("npx jest") {
+		t.Fatal("an assignment did not move the sha")
+	}
 }
 
 func TestContract(t *testing.T) {
