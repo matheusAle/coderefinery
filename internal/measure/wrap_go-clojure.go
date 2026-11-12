@@ -26,7 +26,8 @@ func GoPerTestFiles(inv runner.Invocation) footprint.GoFiles {
 }
 
 // goTestPlan appends -json -count=1 and, with coverage, the count
-// coverprofile (inv.CoverageDir/coverage.out) with -coverpkg=./...; with
+// coverprofile (inv.CoverageDir/coverage.out) with -coverpkg over the call's
+// module and the repo's other modules it builds (goCoverPackages); with
 // PerTest, -exec of the collector's wrapper (Prepare writes it). A
 // selection adds -run for the tests' top-level names; the user's package
 // patterns and flags (-tags ...) stay. Flags go before the user's -args,
@@ -59,7 +60,7 @@ func goTestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 			return coverageOf("go test -covermode=count", footprint.GranBlock, got, ran), nil
 		}
 	}
-	add := testrun.GoTestFlags(profile, execPath)
+	add := testrun.GoTestFlags(profile, execPath, goCoverPackages(inv.Root, inv.Dir))
 	if len(sel.Tests) > 0 {
 		add = append(add, testplan.GoRunArgs(sel.Tests)...)
 	}

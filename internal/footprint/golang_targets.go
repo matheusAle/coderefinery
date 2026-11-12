@@ -24,12 +24,12 @@ import (
 
 type goTargets struct {
 	ix    *index
-	m     goModule
+	m     goWorld
 	pkgs  map[string][]*Func      // import path -> the functions of its source files
 	tests map[string]*goTestFiles // package dir -> its parsed test files
 }
 
-func newGoTargets(ix *index, m goModule) *goTargets {
+func newGoTargets(ix *index, m goWorld) *goTargets {
 	return &goTargets{ix: ix, m: m, pkgs: map[string][]*Func{}, tests: map[string]*goTestFiles{}}
 }
 
@@ -60,17 +60,9 @@ func (tf *goTestFiles) decl(pkg, name string) (*goTestFile, *syntax.Node) {
 
 var goPackageClause = regexp.MustCompile(`(?m)^package\s+(\w+)`)
 
-// packageDir is the dir of a module import path, "" outside the module.
-func (g *goTargets) packageDir(path string) string {
-	if path == g.m.path {
-		return g.m.dir
-	}
-	below, ok := strings.CutPrefix(path, g.m.path+"/")
-	if !ok {
-		return ""
-	}
-	return filepath.Join(g.m.dir, filepath.FromSlash(below))
-}
+// packageDir is the dir of a module import path, "" outside the repo's
+// modules.
+func (g *goTargets) packageDir(path string) string { return g.m.packageDir(path) }
 
 // funcs is every function crap scores in the source files of a module package.
 func (g *goTargets) funcs(path string) []*Func {

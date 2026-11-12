@@ -230,9 +230,9 @@ func TestWrappedGoTestOnTheMonorepoFixtureSuites(t *testing.T) {
 	eq(t, "lib/unit tests", len(lib.testIDs()), 3)
 	t.Run("lib/unit takes Round2 but neither ToCents nor Clamp's high arm", func(t *testing.T) {
 		eq(t, "Round2 covered by its own test", lib.hit(t, "lib/lib.go", "/ 100"), true)
-		eq(t, "ToCents only by a dependent", lib.hit(t, "lib/lib.go", "* 100"), false)
+		eq(t, "ToCents only by a dependent", lib.hit(t, "lib/lib.go", "int(math.Round(n * 100))"), false)
 		eq(t, "Clamp high arm only by a dependent", lib.hit(t, "lib/lib.go", "return hi"), false)
-		eq(t, "PercentOf by nobody", lib.hit(t, "lib/lib.go", "PercentOf"), false)
+		eq(t, "PercentOf by nobody", lib.hit(t, "lib/lib.go", "part / total"), false)
 	})
 
 	unit := runGoCall(t, root, "svc", "go test ./...", level)
@@ -253,8 +253,10 @@ func TestWrappedGoTestOnTheMonorepoFixtureSuites(t *testing.T) {
 		eq(t, "CheckoutTotal runs", integ.hit(t, "svc/checkout.go", "return"), true)
 	})
 
-	t.Run("lib covered by a dependent needs -coverpkg over every go.mod (P3)", func(t *testing.T) {
-		t.Skip("P3: the wrap keeps today's -coverpkg=./..., so svc/unit does not yet credit lib.ToCents")
+	t.Run("svc/unit covers lib's ToCents and Clamp's high arm by module path (P3)", func(t *testing.T) {
+		eq(t, "ToCents covered by the dependent", unit.hit(t, "lib/lib.go", "int(math.Round(n * 100))"), true)
+		eq(t, "Clamp high arm covered by the dependent", unit.hit(t, "lib/lib.go", "return hi"), true)
+		eq(t, "PercentOf by nobody", unit.hit(t, "lib/lib.go", "part / total"), false)
 	})
 }
 

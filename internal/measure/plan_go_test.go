@@ -1,10 +1,12 @@
 package measure
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/runner"
+	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
 // E2 (monorepo audit): -coverpkg was added only with --per-test, so plain
@@ -33,4 +35,36 @@ func containsInt(list []int, n int) bool {
 		}
 	}
 	return false
+}
+
+func TestGoCoverPackagesNamesTheModulesTheCallBuildsFromTheTree(t *testing.T) {
+	put := func(root, rel, text string) {
+		testutil.WriteFile(t, filepath.Join(root, filepath.FromSlash(rel)), text)
+	}
+	mod := func(root, rel, path, extra string) {
+		put(root, rel+"/go.mod", "module "+path+"\n\ngo 1.22\n"+extra)
+	}
+	t.Run("go.work: a call from svc names lib by module path", func(t *testing.T) {
+		root := t.TempDir()
+		put(root, "go.work", "go 1.22\n\nuse (\n\t./lib // core\n\t./svc\n)\n")
+		mod(root, "lib", "example.com/mono/lib", "")
+		mod(root, "svc", "example.com/mono/svc", "")
+		eq(t, "from svc", goCoverPackages(root, filepath.Join(root, "svc")), []string{"./...", "example.com/mono/lib/..."})
+		eq(t, "from lib", goCoverPackages(root, filepath.Join(root, "lib")), []string{"./...", "example.com/mono/svc/..."})
+		eq(t, "from the go.work dir: every module", goCoverPackages(root, root), []string{"./...", "example.com/mono/lib/...", "example.com/mono/svc/..."})
+	})
+	t.Run("a local replace is the working tree; a versioned one is not", func(t *testing.T) {
+		root := t.TempDir()
+		mod(root, "app", "example.com/app", "replace example.com/core => ../core\nreplace example.com/cached => example.com/fork v1.0.0\n")
+		mod(root, "core", "example.com/core", "")
+		mod(root, "cached", "example.com/cached", "")
+		eq(t, "app", goCoverPackages(root, filepath.Join(root, "app")), []string{"./...", "example.com/core/..."})
+	})
+	t.Run("a lone module, or no go.mod at all, is ./...", func(t *testing.T) {
+		root := t.TempDir()
+		mod(root, "a", "example.com/a", "")
+		mod(root, "b", "example.com/b", "")
+		eq(t, "no workspace", goCoverPackages(root, filepath.Join(root, "a")), []string{"./..."})
+		eq(t, "no go.mod", goCoverPackages(root, root), []string{"./..."})
+	})
 }

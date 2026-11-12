@@ -7,9 +7,7 @@ package measure
 // Go coverprofile) or lcov.info (any LCOV tool).
 
 import (
-	"bufio"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -88,33 +86,9 @@ func mergeCoverage(into, got *Coverage) {
 // (repo-relative).
 func goModules(root string) map[string]string {
 	out := map[string]string{}
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if p != root && (ignoredDirs[d.Name()] || d.Name() == "vendor" || d.Name() == "testdata") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.Name() != "go.mod" {
-			return nil
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			if mod, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
-				out[strings.Trim(strings.TrimSpace(mod), `"`)] = rel(root, filepath.Dir(p))
-				break
-			}
-		}
-		return nil
-	})
+	for _, m := range footprint.GoModules(root) {
+		out[m.Path] = m.Rel
+	}
 	return out
 }
 

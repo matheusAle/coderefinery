@@ -470,7 +470,7 @@ func TestMeasurePlanPrintsTheRunnerAndTheWrappedSteps(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	profile := filepath.Join(root, ".coderefinery", "work", "raw", "go", "svc", "integration", "coverage", "coverage.out")
 	eqCall(t, "the runner line", strings.HasPrefix(lines[2], "svc integration: go test: would run, inputs "), true)
-	eqCall(t, "the wrapped step", lines[3], "  $ go test -tags integration -run TestCheckout ./... -json -count=1 -covermode=count -coverpkg=./... -coverprofile="+profile)
+	eqCall(t, "the wrapped step", lines[3], "  $ go test -tags integration -run TestCheckout ./... -json -count=1 -covermode=count -coverpkg=./...,example.com/mono/lib/... -coverprofile="+profile)
 	if _, err := os.Stat(store.DBPath(root)); !os.IsNotExist(err) {
 		t.Fatalf("--plan made a store: %v", err)
 	}

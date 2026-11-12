@@ -97,13 +97,14 @@ type goUniverse struct {
 }
 
 // BuildGo is the standard file of one Go module: the universe from the
-// merged coverprofile (blocks with statements, keyed by repo path; files
-// outside the module and test files left out), each test's executed
+// merged coverprofile (blocks with statements, keyed by repo path through
+// the module paths of every go.mod below the root; files outside them and
+// test files left out), each test's executed
 // blocks and derived else arms from its sparse profile, and its direct
 // targets from its body (golang_targets.go). Test ids are go test -json's
 // (import path::TestX[/sub]).
 func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
-	m, universe, _, err := goProfileUniverse(root, moduleDir, profile)
+	m, w, universe, _, err := goProfileUniverse(root, moduleDir, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -117,11 +118,11 @@ func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := newGoTargets(ix, m)
+	targets := newGoTargets(ix, w)
 	for _, run := range runs {
-		pkg := m.importPath(run.dir)
+		pkg := w.importPath(run.dir)
 		for _, t := range run.tests {
-			test := &Test{Covered: goCovered(m, universe, t.blocks)}
+			test := &Test{Covered: goCovered(w, universe, t.blocks)}
 			test.Targets = targets.of(run.dir, t.name)
 			doc.Tests[pkg+"::"+t.name] = test
 		}
@@ -133,27 +134,28 @@ func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
 // blocks of each file (keyed by repo path through the module's import path:
 // files outside the module and test files left out) with the derived else
 // arms, and every block line of the profile.
-func goProfileUniverse(root, moduleDir, profile string) (goModule, map[string]*goUniverse, []coverage.GoBlock, error) {
+func goProfileUniverse(root, moduleDir, profile string) (goModule, goWorld, map[string]*goUniverse, []coverage.GoBlock, error) {
 	m, err := newGoModule(root, moduleDir)
 	if err != nil {
-		return m, nil, nil, err
+		return m, nil, nil, nil, err
 	}
+	w := newGoWorld(root)
 	raw, err := os.ReadFile(profile)
 	if err != nil {
-		return m, nil, nil, err
+		return m, nil, nil, nil, err
 	}
 	universe := map[string]*goUniverse{}
 	var all []coverage.GoBlock
 	for i, line := range coverage.SplitLines(string(raw)) {
 		b, ok, err := coverage.ParseGoBlockLine(line, i+1)
 		if err != nil {
-			return m, nil, nil, fmt.Errorf("%s: %v", profile, err)
+			return m, nil, nil, nil, fmt.Errorf("%s: %v", profile, err)
 		}
 		if !ok {
 			continue
 		}
 		all = append(all, b)
-		rel, in := m.file(b.File)
+		rel, in := w.file(b.File)
 		if !in || b.Stmts == 0 || discover.IsTestFile(rel) {
 			continue
 		}
@@ -178,7 +180,7 @@ func goProfileUniverse(root, moduleDir, profile string) (goModule, map[string]*g
 			}
 		}
 	}
-	return m, universe, all, nil
+	return m, w, universe, all, nil
 }
 
 // GoCoverage reads a module's merged coverprofile as the coverage layer:
@@ -189,7 +191,7 @@ func goProfileUniverse(root, moduleDir, profile string) (goModule, map[string]*g
 // (upstream mutator finds no coverage there: docs/DEVIATIONS.md, oracle
 // deviations).
 func GoCoverage(root, moduleDir, profile string) (map[string]*File, map[string]*Covered, error) {
-	m, universe, blocks, err := goProfileUniverse(root, moduleDir, profile)
+	_, w, universe, blocks, err := goProfileUniverse(root, moduleDir, profile)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -197,7 +199,7 @@ func GoCoverage(root, moduleDir, profile string) (map[string]*File, map[string]*
 	for rel, u := range universe {
 		files[rel] = u.file
 	}
-	return files, goCovered(m, universe, blocks), nil
+	return files, goCovered(w, universe, blocks), nil
 }
 
 // blockLines is every line a block spans, ascending.
@@ -262,10 +264,10 @@ func innermostBlock(blocks []Unit, line, col int) string {
 // goCovered is one test's executed units and lines per file: its blocks,
 // and each derived else whose condition block ran more often than its then
 // block.
-func goCovered(m goModule, universe map[string]*goUniverse, blocks []coverage.GoBlock) map[string]*Covered {
+func goCovered(w goWorld, universe map[string]*goUniverse, blocks []coverage.GoBlock) map[string]*Covered {
 	hits := map[string]map[string]int{}
 	for _, b := range blocks {
-		rel, ok := m.file(b.File)
+		rel, ok := w.file(b.File)
 		if u := universe[rel]; ok && u != nil && u.blocks[blockID(b)] {
 			if hits[rel] == nil {
 				hits[rel] = map[string]int{}
