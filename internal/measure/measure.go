@@ -204,6 +204,10 @@ type ModuleReport struct {
 	// Lost are the layers the base snapshot held for the module that the
 	// impact-mode head lacks (guardLayers): exit 2.
 	Lost []store.Layer `json:"lost,omitempty"`
+	// Ignored is the lines the suite's coverage tool dropped because of
+	// coverage-ignore pragmas, in total and per file (design-monorepo
+	// §13.4); nil when none.
+	Ignored *Ignored `json:"ignored,omitempty"`
 }
 
 // LayerReport is one stored run of the module.
@@ -558,6 +562,10 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
+	if j.call != nil && o.coverage != nil { // design-monorepo §13.4
+		FillUnloaded(opts.Root, o.coverage, SourceFilesOf(opts.Root, j.env.Module.Lang, opts.Config.Paths.Exclude))
+		mr.Ignored = ignoredOf(opts.Root, o.coverage)
+	}
 	if j.call != nil { // the input hash folds the repo files the run named (design-monorepo §6.3)
 		j.hash = j.callHash(tree, opts, outcomeFiles(o))
 		mr.InputHash = j.hash

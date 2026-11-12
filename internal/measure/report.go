@@ -40,6 +40,9 @@ func summary(mr ModuleReport) string {
 	for _, n := range notes(mr) {
 		line += "\n  " + n
 	}
+	if mr.Ignored != nil {
+		line += "\n  " + mr.Ignored.String()
+	}
 	return line
 }
 

@@ -121,7 +121,8 @@ func TestMeasureStoresACargoWorkspaceWithNoTestsAsZeroTests(t *testing.T) {
 			if l.Status != store.RunOK {
 				t.Errorf("per-test %v: %s %s: %s", perTest, l.Layer, l.Status, l.Note)
 			}
-			if l.Layer == store.Coverage && l.Note != "no tests ran: nothing is covered" {
+			// a member file llvm-cov never loaded counts at 0 % (design-monorepo §13.4)
+			if l.Layer == store.Coverage && l.Note != "no tests ran: nothing is covered" && l.Note != "no tests ran: nothing is covered; "+UnloadedNote(1) {
 				t.Errorf("per-test %v: coverage note %q", perTest, l.Note)
 			}
 		}
