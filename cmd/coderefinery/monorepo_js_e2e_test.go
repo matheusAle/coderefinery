@@ -173,3 +173,119 @@ func killersOf(t *testing.T, root, file string, line int, original string) []str
 	}
 	return killers
 }
+
+// Runner configs are not source (owner, 2026-11-12): apps/web/vitest.config.js
+// is never filled at 0%, so no assay row names it, while the fixture's
+// sources are still judged.
+func TestAssayLeavesRunnerConfigsOutOnMonorepoJS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest")
+	}
+	pinAsdfNode(t)
+	root := copyWorkspace(t, "monorepo-js")
+	gitRoot(t, root)
+	callOK(t, root, "--project", "packages/core", "--suite", "unit", "--", "npx", "vitest", "run")
+	callOK(t, root, "--project", "apps/web", "--suite", "unit", "--", "npx", "vitest", "run", "--project", "unit")
+	code, stdout, stderr := runCapture([]string{"assay", "--root", root, "--json", "--only", "crap", "--set", "thresholds.crap=0.5"}, "v0.0.0-test")
+	if code != 0 && code != 3 {
+		t.Fatalf("assay: exit %d %s", code, stderr)
+	}
+	var doc struct {
+		Findings []struct {
+			File string `json:"file"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]bool{}
+	for _, f := range doc.Findings {
+		files[f.File] = true
+	}
+	eqCall(t, "vitest.config.js is not source: no assay row", files["apps/web/vitest.config.js"], false)
+	covered := map[string]bool{}
+	for _, c := range exportRuns(t, root).Sections.Layers.Coverage {
+		covered[c.File] = true
+	}
+	eqCall(t, "vitest.config.js is not filled at 0%: no coverage row", covered["apps/web/vitest.config.js"], false)
+	eqCall(t, "web's sources are", covered["apps/web/src/price.js"], true)
+	if strings.Contains(stdout, "vitest.config") {
+		t.Errorf("smoke: the report names a runner config:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "packages/core/src/index.js") {
+		t.Errorf("smoke: core's source is still judged:\n%s", stdout)
+	}
+}
+
+// Only web's unit suite ran --mutants: the tests of core's unit and web's dom
+// suites are not judged (listed apart with the call to run), never zero-kill
+// or shadowed, and out of the set cover.
+func TestTestsOfASuiteWithoutMutantsAreNotJudged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest and mutants")
+	}
+	pinAsdfNode(t)
+	root := copyWorkspace(t, "monorepo-js")
+	gitRoot(t, root)
+	callOK(t, root, "--project", "packages/core", "--suite", "unit", "--", "npx", "vitest", "run")
+	callOK(t, root, "--project", "apps/web", "--suite", "dom", "--", "npx", "vitest", "run", "--project", "dom")
+	m := measureRun(t, root, "--project", "apps/web", "--suite", "unit", "--mutants=all", "--min-timeout", "60",
+		"--", "npx", "vitest", "run", "--project", "unit")
+	if m.code != 0 && m.code != 3 {
+		t.Fatalf("exit %d\n%s", m.code, m.stderr)
+	}
+	code, stdout, stderr := runCapture([]string{"refine", "--root", root, "--json", "--only", "kills"}, "v0.0.0-test")
+	if code != 0 && code != 3 {
+		t.Fatalf("refine: exit %d %s", code, stderr)
+	}
+	var doc struct {
+		Sections struct {
+			Kills struct {
+				Tests []struct {
+					ID      string `json:"id"`
+					InCover bool   `json:"in_cover"`
+				} `json:"tests"`
+				LeftOut map[string][]string `json:"left_out"`
+			} `json:"kills"`
+		} `json:"sections"`
+		Findings []struct {
+			Detail json.RawMessage `json:"detail"`
+			Key    json.RawMessage `json:"key"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	notJudged := doc.Sections.Kills.LeftOut["no-mutants"]
+	judged := map[string]bool{}
+	for _, r := range doc.Sections.Kills.Tests {
+		judged[r.ID] = true
+	}
+	eqCall(t, "core's and dom's tests are listed as not judged", len(notJudged) > 0, true)
+	for _, id := range notJudged {
+		if judged[id] {
+			t.Errorf("%s is not judged but has a kills row", id)
+		}
+	}
+	eqCall(t, "web unit's tests are judged", len(judged) > 0, true)
+	_, text, _ := runCapture([]string{"refine", "--root", root, "--only", "kills"}, "v0.0.0-test")
+	if strings.Contains(text, "judged without it") || strings.Contains(text, "no mutants layer") {
+		t.Errorf("smoke: the misleading warning is back:\n%s", text)
+	}
+	for _, want := range []string{"coderefinery measure --project packages/core --suite unit --mutants -- <command>",
+		"coderefinery measure --project apps/web --suite dom --mutants -- <command>"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("smoke: the text lists no %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "apps/web unit ran no mutants") {
+		t.Errorf("smoke: web unit ran mutants:\n%s", text)
+	}
+	for _, f := range doc.Findings {
+		for _, id := range notJudged {
+			if strings.Contains(string(f.Key), id) {
+				t.Errorf("a not-judged test %s has a finding %s", id, f.Key)
+			}
+		}
+	}
+}
