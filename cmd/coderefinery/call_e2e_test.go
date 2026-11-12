@@ -429,6 +429,19 @@ func exportMutants(t *testing.T, root string) []exportedMutant {
 	return out
 }
 
+// mutantsAt is the latest mutants run's outcomes at file:line, by
+// "original->replacement".
+func mutantsAt(t *testing.T, root, file string, line int) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, m := range exportMutants(t, root) {
+		if m.File == file && m.Line == line {
+			out[m.Original+"->"+m.Replacement] = m.Outcome
+		}
+	}
+	return out
+}
+
 // design-monorepo §5.4: an unrecognised command runs as given from the
 // project dir, told where to write through its environment; what it writes
 // is stored as the suite's runs, language and runner "command".

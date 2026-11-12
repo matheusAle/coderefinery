@@ -16,8 +16,6 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/cli"
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 const monoMathX = "core/src/main/java/mono/core/MathX.java"
@@ -86,20 +84,8 @@ func TestDependentSuiteCoversTheInternalPackageOnMonorepoJava(t *testing.T) {
 	}
 }
 
-// mutatorWith is the mutants engine with the sites of file added to every
-// call's: a call's sites in another project's functions are chosen by the
-// mutate wiring (§9.1, not this family); this test is about the workers
-// (§9.3), which must build the mutated core in app's reactor.
-func mutatorWith(file string) measure.Mutator {
-	return func(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
-		if !slices.ContainsFunc(r.Files, func(f measure.SourceFile) bool { return f.Path == file }) {
-			r.Files = append(r.Files, measure.SourceFile{Path: file})
-		}
-		return mutantsEngine(ctx, s, r)
-	}
-}
-
-// The README's mutants table, by the engine's own operators: toCents'
+// The README's mutants table, by the engine's own operators: app's call
+// mutates core's MathX because its coverage runs it (§9.1). toCents'
 // `*` mutant is killed by app's unit suite (its workers run the reactor
 // from the worker's root, -pl app -am, so the mutated core is what app's
 // tests run) and survives core's own suite. The engine has no operator for
@@ -116,7 +102,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoJava(t *testing.T) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
 		code := cli.Main(append([]string{"measure", "--root", root, "--json"}, args...),
-			cli.Env{Version: "v0.0.0-test", Mutator: mutatorWith(monoMathX), Sites: mutantSites, Context: context.Background()}, &stdout, &stderr)
+			cli.Env{Version: "v0.0.0-test", Mutator: mutantsEngine, Sites: mutantSites, Context: context.Background()}, &stdout, &stderr)
 		if code != 0 && code != 3 {
 			t.Fatalf("measure %v: exit %d\n%s", args, code, stderr.String())
 		}

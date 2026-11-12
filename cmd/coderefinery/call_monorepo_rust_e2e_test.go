@@ -33,3 +33,27 @@ func TestDependentSuiteCoversTheInternalPackageOnMonorepoRust(t *testing.T) {
 		doc.hitOf(t, "core_lib", "unit", lib, 11)[0], doc.hitOf(t, "app", "unit", lib, 11)[0], doc.hitOf(t, "app", "integration", lib, 11)[0]},
 		[]bool{true, true, true})
 }
+
+// §9.1 and §9.3 on Cargo: app's call mutates core_lib's to_cents (line 16)
+// because its coverage runs it, and app's tests, building the worker's
+// mutated core_lib through the relative path dependency, kill it; core_lib's
+// own call leaves it uncovered.
+func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoRust(t *testing.T) {
+	needTools(t, "cargo", "cargo-nextest", "cargo-llvm-cov")
+	root := copyFixture(t, "monorepo-rust")
+	gitRoot(t, root)
+	core := []string{"--project", "core_lib", "--suite", "unit", "--", "cargo", "nextest", "run", "-p", "core_lib"}
+	callOK(t, root, core...) // writes Cargo.lock, so the mutants calls' snapshot is the tree export reads
+	outcomes := func(args ...string) map[string]string {
+		t.Helper()
+		m := measureRun(t, root, append([]string{"--mutants=all", "--lines", "16", "--min-timeout", "120"}, args...)...)
+		if m.code != 0 && m.code != 3 {
+			t.Fatalf("exit %d\n%s", m.code, m.stderr)
+		}
+		return mutantsAt(t, root, "core_lib/src/lib.rs", 16)
+	}
+	own := outcomes(core...)
+	app := outcomes("--project", "app", "--suite", "unit", "--", "cargo", "nextest", "run", "-p", "app", "-E", "binary(price)")
+	eqCall(t, "core_lib/unit leaves to_cents' mutant unrun", own["*->/"], "uncovered")
+	eqCall(t, "app/unit kills it", app["*->/"], "killed")
+}

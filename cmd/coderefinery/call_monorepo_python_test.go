@@ -29,3 +29,25 @@ func TestDependentSuiteCoversTheInternalPackageThroughTheBinary(t *testing.T) {
 		[]bool{doc.hitOf(t, "api", "unit", "api/src/mapi/checkout.py", 5)[0], doc.hitOf(t, "api", "integration", "api/src/mapi/checkout.py", 5)[0]},
 		[]bool{false, true})
 }
+
+// §9.1 and §9.3 on pytest: api's call mutates core's to_cents (line 14)
+// because its coverage runs it, and api's tests, importing the worker's
+// mutated core through the worker's PYTHONPATH, kill it; core's own call
+// leaves it uncovered.
+func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoPython(t *testing.T) {
+	root := copyFixture(t, "monorepo-python")
+	needPython(t, root)
+	gitRoot(t, root)
+	outcomes := func(project string) map[string]string {
+		t.Helper()
+		m := measureRun(t, root, "--project", project, "--suite", "unit", "--mutants=all", "--lines", "14", "--min-timeout", "120",
+			"--", "../.venv/bin/python", "-m", "pytest")
+		if m.code != 0 && m.code != 3 {
+			t.Fatalf("exit %d\n%s", m.code, m.stderr)
+		}
+		return mutantsAt(t, root, "core/src/mcore/__init__.py", 14)
+	}
+	core, api := outcomes("core"), outcomes("api")
+	eqCall(t, "core/unit leaves to_cents' mutant unrun", core["*->/"], "uncovered")
+	eqCall(t, "api/unit kills it", api["*->/"], "killed")
+}
