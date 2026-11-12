@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -36,12 +37,40 @@ func TestVersionAtLeastTreatsUnknownAsRecent(t *testing.T) {
 	}
 }
 
-func TestPythonSourceRootsAreOneCovPerTopLevelPackage(t *testing.T) {
-	dir := t.TempDir()
-	files := []string{filepath.Join(dir, "src", "shop", "cart.py"), filepath.Join(dir, "docs", "conf.py"),
-		filepath.Join(dir, "tests", "test_cart.py"), filepath.Join(dir, "setup.py")}
-	if got, want := PythonSourceRoots(dir, files), []string{"docs", "setup", "src"}; !reflect.DeepEqual(got, want) {
+func TestPythonRepoRootsAreOneCovPerTopLevelPackageOfTheRepo(t *testing.T) {
+	dir := discover.Resolve(t.TempDir())
+	var files []string
+	for _, f := range []string{"core/src/mcore/__init__.py", "core/src/mcore/sub/__init__.py", "core/src/mcore/sub/deep.py",
+		"api/src/mapi/__init__.py", "api/src/mapi/pricing.py", "docs/conf.py", "setup.py"} {
+		files = append(files, testutil.WriteFile(t, filepath.Join(dir, filepath.FromSlash(f)), ""))
+	}
+	files = append(files, filepath.Join(dir, "api", "tests", "test_price.py"))
+	got := PythonRepoRoots(dir, files)
+	want := []string{filepath.Join(dir, "api/src/mapi"), filepath.Join(dir, "core/src/mcore"), filepath.Join(dir, "docs"), "setup"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("roots = %v, want %v", got, want)
+	}
+}
+
+func TestLoadCoveragePyReadsFilesOfOtherProjectsByAbsolutePath(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	core := testutil.WriteFile(t, filepath.Join(root, "core", "src", "mcore", "__init__.py"), "")
+	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "coverage.json"), `{
+ "meta": {"version": "7.6.1", "branch_coverage": false},
+ "files": {"src/mapi/pricing.py": {"executed_lines": [1, 2], "missing_lines": [3]},
+           "`+core+`": {"executed_lines": [1], "missing_lines": [2]},
+           "/elsewhere/site-packages/x.py": {"executed_lines": [1], "missing_lines": []}}}`)
+	cov, err := LoadCoveragePy(path, root, "api/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]int{}
+	for rel, f := range cov.Files {
+		got[rel] = f.Hit
+	}
+	want := map[string][]int{"api/src/mapi/pricing.py": {1, 2}, "core/src/mcore/__init__.py": {1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
 	}
 }
 
@@ -53,7 +82,7 @@ func TestLoadCoveragePyKeepsArcsAsUnitsAndDropsTestFiles(t *testing.T) {
                    "executed_branches": [[2, 4]], "missing_branches": [[2, 5]]},
   "tests/test_calc.py": {"executed_lines": [1], "missing_lines": [], "executed_branches": [], "missing_branches": []}
  }}`)
-	cov, err := LoadCoveragePy(path, "svc/")
+	cov, err := LoadCoveragePy(path, t.TempDir(), "svc/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +105,7 @@ func TestLoadCoveragePyWithoutArcsIsLineCoverageWithANote(t *testing.T) {
 	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "coverage.json"), `{
  "meta": {"version": "6.0", "branch_coverage": false},
  "files": {"calc.py": {"executed_lines": [3, 1], "missing_lines": [2]}}}`)
-	cov, err := LoadCoveragePy(path, "")
+	cov, err := LoadCoveragePy(path, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -82,35 +82,46 @@ func pythonToolchain(py string, v map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// PythonSourceRoots are the top-level packages (or modules) of the
-// module's source files (test files left out), sorted: one --cov
-// per root (bug 1 of design-cli §6: a single comma-joined --cov=docs,src
-// measures nothing).
-func PythonSourceRoots(dir string, files []string) []string {
-	dir = discover.Resolve(dir)
+// PythonRepoRoots are the --cov roots of the source files of a repo (test
+// files left out by the caller): the directory of each top-level package
+// (the highest ancestor still holding an __init__.py), absolute, so a run
+// from any project dir measures them; a file outside a package contributes
+// its directory, or, at the repo root itself, its module name (a --cov of
+// the root would reach virtualenvs and tooling). Roots nested in another
+// are dropped. Sorted.
+func PythonRepoRoots(root string, files []string) []string {
+	root = discover.Resolve(root)
 	set := map[string]bool{}
 	for _, f := range files {
 		if discover.Suffix(f) != ".py" || discover.IsTestFile(f) {
 			continue
 		}
-		rel, ok := discover.RelativeTo(discover.Resolve(f), dir)
-		if !ok {
+		dir := filepath.Dir(discover.Resolve(f))
+		if !discover.IsFile(filepath.Join(dir, "__init__.py")) {
+			if dir == root {
+				set[strings.TrimSuffix(filepath.Base(f), ".py")] = true
+			} else {
+				set[dir] = true
+			}
 			continue
 		}
-		top, _, nested := strings.Cut(rel, "/")
-		if !nested {
-			if i := strings.LastIndexByte(top, '.'); i > 0 {
-				top = top[:i]
-			}
+		for parent := filepath.Dir(dir); parent != dir && discover.IsRelativeTo(parent, root) && parent != root &&
+			discover.IsFile(filepath.Join(parent, "__init__.py")); parent = filepath.Dir(dir) {
+			dir = parent
 		}
-		set[top] = true
-	}
-	if len(set) == 0 {
-		return nil
+		set[dir] = true
 	}
 	roots := make([]string, 0, len(set))
 	for r := range set {
-		roots = append(roots, r)
+		nested := false
+		for o := range set {
+			if o != r && filepath.IsAbs(o) && discover.IsRelativeTo(r, o) {
+				nested = true
+			}
+		}
+		if !nested {
+			roots = append(roots, r)
+		}
 	}
 	sort.Strings(roots)
 	return roots
@@ -179,8 +190,11 @@ type coveragePyFile struct {
 // LoadCoveragePy reads a `coverage json` report: lines executed ∪ missing,
 // and with --branch the arcs as units (ids "from>to", the Python footprint
 // collector's), executed arcs taken. Paths are the report's keys with
-// prefix (the module dir) prepended; test files are left out.
-func LoadCoveragePy(path, prefix string) (*Coverage, error) {
+// repo-relative: coverage.py keys a file below the run's directory relative
+// to it (prefix, the module dir, is prepended) and any other file by
+// absolute path (taken relative to root; one outside root is dropped). Test
+// files are left out.
+func LoadCoveragePy(path, root, prefix string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -208,6 +222,12 @@ func LoadCoveragePy(path, prefix string) (*Coverage, error) {
 	}
 	for key, rec := range report.Files {
 		rel := prefix + filepath.ToSlash(key)
+		if filepath.IsAbs(key) {
+			var ok bool
+			if rel, ok = discover.RelativeTo(discover.Resolve(key), discover.Resolve(root)); !ok || rel == "." {
+				continue
+			}
+		}
 		if discover.IsTestFile(rel) {
 			continue
 		}

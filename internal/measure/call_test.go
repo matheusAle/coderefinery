@@ -123,7 +123,7 @@ func TestPytestWithoutPytestCovRunsUnderCoverageRun(t *testing.T) {
 	p := built(t, inv, Level{Coverage: true, PerTest: true}, runner.Selection{})
 	cov := inv.CoverageDir
 	eq(t, "coverage run around pytest, the user's arguments then the reporter", p.Steps[0].Argv, append([]string{"python", "-m", "coverage", "run",
-		"--branch", "--data-file=" + filepath.Join(cov, ".coverage"), "--source=src", "-m", "pytest", "-m", "not integration"}, pytestReporter(inv.Results, root)...))
+		"--branch", "--data-file=" + filepath.Join(cov, ".coverage"), "--source=" + filepath.Join(root, "api", "src", "mapi"), "-m", "pytest", "-m", "not integration"}, pytestReporter(inv.Results, root)...))
 	eq(t, "then the JSON report, optional", []any{p.Steps[1].Argv, p.Steps[1].Optional}, []any{[]string{"python", "-m", "coverage", "json",
 		"--show-contexts", "--data-file=" + filepath.Join(cov, ".coverage"), "-o", filepath.Join(cov, "coverage.json")}, true})
 	eq(t, "no footprints: the reason", strings.HasPrefix(p.Missing[store.Footprints], "no footprints: "), true)

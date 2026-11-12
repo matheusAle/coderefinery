@@ -80,7 +80,7 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 		ours = append(ours, "--cov-report=json:"+filepath.Join(inv.CoverageDir, "coverage.json"))
 		env = append(env, "COVERAGE_FILE="+filepath.Join(inv.CoverageDir, ".coverage"))
 		report, prefix := filepath.Join(inv.CoverageDir, "coverage.json"), modulePrefix(projectRel(inv))
-		p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, prefix) }
+		p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, inv.Root, prefix) }
 		if perTest {
 			ours = append(ours, pytestPlugins(footprint.PythonPlugin, footprint.PythonHelperPlugin)...)
 			env = append(append(env, files.Env(pytestPythonPath(inv.Runner))...), footprint.PythonContextsEnv+"="+files.Contexts)
@@ -159,7 +159,7 @@ func pytestCoverageRun(p *Plan, inv runner.Invocation, py []string, covVersion s
 	json.Argv, json.Optional = append(json.Argv, "-o", report), true
 	p.Steps = []Step{run, json}
 	prefix := modulePrefix(projectRel(inv))
-	p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, prefix) }
+	p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, inv.Root, prefix) }
 	p.Prepare = func() error {
 		for _, stale := range []string{inv.Results, report, data} {
 			_ = os.Remove(stale)
@@ -282,14 +282,16 @@ func pytestFiles(inv runner.Invocation) footprint.PythonFiles {
 	return footprint.PythonFilesAt(filepath.Join(filepath.Dir(inv.Results), "footprints"), inv.CoverageDir)
 }
 
-// pytestCovRoots are the source roots of the project dir's Python files
-// (the store left out): one --cov each, as the plan's module roots.
+// pytestCovRoots are the --cov roots of the whole repo (design-monorepo
+// §5.3): a run in one project must credit the internal packages of the
+// others, and coverage.py reports the files of a source dir the run never
+// imported (at 0%). See PythonRepoRoots.
 func pytestCovRoots(inv runner.Invocation) []string {
 	store := filepath.Join(discover.Resolve(inv.Root), ".coderefinery")
-	files := discover.IterFiles([]string{inv.Dir}, func(p string) bool {
-		return discover.Suffix(p) == ".py" && !discover.IsRelativeTo(discover.Resolve(p), store)
+	files := discover.IterFiles([]string{inv.Root}, func(p string) bool {
+		return discover.Suffix(p) == ".py" && !discover.IsTestFile(p) && !discover.IsRelativeTo(discover.Resolve(p), store)
 	})
-	return PythonSourceRoots(inv.Dir, files)
+	return PythonRepoRoots(inv.Root, files)
 }
 
 // pytestPrefix is the repo-relative prefix of canonical ids that pytest's
