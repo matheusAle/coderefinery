@@ -210,6 +210,13 @@ func caseIDs(r *testresult.Run) []string {
 	return out
 }
 
+// sortedIDs is a run's leaf case ids, sorted.
+func sortedIDs(r *testresult.Run) []string {
+	ids := caseIDs(r)
+	sort.Strings(ids)
+	return ids
+}
+
 func covKeys(c *Coverage) []string {
 	var out []string
 	for k := range c.Files {

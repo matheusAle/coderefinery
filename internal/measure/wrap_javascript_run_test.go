@@ -72,9 +72,9 @@ type wrapped struct {
 	output string
 }
 
-// runWrapped wraps command for the call in project rel (its own raw dir
+// runWrappedJS wraps command for the call in project rel (its own raw dir
 // per suite) and runs it there.
-func runWrapped(t *testing.T, root, rel, suite, command string, level runner.Level, sel runner.Selection) wrapped {
+func runWrappedJS(t *testing.T, root, rel, suite, command string, level runner.Level, sel runner.Selection) wrapped {
 	t.Helper()
 	dir := filepath.Join(root, filepath.FromSlash(rel))
 	inv := call(t, root, dir, command)
@@ -145,12 +145,6 @@ func (w wrapped) footprints(t *testing.T, v8 bool) *footprint.Doc {
 	return doc
 }
 
-func sortedIDs(r *testresult.Run) []string {
-	ids := caseIDs(r)
-	sort.Strings(ids)
-	return ids
-}
-
 func testIDs(doc *footprint.Doc) []string {
 	var out []string
 	for id := range doc.Tests {
@@ -188,7 +182,7 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 	root := workspaceFixture(t, "monorepo-js")
 	cov := runner.Level{Coverage: true}
 
-	core := runWrapped(t, root, "packages/core", "unit", "npx vitest run", cov, runner.Selection{})
+	core := runWrappedJS(t, root, "packages/core", "unit", "npx vitest run", cov, runner.Selection{})
 	if core.failed {
 		t.Fatalf("core unit:\n%s", core.output)
 	}
@@ -201,7 +195,7 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 	eqWrap(t, "core/unit: the low arm and round2 run; the high arm, toCents and percentOf do not (lines 3 12 6 16 20)",
 		hits(coreCov, 3, 12, 6, 16, 20), []bool{true, true, false, false, false})
 
-	unit := runWrapped(t, root, "apps/web", "unit", "npx vitest run --project unit", cov, runner.Selection{})
+	unit := runWrappedJS(t, root, "apps/web", "unit", "npx vitest run --project unit", cov, runner.Selection{})
 	if unit.failed {
 		t.Fatalf("web unit:\n%s", unit.output)
 	}
@@ -216,7 +210,7 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 		t.Errorf("web/unit leaves render.js at 0%%: %+v", f)
 	}
 
-	dom := runWrapped(t, root, "apps/web", "dom", "npx vitest run --project dom", cov, runner.Selection{})
+	dom := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", cov, runner.Selection{})
 	if dom.failed {
 		t.Fatalf("web dom:\n%s", dom.output)
 	}
@@ -244,7 +238,7 @@ func TestWrappedVitestRunsTheMonorepoSuites(t *testing.T) {
 	}
 
 	// a selection narrows the dom suite to the render test's file
-	one := runWrapped(t, root, "apps/web", "dom", "npx vitest run --project dom", runner.Level{}, runner.Selection{Tests: []string{renderID}})
+	one := runWrappedJS(t, root, "apps/web", "dom", "npx vitest run --project dom", runner.Level{}, runner.Selection{Tests: []string{renderID}})
 	if one.failed {
 		t.Fatalf("selected run:\n%s", one.output)
 	}
@@ -259,7 +253,7 @@ func TestWrappedJestKeepsEachProjectsIgnoresAndHooksTheProject(t *testing.T) {
 	root := workspaceFixture(t, "monorepo-jest")
 	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "work", "workers", "1", "test", "integration", "copy.test.js"),
 		"test(\"copy\", () => { throw new Error(\"collected a worker copy\"); });\n")
-	integration := runWrapped(t, root, ".", "integration", "npx jest --selectProjects integration",
+	integration := runWrappedJS(t, root, ".", "integration", "npx jest --selectProjects integration",
 		runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 	if integration.failed {
 		t.Fatalf("integration:\n%s", integration.output)
@@ -273,7 +267,7 @@ func TestWrappedJestKeepsEachProjectsIgnoresAndHooksTheProject(t *testing.T) {
 		t.Errorf("a discount lowers the price executed price.js: %+v", doc.Tests[ids[0]].Covered)
 	}
 
-	unit := runWrapped(t, root, ".", "unit", "npx jest --selectProjects unit", runner.Level{},
+	unit := runWrappedJS(t, root, ".", "unit", "npx jest --selectProjects unit", runner.Level{},
 		runner.Selection{Tests: []string{"test/unit/clamp.test.js::clamps above"}})
 	if unit.failed {
 		t.Fatalf("unit:\n%s", unit.output)
@@ -300,7 +294,7 @@ func TestWrappedCommandsMatchTheDefaultPlan(t *testing.T) {
 			root := workspaceFixture(t, c.fixture)
 			old := runPlan(t, typescript{}, planEnv(root, "typescript", ".", Level{Coverage: true}))
 			level := runner.Level{Coverage: true, PerTest: c.perTest}
-			w := runWrapped(t, root, ".", "unit", c.command, level, runner.Selection{})
+			w := runWrappedJS(t, root, ".", "unit", c.command, level, runner.Selection{})
 			if w.failed || old.failed {
 				t.Fatalf("wrapped %v, plan %v:\n%s\n%s", w.failed, old.failed, w.output, old.output)
 			}
@@ -342,7 +336,7 @@ func TestWrappedNodeTestMatchesTheDefaultPlan(t *testing.T) {
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, filepath.Join("testdata", "node-test"), root)
 	old := runPlan(t, typescript{}, planEnv(root, "typescript", ".", Level{Coverage: true}))
-	w := runWrapped(t, root, ".", "unit", "node --test test/calc.test.js", runner.Level{Coverage: true}, runner.Selection{})
+	w := runWrappedJS(t, root, ".", "unit", "node --test test/calc.test.js", runner.Level{Coverage: true}, runner.Selection{})
 	if w.failed || old.failed {
 		t.Fatalf("wrapped %v, plan %v:\n%s", w.failed, old.failed, w.output)
 	}
@@ -354,7 +348,7 @@ func TestWrappedNodeTestMatchesTheDefaultPlan(t *testing.T) {
 	eqWrap(t, "coverage files", covKeys(cov), covKeys(old.cov))
 	eqWrap(t, "lib/calc.js lines hit", cov.Files["lib/calc.js"].Hit, old.cov.Files["lib/calc.js"].Hit)
 	// smoke: a selection names the file again, which node runs once
-	one := runWrapped(t, root, ".", "unit", "node --test", runner.Level{}, runner.Selection{Tests: []string{"test/calc.test.js::top"}})
+	one := runWrappedJS(t, root, ".", "unit", "node --test", runner.Level{}, runner.Selection{Tests: []string{"test/calc.test.js::top"}})
 	if one.failed {
 		t.Fatalf("selected:\n%s", one.output)
 	}

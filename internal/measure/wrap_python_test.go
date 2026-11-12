@@ -156,9 +156,9 @@ type wrappedRun struct {
 	doc    *footprint.Doc
 }
 
-// runWrapped wraps inv at level and sel, runs it and loads the results,
+// runWrappedPython wraps inv at level and sel, runs it and loads the results,
 // the coverage (Coverage) and the footprints (PerTest).
-func runWrapped(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) wrappedRun {
+func runWrappedPython(t *testing.T, inv runner.Invocation, level runner.Level, sel runner.Selection) wrappedRun {
 	t.Helper()
 	argv, env := inv.Wrap(level, sel)
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -216,7 +216,7 @@ func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 	full := runner.Level{Coverage: true, PerTest: true}
 	const core, pricing, checkout = "core/src/mcore/__init__.py", "api/src/mapi/pricing.py", "api/src/mapi/checkout.py"
 
-	coreUnit := runWrapped(t, pytestInvocation(t, root, "core", "unit", py, "-m", "pytest"), full, runner.Selection{})
+	coreUnit := runWrappedPython(t, pytestInvocation(t, root, "core", "unit", py, "-m", "pytest"), full, runner.Selection{})
 	wantEq(t, "core/unit: its 3 tests passed", caseStatuses(coreUnit.run), map[string]string{
 		"core/tests/test_core.py::test_clamp_lifts_a_value_below_the_range":  "pass",
 		"core/tests/test_core.py::test_clamp_keeps_a_value_inside_the_range": "pass",
@@ -244,7 +244,7 @@ func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 	wantEq(t, "core/unit: the low-arm test's lines and target", []any{low.Covered[core].Lines, low.Targets},
 		[]any{[]int{2, 3}, []footprint.Target{{File: core, Line: 1, Name: "clamp"}}})
 
-	apiUnit := runWrapped(t, pytestInvocation(t, root, "api", "unit", py, "-m", "pytest"), full, runner.Selection{})
+	apiUnit := runWrappedPython(t, pytestInvocation(t, root, "api", "unit", py, "-m", "pytest"), full, runner.Selection{})
 	wantEq(t, "api/unit: addopts' -m 'not integration' kept: the 3 price tests", caseStatuses(apiUnit.run), map[string]string{
 		"api/tests/test_price.py::test_price_applies_a_discount":              "pass",
 		"api/tests/test_price.py::test_price_caps_the_discount_at_50_percent": "pass",
@@ -259,7 +259,7 @@ func TestWrappedPytestRunsTheMonorepoPythonSuites(t *testing.T) {
 	wantEq(t, "api/unit: the cents test targets price_in_cents (core's to_cents is outside the project)", cents.Targets,
 		[]footprint.Target{{File: pricing, Line: 9, Name: "price_in_cents"}})
 
-	apiIntegration := runWrapped(t, pytestInvocation(t, root, "api", "integration", py, "-m", "pytest", "-c", "pytest-integration.ini"),
+	apiIntegration := runWrappedPython(t, pytestInvocation(t, root, "api", "integration", py, "-m", "pytest", "-c", "pytest-integration.ini"),
 		runner.Level{Coverage: true}, runner.Selection{})
 	wantEq(t, "api/integration: the ini's -m integration kept: the one checkout test", caseStatuses(apiIntegration.run),
 		map[string]string{"api/tests/test_checkout.py::test_checkout_adds_the_lines": "pass"})
@@ -283,7 +283,7 @@ func TestWrappedPytestRunsOnlyTheSelection(t *testing.T) {
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, fixturePath(t, "python-tests"), root, ".venv")
 	inv := pytestInvocation(t, root, ".", "unit", ".venv/bin/py.test", "-x", "-q")
-	w := runWrapped(t, inv, runner.Level{}, runner.Selection{Tests: []string{
+	w := runWrappedPython(t, inv, runner.Level{}, runner.Selection{Tests: []string{
 		"tests/unit/test_pricing.py::test_tier_rate[gold]", "tests/integration/test_checkout.py"}})
 	wantEq(t, "the gold case and the whole checkout file", caseStatuses(w.run), map[string]string{
 		"tests/unit/test_pricing.py::test_tier_rate[gold]":              "pass",
@@ -292,7 +292,7 @@ func TestWrappedPytestRunsOnlyTheSelection(t *testing.T) {
 	if !strings.Contains(w.output, "deselected") {
 		t.Errorf("the rest is deselected, not skipped:\n%s", w.output)
 	}
-	all := runWrapped(t, inv, runner.Level{}, runner.Selection{})
+	all := runWrappedPython(t, inv, runner.Level{}, runner.Selection{})
 	wantEq(t, "smoke: without a selection every test runs", len(caseStatuses(all.run)), 8)
 }
 
@@ -307,7 +307,7 @@ func TestWrappedPytestMatchesThePlan(t *testing.T) {
 
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, fixturePath(t, "python-footprints"), root, ".venv")
-	w := runWrapped(t, pytestInvocation(t, root, ".", "unit", ".venv/bin/pytest"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	w := runWrappedPython(t, pytestInvocation(t, root, ".", "unit", ".venv/bin/pytest"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 
 	wantEq(t, "the same tests", caseStatuses(w.run), caseStatuses(plan.run))
 	wantEq(t, "the same coverage", w.cov.Files, plan.cov.Files)

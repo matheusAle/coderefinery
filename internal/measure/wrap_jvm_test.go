@@ -258,12 +258,6 @@ func TestGradleReadsEveryNamedTestTask(t *testing.T) {
 	}
 }
 
-func sortedIDs(r *testresult.Run) []string {
-	ids := caseIDs(r)
-	sort.Strings(ids)
-	return ids
-}
-
 // mavenSuite runs one of fixtures/monorepo-java's suites (README) wrapped,
 // from the reactor root.
 func mavenSuite(t *testing.T, root, suite, command string, level runner.Level, tests ...string) planRun {
