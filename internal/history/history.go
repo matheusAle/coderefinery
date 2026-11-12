@@ -42,6 +42,10 @@ const (
 	TotalSamePath      = "same_path"
 	TotalSameAssertion = "same_assertion"
 	TotalLevels        = "levels"
+
+	TotalE2EOnly        = "e2e_only"
+	TotalDependentsOnly = "dependents_only"
+	TotalCoverageIgnore = "coverage_ignore"
 )
 
 // totalKeys is the total each finding kind is counted under.
@@ -61,6 +65,10 @@ var totalKeys = map[findings.Kind]string{
 	findings.SamePath:      TotalSamePath,
 	findings.SameAssertion: TotalSameAssertion,
 	findings.Level:         TotalLevels,
+
+	findings.E2EOnly:        TotalE2EOnly,
+	findings.DependentsOnly: TotalDependentsOnly,
+	findings.CoverageIgnore: TotalCoverageIgnore,
 }
 
 // TotalKey is the totals key a finding kind is counted under.
