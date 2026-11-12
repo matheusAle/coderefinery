@@ -47,6 +47,17 @@ type Input struct {
 	Owns      func(path string) bool
 	Ignore    []string // impact.ignore globs
 	FullRunOn []string // impact.full-run-on globs
+	// Suite is set for a call's suite (measure --affected): the reasons
+	// name the suite and the baseline instead of the module and the base.
+	Suite bool
+}
+
+// noun is what the whole-run reasons name: the module, or a call's suite.
+func (in Input) noun() string {
+	if in.Suite {
+		return "suite"
+	}
+	return "module"
 }
 
 // Selection is what runs and what carries for one module.
@@ -124,7 +135,7 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 	}
 	sort.Strings(sel.Changed)
 	if !in.Runs.Has(store.Results) {
-		sel.Whole = "the base snapshot did not measure this module"
+		sel.Whole = "the base snapshot did not measure this " + in.noun()
 		return sel, nil
 	}
 	var err error
@@ -151,6 +162,9 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 	}
 	if !in.Runs.Has(store.Footprints) {
 		sel.Whole = "the base has no per-test footprints for this module (module-level selection: measure --per-test the base)"
+		if in.Suite {
+			sel.Whole = "the baseline holds no per-test footprints for this suite (measure the baseline with --per-test)"
+		}
 		return sel, nil
 	}
 	if sel.footprints, err = in.Base.Store.Footprints(ctx, in.Runs.Footprints.ID); err != nil {
@@ -398,7 +412,7 @@ func (s *Selection) loaded(ctx context.Context, in Input) string {
 			continue
 		}
 		if hit[old] {
-			return p + " is run at load time only, by test files impact cannot name: the whole module runs"
+			return p + " is run at load time only, by test files impact cannot name: the whole " + in.noun() + " runs"
 		}
 	}
 	return ""

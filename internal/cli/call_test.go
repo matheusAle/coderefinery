@@ -53,8 +53,7 @@ func TestMeasureFlagsParseIntoTheCall(t *testing.T) {
 	eq(t, "defaults: project ., no gate", *opts.Call, measure.Call{Project: ".", Suite: "test", Command: []string{"go", "test", "./..."}})
 }
 
-// design-monorepo §4.3, one line per mistake, exit 1; a valid call asking
-// for --affected is "not implemented yet (P6)", also exit 1.
+// design-monorepo §4.3, one line per mistake, exit 1.
 func TestMeasureCallValidation(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "apps", "web"), 0o777); err != nil {
@@ -87,8 +86,6 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --changed -- go test ./...", "unknown flag --changed"},
 		{"measure --project apps/web --suite dom --kind unit --gate coverage.min=80 --record -- pnpm exec vitest run --project dom",
 			"--gate needs --base REF"},
-		{"measure --suite e2e --kind e2e --base main --affected -- npm run e2e", "measure --affected: not implemented yet (P6)"},
-		{"measure --suite unit --base main --affected --gate -- go test ./...", "measure --affected: not implemented yet (P6)"},
 	}
 	for _, c := range cases {
 		code, stdout, stderr := mainIn(t, root, strings.Fields(c.args)...)

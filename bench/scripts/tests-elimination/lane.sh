@@ -6,7 +6,8 @@
 #     refine / refine --group / refine --only dups (--json --report-only), bench tests
 #  2. --json assay --report-only over that store (timed once), export --json
 #  3. impact demo: impact_change.py commits a behaviour-preserving one-function change, then
-#     measure --per-test --mutants --base HEAD~1 [--plan --verbose] <sample> (timed once),
+#     measure --per-test --mutants --base HEAD~1 --affected [--plan --verbose] <sample> <call>
+#     (timed once; step 1's snapshot of the pinned sha is the baseline, design-monorepo §10),
 #     refine, export; the clone is reset to the pinned sha after
 #  4. a copy of the store (base + head snapshots) into <run>/<repo>/store/
 #  5. pairs.py: the footprint overhead as back-to-back pairs (replaces the store)
@@ -76,12 +77,12 @@ for name in "$@"; do
     git -C "$d" diff > "$OUTR/impact/change.diff"
     git -C "$d" -c user.name=bench -c user.email=bench@localhost commit -q -am "bench: one-function change (impact demo)"
     # shellcheck disable=SC2086
-    (cd "$d" && "$CR" measure --per-test --mutants --base HEAD~1 --plan --verbose $sample $call > "$OUTR/impact/plan.txt" 2> "$OUTR/impact/plan.err")
+    (cd "$d" && "$CR" measure --per-test --mutants --base HEAD~1 --affected --plan --verbose $sample $call > "$OUTR/impact/plan.txt" 2> "$OUTR/impact/plan.err")
     # shellcheck disable=SC2086
     "$BIN/bench" run -workload tests-impact -repo "$name" -impl coderefinery -dir "$d" -runs 1 -warmup 0 -timeout 90m \
       -max-load "$MAX_LOAD" -load-wait "$LOAD_WAIT" -out "$OUTR/results.jsonl" \
       -stdout "$OUTR/impact/measure.json" -stderr "$OUTR/impact/measure.err" -exit-out "$OUTR/impact/measure.exit" -- \
-      "$CR" --json measure --per-test --mutants --base HEAD~1 $TESTS_MUTANT_ARGS $sample $call
+      "$CR" --json measure --per-test --mutants --base HEAD~1 --affected $TESTS_MUTANT_ARGS $sample $call
     orphans impact
     (cd "$d" && "$CR" --json refine --report-only > "$OUTR/impact/refine.json" 2> "$OUTR/impact/refine.err";
      "$CR" export --json "$OUTR/impact/export.json" 2> "$OUTR/impact/export.err")

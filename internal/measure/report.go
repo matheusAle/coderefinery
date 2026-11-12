@@ -138,7 +138,7 @@ func (r *Report) writePlan(w io.Writer) {
 			fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
 		}
 		if m.Impact != nil {
-			writeSelection(w, m.Impact, r.Verbose)
+			writeSelection(w, m.Impact, r.Verbose, m.Suite != "")
 		}
 		if m.Action == ActionWouldRun || m.Action == ActionWouldImpact || m.Suite != "" && m.Action != ActionCannot {
 			for _, c := range m.Commands {
@@ -155,19 +155,23 @@ func (r *Report) writePlan(w io.Writer) {
 	r.writeNotes(w)
 }
 
-// writeSelection prints a module's impact selection: what runs and why,
-// and how many tests carry (every selected test; --verbose adds the
-// changed files).
-func writeSelection(w io.Writer, im *ImpactReport, verbose bool) {
+// writeSelection prints a module's or a call's (suite) impact selection:
+// what runs and why, and how many tests carry (every selected test;
+// --verbose adds the changed files).
+func writeSelection(w io.Writer, im *ImpactReport, verbose, suite bool) {
+	vs, whole := "impact vs "+impact.Short(im.Base), "the whole module runs"
+	if suite {
+		vs, whole = "affected vs "+impact.Short(im.Base), "the suite runs whole"
+	}
 	switch {
 	case im.Whole != "":
-		fmt.Fprintf(w, "  impact vs %s: the whole module runs: %s\n", impact.Short(im.Base), im.Whole)
+		fmt.Fprintf(w, "  %s: %s: %s\n", vs, whole, im.Whole)
 		return
 	case len(im.Selected) == 0 && len(im.Files) == 0:
-		fmt.Fprintf(w, "  impact vs %s: nothing runs; %d %s carried\n", impact.Short(im.Base), im.Total, plural(im.Total, "test", "tests"))
+		fmt.Fprintf(w, "  %s: nothing runs; %d %s carried\n", vs, im.Total, plural(im.Total, "test", "tests"))
 		return
 	}
-	fmt.Fprintf(w, "  impact vs %s: %d of %d %s selected", impact.Short(im.Base), len(im.Selected), im.Total, plural(im.Total, "test", "tests"))
+	fmt.Fprintf(w, "  %s: %d of %d %s selected", vs, len(im.Selected), im.Total, plural(im.Total, "test", "tests"))
 	if len(im.Files) > 0 {
 		fmt.Fprintf(w, ", plus every test of %d changed test %s", len(im.Files), plural(len(im.Files), "file", "files"))
 	}
@@ -208,7 +212,7 @@ func (r *Report) writeSites(w io.Writer, sp *SitesPlan) {
 }
 
 func (r *Report) writeNotes(w io.Writer) {
-	var lines []string
+	lines := append([]string(nil), r.Notes...) // run-wide: the baseline, raised levels
 	for _, m := range r.Modules {
 		if r.Plan {
 			break

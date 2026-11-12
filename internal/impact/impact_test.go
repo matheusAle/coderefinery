@@ -368,6 +368,59 @@ func TestLocateFindsOnlyTheStoresSnapshotOfTheCommit(t *testing.T) {
 	}
 }
 
+// design-monorepo §10.1: the baseline of --base REF is the store's
+// snapshot of the merge base, else the newest of an ancestor of it (whose
+// commit is then the base); a branch the store never measured below has
+// none.
+func TestBaselineIsTheMergeBasesSnapshotElseAnAncestors(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	git := func(args ...string) string { return strings.TrimSpace(testutil.Git(t, f.root, args...)) }
+	commit := func(file string) string {
+		testutil.WriteFile(t, filepath.Join(f.root, file), "x = 1\n")
+		git("add", "-A")
+		git("commit", "-qm", file)
+		return git("rev-parse", "HEAD")
+	}
+	git("branch", "-M", "main")
+	git("checkout", "-qb", "side")
+	side := commit("side.py") // measured later, but no ancestor of the merge base
+	git("checkout", "-q", "main")
+	mainHead := commit("main.py") // main moves on; the store measured only its parent
+	git("checkout", "-qb", "change")
+	commit("change.py")
+	if err := f.s.Update(ctx, func(tx *store.Tx) error {
+		snap, err := tx.Snapshot(side, "side-tree", false)
+		if err != nil {
+			return err
+		}
+		return tx.CompleteSnapshot(snap.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, mergeBase, err := Baseline(ctx, f.s, f.root, "main")
+	if err != nil || b == nil {
+		t.Fatalf("baseline: %v %v", b, err)
+	}
+	if got := []string{mergeBase, b.Commit, b.From}; !reflect.DeepEqual(got, []string{mainHead, f.commit, FromStore}) {
+		t.Fatalf("merge base, base commit, from = %v, want %v", got, []string{mainHead, f.commit, FromStore})
+	}
+	if b.Snap.ID != f.base.Snap.ID {
+		t.Errorf("snapshot %d, want the ancestor's %d", b.Snap.ID, f.base.Snap.ID)
+	}
+	git("checkout", "-q", "--orphan", "other")
+	git("rm", "-rqf", ".")
+	commit("orphan.py")
+	git("checkout", "-q", "main")
+	none, _, err := Baseline(ctx, f.s, f.root, "other")
+	if none != nil || err == nil {
+		t.Errorf("an unrelated branch: %+v %v, want no merge base", none, err)
+	}
+	if _, _, err := Baseline(ctx, f.s, f.root, "no-such-ref"); err == nil {
+		t.Error("an unknown ref has no merge base")
+	}
+}
+
 // 2026-11-09 re-benchmark, bug 5 (commons-cli): JaCoCo probes share
 // (kind, line, to) keys (CommandLine.java: 262 probes, 231 distinct keys)
 // and their ids embed the class id, which any edit changes. A carried

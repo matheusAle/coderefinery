@@ -48,8 +48,8 @@ repo's other suites, so assay and refine see the whole repo
   --base REF             the baseline: the head snapshot carries the other suites'
                          runs from the store's snapshot of merge-base(HEAD, REF);
                          without --gate it only reports
-  --affected             run only the tests the change since --base can affect
-                         (not implemented yet: P6)
+  --affected             run only the tests the change since --base can affect, by
+                         the baseline's per-test footprints, and carry the others
   --gate [KEY=VALUE]     judge this (project, suite) against the baseline with the
                          gates.* config (needs --base): prints the gates block and
                          exits 3 when a gate fails, 4 when a gates.require layer

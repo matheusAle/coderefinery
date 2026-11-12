@@ -4,9 +4,9 @@ package measure
 // inputs match a stored run is carried as always; a changed module runs
 // only the tests internal/impact selects, and every other test's results,
 // coverage, footprints and targets are carried from the base snapshot onto
-// the head, so the head snapshot is complete. Only diff's module path
-// (diffpath.go) measures in impact mode until P6 brings it to calls
-// (--base REF --affected, design-monorepo §10).
+// the head, so the head snapshot is complete. A call measures in impact
+// mode with --base REF --affected (affected.go, design-monorepo §10), per
+// (project, suite); diff's module path (diffpath.go) per module until R3.
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/impact"
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
@@ -86,16 +87,37 @@ func (im *impactMode) owns(root string, m Module, p string) bool {
 	return lang == "" || lang == m.Lang
 }
 
+// runsOf is the base's runs of the job: a call's (project, suite), or a
+// module of diff's module path (ok false: the base never measured it).
+func (im *impactMode) runsOf(j *job) (impact.ModuleRuns, bool) {
+	m := j.env.Module
+	if j.call != nil {
+		return im.base.Suite(m.Rel, m.Lang, j.call.call.Suite)
+	}
+	return im.base.Module(m.Rel, m.Lang)
+}
+
 // selection is the job's impact selection (nil: the base never measured
-// the module, which then runs whole).
+// the module or suite, which then runs whole). A call's suite owns the
+// changes of its scope (callScope), or runs whole for a reason it gives.
 func (im *impactMode) selection(ctx context.Context, opts Options, j *job) (*impact.Selection, impact.Input, bool, error) {
 	m := j.env.Module
-	runs, ok := im.base.Module(m.Rel, m.Lang)
+	runs, ok := im.runsOf(j)
 	in := impact.Input{Root: opts.Root, Base: im.base, Runs: runs, Changes: im.changes, Module: m.Rel, Lang: m.Lang,
 		Owns:   func(p string) bool { return im.owns(opts.Root, m, p) },
-		Ignore: opts.Config.Impact.Ignore, FullRunOn: opts.Config.Impact.FullRunOn}
+		Ignore: opts.Config.Impact.Ignore, FullRunOn: opts.Config.Impact.FullRunOn, Suite: j.call != nil}
 	if !ok {
 		return nil, in, false, nil
+	}
+	if j.call != nil {
+		owns, why, err := im.callScope(ctx, opts, j, runs)
+		if err != nil {
+			return nil, in, false, err
+		}
+		if why != "" {
+			return &impact.Selection{Whole: why, Picks: []impact.Pick{}, Files: []string{}, Changed: []string{}}, in, true, nil
+		}
+		in.Owns = owns
 	}
 	sel, err := impact.Select(ctx, in)
 	if err != nil {
@@ -145,7 +167,7 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 		for id := range doc.Tests {
 			fresh.Tests[id] = true
 		}
-		fresh.Files, fresh.Methods = freshCoverage(o.coverage)
+		fresh.Files, fresh.Methods = freshCoverage(o.coverage) // before FillUnloaded: the carry names what the run loaded
 		fresh.Universe = doc.Files
 	} else {
 		o = outcome{results: &testresult.Run{Tool: j.plan.Tool}, coverage: &Coverage{Tool: j.plan.Tool, Files: map[string]*CoverageFile{}},
@@ -167,8 +189,15 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 	mr.Impact.Ran, mr.Impact.Carried = impactCounts(o.results, fresh.Tests, merged.Tests)
 	merge(&o, doc, merged)
 	j.plan.Footprints = func() (*footprint.Doc, error) { return doc, nil }
-	mr.Note = joinNotes(mr.Note, fmt.Sprintf("impact: ran %d %s, carried %d from the base %s", mr.Impact.Ran,
-		plural(mr.Impact.Ran, "test", "tests"), mr.Impact.Carried, impact.Short(mr.Impact.Base)))
+	if j.call != nil {
+		mr.Note = joinNotes(mr.Note, fmt.Sprintf("affected: ran %d of %d %s (%d carried from the baseline %s)", mr.Impact.Ran,
+			mr.Impact.Ran+mr.Impact.Carried, plural(mr.Impact.Ran+mr.Impact.Carried, "test", "tests"), mr.Impact.Carried,
+			impact.Short(mr.Impact.Base)))
+		callOutcome(tree, opts, j, mr, o)
+	} else {
+		mr.Note = joinNotes(mr.Note, fmt.Sprintf("impact: ran %d %s, carried %d from the base %s", mr.Impact.Ran,
+			plural(mr.Impact.Ran, "test", "tests"), mr.Impact.Carried, impact.Short(mr.Impact.Base)))
+	}
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
 }
 
@@ -199,7 +228,7 @@ func impactCounts(run *testresult.Run, fresh map[string]bool, carried []store.Te
 // could not be carried or merged exactly).
 func whole(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.Writer, why string) error {
 	mr.Impact.Fallback = why
-	mr.Note = joinNotes(mr.Note, "impact: whole module: "+why)
+	mr.Note = joinNotes(mr.Note, wholeNote(j, why))
 	mr.Action = ActionRan
 	j.plan = invocationPlan(j.inv, j.env.Level)
 	return run(ctx, s, tree, opts, j, mr, stderr)
@@ -213,7 +242,7 @@ func whole(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job
 func (im *impactMode) guardLayers(opts Options, rep *Report, jobs []*job) {
 	for i, j := range jobs {
 		mr := &rep.Modules[i]
-		base, ok := im.base.Module(j.env.Module.Rel, j.env.Module.Lang)
+		base, ok := im.runsOf(j)
 		if mr.Impact == nil || !ok {
 			continue
 		}
@@ -239,7 +268,9 @@ func (im *impactMode) guardLayers(opts Options, rep *Report, jobs []*job) {
 // mutants fills a mutants request's impact fields: changed functions by
 // the change set, the base's mutants run, and the changed tests: those the
 // base did not have, or living in a new or changed test file (a Rust unit
-// test: in a source file whose change touches its inline test code).
+// test: in a source file whose change touches its inline test code), or
+// whose status differs from the base's (a test a change elsewhere broke
+// kills nothing on the head: confirm-kills never credits it).
 func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *ModuleReport, req *MutantsRequest) error {
 	ch := im.changes
 	req.Changed = func(p string, lo, hi int) bool {
@@ -248,7 +279,7 @@ func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *M
 	}
 	req.Renames, req.BaseStore = ch.Renames, im.base.Store
 	req.ChangedTests = map[string]bool{}
-	runs, ok := im.base.Module(j.env.Module.Rel, j.env.Module.Lang)
+	runs, ok := im.runsOf(j)
 	if ok && runs.Has(store.Mutants) {
 		req.BaseMutants = runs.Mutants.ID
 	}
@@ -265,14 +296,14 @@ func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *M
 	if err != nil {
 		return err
 	}
-	inBase := map[string]bool{}
+	inBase := map[string]store.TestStatus{}
 	if ok && runs.Has(store.Results) {
 		base, err := im.base.Store.Tests(ctx, runs.Results.ID)
 		if err != nil {
 			return err
 		}
 		for _, t := range base {
-			inBase[t.Key] = true
+			inBase[t.Key] = t.Status
 		}
 	}
 	// a Rust unit test lives in a source file: it changed when the file's
@@ -286,7 +317,8 @@ func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *M
 		}
 	}
 	for _, t := range head {
-		changed := !inBase[t.Key] || t.File != "" && ch.Files[t.File] != nil
+		status, had := inBase[t.Key]
+		changed := !had || status != t.Status || t.File != "" && ch.Files[t.File] != nil
 		if t.File == "" && j.env.Module.Lang == "rust" {
 			for p, touched := range testCode {
 				changed = changed || touched && impact.RustUnitTestIn(t.Key, strings.TrimPrefix(p, modulePrefix(j.env.Module.Rel)))
@@ -297,6 +329,32 @@ func (im *impactMode) mutants(ctx context.Context, s *store.Store, j *job, mr *M
 		}
 	}
 	return nil
+}
+
+// selectsFiles are the families whose selection may name a whole test
+// file (pytest node ids, the JS runners' files).
+var selectsFiles = map[string]bool{"pytest": true, "vitest": true, "jest": true, "node --test": true}
+
+// narrowable lets the plan p of inv narrow to the tests impact mode
+// selects (Plan.Select), and to the new or changed test files where the
+// family can name a file; elsewhere such a selection runs whole (a
+// superset is fine). A family that cannot select keeps Select nil.
+func narrowable(inv runner.Invocation, level Level, p *Plan) {
+	if p.Hint != "" || !selects[inv.Runner.Name] {
+		return
+	}
+	p.Select = func(keys, files []string) {
+		tests := keys
+		if len(files) > 0 {
+			if !selectsFiles[inv.Runner.Name] {
+				return
+			}
+			tests = append(append([]string(nil), keys...), files...)
+		}
+		narrowed := familyPlan(inv, level, runner.Selection{Tests: tests})
+		narrowed.Mutate, narrowed.Select = p.Mutate, p.Select
+		*p = *narrowed
+	}
 }
 
 // dropFiltered removes the tests a name filter skipped (Jest and Vitest

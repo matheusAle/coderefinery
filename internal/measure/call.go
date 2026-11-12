@@ -46,10 +46,6 @@ type Gate struct {
 const NeedsCall = "measure needs --suite NAME and the test command after --, e.g. " +
 	"coderefinery measure --suite unit -- npx vitest run (see the skill's Measure section)"
 
-// ErrNotYet is a valid call asking for what a later phase builds:
-// --affected (P6) parses and validates, then stops here.
-var ErrNotYet = errors.New("not implemented yet (P6)")
-
 // validate checks the call (design-monorepo §4.3) against the root and
 // the other options.
 func (c *Call) validate(root string, o Options) error {
@@ -84,14 +80,6 @@ func (c *Call) validate(root string, o Options) error {
 		}
 	}
 	return nil
-}
-
-// notYet is the error of a valid call that asks for a later phase.
-func (c *Call) notYet() error {
-	if !c.Affected {
-		return nil
-	}
-	return fmt.Errorf("measure --affected: %w", ErrNotYet)
 }
 
 // errorMsg is a config error without its source (the caller names --gate).
@@ -142,6 +130,7 @@ func callPlan(opts Options) (*job, error) {
 	m := Module{Lang: inv.Runner.Lang, Dir: inv.Dir, Rel: c.Project, Files: files}
 	j := &job{env: Env{Root: opts.Root, Module: m, Out: filepath.Dir(inv.Results), Level: level, Verbose: opts.Verbose},
 		inv: inv, plan: invocationPlan(inv, level), call: &callJob{call: c, sha: runner.CommandSHA(c.Command)}}
+	narrowable(inv, level, j.plan) // --affected (design-monorepo §10)
 	base := map[string]any{"suite": c.Suite, "command": j.call.sha}
 	res, cov, fp := map[string]any{}, map[string]any{}, map[string]any{}
 	for k, v := range base {
@@ -243,10 +232,18 @@ func (j *job) findSuite(ctx context.Context, s *store.Store) (store.Module, bool
 }
 
 // runCall measures one call (design-monorepo §6.1): its family plan from
-// the project dir, reuse or run, the runs stored under (project, suite),
-// mutants with the call's own command, then the head snapshot completed
-// with the other suites.
+// the project dir, reuse, the --affected selection against the baseline
+// (§10) or a whole run, the runs stored under (project, suite), mutants
+// with the call's own command, then the head snapshot completed with the
+// other suites.
 func runCall(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *Report, stderr io.Writer) (*Report, error) {
+	var im *impactMode
+	if opts.Call.Affected {
+		var err error
+		if im, err = openAffected(ctx, s, &opts, rep, stderr); err != nil {
+			return nil, err
+		}
+	}
 	j, err := callPlan(opts)
 	if err != nil {
 		return nil, err
@@ -259,13 +256,13 @@ func runCall(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 	if err := resolveCallHash(ctx, s, tree, opts, j); err != nil {
 		return nil, err
 	}
-	mr, err := measureModule(ctx, s, tree, opts, j, stderr, nil)
+	mr, err := measureModule(ctx, s, tree, opts, j, stderr, im)
 	if err != nil {
 		return nil, err
 	}
 	rep.Modules = append(rep.Modules, mr)
 	if !opts.PlanOnly {
-		if err := finish(ctx, s, tree, opts, rep, []*job{j}, stderr, nil); err != nil {
+		if err := finish(ctx, s, tree, opts, rep, []*job{j}, stderr, im); err != nil {
 			return nil, err
 		}
 	}

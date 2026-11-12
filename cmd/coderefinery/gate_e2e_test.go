@@ -557,7 +557,7 @@ func TestFirstJudgedSurvivorFailsOnlyOnAChangedLine(t *testing.T) {
 	testutil.Git(t, dir, "branch", "-M", "main")
 	// The base mutates Valid only (line 4): Version was never mutation-tested there.
 	measureOK(t, dir, append([]string{"--mutants=all", "--lines", "4", "--min-timeout", "120"}, goCall...)...)
-	judged(t, dir)
+	assayAndRefine(t, dir)
 	setCalc := func(cond, early string, gradeCases int) {
 		testutil.WriteFile(t, filepath.Join(dir, "calc.go"), versionCalc(cond, early, gradeCases))
 	}
@@ -622,7 +622,7 @@ func TestFirstJudgedSurvivorFailsOnlyOnAChangedLine(t *testing.T) {
 	testutil.Git(t, dir, "checkout", "-q", "main")
 	testutil.Git(t, dir, "merge", "-q", "--ff-only", "feature")
 	measureOK(t, dir, append([]string{"--mutants=all", "--min-timeout", "120"}, goCall...)...) // a timed-out mutant counts as killed: not under load
-	judged(t, dir)
+	assayAndRefine(t, dir)
 	testutil.Git(t, dir, "checkout", "-q", "-b", "next")
 	setCalc(versionCond, versionEarly+" // a negative part", 11)
 	g = gate(t, dir, mutants...)
@@ -655,8 +655,8 @@ func TestFirstJudgedSurvivorFailsOnlyOnAChangedLine(t *testing.T) {
 	}
 }
 
-// judged assays and refines the checked-out commit's snapshot.
-func judged(t *testing.T, dir string) {
+// assayAndRefine assays and refines the checked-out commit's snapshot.
+func assayAndRefine(t *testing.T, dir string) {
 	t.Helper()
 	for _, cmd := range []string{"assay", "refine"} {
 		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
@@ -677,7 +677,7 @@ func monorepoGoBase(t *testing.T) string {
 	testutil.Git(t, root, "branch", "-M", "main")
 	callOK(t, root, "--project", "lib", "--suite", "unit", "--", "go", "test", "./...")
 	callOK(t, root, "--project", "svc", "--suite", "unit", "--", "go", "test", "./...")
-	judged(t, root)
+	assayAndRefine(t, root)
 	testutil.Git(t, root, "checkout", "-q", "-b", "feature")
 	return root
 }
@@ -823,7 +823,7 @@ func TestCoverageIgnoreOnAChangedLineWarns(t *testing.T) {
 	testutil.Git(t, root, "branch", "-M", "main")
 	coreCall := []string{"--project", "packages/core", "--suite", "unit", "--", "npx", "vitest", "run"}
 	callOK(t, root, coreCall...)
-	judged(t, root)
+	assayAndRefine(t, root)
 	testutil.Git(t, root, "checkout", "-q", "-b", "feature")
 	testutil.WriteFile(t, index, testutil.ReadFile(t, index)+"\nexport function debugOnly(n) {\n  /* v8 ignore next */\n  return n * 2;\n}\n")
 	added := strings.Count(testutil.ReadFile(t, index), "\n") - 2 // the new pragma's line
