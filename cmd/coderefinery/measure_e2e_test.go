@@ -358,6 +358,7 @@ func TestMeasureExitCodes(t *testing.T) {
 		{[]string{"--mutants=some"}, "coderefinery: --mutants=some: want changed or all\n"},
 		{[]string{"--base", "main", "--changed"}, "coderefinery: unknown flag --changed\n"},
 		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: unknown flag --base-bundle\n"},
+		{[]string{"--set", "diff.base=main"}, "coderefinery: --set diff.base=main: diff.base was removed: use coderefinery measure --base REF --gate\n"},
 		{[]string{"--set", "measure.test-command.svc=make test"},
 			"coderefinery: --set measure.test-command.svc=make test: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)\n"},
 		{[]string{"--set", "store.keep=0"}, "coderefinery: config: store.keep must be ≥ 1, got 0\n"},

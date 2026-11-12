@@ -26,7 +26,6 @@ type Config struct {
 	Measure    Measure    `json:"measure"`
 	Impact     Impact     `json:"impact"`
 	Paths      Paths      `json:"paths"`
-	Diff       Diff       `json:"diff"`
 	Gates      Gates      `json:"gates"`
 	Store      Store      `json:"store"`
 	Work       Work       `json:"work"`
@@ -99,7 +98,7 @@ type Measure struct {
 	Inputs []string `json:"inputs"`
 }
 
-// Impact is the diff impact rules (Phase 4).
+// Impact is the --affected selection rules (design-monorepo §10).
 type Impact struct {
 	Ignore    []string `json:"ignore"`
 	FullRunOn []string `json:"full-run-on"`
@@ -109,11 +108,6 @@ type Impact struct {
 type Paths struct {
 	Include []string `json:"include"`
 	Exclude []string `json:"exclude"`
-}
-
-// Diff is the ratchet's base.
-type Diff struct {
-	Base string `json:"base"`
 }
 
 // Store bounds the store and says where it lives.
@@ -152,7 +146,6 @@ func Default() Config {
 				"pyproject.toml", "setup.cfg", "pytest.ini", "conftest.py", "tox.ini", "pom.xml", "build.gradle", "build.gradle.kts",
 				"Cargo.toml", "Cargo.lock", "deps.edn", "vitest.config.*", "jest.config.*", "tsconfig.json", "fixtures/**", "testdata/**"}},
 		Paths: Paths{Include: []string{}, Exclude: []string{}},
-		Diff:  Diff{Base: "origin/main"},
 		Gates: defaultGates(),
 		Store: Store{Keep: 20, MaxMB: 1024, Path: DefaultStorePath},
 		Work:  Work{MaxMB: 4096},
@@ -213,6 +206,9 @@ var removed = map[string]string{
 	"ratchet.worsened": "use gates.findings.worsened",
 	"gate":             "use gates",
 	"gate.require":     "use gates.require",
+	// measure --gate replaced the diff command and its base (design-monorepo §13.1)
+	"diff":      "use coderefinery measure --base REF --gate",
+	"diff.base": "use coderefinery measure --base REF --gate",
 }
 
 // removedKey is the error of a dotted key at or below a removed one; the
@@ -449,9 +445,6 @@ func (c Config) Validate() error {
 		if v != nil && *v < 0 {
 			bad("react.%s must be ≥ 0 or null (off), got %d", k, *v)
 		}
-	}
-	if c.Diff.Base == "" {
-		bad("diff.base must not be empty")
 	}
 	c.Gates.validate(bad)
 	if a := c.Mutants.Attribution; a != AttributionComplete && a != AttributionOwnProjectFirst {

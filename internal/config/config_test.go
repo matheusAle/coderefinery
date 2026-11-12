@@ -18,9 +18,9 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 	if !c.React.Split || *c.React.Props != 7 || *c.React.Nested != 0 || c.React.Elements != nil || c.React.InlineObjects != nil {
 		t.Fatalf("react = %+v", c.React)
 	}
-	if c.Gates.Findings.Worsened != "warn" || c.Diff.Base != "origin/main" || c.Work.MaxMB != 4096 ||
+	if c.Gates.Findings.Worsened != "warn" || c.Work.MaxMB != 4096 ||
 		c.Store != (Store{Keep: 20, MaxMB: 1024, Path: ".coderefinery/coderefinery.db"}) {
-		t.Fatalf("gates/diff/store = %+v %+v %+v", c.Gates.Findings, c.Diff, c.Store)
+		t.Fatalf("gates/store = %+v %+v", c.Gates.Findings, c.Store)
 	}
 	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
 		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: "complete"}) {
@@ -73,12 +73,12 @@ func TestFileOverridesDefaultsAndSetOverridesTheFile(t *testing.T) {
 
 func TestSetParsesJSONValuesAndPlainStrings(t *testing.T) {
 	c := Default()
-	for _, kv := range []string{"react.split=false", "react.elements=12", "diff.base=main", `paths.include=["src","lib"]`, "refine.same-path=0.95"} {
+	for _, kv := range []string{"react.split=false", "react.elements=12", "store.path=x.db", `paths.include=["src","lib"]`, "refine.same-path=0.95"} {
 		if err := c.Set(kv); err != nil {
 			t.Fatalf("%s: %v", kv, err)
 		}
 	}
-	if c.React.Split || *c.React.Elements != 12 || c.Diff.Base != "main" || c.Refine.SamePath != 0.95 ||
+	if c.React.Split || *c.React.Elements != 12 || c.Store.Path != "x.db" || c.Refine.SamePath != 0.95 ||
 		!reflect.DeepEqual(c.Paths.Include, []string{"src", "lib"}) {
 		t.Fatalf("got %+v", c)
 	}
@@ -120,7 +120,8 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 }
 
 // The ratchet's and gate.require's keys moved into gates (design-monorepo
-// §11.3): a config or a --set naming one exits 1 naming its replacement.
+// §11.3), and diff.base went with diff (measure --base REF --gate replaced
+// it): a config or a --set naming one exits 1 naming its replacement.
 func TestOldRatchetKeyExitsNamingTheNewKey(t *testing.T) {
 	cases := []struct {
 		file string
@@ -132,6 +133,9 @@ func TestOldRatchetKeyExitsNamingTheNewKey(t *testing.T) {
 		{`{"gate": {"require": ["coverage"]}}`, nil, "config.json: gate.require was removed: use gates.require"},
 		{`{}`, []string{"ratchet.worsened=fail"}, "--set ratchet.worsened=fail: ratchet.worsened was removed: use gates.findings.worsened"},
 		{`{}`, []string{"gate.require=coverage"}, "--set gate.require=coverage: gate.require was removed: use gates.require"},
+		{`{"diff": {"base": "origin/main"}}`, nil, "config.json: diff.base was removed: use coderefinery measure --base REF --gate"},
+		{`{"diff": {}}`, nil, "config.json: diff was removed: use coderefinery measure --base REF --gate"},
+		{`{}`, []string{"diff.base=main"}, "--set diff.base=main: diff.base was removed: use coderefinery measure --base REF --gate"},
 	}
 	for _, c := range cases {
 		path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"), c.file)
