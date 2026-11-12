@@ -181,3 +181,27 @@ func TestFillUnloadedAddsTheFilesTheToolOmitted(t *testing.T) {
 		t.Error("an opaque command has no language to fill")
 	}
 }
+
+// A suite's ignored lines are counted over the files its coverage names:
+// per file and in total, as measure's note and --json "ignored" say.
+func TestIgnoredOfCountsTheSuitesDroppedLinesPerFile(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "a.py"), pyPragmas)
+	testutil.WriteFile(t, filepath.Join(root, "b.py"), "def f(x):\n    return x\n")
+	cov := &Coverage{Files: map[string]*CoverageFile{
+		"a.py": {Lines: []int{1, 4, 6, 7, 8, 17, 18, 20}},
+		"b.py": {Lines: []int{1, 2}},
+	}}
+	ig := ignoredOf(root, cov)
+	if ig == nil || ig.Total != 5 || !reflect.DeepEqual(ig.Files, map[string]int{"a.py": 5}) {
+		t.Fatalf("ignored %+v", ig)
+	}
+	mr := ModuleReport{Ignored: ig}
+	if got := notes(mr); !reflect.DeepEqual(got, []string{"coverage: ignored by coverage pragmas: 5 lines in 1 file (a.py 5)"}) {
+		t.Errorf("notes %q", got)
+	}
+	// smoke: no pragma, no count
+	if ignoredOf(root, &Coverage{Files: map[string]*CoverageFile{"b.py": {Lines: []int{1, 2}}}}) != nil {
+		t.Error("b.py has no pragma")
+	}
+}

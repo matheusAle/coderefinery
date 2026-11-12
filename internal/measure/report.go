@@ -40,9 +40,6 @@ func summary(mr ModuleReport) string {
 	for _, n := range notes(mr) {
 		line += "\n  " + n
 	}
-	if mr.Ignored != nil {
-		line += "\n  " + mr.Ignored.String()
-	}
 	return line
 }
 
@@ -68,6 +65,9 @@ func notes(mr ModuleReport) []string {
 	add("", mr.Note)
 	for _, l := range mr.Layers {
 		add(string(l.Layer)+": ", l.Note)
+	}
+	if mr.Ignored != nil {
+		add("coverage: ", mr.Ignored.String())
 	}
 	return out
 }
