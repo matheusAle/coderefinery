@@ -380,9 +380,12 @@ func TestPythonFilesInstallTheEmbeddedCollector(t *testing.T) {
 	if !strings.Contains(plugin, "sys.setprofile(profile)") || !strings.Contains(helper, "SCHEMA = 7") {
 		t.Error("embedded files")
 	}
-	env := strings.Join(f.Env(), "\n")
-	if !strings.Contains(env, "COVERAGE_CORE=ctrace\n") || !strings.Contains(env, "PYTHONPATH="+f.Dir) {
-		t.Errorf("env: %s", env)
+	want := []string{"COVERAGE_CORE=ctrace", "CODEREFINERY_TARGETS_DIR=" + f.Targets, "PYTHONPATH=" + f.Dir + ":src"}
+	if env := f.Env("src"); !reflect.DeepEqual(env, want) {
+		t.Errorf("env: got %q\nwant %q", env, want)
+	}
+	if env := f.Env(""); env[2] != "PYTHONPATH="+f.Dir {
+		t.Errorf("no PYTHONPATH to keep: %q", env[2])
 	}
 	if _, err := os.Stat(f.Targets); !os.IsNotExist(err) {
 		t.Errorf("the plugin creates its output dir itself: %v", err)

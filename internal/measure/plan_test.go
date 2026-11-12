@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -210,7 +211,7 @@ func TestPythonPerTestAddsThePluginAndTheHelper(t *testing.T) {
 		!strings.HasSuffix(got, " -p "+footprint.PythonPlugin) {
 		t.Errorf("pytest argv %s", got)
 	}
-	if want := append([]string{"COVERAGE_FILE=" + data}, files.Env()...); !reflect.DeepEqual(run.Env, want) {
+	if want := append([]string{"COVERAGE_FILE=" + data}, files.Env(os.Getenv("PYTHONPATH"))...); !reflect.DeepEqual(run.Env, want) {
 		t.Errorf("env %v", run.Env)
 	}
 	py := filepath.Join(root, ".venv", "bin", "python")

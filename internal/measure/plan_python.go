@@ -152,9 +152,8 @@ func (python) Plan(env Env) (*Plan, error) {
 		}
 		return p, nil
 	}
-	ignore := "--ignore=" + filepath.Join(env.Root, ".coderefinery")
-	reporter := append(pytestReporter(p.Results), ignore)
-	p.Mutate = pythonMutate(py, env.Module.Rel, ignore)
+	reporter := pytestReporter(p.Results, env.Root)
+	p.Mutate = pythonMutate(py, env.Module.Rel, env.Root)
 	if !env.Level.Coverage {
 		p.Steps = []Step{{Argv: append([]string{py, "-m", "pytest"}, reporter...)}}
 		return p, nil
@@ -176,17 +175,7 @@ func (python) Plan(env Env) (*Plan, error) {
 	// --cov-context needs coverage.py 5.0 and pytest-cov 2.8; older ones reject it
 	contexts := hasPlugin && versionAtLeast(covVersion, 5, 0) && versionAtLeast(pluginVersion, 2, 8)
 	if hasPlugin {
-		args := []string{py, "-m", "pytest"}
-		if len(roots) == 0 {
-			args = append(args, "--cov")
-		}
-		for _, r := range roots {
-			args = append(args, "--cov="+r)
-		}
-		args = append(args, "--cov-branch")
-		if contexts {
-			args = append(args, "--cov-context=test")
-		}
+		args := append([]string{py, "-m", "pytest"}, pytestCov(roots, contexts)...)
 		args = append(append(args, "--cov-report="), reporter...)
 		p.Steps = []Step{{Argv: args, Env: []string{"COVERAGE_FILE=" + data}}}
 	} else {
@@ -222,10 +211,40 @@ func pythonWithoutJSON(p *Plan, env Env, py, version string, reporter []string) 
 	}
 }
 
-// pytestReporter makes pytest write xunit1 JUnit (node ids) to results and
-// cancels a fail-fast -x in addopts.
-func pytestReporter(results string) []string {
-	return []string{"--junitxml=" + results, "-o", "junit_family=xunit1", "--maxfail=0"}
+// pytestReporter makes pytest write xunit1 JUnit (node ids) to results,
+// cancels a fail-fast -x in addopts and leaves the store under root out of
+// collection.
+func pytestReporter(results, root string) []string {
+	return []string{"--junitxml=" + results, "-o", "junit_family=xunit1", "--maxfail=0",
+		"--ignore=" + filepath.Join(root, ".coderefinery")}
+}
+
+// pytestCov is pytest-cov's flags: one --cov per source root (a bare --cov
+// measures the run's directory when there is none), branch arcs and, with
+// contexts, the per-test contexts. The report flag is the caller's.
+func pytestCov(roots []string, contexts bool) []string {
+	var args []string
+	if len(roots) == 0 {
+		args = append(args, "--cov")
+	}
+	for _, r := range roots {
+		args = append(args, "--cov="+r)
+	}
+	args = append(args, "--cov-branch")
+	if contexts {
+		args = append(args, "--cov-context=test")
+	}
+	return args
+}
+
+// pytestPlugins loads each of measure's pytest plugins (modules on the
+// run's PYTHONPATH).
+func pytestPlugins(names ...string) []string {
+	var args []string
+	for _, n := range names {
+		args = append(args, "-p", n)
+	}
+	return args
 }
 
 // coverageStep is a `coverage` command on data: the commands take
@@ -249,8 +268,8 @@ func pythonFootprints(p *Plan, env Env, py, data, jsonRep string, contexts bool)
 	files := footprint.NewPythonFiles(env.Out)
 	p.Select = func(keys, tests []string) { pythonSelect(p, env, files.Dir, keys, tests) }
 	run := &p.Steps[0]
-	run.Argv = append(run.Argv, "-p", footprint.PythonPlugin)
-	run.Env = append(run.Env, files.Env()...)
+	run.Argv = append(run.Argv, pytestPlugins(footprint.PythonPlugin)...)
+	run.Env = append(run.Env, files.Env(os.Getenv("PYTHONPATH"))...)
 	p.Steps = append(p.Steps, Step{Argv: []string{py, "-I", files.Helper, data, env.Module.Dir, files.Contexts}, Optional: true})
 	prepare := p.Prepare
 	p.Prepare = func() error {
@@ -265,10 +284,10 @@ func pythonFootprints(p *Plan, env Env, py, data, jsonRep string, contexts bool)
 }
 
 // pythonMutate runs pytest with the reporter, narrowed to node ids.
-func pythonMutate(py, rel, ignore string) *MutateCommand {
+func pythonMutate(py, rel, root string) *MutateCommand {
 	prefix := modulePrefix(rel)
 	return &MutateCommand{Tool: "pytest", Selects: true, Command: func(_, results string, tests []string) testplan.Command {
-		argv := append(append([]string{py, "-m", "pytest"}, pytestReporter(results)...), ignore)
+		argv := append([]string{py, "-m", "pytest"}, pytestReporter(results, root)...)
 		for _, t := range tests {
 			argv = append(argv, strings.TrimPrefix(t, prefix))
 		}

@@ -17,6 +17,12 @@ neither works it writes {"helper": 1, "reader": "none", "error": "<why>",
 "tests": {}} and coderefinery falls back to the per-line contexts of
 `coverage json --show-contexts`. CODEREFINERY_FOOTPRINT_READER=sqlite|api|json
 (a test and debug knob) forces one reader; json skips both.
+
+Loaded as a pytest plugin instead (-p coderefinery_footprints, a wrapped
+measure call), it does the same at pytest_unconfigure, after pytest-cov has
+saved the data file: DATA_FILE is $COVERAGE_FILE, BASE_DIR the directory
+pytest was invoked from, OUT_JSON $CODEREFINERY_CONTEXTS. Without that
+variable the plugin does nothing.
 Standard library only (plus coverage itself on the api reader).
 """
 
@@ -200,15 +206,27 @@ def read(data_file, base, forced):
     return {"helper": 1, "reader": "none", "error": "; ".join(failures), "tests": {}}
 
 
+def write(data_file, base, out):
+    doc = read(data_file, os.path.realpath(base), os.environ.get(KNOB, ""))
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(doc, f, sort_keys=True)
+
+
 def main(argv):
     if len(argv) != 4:
         sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
         return 2
-    data_file, base, out = argv[1], os.path.realpath(argv[2]), argv[3]
-    doc = read(data_file, base, os.environ.get(KNOB, ""))
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(doc, f, sort_keys=True)
+    write(argv[1], argv[2], argv[3])
     return 0
+
+
+def pytest_unconfigure(config):
+    out = os.environ.get("CODEREFINERY_CONTEXTS")
+    if not out or hasattr(config, "workerinput"):  # pytest-xdist workers: the controller combines
+        return
+    data_file = os.path.abspath(os.environ.get("COVERAGE_FILE") or ".coverage")
+    write(data_file, str(config.invocation_params.dir), out)
 
 
 if __name__ == "__main__":
