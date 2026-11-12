@@ -711,7 +711,8 @@ func TestUncoveredChangedLineCoveredByAnotherSuiteIsDeferred(t *testing.T) {
 	}{{"lib/lib.go", 10, "covered by svc unit in the baseline"}})
 	eqCall(t, "nothing left to judge", g.metric("coverage", "changed-lines"), "n/a → n/a 0/0 pass")
 	code, stdout, _ := runCapture(append([]string{"measure", "--root", root}, args...), "v0.0.0-test")
-	wantText(t, stdout, "gates: PASS · lib unit · baseline: store (main ", "deferred", "uncovered line lib/lib.go:10",
+	wantText(t, stdout, "gates: PASS · lib unit · baseline: store (main ", "pass (every uncovered changed line deferred)",
+		"deferred", "uncovered line lib/lib.go:10",
 		"(covered by svc unit in the baseline)", "judged by store merge")
 	eqCall(t, "text exit", code, 0)
 

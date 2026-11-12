@@ -570,7 +570,7 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 				return nil, nil, err
 			}
 			deferred = append(deferred, ds...)
-			j.changedLines(&r, layers, m.layer)
+			j.changedLines(&r, layers, m.layer, len(ds))
 			out = append(out, r)
 		}
 	}
@@ -633,11 +633,14 @@ func (r *Metric) judge(hasA, hasB bool, a, b float64, layers []string, layer, be
 	}
 }
 
-// changedLines judges a changed-lines rule from its counts.
-func (j *judgement) changedLines(r *Metric, layers []string, layer string) {
+// changedLines judges a changed-lines rule from its counts (deferred: the
+// uncovered changed lines left out).
+func (j *judgement) changedLines(r *Metric, layers []string, layer string, deferred int) {
 	switch {
 	case !contains(layers, layer):
 		r.Status, r.Reason = NotJudged, "this call measured no "+layer+" (run measure"+measureFlag(layer)+")"
+	case r.Of == 0 && deferred > 0:
+		r.Status, r.Reason = Pass, "every uncovered changed line deferred"
 	case r.Of == 0:
 		r.Status, r.Reason = Pass, "no changed executable line"
 		if layer == string(store.Mutants) {
