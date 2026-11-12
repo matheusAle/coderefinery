@@ -241,9 +241,9 @@ func stepString(step []string) string { return strings.Join(step, " ") }
 // upstreamCoverageVariant is the crap variant that proves the CRAP formula
 // on JS/TS fixtures, where measure collects coverage differently from
 // crapper on purpose (a listed deviation of the coverage variant): its
-// measure step runs crapper's own coverage command as --test-command, so
-// assay scores upstream's coverage report and must reproduce upstream's
-// rows exactly. Upstream runs it like the coverage variant (no args).
+// measure step runs crapper's own coverage command as an opaque command
+// after -- (the env contract), so assay scores upstream's coverage report
+// and must reproduce upstream's rows exactly. Upstream runs it like the coverage variant (no args).
 const upstreamCoverageVariant = "upstream-coverage"
 
 // junitStub is the JUnit document the upstream-coverage command writes

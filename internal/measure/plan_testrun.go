@@ -1,8 +1,7 @@
 package measure
 
-// The adapter the Go, JS/TS, Java and Rust plans share: internal/testrun's
-// module plans (commands, reporters, footprint collectors) with every output
-// under Env.Out, plus each language's coverage reader.
+// The adapter of internal/testrun's plans (the JVM families' WrapJava) and
+// the coverage layer of a reader's per-file universe.
 
 import (
 	"os"

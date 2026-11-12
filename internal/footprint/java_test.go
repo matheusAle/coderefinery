@@ -550,7 +550,7 @@ func TestJavaIncludesKeepTheModulesTopPackages(t *testing.T) {
 }
 
 func TestJavaFilesComposeTheMavenRun(t *testing.T) {
-	f := NewJavaFiles("/r/.coderefinery/work/raw/java")
+	f := javaFilesIn("/r/.coderefinery/work/raw/java")
 	want := []string{
 		"-Djacoco.propertyName=coderefineryAgent",
 		`-DargLine=@{coderefineryAgent},includes=a.*:b.* "-Dcoderefinery.footprints.dir=/r/.coderefinery/work/raw/java/coverage" -Djunit.jupiter.execution.parallel.enabled=false`,
@@ -593,7 +593,7 @@ func TestJavaFilesInstallCompilesTheListenerOnce(t *testing.T) {
 	if out, err := exec.Command(javac, "-version").CombinedOutput(); err != nil {
 		t.Skipf("javac is not usable: %s", strings.TrimSpace(string(out)))
 	}
-	f := NewJavaFiles(t.TempDir())
+	f := javaFilesIn(t.TempDir())
 	if err := f.Install(javac); err != nil {
 		t.Fatal(err)
 	}

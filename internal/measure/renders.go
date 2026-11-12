@@ -93,7 +93,7 @@ func rendersModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	if err != nil {
 		return LayerReport{}, err
 	}
-	if !opts.Fresh || !j.changed {
+	if !opts.Fresh {
 		run, ok, err := s.FindRun(ctx, key(mod.ID))
 		if err != nil {
 			return LayerReport{}, err

@@ -71,7 +71,7 @@ func TestMeasureRunsTheKaochaFamilyWithAStandIn(t *testing.T) {
 		t.Fatalf("exit %d layers %v:\n%s\n%s", m.code, m.layers("."), m.stdout, m.stderr)
 	}
 	mod := m.doc.Sections.Modules[0]
-	if mod.Lang != "clojure" || mod.Tool != "kaocha" || mod.Tests.Pass != 2 || len(m.doc.Sections.Unmeasured) != 0 ||
+	if mod.Lang != "clojure" || mod.Tool != "kaocha" || mod.Tests.Pass != 2 ||
 		!strings.HasPrefix(mod.Commands[0], "bin/kaocha --plugin kaocha.plugin/junit-xml --junit-xml-file ") {
 		t.Fatalf("module %+v", mod)
 	}

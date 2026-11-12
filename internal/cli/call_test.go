@@ -40,7 +40,6 @@ func TestMeasureFlagsParseIntoTheCall(t *testing.T) {
 	eq(t, "the call", *opts.Call, measure.Call{Project: "apps/web", Suite: "dom", Kind: "unit",
 		Command: []string{"pnpm", "exec", "vitest", "run", "--project", "dom"}, Base: "main", Affected: true,
 		Gate: &measure.Gate{Overrides: []string{"coverage.min=80", "projects.apps/web.mutation.min=70"}}, Record: true})
-	eq(t, "--base moved into the call", opts.Base, "")
 	eq(t, "level flags and positionals stay options", []any{opts.PerTest, opts.Positionals}, []any{true, []string{"src"}})
 
 	p, err = parse(strings.Fields("measure --suite test -- go test ./..."))
@@ -85,7 +84,7 @@ func TestMeasureCallValidation(t *testing.T) {
 		{"measure --suite unit --gate coverage.minimum=1 -- go test ./...", "--gate coverage.minimum=1: unknown key gates.coverage.minimum"},
 		{"measure --suite unit --gate coverage.min=120 -- go test ./...", "--gate: gates.coverage.min must be a percentage in [0, 100]"},
 		{"measure --suite unit --test-command true -- go test ./...", "unknown flag --test-command"},
-		{"measure --suite unit --changed -- go test ./...", "--changed does not combine with --suite: use --base HEAD --affected"},
+		{"measure --suite unit --changed -- go test ./...", "unknown flag --changed"},
 		{"measure --project apps/web --suite dom --kind unit --gate coverage.min=80 --record -- pnpm exec vitest run --project dom",
 			"measure --gate: not implemented yet (P5/P6)"},
 		{"measure --suite e2e --kind e2e --base main --affected -- npm run e2e", "measure --affected: not implemented yet (P5/P6)"},

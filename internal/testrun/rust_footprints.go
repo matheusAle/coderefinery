@@ -64,35 +64,6 @@ func newRustCollector(dir, out string) (*rustCollector, error) {
 	return c, nil
 }
 
-// rustFootprints replaces the `cargo llvm-cov nextest` run with `cargo
-// nextest run` under `cargo llvm-cov show-env --branch` and the per-test
-// runner (chained to the project's own runner), or the per-binary fallback
-// when a cfg(...) runner may apply; the coverage report is the merge of the
-// run's profiles.
-func rustFootprints(p *plan, root, config string) {
-	c, err := newRustCollector(p.dir, p.out)
-	if err != nil {
-		p.hint = "cannot set up per-test footprints: " + err.Error()
-		return
-	}
-	p.setup(func() error {
-		if err := c.install(); err != nil {
-			return fmt.Errorf("cannot write the footprint collector: %v", err)
-		}
-		return nil
-	})
-	p.steps = []step{{argv: append([]string{"cargo", "nextest", "run"}, NextestArgs(config)...), env: c.env}}
-	copyJUnit := p.collect
-	p.collect = func() error {
-		err := copyJUnit()
-		if aggErr := footprint.RustAggregate(c.run, p.coverageRep, filepath.Join(p.covDir(), "lcov.info")); err == nil {
-			err = aggErr
-		}
-		return err
-	}
-	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildRust(root, c.run, p.coverageRep) }
-}
-
 // cargoShowEnv is `cargo llvm-cov show-env --branch` for a build in
 // target: the instrumentation variables (RUSTC_WRAPPER and its flags) as
 // KEY=VALUE pairs, single-quoted values unquoted.

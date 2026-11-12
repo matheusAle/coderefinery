@@ -1,6 +1,6 @@
 package measure
 
-// The measure command: select, group, plan, reuse or run, store.
+// The measure command: a call's plan, reuse or run, store.
 
 import (
 	"context"
@@ -10,13 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -30,9 +30,8 @@ const (
 type Options struct {
 	Root   string // absolute
 	Config config.Config
-	// Call is the (project, suite) call (call.go). nil runs every module as
-	// before suites: the CLI always passes a call (a bare measure exits 1),
-	// diff still runs the module path until R1 and R3.
+	// Call is the (project, suite) call (call.go): Run needs one (a bare
+	// measure exits 1); RunDiff, diff's module path, takes none (R3).
 	Call             *Call
 	Positionals      []string
 	PerTest          bool
@@ -41,14 +40,10 @@ type Options struct {
 	Lines            []int
 	IncludeUncovered bool
 	Repeat           int
-	Changed          bool
-	// Base is --base REF: impact mode against merge-base(HEAD, REF)
-	// (impact.go). BaseBundle names --base-bundle in messages; FetchBundle
-	// unpacks it (the CLI wires export.ReadBundle). BaseFrom is a base the
-	// caller located already (diff); it wins over Base.
-	Base           string
-	BaseBundle     string
-	FetchBundle    impact.Fetch
+	// BaseBundle is --base-bundle, which no call takes (R3 deletes it).
+	BaseBundle string
+	// BaseFrom is the base diff located: RunDiff measures in impact mode
+	// against it (impact.go). R3: deleted with diff.
 	BaseFrom       *impact.Base
 	Fresh          bool
 	PlanOnly       bool
@@ -126,11 +121,8 @@ type MutantsRequest struct {
 	// From config: mutants.react false (NoReact), mutants.confirm-survivors
 	// false (NoConfirmSurvivors), mutants.confirm-kills false (NoConfirmKills).
 	NoReact, NoConfirmSurvivors, NoConfirmKills bool
-	// TestCommand is the module path's config measure.test-command (a shell
-	// command; until R1).
-	TestCommand string
 	// Suite is a call's suite id (store.Tx.Suite), SuiteName and CommandSHA
-	// what its run options hold; 0 and "" on the module path.
+	// what its run options hold; 0 and "" on diff's module path.
 	Suite                 int64
 	SuiteName, CommandSHA string
 	// Run ids of this snapshot's layers for the module (0 = not measured).
@@ -170,17 +162,13 @@ type MutantsResult struct {
 
 // Report is what measure did (or, with --plan, would do).
 type Report struct {
-	Snapshot   report.Snapshot `json:"snapshot"`
-	Plan       bool            `json:"plan"`
-	Verbose    bool            `json:"-"` // --plan lists each mutation site
-	Modules    []ModuleReport  `json:"modules"`
-	Unmeasured []Unmeasured    `json:"unmeasured"`
+	Snapshot report.Snapshot `json:"snapshot"`
+	Plan     bool            `json:"plan"`
+	Verbose  bool            `json:"-"` // --plan lists each mutation site
+	Modules  []ModuleReport  `json:"modules"`
 	// Carried are the other (project, suite) pairs a call's head snapshot
 	// carries ("project suite", design-monorepo §6.1).
 	Carried []string `json:"carried,omitempty"`
-	// Cannot is why nothing could be measured (exit 2): every selected
-	// source file is unmeasured, "" otherwise.
-	Cannot string `json:"cannot,omitempty"`
 	// Notes are run-wide notes (impact mode off, levels raised to the base's).
 	Notes []string `json:"notes,omitempty"`
 	Exit  int      `json:"-"`
@@ -190,7 +178,6 @@ type Report struct {
 const (
 	ActionRan      = "ran"
 	ActionReused   = "reused"
-	ActionSkipped  = "skipped"        // --changed: unchanged and nothing stored to carry
 	ActionCannot   = "cannot measure" // a missing tool (Plan.Hint)
 	ActionWouldRun = "would run"
 	ActionWouldUse = "would reuse"
@@ -254,10 +241,6 @@ func (o Options) validate() error {
 		return &UsageError{"--mutants with --no-coverage needs --include-uncovered"}
 	case o.Mutants != "" && o.Mutants != MutantsChanged && o.Mutants != MutantsAll:
 		return &UsageError{fmt.Sprintf("--mutants=%s: want changed or all", o.Mutants)}
-	case o.Changed && (o.Base != "" || o.BaseFrom != nil):
-		return &UsageError{"--changed and --base exclude each other"}
-	case o.BaseBundle != "" && o.Base == "":
-		return &UsageError{"--base-bundle needs --base REF"}
 	case o.Repeat < 1:
 		return &UsageError{"--repeat needs a positive integer"}
 	case !filepath.IsAbs(o.Root):
@@ -269,15 +252,12 @@ func (o Options) validate() error {
 // runOptions are the canonical options of each layer's run key.
 type runOptions struct{ results, coverage, footprints string }
 
-func (o Options) runOptions(command string) (runOptions, error) {
+func (o Options) runOptions() (runOptions, error) {
 	res := map[string]any{}
 	if o.Repeat > 1 {
 		res["repeat"] = o.Repeat
 	}
 	cov := map[string]any{}
-	if command != "" { // config measure.test-command
-		res["test-command"], cov["test-command"] = command, command
-	}
 	var r runOptions
 	var err error
 	if r.results, err = store.CanonicalJSON(res); err != nil {
@@ -290,22 +270,39 @@ func (o Options) runOptions(command string) (runOptions, error) {
 	return r, err
 }
 
-// job is one module with its plan, or a call's.
+// job is a call, or one module of diff's module path, with its plan.
 type job struct {
-	env     Env
-	plan    *Plan
-	command string // config measure.test-command: the shell command replacing the plan's steps ("" = the language plan)
-	hash    string
-	opts    runOptions
-	changed bool     // --changed: the module holds a changed file
-	call    *callJob // a call's; nil on the module path
+	env  Env
+	inv  runner.Invocation // the command, recognised: its family builds the plan
+	plan *Plan
+	hash string
+	opts runOptions
+	call *callJob // a call's; nil on diff's module path
 }
 
-// Run measures. The returned error is an internal, git or usage failure
-// (exit 1); test failures and missing tools are Report.Exit 2.
+// Run measures a call. The returned error is an internal, git or usage
+// failure (exit 1); test failures and missing tools are Report.Exit 2.
+// Without a call nothing is measured: no module is discovered and no
+// command is guessed (design-monorepo §4.3, §4.4).
 func Run(ctx context.Context, opts Options) (*Report, error) {
-	if err := opts.validate(); err != nil {
+	if opts.Call == nil {
+		return nil, &UsageError{NeedsCall}
+	}
+	s, tree, rep, stderr, err := open(ctx, &opts)
+	if err != nil {
 		return nil, err
+	}
+	if s != nil {
+		defer s.Close()
+	}
+	return runCall(ctx, s, tree, opts, rep, stderr)
+}
+
+// open validates opts, resolves the root (opts.Root becomes it), reads the
+// tree and opens the store (nil for a --plan with no store yet).
+func open(ctx context.Context, opts *Options) (*store.Store, *Tree, *Report, io.Writer, error) {
+	if err := opts.validate(); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	stderr := opts.Stderr
 	if stderr == nil {
@@ -313,83 +310,32 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	root := discover.Resolve(opts.Root)
 	if !discover.IsDir(root) {
-		return nil, &UsageError{"--root " + opts.Root + " is not a directory"}
+		return nil, nil, nil, nil, &UsageError{"--root " + opts.Root + " is not a directory"}
 	}
 	if opts.Call != nil {
-		if err := opts.Call.validate(root, opts); err != nil {
-			return nil, err
+		if err := opts.Call.validate(root, *opts); err != nil {
+			return nil, nil, nil, nil, err
 		}
 		if err := opts.Call.notYet(); err != nil {
-			return nil, err
+			return nil, nil, nil, nil, err
 		}
 	}
 	opts.Root = root
 	tree, err := ReadTree(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	rep := &Report{Plan: opts.PlanOnly, Verbose: opts.Verbose, Snapshot: report.Snapshot{Commit: tree.Commit, Tree: tree.Hash, Dirty: tree.Dirty}}
 	var s *store.Store
 	if !opts.PlanOnly || discover.IsFile(store.PathFor(root, opts.Store)) {
 		if s, err = store.Open(ctx, root, store.Options{Tool: opts.Tool, Path: opts.Store}); err != nil {
-			return nil, err
+			return nil, nil, nil, nil, err
 		}
-		defer s.Close()
 		if moved := s.Rebuilt(); moved != "" {
 			fmt.Fprintf(stderr, "coderefinery: the store was unreadable, moved to %s and rebuilt\n", moved)
 		}
 	}
-	if opts.Call != nil {
-		return runCall(ctx, s, tree, opts, rep, stderr)
-	}
-	var im *impactMode
-	if opts.Base != "" || opts.BaseFrom != nil {
-		if im, err = openImpact(ctx, s, opts, rep, stderr); err != nil {
-			return nil, err
-		}
-		if im != nil {
-			if im.base != opts.BaseFrom {
-				defer im.base.Close()
-			}
-			if layers := im.base.Layers(); layers[store.Footprints] && !opts.PerTest {
-				opts.PerTest = true
-				rep.Notes = append(rep.Notes, "impact: the base has per-test footprints: measuring at --per-test")
-			}
-		}
-	}
-	jobs, err := planJobs(opts, rep)
-	if err != nil {
-		return nil, err
-	}
-	if im != nil {
-		for _, j := range jobs {
-			im.modules = append(im.modules, j.env.Module)
-		}
-	}
-	if !opts.PlanOnly {
-		if err := store.ClearWork(root, store.Raw); err != nil {
-			return nil, err
-		}
-	}
-	for _, j := range jobs {
-		j.hash = tree.InputHash(j.env.Module, j.plan, opts.Config.Measure.Inputs)
-		mr, err := measureModule(ctx, s, tree, opts, j, stderr, im)
-		if err != nil {
-			return nil, err
-		}
-		rep.Modules = append(rep.Modules, mr)
-	}
-	if !opts.PlanOnly {
-		if err := finish(ctx, s, tree, opts, rep, jobs, stderr, im); err != nil {
-			return nil, err
-		}
-	}
-	if len(rep.Modules) == 0 && len(rep.Unmeasured) > 0 {
-		rep.Cannot = fmt.Sprintf("none of the %d selected source %s belongs to a module measure can run", len(rep.Unmeasured),
-			plural(len(rep.Unmeasured), "file", "files"))
-	}
-	rep.Exit = exitOf(rep, opts)
-	return rep, nil
+	return s, tree, rep, stderr, nil
 }
 
 func plural(n int, one, many string) string {
@@ -397,85 +343,6 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// planJobs selects files, groups modules and builds their plans.
-func planJobs(opts Options, rep *Report) ([]*job, error) {
-	root := opts.Root
-	level := Level{Coverage: !opts.NoCoverage, PerTest: opts.PerTest}
-	files, err := SelectFiles(root, opts.Positionals, opts.Config.Paths.Include, opts.Config.Paths.Exclude)
-	if err != nil {
-		return nil, err
-	}
-	modules, unmeasured := group(root, files)
-	rep.Unmeasured = unmeasured
-	if len(opts.Positionals) > 0 {
-		if err := addSources(root, opts.Config.Paths.Include, opts.Config.Paths.Exclude, modules); err != nil {
-			return nil, err
-		}
-	}
-	if rep.Unmeasured == nil {
-		rep.Unmeasured = []Unmeasured{}
-	}
-	var changed map[string]bool
-	if opts.Changed {
-		if changed, err = changedModules(root, modules); err != nil {
-			return nil, err
-		}
-	}
-	var jobs []*job
-	for _, m := range modules {
-		env := Env{Root: root, Module: m, Out: filepath.Join(store.Dir(root), store.WorkDirName, "raw", filepath.FromSlash(Slug(m.Lang, m.Rel))),
-			Level: level, Verbose: opts.Verbose}
-		j := &job{env: env, changed: !opts.Changed || changed[moduleKey(m)], command: opts.Config.Measure.TestCommand[m.Rel]}
-		if j.command != "" {
-			j.plan = commandPlan(env, j.command)
-			if l, ok := Lookup(m.Lang); ok {
-				if lp, err := l.Plan(env); err == nil && lp.Hint == "" {
-					j.plan.Tool, j.plan.Mutate = lp.Tool, lp.Mutate
-				}
-			}
-		} else {
-			l, _ := Lookup(m.Lang)
-			if j.plan, j.env, err = planModule(l, env); err != nil {
-				return nil, fmt.Errorf("%s %s: %v", m.Lang, m.Rel, err)
-			}
-		}
-		if j.opts, err = opts.runOptions(j.command); err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, j)
-	}
-	return jobs, nil
-}
-
-// planModule is the module's plan at env's level. A per-test collector
-// that cannot be set up (a Hint only the --per-test plan has) falls back
-// to the plain run with footprints Missing; the returned env is the
-// level the plan runs at.
-func planModule(l Language, env Env) (*Plan, Env, error) {
-	p, err := l.Plan(env)
-	if err != nil || p.Hint == "" || !env.Level.PerTest {
-		return p, env, err
-	}
-	plain, plainEnv, ok, err := withoutPerTest(l, env, p.Hint)
-	if err != nil || !ok {
-		return p, env, err
-	}
-	return plain, plainEnv, nil
-}
-
-// withoutPerTest is the level-0 plan of a module whose per-test collector
-// cannot be set up (why): the plain run, footprints Missing with why.
-// ok is false when the plain plan cannot run either.
-func withoutPerTest(l Language, env Env, why string) (*Plan, Env, bool, error) {
-	env.Level.PerTest = false
-	p, err := l.Plan(env)
-	if err != nil || p.Hint != "" {
-		return nil, env, false, err
-	}
-	p.missing(store.Footprints, strings.Join(strings.Fields(why), " ")+" (level 0 data only)") // one line
-	return p, env, true, nil
 }
 
 // needed is the layers a module must have for the asked level (a Missing
@@ -533,13 +400,13 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	m, p := j.env.Module, j.plan
 	mr := ModuleReport{Dir: m.Rel, Lang: m.Lang, Tool: p.Tool, InputHash: j.hash, Commands: []string{}, Layers: []LayerReport{}}
 	if j.call != nil {
-		mr.Suite, mr.Runner, mr.Kind = j.call.call.Suite, j.call.inv.Runner.String(), j.call.call.Kind
+		mr.Suite, mr.Runner, mr.Kind = j.call.call.Suite, j.inv.Runner.String(), j.call.call.Kind
 	}
 	for _, st := range p.Steps {
 		mr.Commands = append(mr.Commands, st.Display())
 	}
 	var reuse []store.Run
-	if !opts.Fresh || !j.changed {
+	if !opts.Fresh {
 		var err error
 		if reuse, err = reusable(ctx, s, j); err != nil {
 			return mr, err
@@ -576,14 +443,10 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		mr.Action = ActionCarried
 	case reuse != nil && opts.PlanOnly:
 		mr.Action = ActionWouldUse
-	case opts.PlanOnly && !j.changed:
-		mr.Action = ActionSkipped
 	case opts.PlanOnly:
 		mr.Action = ActionWouldRun
 	case reuse != nil:
 		mr.Action = ActionReused
-	case !j.changed:
-		mr.Action, mr.Note = ActionSkipped, "unchanged (--changed) and never measured at this input"
 	default:
 		mr.Action = ActionRan
 	}
@@ -595,7 +458,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		}
 	}
 	if opts.PlanOnly {
-		if opts.Mutants != "" && mr.Action != ActionSkipped {
+		if opts.Mutants != "" {
 			sites, err := planSites(opts, j)
 			if err != nil {
 				return mr, err
@@ -604,7 +467,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		}
 		return mr, nil
 	}
-	if !opts.Quiet && mr.Action != ActionSkipped {
+	if !opts.Quiet {
 		fmt.Fprintf(stderr, "%s: %s\n", j.label(), progressWord(mr.Action, j.hash))
 	}
 	var err error
@@ -621,13 +484,11 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	if err != nil {
 		return mr, err
 	}
-	if mr.Action != ActionSkipped {
-		if err := describe(ctx, s, tree, j, &mr); err != nil {
-			return mr, err
-		}
-		if !opts.Quiet {
-			fmt.Fprintln(stderr, summary(mr))
-		}
+	if err := describe(ctx, s, tree, j, &mr); err != nil {
+		return mr, err
+	}
+	if !opts.Quiet {
+		fmt.Fprintln(stderr, summary(mr))
 	}
 	return mr, nil
 }
@@ -689,7 +550,7 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 	if err := os.MkdirAll(j.env.Out, 0o777); err != nil {
 		return err
 	}
-	if err := prepareRun(tree, opts, j, mr); err != nil {
+	if err := prepareRun(j); err != nil {
 		return err
 	}
 	out := stderr
@@ -697,9 +558,6 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
-	if j.env.Level.PerTest && j.plan.Footprints == nil && j.plan.Missing[store.Footprints] == "" && j.call == nil {
-		mr.Note = joinNotes(mr.Note, "no per-test footprints for "+j.env.Module.Lang+" yet: level 0 data only")
-	}
 	if j.call != nil { // the input hash folds the repo files the run named (design-monorepo §6.3)
 		j.hash = j.callHash(tree, opts, outcomeFiles(o))
 		mr.InputHash = j.hash
@@ -707,37 +565,13 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
 }
 
-// prepareRun runs the plan's setup writes. A per-test collector that cannot
-// be set up falls back to the plain run (withoutPerTest): the module is
-// still measured at level 0, its footprints stored as Missing.
-func prepareRun(tree *Tree, opts Options, j *job, mr *ModuleReport) error {
+// prepareRun runs the plan's setup writes.
+func prepareRun(j *job) error {
 	if j.plan.Prepare == nil {
 		return nil
 	}
-	err := j.plan.Prepare()
-	if err == nil {
-		return nil
-	}
-	m := j.env.Module
-	failed := fmt.Errorf("%s: preparing the run: %v", j.label(), err)
-	l, known := Lookup(m.Lang)
-	if !known || j.command != "" || j.call != nil || !j.env.Level.PerTest || j.plan.Footprints == nil {
-		return failed
-	}
-	p, env, ok, perr := withoutPerTest(l, j.env, err.Error())
-	if perr != nil || !ok {
-		return failed
-	}
-	j.plan, j.env = p, env
-	j.hash = tree.InputHash(m, p, opts.Config.Measure.Inputs)
-	mr.InputHash, mr.Commands = j.hash, []string{}
-	for _, st := range p.Steps {
-		mr.Commands = append(mr.Commands, st.Display())
-	}
-	if p.Prepare != nil {
-		if err := p.Prepare(); err != nil {
-			return fmt.Errorf("%s %s: preparing the run: %v", m.Lang, m.Rel, err)
-		}
+	if err := j.plan.Prepare(); err != nil {
+		return fmt.Errorf("%s: preparing the run: %v", j.label(), err)
 	}
 	return nil
 }
@@ -923,7 +757,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 	}
 	for i, j := range jobs {
 		mr := &rep.Modules[i]
-		if mr.Action == ActionSkipped || mr.Action == ActionCannot {
+		if mr.Action == ActionCannot {
 			continue
 		}
 		mod, _, err := j.findSuite(ctx, s)
@@ -933,7 +767,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		req := MutantsRequest{Root: opts.Root, Snapshot: snap, Module: mod, Suite: j.suiteID(),
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
-			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, TestCommand: j.command, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
+			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		if j.call != nil {
 			req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
@@ -979,13 +813,10 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 }
 
 // exitOf is 2 when a module could not be measured or its tests failed (a
-// Missing layer is not a failure), or when no selected file could be.
+// Missing layer is not a failure).
 func exitOf(rep *Report, opts Options) int {
 	if opts.PlanOnly {
 		return 0
-	}
-	if rep.Cannot != "" {
-		return 2
 	}
 	for _, m := range rep.Modules {
 		if m.Action == ActionCannot || len(m.Lost) > 0 {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/runner"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -153,6 +154,18 @@ func TestWrappedVitestWithIstanbulRunsTheHookInTheCoverageRun(t *testing.T) {
 	if config := testutil.ReadFile(t, generated); !strings.Contains(config, "const base = {};") {
 		t.Errorf("no user config: an empty base\n%s", config)
 	}
+}
+
+// A Vitest before 3.2 on coverage-v8 has no ast-v8-to-istanbul for the
+// per-test hook: the run keeps its level 0 data and footprints are a
+// Missing layer naming what to install.
+func TestOldVitestOnCoverageV8MissesFootprintsWithAnInstallHint(t *testing.T) {
+	root, dir := jsProject(t, ".", map[string]string{"vitest": "3.1.0", "@vitest/coverage-v8": "3.1.0"}, nil)
+	p := familyPlan(call(t, root, dir, "npx vitest run"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	eqWrap(t, "hint", p.Hint, "")
+	eqWrap(t, "missing", p.Missing, map[store.Layer]string{store.Footprints: "cannot set up per-test footprints: " +
+		"Vitest 3.1.0 has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@3.1.0 (level 0 data only)"})
+	eqWrap(t, "smoke: the coverage run stays, alone", len(p.Steps), 1)
 }
 
 var jestPackages = map[string]string{"jest": "30.2.0", "jest-junit": "16.0.0"}

@@ -4,8 +4,7 @@ package measure
 // §5.2, family.go): the user's arguments first and never removed,
 // measure's after them (node's options go right after `node`, where node
 // reads them), or through a generated config wrapping the user's, built
-// from the pieces the default plan uses (plan_typescript.go,
-// internal/testrun/node.go and reporters.go).
+// from plan_typescript.go and internal/testrun/node.go and reporters.go.
 
 import (
 	"os"
@@ -75,7 +74,7 @@ func staleJS(inv runner.Invocation, files footprint.JSFiles) error {
 
 // vitestPlan appends the selected test files (Vitest filters), the JUnit
 // reporter, the exclusion of coderefinery's dir and, with coverage, the
-// default plan's coverage flags into inv.CoverageDir. With PerTest the hook
+// coverage flags into inv.CoverageDir. With PerTest the hook
 // goes into every project's setupFiles through a generated config wrapping
 // the user's (B1): the user's --config value is replaced by it, or
 // --config is added. With @vitest/coverage-istanbul the hook diffs its
@@ -145,8 +144,8 @@ func vitestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 
 // jestPlan appends --ci (a boolean: it ends an array option the user's
 // argv may end with, which would swallow the files), the selected test
-// files (path regexps), the jest-junit reporter through the wrapper of the
-// default plan, and with coverage (or PerTest, whose hook reads the babel
+// files (path regexps), the jest-junit reporter through its wrapper
+// (writeJestWrapper), and with coverage (or PerTest, whose hook reads the babel
 // counters) the coverage flags into inv.CoverageDir. coderefinery's dir is
 // ignored, and with PerTest the hook added, through a generated config
 // wrapping the user's that keeps every project's own patterns (C1,

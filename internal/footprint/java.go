@@ -60,11 +60,6 @@ type JavaFiles struct {
 	Map     string // the probe-map helper's output
 }
 
-// NewJavaFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
-func NewJavaFiles(out string) JavaFiles {
-	return JavaFilesAt(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
-}
-
 // JavaFilesAt lays the listener out under dir and the agent's outputs
 // under cov (a wrapped command's coverage dir, design-monorepo §5.2).
 func JavaFilesAt(dir, cov string) JavaFiles {

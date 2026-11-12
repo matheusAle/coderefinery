@@ -52,8 +52,7 @@ type measureDoc struct {
 			Tests struct{ Pass, Fail, Skip, Error, Flaky int } `json:"tests"`
 			Note  string                                       `json:"note"`
 		} `json:"modules"`
-		Unmeasured []struct{ File, Note string } `json:"unmeasured"`
-		Carried    []string                      `json:"carried"`
+		Carried []string `json:"carried"`
 	} `json:"sections"`
 	Findings  []any `json:"findings"`
 	NotJudged []any `json:"not_judged"`
@@ -297,63 +296,6 @@ func containsAny(list []int, want ...int) bool {
 	return false
 }
 
-// twoModules is a root with two Python projects, a/ (python-tests) and
-// b/ (python-footprints).
-func twoModules(t *testing.T) string {
-	t.Helper()
-	root := filepath.Join(filepath.Dir(copyFixture(t, "python-tests")), "mono")
-	for dir, fixture := range map[string]string{"a": "python-tests", "b": "python-footprints"} {
-		src := copyFixture(t, fixture)
-		needPython(t, src)
-		if err := os.MkdirAll(root, 0o777); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(src, filepath.Join(root, dir)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	gitRoot(t, root)
-	return root
-}
-
-func TestMeasureChangedRunsOnlyTheModulesWithChanges(t *testing.T) {
-	root := twoModules(t)
-	// --changed and module grouping are the module path's (diff's) until R1
-	all := legacyMeasure(t, root)
-	if all.code != 0 || !reflect.DeepEqual(all.actions(), map[string]string{"a": "ran", "b": "ran"}) {
-		t.Fatalf("first: exit %d %v\n%s", all.code, all.actions(), all.stderr)
-	}
-	if got := all.layers("b"); !reflect.DeepEqual(got, []string{"results:ok", "coverage:ok"}) {
-		t.Fatalf("b layers = %v", got)
-	}
-	testutil.WriteFile(t, filepath.Join(root, "b", "src", "shop", "extra.py"), "def extra():\n    return 2\n")
-
-	changed := legacyMeasure(t, root, "--changed", "--fresh")
-	if changed.code != 0 || !reflect.DeepEqual(changed.actions(), map[string]string{"a": "reused", "b": "ran"}) {
-		t.Fatalf("--changed --fresh: exit %d %v\n%s", changed.code, changed.actions(), changed.stderr)
-	}
-	if strings.Count(changed.stderr, "test session starts") != 1 {
-		t.Fatalf("--changed ran %d suites, want 1\n%s", strings.Count(changed.stderr, "test session starts"), changed.stderr)
-	}
-	for _, mod := range changed.doc.Sections.Modules {
-		if mod.Dir == "a" && !mod.Layers[0].Carried {
-			t.Fatalf("a's results should be carried from the first snapshot: %+v", mod.Layers)
-		}
-	}
-
-	// a module never measured at its inputs, unchanged in git: --changed skips it
-	testutil.Git(t, root, "add", "-A")
-	testutil.Git(t, root, "commit", "-qm", "extra")
-	testutil.WriteFile(t, filepath.Join(root, "a", "src", "billing", "note.py"), "X = 1\n")
-	testutil.Git(t, root, "add", "-A")
-	testutil.Git(t, root, "commit", "-qm", "note")
-	testutil.WriteFile(t, filepath.Join(root, "b", "src", "shop", "extra.py"), "def extra():\n    return 3\n")
-	skipped := legacyMeasure(t, root, "--changed")
-	if !reflect.DeepEqual(skipped.actions(), map[string]string{"a": "skipped", "b": "ran"}) {
-		t.Fatalf("--changed after a committed edit of a: %v", skipped.actions())
-	}
-}
-
 func TestMeasurePlanRunsNothingAndCreatesNoStore(t *testing.T) {
 	root := copyFixture(t, "python-footprints")
 	needPython(t, root)
@@ -414,8 +356,8 @@ func TestMeasureExitCodes(t *testing.T) {
 		{[]string{"--per-test", "--no-coverage"}, "coderefinery: --per-test needs coverage: drop --no-coverage\n"},
 		{[]string{"--repeat", "0"}, "coderefinery: --repeat needs an integer ≥ 1, got \"0\"\n"},
 		{[]string{"--mutants=some"}, "coderefinery: --mutants=some: want changed or all\n"},
-		{[]string{"--base", "main", "--changed"}, "coderefinery: --changed does not combine with --suite: use --base HEAD --affected\n"},
-		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: --base-bundle needs --base REF\n"},
+		{[]string{"--base", "main", "--changed"}, "coderefinery: unknown flag --changed\n"},
+		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: --base-bundle does not combine with --suite: point --store at the baseline's store\n"},
 		{[]string{"--set", "store.keep=0"}, "coderefinery: config: store.keep must be ≥ 1, got 0\n"},
 		{[]string{"--set", "thresholds.crapp=3"}, "coderefinery: --set thresholds.crapp=3: unknown key thresholds.crapp\n"},
 		{[]string{"--config", filepath.Join(root, "missing.json")}, "coderefinery: " + filepath.Join(root, "missing.json") + ": cannot read: no such file or directory\n"},
@@ -430,51 +372,6 @@ func TestMeasureExitCodes(t *testing.T) {
 	if code, _, stderr := runCapture([]string{"--root", root, "measure", "--mutants", "--suite", "test", "--", "true"}, "v1"); code != 2 ||
 		strings.Contains(stderr, "not wired") || !strings.Contains(stderr, "the runner wrote no results") {
 		t.Errorf("--mutants with no results: exit %d %q", code, stderr)
-	}
-}
-
-func TestMeasureConfigTestCommandAndPrecedence(t *testing.T) {
-	root := commandRoot(t)
-	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"),
-		`{"measure": {"test-command": {".": "`+strings.ReplaceAll(junitCommand("from_file", ""), `"`, `\"`)+`"}}}`)
-	other := testutil.WriteFile(t, filepath.Join(root, "other.json"),
-		`{"measure": {"test-command": {".": "`+strings.ReplaceAll(junitCommand("from_flag", ""), `"`, `\"`)+`"}}}`)
-	names := func(m measured) []string {
-		s := openStore(t, root)
-		tests, err := s.Tests(context.Background(), m.doc.Sections.Modules[0].Layers[0].Run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, tc := range tests {
-			out = append(out, tc.Name)
-		}
-		sort.Strings(out)
-		return out
-	}
-	// config measure.test-command is the module path's (diff's) until R1
-	fromFile := legacyMeasure(t, root, "--no-coverage")
-	if fromFile.code != 0 || fromFile.doc.Sections.Modules[0].Lang != "python" || !reflect.DeepEqual(names(fromFile), []string{"from_file"}) {
-		t.Fatalf("config test-command: exit %d %+v\n%s", fromFile.code, fromFile.doc.Sections.Modules, fromFile.stderr)
-	}
-	fromConfig := legacyMeasure(t, root, "--no-coverage", "--config", other)
-	if !reflect.DeepEqual(names(fromConfig), []string{"from_flag"}) {
-		t.Fatalf("--config: %v", names(fromConfig))
-	}
-	// --set beats the file (the root key "." cannot be addressed, a module's can)
-	if err := os.MkdirAll(filepath.Join(root, "svc"), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	testutil.WriteFile(t, filepath.Join(root, "svc", "pyproject.toml"), "")
-	testutil.WriteFile(t, filepath.Join(root, "svc", "m.py"), "X = 1\n")
-	set := legacyMeasure(t, root, "--no-coverage", "--set", "measure.test-command.svc="+junitCommand("from_set", ""))
-	if set.actions()["svc"] != "ran" {
-		t.Fatalf("svc not measured: %v\n%s", set.actions(), set.stderr)
-	}
-	for _, mod := range set.doc.Sections.Modules {
-		if mod.Dir == "svc" && (mod.Tests.Pass != 1 || !strings.Contains(mod.Commands[0], "from_set")) {
-			t.Fatalf("--set test-command for svc: %+v", mod)
-		}
 	}
 }
 

@@ -35,11 +35,6 @@ type GoFiles struct {
 	Tests string // one <package>.prof per test binary: each test's sparse profile
 }
 
-// NewGoFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
-func NewGoFiles(out string) GoFiles {
-	return GoFilesAt(filepath.Join(out, "coverage"), filepath.Join(out, "footprints"))
-}
-
 // GoFilesAt lays the files out with the wrapper in dir and the per-test
 // profiles under coverageDir/tests.
 func GoFilesAt(coverageDir, dir string) GoFiles {

@@ -36,11 +36,6 @@ type JSFiles struct {
 	Fallback  string // the per-test reruns of concurrent tests, one dir each
 }
 
-// NewJSFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
-func NewJSFiles(out string) JSFiles {
-	return jsFilesIn(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
-}
-
 // JSFilesAt lays every file out under dir (a wrapped call's, outside the
 // coverage dir a runner may empty).
 func JSFilesAt(dir string) JSFiles { return jsFilesIn(dir, dir) }

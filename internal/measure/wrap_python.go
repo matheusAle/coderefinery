@@ -64,7 +64,7 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 				p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
 			}
 			coverage, perTest = false, false
-		case !hasPlugin: // the default plan's fallback: coverage run around pytest, no per-test contexts
+		case !hasPlugin: // coverage run around pytest, no per-test contexts
 			if level.PerTest {
 				p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
 			}
@@ -105,8 +105,8 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 	}
 	p.Steps = []Step{{Argv: pytestAppend(inv.Argv, ours), Env: env}}
 	if perTest {
-		// pytest-cov's JSON report has no contexts: the report the default plan
-		// reads (coverage json --show-contexts) replaces it, so the line tier
+		// pytest-cov's JSON report has no contexts: coverage json
+		// --show-contexts replaces it, so the line tier
 		// can read each test's lines when the helper cannot read its arcs
 		interpreter := py
 		if len(interpreter) == 0 {
@@ -134,8 +134,7 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 	return p
 }
 
-// pytestCoverageRun is the plan without pytest-cov (the default plan's
-// fallback, plan_python.go): pytest run under `coverage run --branch` with
+// pytestCoverageRun is the plan without pytest-cov: pytest run under `coverage run --branch` with
 // one --source per source root, the user's pytest arguments and the
 // reporter after `-m pytest`, then `coverage json` read back. No per-test
 // contexts.
@@ -280,9 +279,7 @@ func shebang(script string) []string {
 // plugins (and the selection plugin) in footprints/ of the raw dir, the
 // targets and the helper's contexts in the coverage dir.
 func pytestFiles(inv runner.Invocation) footprint.PythonFiles {
-	dir := filepath.Join(filepath.Dir(inv.Results), "footprints")
-	return footprint.PythonFiles{Dir: dir, Helper: filepath.Join(dir, footprint.PythonHelperPlugin+".py"),
-		Targets: filepath.Join(inv.CoverageDir, "targets"), Contexts: filepath.Join(inv.CoverageDir, "contexts.json")}
+	return footprint.PythonFilesAt(filepath.Join(filepath.Dir(inv.Results), "footprints"), inv.CoverageDir)
 }
 
 // pytestCovRoots are the source roots of the project dir's Python files

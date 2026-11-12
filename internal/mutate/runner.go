@@ -242,14 +242,8 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	if err := ctx.Err(); err != nil {
 		return CommandResult{Code: 1, Output: err.Error()}
 	}
-	var cmd *exec.Cmd
-	argv0 := "/bin/sh"
-	if command.Argv == nil {
-		cmd = exec.Command("/bin/sh", "-c", command.Shell)
-	} else {
-		argv0 = command.Argv[0]
-		cmd = exec.Command(command.Argv[0], command.Argv[1:]...)
-	}
+	argv0 := command.Argv[0]
+	cmd := exec.Command(argv0, command.Argv[1:]...)
 	cmd.Dir = cwd
 	env, err := commandEnv(cwd)
 	if err != nil {

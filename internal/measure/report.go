@@ -214,12 +214,6 @@ func (r *Report) writeNotes(w io.Writer) {
 			lines = append(lines, fmt.Sprintf("%s: %s", m.label(), n))
 		}
 	}
-	for _, u := range r.Unmeasured {
-		lines = append(lines, fmt.Sprintf("not measured: %s: %s", u.File, u.Note))
-	}
-	if r.Cannot != "" {
-		lines = append(lines, "cannot measure: "+r.Cannot)
-	}
 	if len(lines) > 0 {
 		fmt.Fprintln(w)
 		for _, l := range lines {
@@ -236,9 +230,8 @@ func dash(s string) string {
 }
 
 // Doc is the machine document of design-cli §2.7: the shared envelope,
-// sections {modules, unmeasured, and cannot when nothing could be
-// measured}; measure judges nothing, so findings and
-// not_judged are empty.
+// sections {modules, and carried for a call's head snapshot}; measure
+// judges nothing, so findings and not_judged are empty.
 func (r *Report) Doc() *report.Doc {
 	command := "measure"
 	if r.Plan {
@@ -251,12 +244,8 @@ func (r *Report) Doc() *report.Doc {
 		modules = []ModuleReport{}
 	}
 	doc.Sections["modules"] = modules
-	doc.Sections["unmeasured"] = r.Unmeasured
 	if r.Carried != nil {
 		doc.Sections["carried"] = r.Carried
-	}
-	if r.Cannot != "" {
-		doc.Sections["cannot"] = r.Cannot
 	}
 	return doc
 }

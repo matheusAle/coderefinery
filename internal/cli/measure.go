@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/export"
 	"github.com/matheusAle/coderefinery/internal/measure"
 )
 
@@ -17,7 +16,7 @@ func init() {
 	register(&command{name: "measure", usage: measureUsage, run: runMeasure, takesCommand: true, flags: []Flag{
 		{Name: "per-test", Kind: Bool}, {Name: "mutants", Kind: Optional, Default: measure.MutantsChanged},
 		{Name: "lines", Kind: Value}, {Name: "include-uncovered", Kind: Bool}, {Name: "renders", Kind: Bool},
-		{Name: "repeat", Kind: Value}, {Name: "changed", Kind: Bool}, {Name: "base", Kind: Value}, {Name: "base-bundle", Kind: Value},
+		{Name: "repeat", Kind: Value}, {Name: "base", Kind: Value}, {Name: "base-bundle", Kind: Value},
 		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
 		{Name: "keep-raw", Kind: Bool},
@@ -147,27 +146,26 @@ func measureCall(c *Context) (*measure.Call, error) {
 func measureOptions(c *Context) (measure.Options, error) {
 	f := c.Flags
 	opts := measure.Options{Root: c.Root, Config: c.Config, Positionals: c.Positionals, PerTest: f["per-test"] == "true",
-		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true", Changed: f["changed"] == "true",
+		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true",
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr,
 		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
-	if v, ok := f["base"]; ok {
-		if v == "" {
-			return opts, &usageError{"--base needs a ref"}
-		}
-		opts.Base = v
-	}
 	call, err := measureCall(c)
 	if err != nil {
 		return opts, err
 	}
-	call.Base, opts.Base, opts.Call = opts.Base, "", call
+	if v, ok := f["base"]; ok {
+		if v == "" {
+			return opts, &usageError{"--base needs a ref"}
+		}
+		call.Base = v
+	}
+	opts.Call = call
 	if v, ok := f["base-bundle"]; ok {
 		if v == "" {
 			return opts, &usageError{"--base-bundle needs a file or URL"}
 		}
 		opts.BaseBundle = v
-		opts.FetchBundle = func(ctx context.Context, dst string) error { return export.ReadBundle(ctx, v, dst, nil) }
 	}
 	if v, ok := f["lines"]; ok {
 		for _, part := range strings.Split(v, ",") {

@@ -21,7 +21,6 @@ type mutantsOptions struct {
 	Command          string `json:"command,omitempty"` // (never the command itself)
 	Lines            []int  `json:"lines,omitempty"`
 	IncludeUncovered bool   `json:"include_uncovered,omitempty"`
-	TestCommand      string `json:"test_command,omitempty"`
 	NoReact          bool   `json:"no_react,omitempty"`
 	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
 	NoConfirmKills   bool   `json:"no_confirm_kills,omitempty"`
@@ -50,7 +49,7 @@ func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSi
 // input hash, options, producer) is already stored complete is carried: the
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
-	opts, err := store.CanonicalJSON(mutantsOptions{Suite: r.SuiteName, Command: r.CommandSHA, Lines: r.Lines, IncludeUncovered: r.IncludeUncovered, TestCommand: r.TestCommand,
+	opts, err := store.CanonicalJSON(mutantsOptions{Suite: r.SuiteName, Command: r.CommandSHA, Lines: r.Lines, IncludeUncovered: r.IncludeUncovered,
 		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills})
 	if err != nil {
 		return measure.MutantsResult{}, err
@@ -68,7 +67,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 	}
 	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
 		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Coverage: r.Coverage, Footprints: r.Footprints,
-		Results: r.Results, TestCommand: r.TestCommand, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
+		Results: r.Results, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
 		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
 		Changed: r.Changed, BaseStore: r.BaseStore, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}
 	if len(r.Lines) > 0 {
@@ -80,7 +79,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 	for _, f := range r.Files {
 		req.Files = append(req.Files, mutate.File{Path: f.Path, Blob: f.Blob})
 	}
-	if c := r.Command; c != nil && r.TestCommand == "" {
+	if c := r.Command; c != nil {
 		req.Command = &mutate.TestCommand{Tool: c.Tool, Command: c.Command, GoJSON: c.GoJSON, ReportFile: c.ReportFile,
 			ReportDir: c.ReportDir, Selects: c.Selects}
 	}

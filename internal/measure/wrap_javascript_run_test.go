@@ -2,8 +2,8 @@ package measure
 
 // The wrapped JS commands run natively on the fixtures, their outputs read
 // by the existing loaders (testresult.Load, the Istanbul and lcov readers,
-// footprint.BuildJS). Facts are fixtures/monorepo-js/README.md's; the
-// single-project fixtures are checked against today's default plan.
+// footprint.BuildJS). Facts are fixtures/monorepo-js/README.md's and the
+// single-project fixtures'.
 
 import (
 	"os"
@@ -243,39 +243,23 @@ func TestWrappedJestKeepsEachProjectsIgnoresAndHooksTheProject(t *testing.T) {
 		"test/unit/clamp.test.js::clamps below", "test/unit/clamp.test.js::keeps inside"})
 }
 
-// The single-project fixtures: the wrapped user command stores what
-// today's default plan stores (same cases, same coverage), and --per-test
-// gives footprints on the arms of the coverage layer.
-func TestWrappedCommandsMatchTheDefaultPlan(t *testing.T) {
+// --per-test on Jest (babel hook) and Vitest (V8 hook + converter): every
+// footprint is a stored case, and the coverage layer and the footprints
+// name the same arms.
+func TestWrappedPerTestFootprintsShareTheCoverageLayersArms(t *testing.T) {
 	requireTools(t, "node", "npx")
-	for _, c := range []struct {
-		fixture, command string
-		perTest          bool
-	}{
-		{"ts-tests", "npx vitest run", false},
-		{"js-jest-tests", "npx jest", false},
-		{"ts-footprints", "npx vitest run", true},
-		{"js-footprints", "npx jest", true},
+	for _, c := range []struct{ fixture, command, pricing string }{
+		{"ts-footprints", "npx vitest run", "src/pricing.ts"},
+		{"js-footprints", "npx jest", "lib/pricing.js"},
 	} {
 		t.Run(c.fixture, func(t *testing.T) {
 			root := workspaceFixture(t, c.fixture)
-			old := runPlan(t, typescript{}, planEnv(root, "typescript", ".", Level{Coverage: true}))
-			level := runner.Level{Coverage: true, PerTest: c.perTest}
-			w := runWrappedJS(t, root, ".", "unit", c.command, level, runner.Selection{})
-			if w.failed || old.failed {
-				t.Fatalf("wrapped %v, plan %v:\n%s\n%s", w.failed, old.failed, w.output, old.output)
+			w := runWrappedJS(t, root, ".", "unit", c.command, runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+			if w.failed {
+				t.Fatalf("wrapped run failed:\n%s", w.output)
 			}
 			run := w.results(t, w.inv.Runner.Name)
-			eqWrap(t, "cases", sortedIDs(run), sortedIDs(old.run))
 			cov := w.istanbul(t)
-			eqWrap(t, "coverage files", covKeys(cov), covKeys(old.cov))
-			for path, f := range old.cov.Files {
-				eqWrap(t, path+" lines hit", cov.Files[path].Hit, f.Hit)
-				eqWrap(t, path+" arms taken", cov.Files[path].Taken, f.Taken)
-			}
-			if !c.perTest {
-				return
-			}
 			doc := w.footprints(t)
 			if len(doc.Tests) != 8 {
 				t.Fatalf("footprints of %d tests, want 8: %v", len(doc.Tests), testIDs(doc))
@@ -288,29 +272,34 @@ func TestWrappedCommandsMatchTheDefaultPlan(t *testing.T) {
 			for path, f := range doc.Files {
 				eqWrap(t, path+" arms", unitIDsOf(f.Units), unitIDsOf(cov.Files[path].Units))
 			}
+			if got := unitIDsOf(cov.Files[c.pricing].Units); len(got) != 6 || got[0] == "" {
+				t.Errorf("pricing arms %v", got)
+			}
 		})
 	}
 }
 
-// node --test: the wrapped command against the default plan of the same
-// script, and a selection of one file.
-func TestWrappedNodeTestMatchesTheDefaultPlan(t *testing.T) {
+// node --test: its own junit and lcov reporters, line coverage, and a
+// selection of one file.
+func TestWrappedNodeTestRunsWithJunitAndLcov(t *testing.T) {
 	pinNode(t)
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, filepath.Join("testdata", "node-test"), root)
-	old := runPlan(t, typescript{}, planEnv(root, "typescript", ".", Level{Coverage: true}))
 	w := runWrappedJS(t, root, ".", "unit", "node --test test/calc.test.js", runner.Level{Coverage: true}, runner.Selection{})
-	if w.failed || old.failed {
-		t.Fatalf("wrapped %v, plan %v:\n%s", w.failed, old.failed, w.output)
+	if w.failed {
+		t.Fatalf("wrapped run failed:\n%s", w.output)
 	}
-	eqWrap(t, "cases", sortedIDs(w.results(t, "node")), sortedIDs(old.run))
-	cov := w.istanbul(t) // the plan's reader: node's lcov
-	eqWrap(t, "coverage files", covKeys(cov), covKeys(old.cov))
-	eqWrap(t, "lib/calc.js lines hit", cov.Files["lib/calc.js"].Hit, old.cov.Files["lib/calc.js"].Hit)
+	ids := []string{"test/calc.test.js::grade::big", "test/calc.test.js::grade::nested::mid $' x", "test/calc.test.js::top"}
+	eqWrap(t, "cases", sortedIDs(w.results(t, "node")), ids)
+	cov := w.istanbul(t) // the reader of node's lcov
+	eqWrap(t, "coverage files", covKeys(cov), []string{"lib/calc.js"})
+	if f := cov.Files["lib/calc.js"]; !reflect.DeepEqual(f.Hit, f.Lines) || len(f.Lines) < 5 || cov.Granularity != "line" {
+		t.Errorf("lib/calc.js coverage %+v (%s)", f, cov.Granularity)
+	}
 	// smoke: a selection names the file again, which node runs once
 	one := runWrappedJS(t, root, ".", "unit", "node --test", runner.Level{}, runner.Selection{Tests: []string{"test/calc.test.js::top"}})
 	if one.failed {
 		t.Fatalf("selected:\n%s", one.output)
 	}
-	eqWrap(t, "selected file", sortedIDs(one.results(t, "node")), sortedIDs(old.run))
+	eqWrap(t, "selected file", sortedIDs(one.results(t, "node")), ids)
 }

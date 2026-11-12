@@ -27,7 +27,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
@@ -100,8 +99,7 @@ type Request struct {
 	// sites, Footprints narrows each mutant to its covering tests, Results
 	// tells worker-only canary failures from tests failing anyway.
 	Coverage, Footprints, Results int64
-	TestCommand                   string       // --test-command (shell; JUnit to $CODEREFINERY_RESULTS)
-	Command                       *TestCommand // the language plan's command; nil = the built-in plan per file
+	Command                       *TestCommand // the call's command, wrapped by its family; nil = nothing can run
 	MaxWorkers                    int          // 0 = cores
 	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds); a <timeout> kill is confirmed (confirmTimeouts)
 	WorkMaxMB                     int          // work.max-mb: workers' copies cap; 0 = none
@@ -686,32 +684,19 @@ func (e *engine) killersExist(m store.Mutant) bool {
 	return true
 }
 
-// planFor is the test command of a file: the module's, or the built-in
-// per-file plan (testplan + attribute.go).
-func (e *engine) planFor(f *fileSites) (*groupPlan, string) {
-	if c := e.req.Command; c != nil {
-		key := "module"
-		if g := e.groups[key]; g != nil {
-			return g, ""
-		}
-		cwd := discover.Resolve(e.req.ModuleDir)
-		g := &groupPlan{key: key, tc: *c, cwd: cwd, moduleRel: testrun.ModuleRel(e.root, cwd)}
-		e.groups[key] = g
-		return g, ""
+// planFor is the test command of a file: the module's, the call's command
+// wrapped by its family (measure decides it; nothing is guessed here).
+func (e *engine) planFor(*fileSites) (*groupPlan, string) {
+	c := e.req.Command
+	if c == nil {
+		return nil, "no mutant test command: measure the suite with a call"
 	}
-	cmd, cwd := testplan.Plan(e.root, f.abs, f.unit.language, e.req.TestCommand)
-	key := cmd.Key(cwd)
+	key := "module"
 	if g := e.groups[key]; g != nil {
 		return g, ""
 	}
-	a, hint := newAttribution(e.root, f.abs, f.unit.language, cmd, cwd, e.req.TestCommand)
-	if hint != "" {
-		return nil, hint
-	}
-	g := &groupPlan{key: key, cwd: cwd, moduleRel: a.moduleRel, tc: TestCommand{
-		Tool: a.tool, GoJSON: a.goOutput, ReportFile: a.reportFile, ReportDir: a.reportDir, Selects: a.selects,
-		Command: func(_, results string, tests []string) Command { return a.build(results, tests) },
-	}}
+	cwd := discover.Resolve(e.req.ModuleDir)
+	g := &groupPlan{key: key, tc: *c, cwd: cwd, moduleRel: testrun.ModuleRel(e.root, cwd)}
 	e.groups[key] = g
 	return g, ""
 }

@@ -210,12 +210,7 @@ func failing(r *testresult.Run, flaky map[string]bool) []string {
 // with --quiet). A Stdout step's stdout goes to its file and the test
 // output events are echoed.
 func runStep(s Step, dir string, out io.Writer) int {
-	var cmd *exec.Cmd
-	if s.Argv == nil {
-		cmd = exec.Command("/bin/sh", "-c", s.Shell)
-	} else {
-		cmd = exec.Command(s.Argv[0], s.Argv[1:]...)
-	}
+	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), s.Env...)
 	cmd.Stderr = out

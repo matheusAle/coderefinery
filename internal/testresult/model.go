@@ -148,26 +148,6 @@ func (r *Run) Failing() []string {
 	return out
 }
 
-// Counts is pass, fail, skip, error over non-parent cases.
-func (r *Run) Counts() (pass, fail, skip, errs int) {
-	for _, c := range r.Cases {
-		if c.Parent {
-			continue
-		}
-		switch c.Status {
-		case Pass:
-			pass++
-		case Fail:
-			fail++
-		case Skip:
-			skip++
-		case Error:
-			errs++
-		}
-	}
-	return
-}
-
 // Rebase prefixes the file-based paths (File, and Locator when it is the
 // file) with prefix, the module dir relative to the repo root, so IDs are
 // repo-relative. "" or "." changes nothing.

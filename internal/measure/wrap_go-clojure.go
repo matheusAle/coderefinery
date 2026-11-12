@@ -2,8 +2,7 @@ package measure
 
 // The go test and kaocha families (docs/design-monorepo.md §5.2,
 // family.go): the user's arguments first and never removed, measure's after
-// them, built from the same flag builders the default plans use
-// (internal/testrun/go.go, kaocha.go).
+// them, built from internal/testrun's flag builders (go.go, kaocha.go).
 
 import (
 	"fmt"

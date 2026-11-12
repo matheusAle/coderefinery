@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -303,23 +304,25 @@ func TestWrappedPytestRunsOnlyTheSelection(t *testing.T) {
 	wantEq(t, "smoke: without a selection every test runs", len(caseStatuses(all.run)), 8)
 }
 
-// The wrapped command measures what today's plan measures for the
-// default command: the same coverage and the same footprints.
-func TestWrappedPytestMatchesThePlan(t *testing.T) {
+// --per-test on python-footprints: every footprint is a stored case, the
+// footprints name the coverage layer's arcs, and a test's targets are the
+// functions it calls.
+func TestWrappedPytestPerTestFootprintsMatchTheResults(t *testing.T) {
 	requirePytestVenv(t, "python-footprints")
-	level := Level{Coverage: true, PerTest: true}
-	planRoot := t.TempDir()
-	copyProject(t, fixturePath(t, "python-footprints"), planRoot, ".venv")
-	plan := runPlan(t, python{}, planEnv(planRoot, "python", ".", level))
-
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, fixturePath(t, "python-footprints"), root, ".venv")
 	w := runWrappedPython(t, pytestInvocation(t, root, ".", "unit", ".venv/bin/pytest"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
 
-	wantEq(t, "the same tests", caseStatuses(w.run), caseStatuses(plan.run))
-	wantEq(t, "the same coverage", w.cov.Files, plan.cov.Files)
-	wantEq(t, "the same granularity and tool", []string{w.doc.Granularity, w.doc.Tool}, []string{plan.doc.Granularity, plan.doc.Tool})
-	wantEq(t, "the same footprints", w.doc.Tests, plan.doc.Tests)
+	tests := make([]string, 0, len(w.doc.Tests))
+	for id := range w.doc.Tests {
+		tests = append(tests, id)
+	}
+	sort.Strings(tests)
+	wantEq(t, "a footprint per stored case", tests, sortedIDs(w.run))
+	for path, f := range w.doc.Files {
+		wantEq(t, path+" arcs shared with coverage", unitIDsOf(f.Units), unitIDsOf(w.cov.Files[path].Units))
+	}
+	wantEq(t, "the granularity", w.doc.Granularity, footprint.GranBranch)
 	vip := w.doc.Tests["tests/unit/test_pricing.py::test_vip_customers_get_their_rate"]
 	wantEq(t, "smoke: the VIP test targets the service it builds and price", vip.Targets,
 		[]footprint.Target{{File: "src/shop/pricing.py", Line: 5, Name: "__init__"}, {File: "src/shop/pricing.py", Line: 8, Name: "price"}})

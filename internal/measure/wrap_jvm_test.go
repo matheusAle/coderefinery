@@ -408,33 +408,3 @@ func TestWrappedMavenPerTestFootprintsMatchTheResults(t *testing.T) {
 		t.Errorf("price %+v", m)
 	}
 }
-
-// fixtures/java-footprints (one Maven module): the wrapped default command
-// measures what the Java plan measures (the same ids, coverage files and
-// footprint tests), as P1 adds the wrap path beside the old one.
-func TestWrappedMavenMatchesTheJavaPlanOnJavaFootprints(t *testing.T) {
-	requireMaven(t)
-	root := discover.Resolve(t.TempDir())
-	copyProject(t, fixturePath(t, "java-footprints"), root)
-	level := runner.Level{Coverage: true, PerTest: true}
-	old := runPlan(t, java{}, planEnv(root, "java", ".", Level{Coverage: true, PerTest: true}))
-	wrapped := mavenSuite(t, root, "unit", "mvn -q test", level)
-	if got, want := sortedIDs(wrapped.run), sortedIDs(old.run); !reflect.DeepEqual(got, want) || len(got) == 0 {
-		t.Errorf("ids\n got %q\nwant %q", got, want)
-	}
-	if got, want := covKeys(wrapped.cov), covKeys(old.cov); !reflect.DeepEqual(got, want) {
-		t.Errorf("coverage files %q, the plan's %q", got, want)
-	}
-	for _, f := range covKeys(old.cov) {
-		if got, want := wrapped.cov.Files[f].Hit, old.cov.Files[f].Hit; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s hit %v, the plan's %v", f, got, want)
-		}
-	}
-	if wrapped.doc == nil || len(wrapped.doc.Tests) != len(old.doc.Tests) {
-		t.Fatalf("footprints of %d tests, the plan's %d", len(wrapped.doc.Tests), len(old.doc.Tests))
-	}
-	// smoke: the methods' counters came through the merged reports
-	if len(wrapped.cov.Methods) != len(old.cov.Methods) {
-		t.Errorf("%d methods, the plan's %d", len(wrapped.cov.Methods), len(old.cov.Methods))
-	}
-}

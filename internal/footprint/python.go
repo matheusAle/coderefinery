@@ -44,11 +44,11 @@ type PythonFiles struct {
 	Contexts string // the helper's output
 }
 
-// NewPythonFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
-func NewPythonFiles(out string) PythonFiles {
-	dir := filepath.Join(out, "footprints")
-	cov := filepath.Join(out, "coverage")
-	return PythonFiles{Dir: dir, Helper: filepath.Join(dir, "coderefinery_footprints.py"),
+// PythonFilesAt lays the plugins and the helper out under dir and their
+// outputs (targets, the helper's contexts) under cov (a wrapped command's
+// coverage dir, design-monorepo §5.2).
+func PythonFilesAt(dir, cov string) PythonFiles {
+	return PythonFiles{Dir: dir, Helper: filepath.Join(dir, PythonHelperPlugin+".py"),
 		Targets: filepath.Join(cov, "targets"), Contexts: filepath.Join(cov, "contexts.json")}
 }
 

@@ -77,8 +77,8 @@ func TestUnrecognisedCommandGetsTheEnvContract(t *testing.T) {
 	inv := runner.Invocation{Runner: r, Argv: argv, Root: "/repo", Dir: "/repo/apps/web", Results: raw + "/results", CoverageDir: raw + "/coverage"}
 
 	p := buildFamily(inv, Level{Coverage: true}, runner.Selection{})
-	eq(t, "one step: the command as given, without a shell", []any{len(p.Steps), p.Steps[0].Argv, p.Steps[0].Shell},
-		[]any{1, []string{"npm", "run", "e2e"}, ""})
+	eq(t, "one step: the command as given, without a shell", []any{len(p.Steps), p.Steps[0].Argv},
+		[]any{1, []string{"npm", "run", "e2e"}})
 	eq(t, "env: the assignment, results and coverage dir", p.Steps[0].Env, []string{"CI=1",
 		"CODEREFINERY_RESULTS=" + raw + "/results", "CODEREFINERY_COVERAGE_DIR=" + raw + "/coverage"})
 	eq(t, "what it reads back", []any{p.Tool, p.Results, p.Coverage != nil, p.Footprints == nil}, []any{"", raw + "/results", true, true})

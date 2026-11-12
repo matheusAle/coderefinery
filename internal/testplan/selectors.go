@@ -9,7 +9,7 @@ package testplan
 // class): a superset only adds tests that do not execute the site, and the
 // survivor confirmation keeps killed/survived equal to a full run. nil or
 // empty ids select nothing (the full suite). pytest takes the ids as node
-// ids as they are (attribute.go).
+// ids as they are.
 
 import (
 	"path"

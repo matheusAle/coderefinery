@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -135,69 +134,6 @@ func TestInputHashChangesWithModuleFilesInputsAndToolchainOnly(t *testing.T) {
 	if hash() == lock {
 		t.Fatal("the toolchain did not change the hash")
 	}
-}
-
-type fakeLang struct {
-	name string
-	find func(root, file string) (string, string)
-}
-
-func (f fakeLang) Name() string                { return f.name }
-func (f fakeLang) Markers() []string           { return []string{"mod.txt"} }
-func (f fakeLang) Plan(env Env) (*Plan, error) { return &Plan{Tool: "fake"}, nil }
-
-type finderLang struct{ fakeLang }
-
-func (f finderLang) ModuleOf(root, file string) (string, string) { return f.find(root, file) }
-
-func TestGroupUsesMarkersFindersAndNamesUnmeasuredFiles(t *testing.T) {
-	root := t.TempDir()
-	testutil.WriteFile(t, filepath.Join(root, "svc", "pyproject.toml"), "")
-	files := []string{
-		testutil.WriteFile(t, filepath.Join(root, "svc", "pkg", "a.py"), ""),
-		testutil.WriteFile(t, filepath.Join(root, "tool.py"), ""),
-		testutil.WriteFile(t, filepath.Join(root, "lib.rb"), ""), // no language
-	}
-	modules, unmeasured := group(root, files)
-	var got []string
-	for _, m := range modules {
-		got = append(got, m.Lang+":"+m.Rel+":"+strings.Join(relAll(root, m.Files), ","))
-	}
-	if want := []string{"python:.:tool.py", "python:svc:svc/pkg/a.py"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("modules = %v, want %v", got, want)
-	}
-	if len(unmeasured) != 0 {
-		t.Fatalf("unmeasured = %v", unmeasured)
-	}
-	unregister := func(name string) { registryMu.Lock(); delete(registry, name); registryMu.Unlock() }
-	if _, ok := Lookup("go"); !ok {
-		Register(finderLang{fakeLang{name: "go", find: func(root, file string) (string, string) {
-			if strings.Contains(file, "stray") {
-				return "", "no go.mod above stray.go"
-			}
-			return root, ""
-		}}})
-		defer unregister("go")
-		goFiles := []string{testutil.WriteFile(t, filepath.Join(root, "stray.go"), ""), testutil.WriteFile(t, filepath.Join(root, "x", "ok.go"), "")}
-		mods, un := group(root, goFiles)
-		if len(mods) != 1 || mods[0].Rel != "." || !reflect.DeepEqual(un, []Unmeasured{{File: "stray.go", Note: "no go.mod above stray.go"}}) {
-			t.Fatalf("finder: modules %+v unmeasured %+v", mods, un)
-		}
-	}
-	if _, ok := Lookup("rust"); !ok {
-		_, un := group(root, []string{testutil.WriteFile(t, filepath.Join(root, "r.rs"), "")})
-		if !reflect.DeepEqual(un, []Unmeasured{{File: "r.rs", Note: "no measure plan for rust yet: pass --test-command"}}) {
-			t.Fatalf("unregistered language: %+v", un)
-		}
-	}
-}
-
-func relAll(root string, files []string) []string {
-	out := make([]string, len(files))
-	for i, f := range files {
-		out[i] = rel(root, f)
-	}
-	return out
 }
 
 func TestExcludedMatchesPrefixesAndGlobs(t *testing.T) {
@@ -340,65 +276,6 @@ printf '{"meta":{"version":"7.6","branch_coverage":true},"files":{"calc.py":{"ex
 	if doc.Schema != 1 || doc.Command != "measure" || doc.Snapshot.ID != rep.Snapshot.ID || !doc.Snapshot.Complete ||
 		len(doc.Sections.Modules) != 1 || doc.Sections.Modules[0].Lang != rep.Modules[0].Lang || doc.Findings == nil || doc.NotJudged == nil {
 		t.Errorf("measure JSON: %s", raw.String())
-	}
-}
-
-func TestStoreKeepsOneModuleFailurePerModule(t *testing.T) {
-	root := t.TempDir()
-	testutil.WriteFile(t, filepath.Join(root, "a", "pyproject.toml"), "")
-	testutil.WriteFile(t, filepath.Join(root, "a", "x.py"), "")
-	testutil.WriteFile(t, filepath.Join(root, "b", "pyproject.toml"), "")
-	testutil.WriteFile(t, filepath.Join(root, "b", "y.py"), "")
-	cfg := config.Default()
-	cfg.Measure.TestCommand = map[string]string{
-		"a": `printf '<testsuite><testcase classname="t" name="ok" file="t.py"/></testsuite>' > "$CODEREFINERY_RESULTS"`,
-		"b": "exit 3",
-	}
-	rep, err := Run(context.Background(), Options{Root: root, Config: cfg, NoCoverage: true, Repeat: 1, Quiet: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, m := range rep.Modules {
-		got[m.Dir] = string(m.Layers[0].Status) + " " + m.Layers[0].Note
-	}
-	want := map[string]string{"a": "ok ", "b": "error the runner wrote no results (results); exit 3"}
-	if rep.Exit != 2 || !reflect.DeepEqual(got, want) {
-		t.Fatalf("exit %d layers %v, want 2 and %v", rep.Exit, got, want)
-	}
-}
-
-// Bug 8 of the 2026-11-09 re-benchmark: a measure of some files keeps the
-// files it measures, and gives each module every source file a whole
-// measure would select, for what its coverage covers (Python: one --cov per
-// top-level package of them all, not of the selected file's alone).
-func TestAFileScopedModuleKnowsAllItsSources(t *testing.T) {
-	root := discover.Resolve(t.TempDir())
-	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "")
-	docs := testutil.WriteFile(t, filepath.Join(root, "docs", "conf.py"), "x = 1\n")
-	testutil.WriteFile(t, filepath.Join(root, "src", "pkg", "calc.py"), "def f():\n    return 1\n")
-	testutil.WriteFile(t, filepath.Join(root, "tests", "test_calc.py"), "def test_f():\n    pass\n")
-	testutil.WriteFile(t, filepath.Join(root, "other", "pyproject.toml"), "")
-	testutil.WriteFile(t, filepath.Join(root, "other", "o.py"), "y = 2\n")
-	files, err := SelectFiles(root, []string{"docs/conf.py"}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	modules, _ := group(root, files)
-	if err := addSources(root, nil, nil, modules); err != nil {
-		t.Fatal(err)
-	}
-	if len(modules) != 1 || !reflect.DeepEqual(modules[0].Files, []string{docs}) {
-		t.Fatalf("modules %+v", modules)
-	}
-	if got := modules[0].sources(); !reflect.DeepEqual(relAll(root, got), []string{"docs/conf.py", "src/pkg/calc.py"}) {
-		t.Fatalf("sources %v (want the module's own source files, not other/)", relAll(root, got))
-	}
-	if roots := PythonSourceRoots(root, modules[0].sources()); !reflect.DeepEqual(roots, []string{"docs", "src"}) {
-		t.Errorf("--cov roots %v", roots)
-	}
-	if roots := PythonSourceRoots(root, modules[0].Files); !reflect.DeepEqual(roots, []string{"docs"}) {
-		t.Errorf("smoke: the selection alone has one root: %v", roots)
 	}
 }
 

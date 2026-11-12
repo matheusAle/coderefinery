@@ -4,58 +4,47 @@
 //
 // Every CLI measure is a call (docs/design-monorepo.md §4, call.go): one
 // (project, suite) and the test command after --, wrapped by its runner's
-// family (family.go), whose plan is the Plan below. The module path that
-// groups files into modules and runs each language's default command is
-// what diff still measures with, until R1 and R3 delete it.
+// family (family.go), whose plan is the Plan below. Nothing groups files
+// into modules or guesses a command, except diff's module path
+// (diffpath.go), deleted with diff in R3.
 //
-// # The per-language plan contract
+// # The plan contract
 //
-// One Language per language, in internal/measure/plan_<lang>.go, registered
-// with Register from an init func. measure owns everything around it:
-// selecting files, grouping them into modules (Markers), input hashing and
-// reuse, running the steps with no transaction open, parsing, writing the
-// store atomically per module, exit codes, --plan, --json. A plan only says
-// what to run and how to read what ran:
+// measure owns everything around a plan: input hashing and reuse, running
+// the steps with no transaction open, parsing, writing the store
+// atomically, exit codes, --plan, --json. A plan only says what to run and
+// how to read what ran:
 //
-//  1. Detection: Name (discover.LanguageOf's name) and Markers (the module of
-//     a source file is the nearest dir, up to the root, holding a marker; the
-//     root when none).
-//  2. The test command with its reporter, coverage and footprint collection:
+//  1. The test command with its reporter, coverage and footprint collection:
 //     Plan.Steps run in Module.Dir; the JUnit XML (or go test -json captured
 //     through Step.Stdout) lands at Plan.Results; Plan.Coverage reads the
 //     coverage the steps wrote; with Level.PerTest, Plan.Footprints reads the
 //     per-test footprints (the same run: "footprints instead of the plain run").
-//  3. The mutant test command: Plan.Mutate (internal/mutate runs it in its
+//  2. The mutant test command: Plan.Mutate (internal/mutate runs it in its
 //     workers and attributes kills from the report).
-//  4. Input-hash inputs: measure hashes every file under Module.Dir, the root
-//     files of config measure.inputs, Plan.Inputs (files outside the module
-//     dir the run depends on: a workspace root's lockfile, local path
-//     dependencies) and Plan.Toolchain (the tool versions line). Equal hash,
-//     layer, producer and options ⇒ the stored run is carried, nothing runs.
-//  5. Raw output locations: everything a plan writes goes under Env.Out,
-//     <root>/.coderefinery/work/raw/<lang>[/<slug>], which measure creates
-//     before Prepare and clears (store.ClearWork) at the start of each measure
-//     and, unless --keep-raw, at its end. Reports a tool insists on writing
-//     elsewhere are copied into Out by Plan.Collect.
+//  3. Input-hash inputs: Plan.Inputs (files outside the project dir the run
+//     depends on: a workspace root's lockfile, local path dependencies) and
+//     Plan.Toolchain (the tool versions line), folded with the files
+//     (callhash.go).
+//  4. Raw output locations: everything a plan writes goes under Env.Out, the
+//     call's raw dir (callRaw), which measure clears before Prepare and,
+//     unless --keep-raw, removes at its end. Reports a tool insists on
+//     writing elsewhere are copied into Out by Plan.Collect.
 //
-// Plan must not run tests or write files: it may probe tools (versions,
-// installed plugins); setup writes (collector plugins, generated configs) go
-// in Plan.Prepare, which --plan never calls. A missing tool or plugin is
-// Plan.Hint (exit 2, one line naming what to install; other modules are still
-// measured), never an error; an error from Plan is an internal failure.
+// Building a plan must not run tests or write files: it may probe tools
+// (versions, installed plugins); setup writes (collector plugins, generated
+// configs) go in Plan.Prepare, which --plan never calls. A missing tool or
+// plugin is Plan.Hint (exit 2, one line naming what to install), never an
+// error.
 //
 // Paths in Coverage and footprint.Doc are repo-relative POSIX paths (relative
 // to Env.Root); test ids are internal/testresult canonical ids, also
 // repo-relative. measure drops files and tests under .coderefinery/.
-//
-// plan_python.go is the reference implementation.
 package measure
 
 import (
-	"fmt"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/runner"
@@ -64,32 +53,11 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
-// Language is one language's measure plan (see the package comment).
-type Language interface {
-	// Name is the language as discover.LanguageOf names it (python, go,
-	// typescript, java, rust, clojure).
-	Name() string
-	// Markers are the project marker file names, in lookup order.
-	Markers() []string
-	// Plan decides how one module is measured at env.Level.
-	Plan(env Env) (*Plan, error)
-}
-
-// ModuleFinder is an optional Language hook deciding a source file's
-// module. Without it the module is the nearest dir (up to the root) holding
-// one of Markers, else the root. Return dir "" to leave the file
-// unmeasured: note (one line, e.g. "no package.json above web/stray.js")
-// is printed and recorded as not measured, never a module failure (bug 2 of
-// design-cli §6). The Rust plan returns the cargo workspace root (bug 4).
-type ModuleFinder interface {
-	ModuleOf(root, file string) (dir, note string)
-}
-
 // Env is what a plan is built for.
 type Env struct {
 	Root    string // absolute project root
 	Module  Module
-	Out     string // absolute raw-output dir of this module (see the package comment, item 5)
+	Out     string // absolute raw-output dir of this module (see the package comment, item 4)
 	Level   Level
 	Verbose bool
 }
@@ -100,19 +68,6 @@ type Module struct {
 	Dir   string   // absolute
 	Rel   string   // relative to the root, "." at the root (store.Module.Dir)
 	Files []string // the selected source files inside it, absolute, sorted
-	// Sources are the module's source files a whole-project measure selects
-	// (Files' superset), absolute, sorted; nil means Files. What coverage
-	// covers: the run key does not depend on the selection, so a
-	// file-scoped measure stores the whole module's coverage.
-	Sources []string
-}
-
-// sources is Sources, else Files.
-func (m Module) sources() []string {
-	if m.Sources != nil {
-		return m.Sources
-	}
-	return m.Files
 }
 
 // Level is what measure asked for: line + branch coverage (false with
@@ -199,8 +154,7 @@ func (p *Plan) missingLayers() []store.Layer {
 
 // Step is one command of a plan.
 type Step struct {
-	Argv     []string // the argument vector; nil for Shell
-	Shell    string   // a /bin/sh -c command (config measure.test-command)
+	Argv     []string // the argument vector
 	Env      []string // extra KEY=VALUE
 	Stdout   string   // capture stdout into this file (go test -json); the test output is echoed to stderr
 	Optional bool     // a report step: its failure does not fail the module
@@ -208,9 +162,6 @@ type Step struct {
 
 // Display is the step as printed by --plan and --verbose.
 func (s Step) Display() string {
-	if s.Argv == nil {
-		return testplan.Command{Shell: s.Shell, Env: s.Env}.Display()
-	}
 	return testplan.Command{Argv: s.Argv, Env: s.Env}.Display()
 }
 
@@ -256,30 +207,6 @@ type MethodCount struct {
 	Name            string
 	Line            int
 	Covered, Missed int
-}
-
-var (
-	registryMu sync.RWMutex
-	registry   = map[string]Language{}
-)
-
-// Register adds a language plan; registering a name twice panics.
-func Register(l Language) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	name := l.Name()
-	if _, dup := registry[name]; dup {
-		panic(fmt.Sprintf("measure: language %q registered twice", name))
-	}
-	registry[name] = l
-}
-
-// Lookup is the registered plan of a language (ok = false when none).
-func Lookup(name string) (Language, bool) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	l, ok := registry[name]
-	return l, ok
 }
 
 // Slug is a module's raw-output dir name below .coderefinery/work/raw: the

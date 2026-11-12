@@ -2,20 +2,9 @@ package testrun
 
 import (
 	"encoding/json"
-	"fmt"
-	"path/filepath"
-	"strings"
-
-	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
 // The reporter pieces measure's plans and mutant attribution share (§2.1).
-
-// PytestReporter makes pytest write xunit1 JUnit (node ids) to results and
-// cancels a fail-fast -x in addopts.
-func PytestReporter(results string) []string {
-	return []string{"--junitxml=" + results, "-o", "junit_family=xunit1", "--maxfail=0"}
-}
 
 // VitestReporter adds the built-in junit reporter.
 func VitestReporter(results string) []string {
@@ -37,20 +26,6 @@ func MochaReporter(results string) []string {
 		"mochaFile=" + results + ",useFullSuiteTitle=true,suiteTitleSeparatedBy=›,includePending=true"}
 }
 
-// NodeRunner is the runner npm test starts (vitest|jest|mocha), or a hint
-// when no JUnit reporter can be added.
-func NodeRunner(dir string) (string, string) {
-	script, ok := testScript(dir)
-	first := ""
-	if f := strings.Fields(script); len(f) > 0 {
-		first = filepath.Base(f[0])
-	}
-	if !ok || first != "vitest" && first != "jest" && first != "mocha" {
-		return "", fmt.Sprintf("cannot add a JUnit reporter to npm test (%q): pass --test-command", script)
-	}
-	return first, ""
-}
-
 // NodePluginHint names a missing reporter plugin for runner ("" = none).
 func NodePluginHint(runner, dir, root string) string {
 	switch runner {
@@ -64,41 +39,6 @@ func NodePluginHint(runner, dir, root string) string {
 		}
 	}
 	return ""
-}
-
-// NodeReporter is the npm test argv/env tail for runner.
-func NodeReporter(runner, results string) (args, env []string) {
-	switch runner {
-	case "vitest":
-		return VitestReporter(results), []string{"CI=true"}
-	case "jest":
-		a, e := JestReporter(results)
-		return a, append([]string{"CI=true"}, e...)
-	}
-	return MochaReporter(results), nil
-}
-
-// KaochaReporter is the kaocha-junit-xml plugin args, or a hint.
-func KaochaReporter(dir, results string) ([]string, string) {
-	deps := testplan.ReadOrEmpty(filepath.Join(dir, "deps.edn"))
-	if !strings.Contains(deps, "kaocha") {
-		return nil, "only Kaocha (deps.edn :test alias) is supported for Clojure: pass --test-command"
-	}
-	if !strings.Contains(deps, "kaocha-junit-xml") {
-		return nil, "add lambdaisland/kaocha-junit-xml (and lambdaisland/kaocha-cloverage) to the :test alias"
-	}
-	return KaochaJUnitArgs(results), ""
-}
-
-// NextestArgs runs nextest with the generated coderefinery profile; the
-// JUnit file lands in <target>/nextest/coderefinery/junit.xml. A Rust module
-// is its cargo workspace, so every member runs: without --workspace a root
-// Cargo.toml that is also a package runs only that package (ripgrep: 437 of
-// 1208 tests). --no-tests=pass: a workspace with no tests is a run of zero
-// tests, not nextest's exit 4 (a non-zero exit with no failing case is a
-// failed run).
-func NextestArgs(config string) []string {
-	return []string{"--workspace", "--no-fail-fast", nextestNoTests, "--config-file", config, "--profile", NextestProfile}
 }
 
 // nextestNoTests is shared by the generated-profile run above and the

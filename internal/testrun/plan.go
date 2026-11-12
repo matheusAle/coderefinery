@@ -2,7 +2,6 @@ package testrun
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +11,6 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/react"
-	"github.com/matheusAle/coderefinery/internal/testplan"
-	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
 // ModuleRel is the module dir relative to root, "." at the root.
@@ -29,8 +25,7 @@ func ModuleRel(root, module string) string {
 // module is one project to test.
 type module struct {
 	language string
-	dir      string   // absolute
-	files    []string // selected files inside it
+	dir      string // absolute
 }
 
 // step is one command of a plan.
@@ -50,7 +45,6 @@ type plan struct {
 	results     string // the results file or dir under out
 	coverageRep string // main coverage report under out, "" without
 	granularity string
-	contexts    bool
 	steps       []step
 	collect     func() error                   // copies reports the tool wrote elsewhere into out
 	hint        string                         // a missing tool/plugin: print and exit 1
@@ -58,7 +52,6 @@ type plan struct {
 	footprints  func() (*footprint.Doc, error) // --footprints: the standard file, nil when the language has no collector
 	prepare     []func() error                 // setup writes (collectors, generated configs), run before the steps
 	note        string                         // how the plan adapted to the project (one line)
-	jest        JestRun                        // a Jest run's generated config or flags (jestConfig)
 }
 
 // setup defers a setup write to before the steps: building a plan only
@@ -112,160 +105,6 @@ func atLeast(version string, major, minor int) bool {
 	return ma > major || ma == major && mi >= minor
 }
 
-func testScript(dir string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err != nil {
-		return "", false
-	}
-	var pkg struct{ Scripts map[string]string }
-	if json.Unmarshal(raw, &pkg) != nil {
-		return "", false
-	}
-	s, ok := pkg.Scripts["test"]
-	return s, ok
-}
-
-// Options are what a module's plan depends on: the level measure asked for.
-type Options struct {
-	NoCoverage bool // results only
-	Footprints bool // per-test footprints (measure --per-test)
-}
-
-// loadResults parses the module's report with IDs relative to the repo.
-func loadResults(root string, p *plan) (*testresult.Run, error) {
-	if !discover.Exists(p.results) {
-		return nil, fmt.Errorf("no results at %s", p.results)
-	}
-	run, err := testresult.Load(p.results, p.dir, p.tool)
-	if err != nil {
-		return nil, err
-	}
-	run.Rebase(ModuleRel(root, p.dir))
-	return run, nil
-}
-
-// buildPlanAt decides the commands for one module, every output under out.
-func buildPlanAt(root string, m module, opts Options, out string) *plan {
-	p := &plan{module: m, out: out}
-	noCov := opts.NoCoverage
-	switch m.language {
-	case "go":
-		goPlan(p, root, noCov, opts.Footprints)
-	case "typescript":
-		nodePlan(p, root, noCov, opts.Footprints)
-	case "java":
-		javaPlan(p, root, noCov, opts.Footprints)
-	case "rust":
-		rustPlan(p, root, noCov, opts.Footprints)
-	default:
-		p.hint = "no test runner for " + m.language + ": pass --test-command"
-	}
-	if noCov {
-		p.coverageRep, p.granularity, p.contexts = "", "none", false
-	}
-	return p
-}
-
-func goPlan(p *plan, root string, noCov, footprints bool) {
-	p.tool = "go"
-	if !onPath("go") {
-		p.hint = "go is not installed: install Go or pass --test-command"
-		return
-	}
-	p.results = filepath.Join(p.out, "results.json")
-	profile, exec := "", ""
-	if !noCov {
-		profile = filepath.Join(p.covDir(), "coverage.out")
-		p.coverageRep, p.granularity = profile, "block"
-		p.cleanup = []string{profile}
-		if footprints {
-			exec = goFootprints(p, root, profile)
-		}
-	}
-	args := append([]string{"go", "test"}, GoTestFlags(profile, exec)...)
-	p.steps = []step{{argv: append(args, "./..."), goJSON: p.results}}
-}
-
-// goFootprints sets up the collector (docs/design-footprints.md §6b): each
-// test binary runs through the generated wrapper, which runs one process per
-// test. It returns the wrapper to pass to -exec, "" when it cannot be made.
-func goFootprints(p *plan, root, profile string) string {
-	exe, err := os.Executable()
-	if err != nil {
-		p.hint = fmt.Sprintf("cannot write the footprint collector: %v", err)
-		return ""
-	}
-	files := footprint.NewGoFiles(p.out)
-	p.setup(func() error {
-		if err := files.Install(exe, p.dir); err != nil {
-			return fmt.Errorf("cannot write the footprint collector: %v", err)
-		}
-		return nil
-	})
-	p.cleanup = append(p.cleanup, files.Stale()...)
-	p.footprints = func() (*footprint.Doc, error) { return footprint.BuildGo(root, p.dir, profile, files) }
-	return files.Exec
-}
-
-func nodePlan(p *plan, root string, noCov, footprints bool) {
-	runner, hint := NodeRunner(p.dir)
-	if hint == "" {
-		hint = NodePluginHint(runner, p.dir, root)
-	}
-	if hint != "" {
-		p.hint = hint
-		return
-	}
-	p.tool = runner
-	p.results = filepath.Join(p.out, "results.xml")
-	cd := p.covDir()
-	reporter, env := NodeReporter(runner, p.results)
-	args := append([]string{"npm", "test", "--"}, reporter...)
-	if !noCov {
-		p.coverageRep, p.granularity = filepath.Join(cd, "coverage-final.json"), "branch"
-		p.cleanup = []string{filepath.Join(cd, "coverage-final.json"), filepath.Join(cd, "lcov.info")}
-		before, cov, hint := NodeCoverage(runner, p.dir, root, cd)
-		if hint != "" {
-			p.hint = hint
-			return
-		}
-		args = append(append(before, args...), cov...)
-	}
-	p.steps = []step{{argv: args, env: env}}
-	if runner == "jest" {
-		jestConfig(p, root, footprints)
-	}
-	if footprints && p.hint == "" {
-		nodeFootprints(p, root, runner)
-	}
-}
-
-// jestConfig gives the Jest run coderefinery's own ignore pattern and, with
-// footprints, the per-test hook's setup file (JestRunIn).
-func jestConfig(p *plan, root string, footprints bool) {
-	setup := ""
-	if footprints {
-		setup = JestSetupFile(footprint.NewJSFiles(p.out))
-	}
-	jr, err := JestRunIn(p.dir, root, JestUserConfig(p.dir), p.out, setup, nil)
-	if err != nil {
-		p.hint = err.Error()
-		return
-	}
-	p.jest = jr
-	run := &p.steps[0]
-	run.argv = append(run.argv, jr.hookArgs()...)
-	p.setup(func() error { return react.WriteGenerated(jr.Files) })
-}
-
-// hookArgs are the flags that put the JestRun on a Jest command line.
-func (jr JestRun) hookArgs() []string {
-	if jr.Config != "" {
-		return append([]string{"--config=" + jr.Config}, jr.Args...)
-	}
-	return jr.Args
-}
-
 func copyFile(src, dst string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
@@ -287,67 +126,6 @@ func copyGlob(dir, pattern, dest string) int {
 		}
 	}
 	return n
-}
-
-func javaPlan(p *plan, root string, noCov, footprints bool) {
-	p.results = filepath.Join(p.out, "results")
-	p.cleanup = []string{filepath.Join(p.results, "*.xml")}
-	if discover.IsFile(filepath.Join(p.dir, "pom.xml")) {
-		p.tool = "surefire"
-		if !onPath("mvn") {
-			p.hint = "mvn is not installed: install Maven or pass --test-command"
-			return
-		}
-		reports := filepath.Join(p.dir, "target", "surefire-reports")
-		p.cleanup = append(p.cleanup, filepath.Join(reports, "TEST-*.xml"))
-		if !noCov {
-			p.coverageRep, p.granularity = filepath.Join(p.covDir(), "jacoco.xml"), "branch-count"
-			p.cleanup = append(p.cleanup, p.coverageRep)
-		}
-		args := mavenArgs(p, root, []string{"mvn", "-q", "test"}, noCov, footprints, footprint.NewJavaFiles(p.out), "")
-		p.steps = []step{{argv: args}}
-		p.collect = func() error {
-			copyGlob(reports, "TEST-*.xml", p.results)
-			if p.coverageRep != "" {
-				_ = copyFile(filepath.Join(p.dir, "target", "site", "jacoco", "jacoco.xml"), p.coverageRep)
-			}
-			return nil
-		}
-		return
-	}
-	p.tool = "gradle"
-	gradle := "gradle"
-	if discover.IsFile(filepath.Join(p.dir, "gradlew")) {
-		gradle = "./gradlew"
-	} else if !onPath("gradle") {
-		p.hint = "gradle is not installed: install Gradle or pass --test-command"
-		return
-	}
-	p.cleanup = append(p.cleanup, filepath.Join(p.dir, "build", "test-results", "test", "TEST-*.xml"))
-	args := []string{gradle, "test", "--continue"}
-	if !noCov {
-		build := testplan.ReadOrEmpty(filepath.Join(p.dir, "build.gradle")) + testplan.ReadOrEmpty(filepath.Join(p.dir, "build.gradle.kts"))
-		if !strings.Contains(build, "jacoco") {
-			p.hint = "apply the jacoco plugin to get coverage, or pass --no-coverage"
-			return
-		}
-		args = []string{gradle, "test", "jacocoTestReport", "--continue"}
-		p.coverageRep, p.granularity = filepath.Join(p.covDir(), "jacoco.xml"), "branch-count"
-		p.cleanup = append(p.cleanup, p.coverageRep)
-	}
-	p.steps = []step{{argv: args}}
-	if footprints {
-		p.footprints = func() (*footprint.Doc, error) {
-			return nil, errors.New("Gradle footprints not supported yet (Maven only)")
-		}
-	}
-	p.collect = func() error {
-		copyGlob(filepath.Join(p.dir, "build", "test-results", "test"), "TEST-*.xml", p.results)
-		if p.coverageRep != "" {
-			_ = copyFile(filepath.Join(p.dir, "build", "reports", "jacoco", "test", "jacocoTestReport.xml"), p.coverageRep)
-		}
-		return nil
-	}
 }
 
 // javaFootprints adds the collector (docs/design-footprints.md §6d): the
@@ -388,39 +166,4 @@ func RustToolsHint(coverage bool) string {
 		return "install cargo-llvm-cov: cargo install cargo-llvm-cov --locked"
 	}
 	return ""
-}
-
-func rustPlan(p *plan, root string, noCov, footprints bool) {
-	p.tool = "nextest"
-	if p.hint = RustToolsHint(!noCov); p.hint != "" {
-		return
-	}
-	p.results = filepath.Join(p.out, "results.xml")
-	config := filepath.Join(p.covDir(), "nextest.toml")
-	if noCov {
-		p.steps = []step{{argv: append([]string{"cargo", "nextest", "run"}, NextestArgs(config)...)}}
-	} else {
-		jsonRep := filepath.Join(p.covDir(), "llvm-cov.json")
-		lcov := filepath.Join(p.covDir(), "lcov.info")
-		p.coverageRep, p.granularity = jsonRep, "region"
-		p.cleanup = []string{jsonRep, lcov}
-		p.steps = []step{
-			{argv: append([]string{"cargo", "llvm-cov", "nextest", "--no-report"}, NextestArgs(config)...)},
-			{argv: []string{"cargo", "llvm-cov", "report", "--json", "--output-path", jsonRep}, optional: true},
-			{argv: []string{"cargo", "llvm-cov", "report", "--lcov", "--output-path", lcov}, optional: true},
-		}
-	}
-	p.setup(func() error {
-		if err := os.MkdirAll(filepath.Dir(config), 0o777); err != nil {
-			return err
-		}
-		return os.WriteFile(config, []byte(NextestConfig), 0o666)
-	})
-	// nextest's store dir is target/nextest below the workspace, whatever CARGO_TARGET_DIR says
-	junit := filepath.Join(p.dir, "target", "nextest", "coderefinery", "junit.xml")
-	p.cleanup = append(p.cleanup, junit)
-	p.collect = func() error { return copyFile(junit, p.results) }
-	if footprints && !noCov {
-		rustFootprints(p, root, config)
-	}
 }

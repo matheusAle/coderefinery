@@ -19,7 +19,6 @@ import (
 // and runs nothing.
 func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 	root := t.TempDir()
-	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "")
 	testutil.WriteFile(t, filepath.Join(root, "app", "calc.py"), "x\n")
 	testutil.WriteFile(t, filepath.Join(root, "app", "util.py"), "y\n")
 	var asked []string
@@ -33,9 +32,8 @@ func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 			{File: "app/util.py", Function: "app.util/f", Line: 2, Op: "boolean", Original: "True", Replacement: "False", Mutation: "True -> False"},
 		}, nil
 	}
-	cfg := config.Default()
-	cfg.Measure.TestCommand = map[string]string{".": "exit 9"} // never runs
-	rep, err := Run(context.Background(), Options{Root: root, Config: cfg, Mutants: MutantsChanged, PlanOnly: true, Sites: lister,
+	cfg, never := config.Default(), shCall("exit 9") // never runs
+	rep, err := Run(context.Background(), Options{Root: root, Config: cfg, Call: never, Mutants: MutantsChanged, PlanOnly: true, Sites: lister,
 		Repeat: 1, Quiet: true})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +79,7 @@ func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 		t.Error("--plan wrote a store")
 	}
 	// --verbose lists each site; --lines keeps only those lines
-	rep, err = Run(context.Background(), Options{Root: root, Config: cfg, Mutants: MutantsChanged, PlanOnly: true, Sites: lister,
+	rep, err = Run(context.Background(), Options{Root: root, Config: cfg, Call: never, Mutants: MutantsChanged, PlanOnly: true, Sites: lister,
 		Lines: []int{2}, Verbose: true, Repeat: 1, Quiet: true})
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +91,7 @@ func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 		t.Errorf("--lines 2 --verbose: %+v\n%s", sp, out.String())
 	}
 	// without --mutants no sites are listed
-	if rep, _ = Run(context.Background(), Options{Root: root, Config: cfg, PlanOnly: true, Sites: lister, Repeat: 1, Quiet: true}); rep.Modules[0].Mutants != nil {
+	if rep, _ = Run(context.Background(), Options{Root: root, Config: cfg, Call: never, PlanOnly: true, Sites: lister, Repeat: 1, Quiet: true}); rep.Modules[0].Mutants != nil {
 		t.Errorf("plain --plan listed sites")
 	}
 }

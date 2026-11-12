@@ -387,7 +387,8 @@ func (d *run) judgeHead(ctx context.Context, levels map[store.Layer]bool, base *
 	return 0, d.judge(ctx, d.root)
 }
 
-// measure runs measure on root at levels; its report goes to stderr.
+// measure runs measure on root at levels, on diff's module path
+// (measure.RunDiff: diff has no call to repeat); its report goes to stderr.
 func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]bool, base *baseStore) (int, error) {
 	opts := measure.Options{Root: root, Config: d.opts.Config, PerTest: levels[store.Footprints], Renders: levels[store.Renders],
 		Verbose: d.opts.Verbose, Quiet: d.opts.Quiet, Tool: d.opts.Tool, Store: d.storeOf(root), Stderr: d.opts.Stderr,
@@ -402,7 +403,7 @@ func (d *run) measure(ctx context.Context, root string, levels map[store.Layer]b
 		}
 		opts.BaseFrom = b
 	}
-	rep, err := measure.Run(ctx, opts)
+	rep, err := measure.RunDiff(ctx, opts)
 	if err != nil {
 		return 0, err
 	}

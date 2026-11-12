@@ -249,7 +249,7 @@ func TestWriteReadRoundTripsWithEmptyListsAsArrays(t *testing.T) {
 func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 	root := t.TempDir()
 	module := filepath.Join(root, "svc")
-	f := NewPythonFiles(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
+	f := pythonFilesIn(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
 	cov := testutil.WriteFile(t, filepath.Join(root, "coverage.json"), `{"meta":{"version":"7.17.1","branch_coverage":true},"files":{
 "app/a.py":{"executed_lines":[2,3],"missing_lines":[5],"executed_branches":[[2,3]],"missing_branches":[[2,5]]},
 "tests/test_a.py":{"executed_lines":[1],"missing_lines":[],"executed_branches":[],"missing_branches":[]}}}`)
@@ -282,7 +282,7 @@ func TestBuildPythonKeepsOnlyUniverseArcsAndModuleTargets(t *testing.T) {
 func pythonModuleFiles(t *testing.T, report, helper string) (root, module, cov string, f PythonFiles) {
 	root = t.TempDir()
 	module = filepath.Join(root, "svc")
-	f = NewPythonFiles(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
+	f = pythonFilesIn(filepath.Join(root, ".coderefinery", "work", "raw", "python", "svc"))
 	cov = testutil.WriteFile(t, filepath.Join(root, "coverage.json"), report)
 	if helper != "" {
 		testutil.WriteFile(t, f.Contexts, helper)
@@ -371,7 +371,7 @@ func lineDoc() *Doc {
 }
 
 func TestPythonFilesInstallTheEmbeddedCollector(t *testing.T) {
-	f := NewPythonFiles(t.TempDir())
+	f := pythonFilesIn(t.TempDir())
 	if err := f.Install(); err != nil {
 		t.Fatal(err)
 	}
@@ -570,4 +570,22 @@ func TestSetupCodeIsNeitherReTestedNorASharedTarget(t *testing.T) {
 	if len(rep.Retested) != 1 || rep.Retested[0].Function != priceFn || !reflect.DeepEqual(rep.Setup, []string{quotePy + "#shop.quote.QuoteService/__init__", quotePy + "#" + quoteFn}) {
 		t.Errorf("price is not setup code: retested %+v, setup %v", rep.Retested, rep.Setup)
 	}
+}
+
+// The collectors' layouts in a raw dir out: the collector's files under
+// out/footprints, its outputs under out/coverage (a call's coverage dir).
+func goFilesIn(out string) GoFiles {
+	return GoFilesAt(filepath.Join(out, "coverage"), filepath.Join(out, "footprints"))
+}
+
+func javaFilesIn(out string) JavaFiles {
+	return JavaFilesAt(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
+}
+
+func jsFilesUnder(out string) JSFiles {
+	return jsFilesIn(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
+}
+
+func pythonFilesIn(out string) PythonFiles {
+	return PythonFilesAt(filepath.Join(out, "footprints"), filepath.Join(out, "coverage"))
 }

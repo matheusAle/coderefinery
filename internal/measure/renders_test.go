@@ -27,7 +27,6 @@ func TestRendersApplyToMeasuredJSModulesThatDependOnReact(t *testing.T) {
 		{mk("typescript", "peer"), ActionRan, true},
 		{mk("typescript", "lib"), ActionRan, false},     // no react
 		{mk("typescript", "app"), ActionCannot, false},  // never measured
-		{mk("typescript", "app"), ActionSkipped, false}, // --changed, nothing stored
 		{mk("python", "app"), ActionRan, false},         // not a JS/TS module
 		{mk("typescript", "missing"), ActionRan, false}, // no package.json
 	}

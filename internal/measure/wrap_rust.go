@@ -15,7 +15,7 @@ import (
 // Check names cargo-nextest and, with coverage, cargo-llvm-cov when
 // missing), its Prepare (the nextest tool config, the per-test runner),
 // Collect aggregating the per-test profiles into the llvm-cov report, and
-// the readers of the default plan. A per-test collector that cannot be set
+// the llvm-cov and footprint readers. A per-test collector that cannot be set
 // up leaves the footprints Missing with the reason.
 func rustWrapPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 	p := &Plan{Tool: "nextest", Results: inv.Results}

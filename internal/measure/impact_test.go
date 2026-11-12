@@ -10,31 +10,32 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/impact"
+	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
-// selectiveFake stands in for the Python plan: a shell run writing two
+// selectivePytest stands in for the pytest family: a run writing two
 // JUnit cases, coverage of calc.py and per-test footprints, except that a
-// selected run (Plan.Select) writes no footprints, as ripgrep's selected
-// integration tests did (2026-11-09 re-benchmark, bug 6). With
-// FAKE_NO_FOOTPRINTS set no run writes them.
-type selectiveFake struct{}
-
-func (selectiveFake) Name() string      { return "python" }
-func (selectiveFake) Markers() []string { return []string{"pyproject.toml"} }
-func (selectiveFake) Plan(env Env) (*Plan, error) {
-	results := filepath.Join(env.Out, "results.xml")
-	both := `printf '<testsuite><testcase classname="t" name="test_a" file="test_calc.py"/><testcase classname="t" name="test_b" file="test_calc.py"/></testsuite>' > '` + results + `'`
-	p := &Plan{Tool: "pytest", Results: results, Steps: []Step{{Shell: both}}}
+// selected run (impact mode narrows the plan) writes no footprints, as
+// ripgrep's selected integration tests did (2026-11-09 re-benchmark, bug
+// 6). With FAKE_NO_FOOTPRINTS set no run writes them.
+func selectivePytest(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
+	cases := `<testcase classname="t" name="test_a" file="test_calc.py"/>`
+	if len(sel.Tests) == 0 {
+		cases += `<testcase classname="t" name="test_b" file="test_calc.py"/>`
+	}
+	run := []string{"sh", "-c", `printf '<testsuite>` + cases + `</testsuite>' > "$0"`, inv.Results}
+	p := &Plan{Tool: "pytest", Results: inv.Results, Steps: []Step{{Argv: run}}}
 	p.Coverage = func() (*Coverage, error) {
 		return &Coverage{Tool: "fake", Files: map[string]*CoverageFile{"calc.py": {Lines: []int{2, 5}, Hit: []int{2, 5}}}}, nil
 	}
-	selected := false
 	p.Footprints = func() (*footprint.Doc, error) {
-		if selected || os.Getenv("FAKE_NO_FOOTPRINTS") != "" {
+		if len(sel.Tests) > 0 || os.Getenv("FAKE_NO_FOOTPRINTS") != "" {
 			return nil, errors.New("the coverage report maps no source file")
 		}
 		lines := func(n int) map[string]*footprint.Covered {
@@ -44,43 +45,53 @@ func (selectiveFake) Plan(env Env) (*Plan, error) {
 			Files: map[string]*footprint.File{"calc.py": {Lines: []int{2, 5}}},
 			Tests: map[string]*footprint.Test{"test_calc.py::t::test_a": {Covered: lines(2)}, "test_calc.py::t::test_b": {Covered: lines(5)}}}, nil
 	}
-	p.Select = func(keys, files []string) {
-		selected = true
-		p.Steps[0].Shell = strings.Replace(both, `<testcase classname="t" name="test_b" file="test_calc.py"/>`, "", 1)
-	}
-	return p, nil
+	return p
 }
 
-// impactWithFake measures a base commit at --per-test, commits a change to
-// a() and measures the head with --base HEAD~1 (headEnv set), the Python
-// plan replaced by selectiveFake. It returns the head's report.
+// impactWithFake measures a base commit on diff's module path at
+// --per-test, commits a change to a() and measures the head in impact mode
+// against the base (headEnv set), the pytest family replaced by
+// selectivePytest. It returns the head's report.
 func impactWithFake(t *testing.T, headEnv ...string) *Report {
 	t.Helper()
-	registryMu.Lock()
-	real := registry["python"]
-	registry["python"] = selectiveFake{}
-	registryMu.Unlock()
-	defer func() { registryMu.Lock(); registry["python"] = real; registryMu.Unlock() }()
-	root := t.TempDir()
+	requireTools(t, "python3")
+	withFamily(t, "pytest", selectivePytest)
+	root := discover.Resolve(t.TempDir())
 	testutil.InitRepo(t, root)
 	testutil.WriteFile(t, filepath.Join(root, ".gitignore"), "/.coderefinery/*\n")
 	testutil.WriteFile(t, filepath.Join(root, "pyproject.toml"), "")
 	calc := testutil.WriteFile(t, filepath.Join(root, "calc.py"), "def a():\n    return 1\n\ndef b():\n    return 2\n")
 	testutil.Git(t, root, "add", "-A")
 	testutil.Git(t, root, "commit", "-qm", "base")
+	ctx := context.Background()
 	var log strings.Builder
 	opts := Options{Root: root, Config: config.Default(), PerTest: true, Repeat: 1, Verbose: true, Stderr: &log}
 	t.Cleanup(func() { t.Log(log.String()) })
-	if base, err := Run(context.Background(), opts); err != nil || base.Exit != 0 || len(base.Modules[0].Layers) != 3 {
+	if base, err := RunDiff(ctx, opts); err != nil || base.Exit != 0 || len(base.Modules) != 1 || len(base.Modules[0].Layers) != 3 {
 		t.Fatalf("base: %v %+v", err, base)
+	}
+	tree, err := ReadTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, root, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
+	if err != nil || !ok {
+		t.Fatalf("the base snapshot: %v", err)
+	}
+	if opts.BaseFrom, err = impact.NewBase(ctx, s, snap, impact.FromStore); err != nil {
+		t.Fatal(err)
 	}
 	testutil.WriteFile(t, calc, "def a():\n    return 1 + 0\n\ndef b():\n    return 2\n")
 	testutil.Git(t, root, "commit", "-qam", "head")
-	opts.Base = "HEAD~1"
 	for i := 0; i+1 < len(headEnv); i += 2 {
 		t.Setenv(headEnv[i], headEnv[i+1])
 	}
-	head, err := Run(context.Background(), opts)
+	head, err := RunDiff(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

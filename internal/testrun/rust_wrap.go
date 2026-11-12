@@ -2,7 +2,7 @@ package testrun
 
 // The wrapped Rust command (docs/design-monorepo.md §5.2): the user's
 // `cargo nextest run ...` or `cargo test ...` with what measure needs
-// appended, the same data the default plan collects. `cargo test` has no
+// appended. `cargo test` has no
 // stable JUnit, so it runs as nextest (cargo llvm-cov nextest with
 // coverage): doctests do not run.
 

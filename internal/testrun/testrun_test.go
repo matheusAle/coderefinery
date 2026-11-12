@@ -3,7 +3,6 @@ package testrun
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -35,18 +34,4 @@ func TestModuleRelIsRepoRelative(t *testing.T) {
 	if ModuleRel(root, filepath.Join(root, "svc", "api")) != "svc/api" || ModuleRel(root, root) != "." {
 		t.Error("ModuleRel")
 	}
-}
-
-// buildPlan is buildPlanAt with the outputs where measure puts them.
-func buildPlan(root string, m module, opts Options) *plan {
-	return buildPlanAt(root, m, opts, rawDir(root, m.language, ModuleRel(root, m.dir)))
-}
-
-// rawDir is the module's .coderefinery/work/raw/<lang>[/<slug>].
-func rawDir(root, lang, rel string) string {
-	base := filepath.Join(root, ".coderefinery", "work", "raw", lang)
-	if rel == "." {
-		return base
-	}
-	return filepath.Join(base, strings.ReplaceAll(rel, "/", "__"))
 }

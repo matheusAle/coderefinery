@@ -60,7 +60,7 @@ example.com/other/x.go:1.1,2.2 1 1
 // quote tests and one pricing test.
 func goshopRun(t *testing.T) (string, GoFiles) {
 	out := t.TempDir()
-	files := NewGoFiles(out)
+	files := goFilesIn(out)
 	if err := os.MkdirAll(files.Tests, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestGoExecHelpers(t *testing.T) {
 
 func TestGoFilesInstallTheWrapperUnderTheOutputDir(t *testing.T) {
 	out := t.TempDir()
-	files := NewGoFiles(out)
+	files := goFilesIn(out)
 	if err := files.Install("/opt/it's/coderefinery", "/src/mod"); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestGoExecRunsEachTestAloneUnderGoTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	mod := discover.Resolve(goshop)
-	files := NewGoFiles(t.TempDir())
+	files := goFilesIn(t.TempDir())
 	if err := files.Install(exe, mod); err != nil {
 		t.Fatal(err)
 	}

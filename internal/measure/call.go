@@ -21,8 +21,6 @@ import (
 
 // Call is one call: `measure [--project DIR] --suite NAME [--kind K]
 // [--base REF] [--affected] [--gate [KEY=VALUE]] [--record] -- <command>`.
-// Options.Call nil is the module path measure ran before suites, which
-// only diff still takes (until R1 and R3).
 type Call struct {
 	Project  string   // the project dir, relative to the root ("." the root): its name and the command's working directory
 	Suite    string   // the suite's name ([a-z0-9][a-z0-9_.-]*)
@@ -69,8 +67,6 @@ func (c *Call) validate(root string, o Options) error {
 		return &UsageError{"--affected needs --base REF"}
 	case c.Kind == store.KindE2E && o.Mutants != "":
 		return &UsageError{"--kind e2e is never mutated: drop --mutants (and --lines)"}
-	case o.Changed:
-		return &UsageError{"--changed does not combine with --suite: use --base HEAD --affected"}
 	case o.BaseBundle != "":
 		return &UsageError{"--base-bundle does not combine with --suite: point --store at the baseline's store"}
 	}
@@ -112,15 +108,14 @@ func errorMsg(err error) string {
 	return err.Error()
 }
 
-// callJob is what a job of a call carries beyond the module path's.
+// callJob is what a job of a call carries beyond diff's module path's.
 type callJob struct {
 	call  *Call
-	inv   runner.Invocation
 	sha   string // the command's sha256 (runner.CommandSHA)
 	suite int64  // the suite's store id; 0 until the store has it
 }
 
-// label names the job in progress lines and notes: "lang dir" on the
+// label names the job in progress lines and notes: "lang dir" on diff's
 // module path, "project suite" for a call.
 func (j *job) label() string {
 	if j.call != nil {
@@ -129,7 +124,7 @@ func (j *job) label() string {
 	return j.env.Module.Lang + " " + j.env.Module.Rel
 }
 
-// suiteID is the run key's suite: the call's, 0 on the module path.
+// suiteID is the run key's suite: the call's, 0 on diff's module path.
 func (j *job) suiteID() int64 {
 	if j.call == nil {
 		return 0
@@ -145,20 +140,13 @@ func callPlan(opts Options) (*job, error) {
 	c := opts.Call
 	inv := callInvocation(opts.Root, c)
 	level := Level{Coverage: !opts.NoCoverage, PerTest: opts.PerTest}
-	p := familyPlan(inv, level, runner.Selection{})
-	if p.Hint == "" {
-		p.Mutate = callMutate(inv)
-		if level.PerTest && p.Footprints == nil && p.Missing[store.Footprints] == "" && p.Note == "" {
-			p.Note = "no per-test footprints for " + inv.Runner.Name + " yet: level 0 data only"
-		}
-	}
 	files, err := callFiles(opts, inv)
 	if err != nil {
 		return nil, err
 	}
 	m := Module{Lang: inv.Runner.Lang, Dir: inv.Dir, Rel: c.Project, Files: files}
 	j := &job{env: Env{Root: opts.Root, Module: m, Out: filepath.Dir(inv.Results), Level: level, Verbose: opts.Verbose},
-		plan: p, changed: true, call: &callJob{call: c, inv: inv, sha: runner.CommandSHA(c.Command)}}
+		inv: inv, plan: invocationPlan(inv, level), call: &callJob{call: c, sha: runner.CommandSHA(c.Command)}}
 	base := map[string]any{"suite": c.Suite, "command": j.call.sha}
 	res, cov, fp := map[string]any{}, map[string]any{}, map[string]any{}
 	for k, v := range base {
@@ -233,7 +221,7 @@ func (j *job) storeSuite(tx *store.Tx, snap, module int64, layers []store.Layer)
 		return nil
 	}
 	c := j.call.call
-	u, err := tx.Suite(module, c.Suite, j.call.inv.Runner.Name, c.Kind)
+	u, err := tx.Suite(module, c.Suite, j.inv.Runner.Name, c.Kind)
 	if err != nil {
 		return err
 	}
@@ -268,7 +256,6 @@ func runCall(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 	if err != nil {
 		return nil, err
 	}
-	rep.Unmeasured = []Unmeasured{}
 	if !opts.PlanOnly {
 		if err := clearCallRaw(j); err != nil {
 			return nil, err

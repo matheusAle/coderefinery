@@ -2,7 +2,8 @@ package e2e
 
 // End to end: the store-backed mutants engine (internal/mutate Measure, the
 // engine of `measure --mutants`) on the footprints fixtures, per language.
-// `measure --per-test` stores level 0/1 (results, coverage, footprints);
+// a `measure --per-test` call stores level 0/1 (results, coverage,
+// footprints);
 // the engine then runs once narrowed to covering tests and once with the
 // full suite, and both must store the same outcomes and killers.
 
@@ -144,64 +145,51 @@ type mutantsFixture struct {
 	req mutate.Request
 }
 
-// storeLayers runs `measure --per-test` on root (results, coverage and
-// footprints of its one module, stored as measure stores them) and
-// returns the mutants request over the module's footprint universe.
-func storeLayers(t *testing.T, root, lang, wantSummary string) mutantsFixture {
+// fixtureCalls is the measure call of each footprints fixture: the
+// command its tests run (harness/suites.txt), the suite test.
+var fixtureCalls = map[string][]string{
+	"python-footprints": {".venv/bin/python", "-m", "pytest"}, "go-footprints": {"go", "test", "./..."},
+	"ts-footprints": {"npx", "vitest", "run"}, "js-footprints": {"npx", "jest"},
+	"rust-footprints": {"cargo", "nextest", "run", "--workspace"}, "java-footprints": {"mvn", "-q", "test"},
+}
+
+// storeLayers runs the fixture's call at --per-test on root (results,
+// coverage and footprints of the suite, stored as measure stores them;
+// passed tests must pass) and returns the mutants request measure would
+// give the engine: the call's own command, narrowed per mutant.
+func storeLayers(t *testing.T, root string, passed int) mutantsFixture {
 	t.Helper()
 	ctx := context.Background()
 	root = discover.Resolve(root)
 	var errb strings.Builder
-	rep, err := measure.Run(ctx, measure.Options{Root: root, Config: config.Default(), PerTest: true, KeepRaw: true, Repeat: 1,
-		TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
-	if err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || !strings.Contains(errb.String(), wantSummary) {
-		t.Fatalf("measure --per-test: %v, want %q:\n%s", err, wantSummary, errb.String())
+	var got *measure.MutantsRequest
+	capture := func(_ context.Context, _ *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
+		got = &r
+		return measure.MutantsResult{Status: store.RunOK}, nil
 	}
-	mod := rep.Modules[0]
-	doc, err := footprint.Read(filepath.Join(root, ".coderefinery", "work", "raw", filepath.FromSlash(measure.Slug(lang, mod.Dir)), footprint.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := measure.ReadTree(root)
-	if err != nil {
-		t.Fatal(err)
+	call := &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls[filepath.Base(root)]}
+	rep, err := measure.Run(ctx, measure.Options{Root: root, Config: config.Default(), Call: call, PerTest: true, Repeat: 1,
+		Mutants: measure.MutantsAll, Mutator: capture, TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
+	if err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || rep.Modules[0].Tests.Pass != passed || got == nil {
+		t.Fatalf("measure --per-test: %v, want %d passed:\n%s", err, passed, errb.String())
 	}
 	s, err := store.Open(ctx, root, store.Options{Tool: "e2e"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	m, ok, err := s.FindModule(ctx, mod.Dir, mod.Lang)
-	if err != nil || !ok {
-		t.Fatalf("module %s: %v", mod.Dir, err)
-	}
-	req := mutate.Request{Root: root, Snapshot: rep.Snapshot.ID, Lang: lang, ModuleDir: filepath.Join(root, filepath.FromSlash(mod.Dir)),
-		Key:  store.RunKey{Module: m.ID, Layer: store.Mutants, InputHash: mod.InputHash, Producer: mutate.Producer},
-		Mode: mutate.ModeAll, MinTimeout: 300, MaxWorkers: 4, Stderr: &strings.Builder{}}
-	for _, l := range mod.Layers {
-		switch l.Layer {
-		case store.Results:
-			req.Results = l.Run
-		case store.Coverage:
-			req.Coverage = l.Run
-		case store.Footprints:
-			req.Footprints = l.Run
-		}
-	}
+	r := *got
+	req := mutate.Request{Root: root, Snapshot: r.Snapshot, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
+		Key:  store.RunKey{Module: r.Module.ID, Suite: r.Suite, Layer: store.Mutants, InputHash: r.InputHash, Producer: mutate.Producer},
+		Mode: mutate.ModeAll, MinTimeout: 300, MaxWorkers: 4, Stderr: &strings.Builder{},
+		Results: r.Results, Coverage: r.Coverage, Footprints: r.Footprints,
+		Command: &mutate.TestCommand{Tool: r.Command.Tool, Command: r.Command.Command, GoJSON: r.Command.GoJSON,
+			ReportFile: r.Command.ReportFile, ReportDir: r.Command.ReportDir, Selects: r.Command.Selects}}
 	if req.Results == 0 || req.Coverage == 0 || req.Footprints == 0 {
-		t.Fatalf("layers %+v", mod.Layers)
+		t.Fatalf("layers %+v", rep.Modules[0].Layers)
 	}
-	var paths []string
-	for p := range doc.Files {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		blob, err := tree.BlobOf(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Files = append(req.Files, mutate.File{Path: p, Blob: blob})
+	for _, f := range r.Files {
+		req.Files = append(req.Files, mutate.File{Path: f.Path, Blob: f.Blob})
 	}
 	return mutantsFixture{s: s, req: req}
 }
@@ -293,7 +281,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnPython(t *testing.T) {
 	t.Parallel()
 	root := copyFixture(t, "python-footprints")
 	needPython(t, root)
-	narrowed, full := storeLayers(t, root, "python", "python .: pytest 8 passed").measureBoth(t)
+	narrowed, full := storeLayers(t, root, 8).measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
 		"src/shop/pricing.py:16 >= -> > @405": "killed tests/test_quote.py::test_shipping_is_free_from_100",
 		"src/shop/pricing.py:12 * -> / @315":  "killed tests/test_quote.py::test_vip_quote_total,tests/unit/test_pricing.py::test_vip_customers_get_their_rate",
@@ -307,11 +295,12 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnGo(t *testing.T) {
 	}
 	t.Parallel()
 	root := copyFixture(t, "go-footprints")
-	narrowed, full := storeLayers(t, root, "go", "go .: go 8 passed").measureBoth(t)
-	// the built-in Go plan runs the mutated package: quote's tests cannot kill a pricing mutant
+	narrowed, full := storeLayers(t, root, 8).measureBoth(t)
+	// the call's command (go test ./...) runs every package: quote's tests kill pricing's mutants too
 	expectEquivalent(t, root, narrowed, full, map[string]string{
-		"pricing/pricing.go:29 0 -> 1 @672":    "killed example.com/shop/pricing::TestBigOrdersShipFree",
-		"pricing/pricing.go:28 >= -> > @654":   "survived",
+		"pricing/pricing.go:29 0 -> 1 @672": "killed example.com/shop/pricing::TestBigOrdersShipFree," +
+			"example.com/shop/quote::TestShippingIsFreeFrom100,example.com/shop/quote::TestVIPQuoteTotal",
+		"pricing/pricing.go:28 >= -> > @654":   "killed example.com/shop/quote::TestShippingIsFreeFrom100",
 		"quote/quote.go:21 false -> true @577": "uncovered",
 	})
 }
@@ -339,7 +328,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJS(t *testing.T) {
 			}
 			pinAsdfNode(t)
 			root := copyFixture(t, c.fixture, "node_modules")
-			narrowed, full := storeLayers(t, root, "typescript", "typescript .: "+c.runner+" 8 passed").measureBoth(t)
+			narrowed, full := storeLayers(t, root, 8).measureBoth(t)
 			expectEquivalent(t, root, narrowed, full, c.named)
 		})
 	}
@@ -357,7 +346,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnRust(t *testing.T) {
 		t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
 	}
 	root := copyFixture(t, "rust-footprints")
-	narrowed, full := storeLayers(t, root, "rust", "rust .: nextest").measureBoth(t)
+	narrowed, full := storeLayers(t, root, 8).measureBoth(t)
 	expectEquivalent(t, root, narrowed, full, map[string]string{
 		"src/pricing.rs:23 >= -> > @544": "killed tests/quote.rs::shipping_is_free_from_100",
 		"src/pricing.rs:13 < -> <= @297": "killed shop::pricing::tests::price_of_nothing_is_zero",
@@ -374,7 +363,7 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnJava(t *testing.T) {
 		t.Skip("needs mvn and a JDK on PATH (with asdf: ASDF_JAVA_VERSION)")
 	}
 	root := copyFixture(t, "java-footprints")
-	f := storeLayers(t, root, "java", "java .: surefire 8 passed")
+	f := storeLayers(t, root, 8)
 	// each Maven run costs seconds: two lines, a cross-class kill and a survivor
 	f.req.Lines = map[int]bool{24: true, 28: true}
 	narrowed, full := f.measureBoth(t)
@@ -406,7 +395,7 @@ def test_runs_from_the_checkout():
 def test_real_path():
     assert os.path.realpath(__file__) == os.path.abspath(__file__)
 `)
-	f := storeLayers(t, root, "python", "python .: pytest 10 passed")
+	f := storeLayers(t, root, 10)
 	rep, err := mutate.Measure(context.Background(), f.s, f.req)
 	if err != nil {
 		t.Fatal(err)

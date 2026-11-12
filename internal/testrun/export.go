@@ -7,9 +7,9 @@ import (
 	"github.com/matheusAle/coderefinery/internal/footprint"
 )
 
-// ModulePlan is one module's plan as internal/measure consumes it: the
-// commands, reporters and collectors, with every output under the dir
-// PlanModule was given. Building it only probes tools; setup writes and
+// ModulePlan is a wrapped JVM command's plan as internal/measure consumes
+// it (WrapJava): the commands, reporters and collectors, with every output
+// under the call's dirs. Building it only probes tools; setup writes and
 // the removal of stale reports wait for Prepare.
 type ModulePlan struct {
 	Tool        string
@@ -30,12 +30,6 @@ type Step struct {
 	Env      []string
 	Stdout   string // capture stdout here (go test -json)
 	Optional bool   // a report step: its failure does not fail the module
-}
-
-// PlanModule plans one module (language as discover names it, dir
-// absolute, files its selected source files) with every output under out.
-func PlanModule(root, language, dir string, files []string, out string, coverage, footprints bool) *ModulePlan {
-	return buildPlanAt(root, module{language: language, dir: dir, files: files}, Options{NoCoverage: !coverage, Footprints: footprints}, out).export()
 }
 
 // export is the plan as measure consumes it.

@@ -92,7 +92,7 @@ func callFilesDigest(t *Tree, rel string, inputs, rootInputs, named []string) st
 // callToolDigest is the tool half of a call's input hash.
 func (j *job) callToolDigest() string {
 	h := sha256.New()
-	fmt.Fprintf(h, "coderefinery-call-tool 1\n%s\n%s\n%s\n%s\n%s\n", j.env.Module.Lang, j.call.inv.Runner.Name, j.plan.Tool,
+	fmt.Fprintf(h, "coderefinery-call-tool 1\n%s\n%s\n%s\n%s\n%s\n", j.env.Module.Lang, j.inv.Runner.Name, j.plan.Tool,
 		j.plan.Toolchain, j.call.sha)
 	for _, l := range j.plan.missingLayers() {
 		fmt.Fprintf(h, "missing %s: %s\n", l, j.plan.Missing[l])

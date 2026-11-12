@@ -2,6 +2,7 @@ package measure
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,8 +113,7 @@ func TestEachFamilyNamesWhatToInstall(t *testing.T) {
 	}
 }
 
-// The pytest family without pytest-cov falls back as the default plan
-// did: pytest under `coverage run --branch`, then `coverage json`, no
+// The pytest family without pytest-cov falls back to pytest under `coverage run --branch`, then `coverage json`, no
 // per-test contexts (footprints Missing with what to install).
 func TestPytestWithoutPytestCovRunsUnderCoverageRun(t *testing.T) {
 	fakePythons(t, `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.17.1"}`)
@@ -128,4 +128,33 @@ func TestPytestWithoutPytestCovRunsUnderCoverageRun(t *testing.T) {
 		"--show-contexts", "--data-file=" + filepath.Join(cov, ".coverage"), "-o", filepath.Join(cov, "coverage.json")}, true})
 	eq(t, "no footprints: the reason", strings.HasPrefix(p.Missing[store.Footprints], "no footprints: "), true)
 	eq(t, "smoke: the coverage reader is set, no footprint reader", []bool{p.Coverage != nil, p.Footprints == nil}, []bool{true, true})
+}
+
+// Measure discovers no module and guesses no command (design-monorepo
+// §4.4): without a call, a repo whose markers the module path grouped (a
+// go.mod, a package.json, a pyproject.toml) is not measured; nothing runs
+// and nothing is written. A call measures only its own project.
+func TestMeasureWithoutASuiteNeverDiscoversModules(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	for name, text := range map[string]string{"go.mod": "module example.com/m\n", "calc.go": "package m\n",
+		"web/package.json": "{}", "web/a.js": "export const a = 1\n", "py/pyproject.toml": "", "py/b.py": "B = 1\n"} {
+		testutilWrite(t, filepath.Join(root, filepath.FromSlash(name)), text)
+	}
+	for _, opts := range []Options{{}, {PerTest: true}, {Mutants: MutantsAll}, {PlanOnly: true}} {
+		opts.Root, opts.Config, opts.Repeat = root, config.Default(), 1
+		rep, err := Run(context.Background(), opts)
+		var ue *UsageError
+		if rep != nil || !errors.As(err, &ue) || ue.Msg != NeedsCall {
+			t.Fatalf("%+v: report %+v, error %v; want the call guidance", opts, rep, err)
+		}
+	}
+	if _, err := os.Stat(store.Dir(root)); !os.IsNotExist(err) {
+		t.Fatalf("a measure without a call wrote %s: %v", store.Dir(root), err)
+	}
+	// smoke: a call of the web project measures it alone, with its command
+	rep := runCallIn(t, root, &Call{Project: "web", Suite: "unit", Command: []string{"sh", "-c",
+		`printf '<testsuite><testcase classname="t" name="ok" file="a.test.js"/></testsuite>' > "$CODEREFINERY_RESULTS"`}}, Level{})
+	if len(rep.Modules) != 1 || rep.Modules[0].Dir != "web" || rep.Modules[0].Suite != "unit" || rep.Modules[0].Tests != (Counts{Pass: 1}) {
+		t.Fatalf("the call: %+v", rep.Modules)
+	}
 }

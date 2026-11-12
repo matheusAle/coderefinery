@@ -1,10 +1,12 @@
 package measure
 
-// Impact mode (measure --base REF [--base-bundle F|URL], docs/design-cli.md
-// §2.2, §4.4 step 3): a module whose inputs match a stored run is carried as
-// always; a changed module runs only the tests internal/impact selects, and
-// every other test's results, coverage, footprints and targets are carried
-// from the base snapshot onto the head, so the head snapshot is complete.
+// Impact mode (docs/design-cli.md §2.2, §4.4 step 3): a module whose
+// inputs match a stored run is carried as always; a changed module runs
+// only the tests internal/impact selects, and every other test's results,
+// coverage, footprints and targets are carried from the base snapshot onto
+// the head, so the head snapshot is complete. Only diff's module path
+// (diffpath.go) measures in impact mode until P6 brings it to calls
+// (--base REF --affected, design-monorepo §10).
 
 import (
 	"context"
@@ -52,30 +54,12 @@ type impactMode struct {
 	modules []Module // every module of the run: a path belongs to the deepest
 }
 
-// openImpact resolves --base: the merge base, its snapshot (the store's or
-// the bundle's), the change set. nil without an error: impact mode is off
-// (no snapshot of the base; a note says so).
-func openImpact(ctx context.Context, s *store.Store, opts Options, rep *Report, stderr io.Writer) (*impactMode, error) {
+// openImpact is impact mode against the base diff located: its change
+// set read from git.
+func openImpact(opts Options, stderr io.Writer) (*impactMode, error) {
 	base := opts.BaseFrom
-	if base == nil {
-		commit, err := change.MergeBase(opts.Root, opts.Base)
-		if err != nil {
-			return nil, &UsageError{fmt.Sprintf("--base %s: %v", opts.Base, err)}
-		}
-		if base, err = impact.Locate(ctx, s, opts.Root, commit, opts.BaseBundle, opts.FetchBundle, opts.Tool); err != nil {
-			return nil, err
-		}
-		if base == nil {
-			rep.Notes = append(rep.Notes, fmt.Sprintf("impact: no snapshot of the base %s in the store and no --base-bundle: every module is measured",
-				impact.Short(commit)))
-			return nil, nil
-		}
-	}
 	changes, err := change.ReadChanges(opts.Root, base.Commit)
 	if err != nil {
-		if base != opts.BaseFrom {
-			base.Close()
-		}
 		return nil, err
 	}
 	if !opts.Quiet {
@@ -217,11 +201,7 @@ func whole(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job
 	mr.Impact.Fallback = why
 	mr.Note = joinNotes(mr.Note, "impact: whole module: "+why)
 	mr.Action = ActionRan
-	l, _ := Lookup(j.env.Module.Lang)
-	var err error
-	if j.plan, j.env, err = planModule(l, j.env); err != nil {
-		return err
-	}
+	j.plan = invocationPlan(j.inv, j.env.Level)
 	return run(ctx, s, tree, opts, j, mr, stderr)
 }
 
@@ -347,7 +327,7 @@ func runSelected(tree *Tree, opts Options, j *job, mr *ModuleReport, stderr io.W
 	if err := os.MkdirAll(j.env.Out, 0o777); err != nil { // as run does: a plan without Prepare writes there too
 		return outcome{}, nil, "", err
 	}
-	if err := prepareRun(tree, opts, j, mr); err != nil {
+	if err := prepareRun(j); err != nil {
 		return outcome{}, nil, "", err
 	}
 	out := stderr

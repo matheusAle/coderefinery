@@ -2,8 +2,7 @@ package measure
 
 // The runner families of a measure call (docs/design-monorepo.md §5,
 // §13.6): one plan per family, built from the call's invocation. A family
-// plan is a Plan, the same contract the module path's language plans fill
-// (plan.go), in four parts:
+// plan is a Plan (plan.go), in four parts:
 //
 //   - Check: building the plan probes the tools and plugins the run needs; a
 //     missing one is Plan.Hint, the one-line install hint (exit 2, nothing
@@ -20,9 +19,8 @@ package measure
 //     Plan.LoadResults, or the default reader, rebases ids onto the root.
 //
 // The readers (Plan.Coverage, Plan.Footprints) and the input-hash parts
-// (Plan.Toolchain, Plan.Inputs) complete it. The builders are the module
-// path's (plan_*.go, internal/testrun): one implementation until R1
-// deletes the default commands.
+// (Plan.Toolchain, Plan.Inputs) complete it, built with the readers and
+// flag builders of plan_*.go and internal/testrun.
 
 import (
 	"os"
@@ -37,7 +35,7 @@ import (
 )
 
 // CommandLang is the language of an opaque command's module
-// (design-monorepo §11.1), and of the module path's config measure.test-command one.
+// (design-monorepo §11.1).
 const CommandLang = runner.Opaque
 
 // Family builds one runner family's plan for a call. inv.Argv reaches it
@@ -53,6 +51,19 @@ var families = map[string]Family{
 	"go test": goTestPlan, "kaocha": kaochaPlan,
 	"mvn": javaWrapPlan, "gradle": javaWrapPlan,
 	"cargo test": rustWrapPlan, "cargo nextest": rustWrapPlan,
+}
+
+// invocationPlan is the plan of inv at level with the mutant command of
+// its family (callMutate): what a job runs.
+func invocationPlan(inv runner.Invocation, level Level) *Plan {
+	p := familyPlan(inv, level, runner.Selection{})
+	if p.Hint == "" {
+		p.Mutate = callMutate(inv)
+		if level.PerTest && p.Footprints == nil && p.Missing[store.Footprints] == "" && p.Note == "" {
+			p.Note = "no per-test footprints for " + inv.Runner.Name + " yet: level 0 data only"
+		}
+	}
+	return p
 }
 
 // familyPlan is the plan of inv's runner family at level, narrowed to sel.
@@ -139,37 +150,30 @@ func projectRel(inv runner.Invocation) string {
 	return rel
 }
 
-// callEnv is the Env the module path's readers take for a call's
-// invocation (loadResults: ids rebased from the project dir).
+// callEnv is the Env the readers take for a call's invocation
+// (loadResults: ids rebased from the project dir).
 func callEnv(inv runner.Invocation, level Level) Env {
 	return Env{Root: inv.Root, Module: Module{Lang: inv.Runner.Lang, Dir: inv.Dir, Rel: projectRel(inv)},
 		Out: filepath.Dir(inv.Results), Level: level}
 }
 
 // opaquePlan runs a command no family wraps as given, with the env
-// contract (design-monorepo §5.4): no footprints, no trimming.
+// contract (design-monorepo §5.4): its variables added to the command's
+// env, the coverage it wrote to the coverage dir read back
+// (LoadCoverageDir); no footprints, no trimming.
 func opaquePlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
-	p := contractPlan(Step{Argv: inv.Argv}, inv.Root, projectRel(inv), inv.Results, inv.CoverageDir, level, sel.Tests)
-	if level.PerTest {
-		p.Note = "an opaque command has no per-test footprints: level 0 data only"
-	}
-	return p
-}
-
-// contractPlan is the plan of a command that follows the env contract:
-// run is the command (an argv, or the module path's shell command), the
-// contract's variables added to its env; the coverage the command wrote to
-// covDir is read back (LoadCoverageDir). The opaque family and the module
-// path's config measure.test-command share it.
-func contractPlan(run Step, root, rel, results, covDir string, level Level, tests []string) *Plan {
 	contractDir := ""
 	if level.Coverage {
-		contractDir = covDir
+		contractDir = inv.CoverageDir
 	}
-	run.Env = append(run.Env, runner.Contract(results, contractDir, tests)...)
-	p := &Plan{Steps: []Step{run}, Results: results, Prepare: func() error { return os.MkdirAll(covDir, 0o777) }}
+	run := Step{Argv: inv.Argv, Env: runner.Contract(inv.Results, contractDir, sel.Tests)}
+	p := &Plan{Steps: []Step{run}, Results: inv.Results, Prepare: func() error { return os.MkdirAll(inv.CoverageDir, 0o777) }}
 	if level.Coverage {
-		p.Coverage = func() (*Coverage, error) { return LoadCoverageDir(root, rel, covDir) }
+		root, rel, dir := inv.Root, projectRel(inv), inv.CoverageDir
+		p.Coverage = func() (*Coverage, error) { return LoadCoverageDir(root, rel, dir) }
+	}
+	if level.PerTest {
+		p.Note = "an opaque command has no per-test footprints: level 0 data only"
 	}
 	return p
 }

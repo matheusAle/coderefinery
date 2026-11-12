@@ -1,9 +1,11 @@
 package mutate
 
 import (
+	"context"
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -70,3 +72,11 @@ func needReader(t *testing.T, language string) {
 }
 
 const addSource = "def add(a, b):\n    if a > 0:\n        return a + b\n    return a + b\n"
+
+// runnerFunc is a Runner from a function.
+type runnerFunc func(Command, string, time.Duration) CommandResult
+
+func (f runnerFunc) Run(_ context.Context, c Command, cwd string, t time.Duration) CommandResult {
+	return f(c, cwd, t)
+}
+func (f runnerFunc) IsVerbose() bool { return false }

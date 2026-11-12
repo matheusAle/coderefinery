@@ -1,10 +1,8 @@
 package measure
 
-// The Java plan: Maven with Surefire's JUnit files and JaCoCo (the
-// project's own prepare-agent reused when it binds one: bug 3 of
-// docs/design-cli.md §6), and with --per-test the JUnit Platform listener
-// of docs/design-footprints.md §6d on the same run. Gradle runs `gradle test
-// jacocoTestReport` at level 0; it has no per-test collector yet.
+// The JVM pieces the mvn and gradle families use (wrap_jvm.go): the
+// toolchain line, the parent POMs a module's runs depend on, and the
+// JaCoCo XML reader (lines, branch counts, method counters).
 
 import (
 	"encoding/xml"
@@ -18,55 +16,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/testplan"
-	"github.com/matheusAle/coderefinery/internal/testrun"
 )
-
-func init() { Register(java{}) }
-
-type java struct{}
-
-func (java) Name() string { return "java" }
-
-func (java) Markers() []string { return []string{"pom.xml", "build.gradle", "build.gradle.kts"} }
-
-func (java) Plan(env Env) (*Plan, error) {
-	dir := env.Module.Dir
-	mp := testrun.PlanModule(env.Root, "java", dir, env.Module.Files, env.Out, env.Level.Coverage, env.Level.PerTest)
-	p := fromTestrun(env, mp)
-	if p.Hint != "" {
-		return p, nil
-	}
-	p.Toolchain = javaToolchain()
-	p.Inputs = parentPOMs(env.Root, dir)
-	if p.Tool == "surefire" {
-		// narrowed to the covering tests' classes (-Dtest), as the impact run is
-		p.Mutate = &MutateCommand{Tool: "surefire", ReportDir: filepath.Join("target", "surefire-reports"), Selects: true,
-			Command: func(_, _ string, tests []string) testplan.Command {
-				argv := []string{"mvn", "-q", "test", "-Dsurefire.skipAfterFailureCount=0", "-Djacoco.skip=true"}
-				return testplan.Command{Argv: append(argv, testplan.JavaTestArgs(tests)...)}
-			}}
-	} else {
-		gradle := "gradle"
-		if fileExists(filepath.Join(dir, "gradlew")) {
-			gradle = "./gradlew"
-		}
-		// cleanTest: the test task runs even when Gradle thinks it is up to date
-		p.Mutate = &MutateCommand{Tool: "gradle", ReportDir: filepath.Join("build", "test-results", "test"),
-			Command: func(string, string, []string) testplan.Command {
-				return testplan.Command{Argv: []string{gradle, "cleanTest", "test", "--continue"}}
-			}}
-		gradleLevel0(p, env.Level)
-	}
-	if env.Level.Coverage && mp.Coverage != "" {
-		report, files := mp.Coverage, env.Module.sources()
-		p.Coverage = func() (*Coverage, error) { return LoadJacocoXML(report, env.Root, files) }
-	}
-	if p.Footprints != nil && p.Tool == "surefire" {
-		p.Select = func(keys, files []string) { javaSelect(p, keys, files) }
-	}
-	return p, nil
-}
 
 // javaToolchain is `java -version`'s first line.
 func javaToolchain() string {

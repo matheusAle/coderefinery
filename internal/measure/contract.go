@@ -1,10 +1,8 @@
 package measure
 
-// The command plan of the module path: config measure.test-command (a
-// module's own steps replaced by a shell command in its dir, until R1
-// deletes the key), and the readers of the env contract an opaque call's
-// command follows too (family.go contractPlan). The command writes JUnit
-// XML or go test -json to $CODEREFINERY_RESULTS and may write coverage to
+// The readers of the env contract an opaque call's command follows
+// (family.go opaquePlan): the command writes JUnit XML or go test -json to
+// $CODEREFINERY_RESULTS and may write coverage to
 // $CODEREFINERY_COVERAGE_DIR: coverage.json (coverage.py), coverage.out (a
 // Go coverprofile) or lcov.info (any LCOV tool).
 
@@ -21,23 +19,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/testplan"
 )
-
-// commandPlan runs shell in env.Module.Dir (no per-test footprints).
-func commandPlan(env Env, shell string) *Plan {
-	p := contractPlan(Step{Shell: shell}, env.Root, env.Module.Rel, filepath.Join(env.Out, "results"),
-		filepath.Join(env.Out, "coverage"), env.Level, nil)
-	p.Toolchain = "sh -c " + shell
-	if env.Level.PerTest {
-		p.Note = "no per-test footprints with a test command"
-	}
-	p.Mutate = &MutateCommand{Command: func(_, results string, _ []string) testplan.Command {
-		return testplan.Command{Shell: shell, Env: runner.Contract(results, "", nil)}
-	}}
-	return p
-}
 
 // LoadCoverageDir reads every report a command wrote to dir. Report paths
 // are made repo-relative: absolute ones below root, relative ones from the

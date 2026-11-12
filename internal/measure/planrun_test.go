@@ -1,6 +1,6 @@
 package measure
 
-// A minimal run of one language plan, the way measure runs it (prepare,
+// A minimal run of one plan, the way measure runs it (prepare,
 // steps in the module dir, collect, results, coverage, footprints), so each
 // plan is tested end to end on a fixture without the store.
 
@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
@@ -87,53 +86,6 @@ func copyProject(t *testing.T, src, dst string, linked ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-// moduleFiles is the module's source files of lang (build output and
-// dependencies left out), absolute and sorted.
-func moduleFiles(dir, lang string) []string {
-	var out []string
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if p != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "target") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if discover.LanguageOf(p) == lang && !discover.IsTestFile(p) {
-			out = append(out, p)
-		}
-		return nil
-	})
-	sort.Strings(out)
-	return out
-}
-
-// planEnv is the Env of the module at rel under root.
-func planEnv(root, lang, rel string, level Level) Env {
-	root = discover.Resolve(root)
-	dir := filepath.Join(root, filepath.FromSlash(rel))
-	if rel == "." {
-		dir = root
-	}
-	return Env{Root: root, Out: filepath.Join(root, ".coderefinery", "work", "raw", filepath.FromSlash(Slug(lang, rel))),
-		Module: Module{Lang: lang, Dir: dir, Rel: rel, Files: moduleFiles(dir, lang)}, Level: level}
-}
-
-// runPlan builds and runs a plan; a Hint skips the test (missing toolchain).
-func runPlan(t *testing.T, l Language, env Env) planRun {
-	t.Helper()
-	p, err := l.Plan(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Hint != "" {
-		t.Skipf("%s toolchain not available: %s", l.Name(), p.Hint)
-	}
-	return runBuiltPlan(t, p, env)
 }
 
 // runBuiltPlan runs a plan the way measure does (prepare, steps in the

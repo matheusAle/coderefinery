@@ -1,9 +1,9 @@
 package testrun
 
-// The JS/TS run pieces the default plan (nodePlan, jsCollector) and the
-// wrapping of a user's command (internal/measure/wrap_javascript.go) share:
-// coverage flags, how coderefinery's own ignore pattern and the per-test
-// hook reach a Jest run, and the Vitest per-test hook's generated files.
+// The JS/TS run pieces of a wrapped user command
+// (internal/measure/wrap_javascript.go): coverage flags, how coderefinery's
+// own ignore pattern and the per-test hook reach a Jest run, and the
+// Vitest per-test hook's generated files.
 
 import (
 	"encoding/json"

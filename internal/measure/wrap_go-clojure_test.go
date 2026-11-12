@@ -87,7 +87,7 @@ func TestWrapGoTestPerTestInstallsTheExecWrapper(t *testing.T) {
 	}
 	// smoke: without coverage the footprint hook has nothing to read, so no -exec
 	_, noCov, _ := wrapInvocation(t, "go test ./...", "/repo", "/repo", out, runner.Level{PerTest: true}, runner.Selection{})
-	eq(t, "per-test needs coverage, as the default plan", noCov, []string{"go", "test", "./...", "-json", "-count=1"})
+	eq(t, "per-test needs coverage", noCov, []string{"go", "test", "./...", "-json", "-count=1"})
 }
 
 func TestWrapKaochaAppendsThePluginsAfterTheUsersArguments(t *testing.T) {

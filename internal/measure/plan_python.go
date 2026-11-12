@@ -1,16 +1,14 @@
 package measure
 
-// The Python plan, the reference implementation of Language (adapted from
-// internal/testrun's pythonPlan): pytest with a JUnit reporter, coverage.py
-// with branch arcs through pytest-cov (else `coverage run -m pytest`), and
-// with --per-test the footprint collector of docs/design-footprints.md §6 on
-// the same run (per-test contexts, the direct-target plugin, the helper).
+// The Python pieces the pytest family uses (wrap_python.go): the
+// interpreter probe's versions, the source roots (one --cov each), the
+// pytest-cov, JUnit and plugin arguments, and the coverage.py JSON reader
+// (branch arcs as units).
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -18,17 +16,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testplan"
 )
-
-func init() { Register(python{}) }
-
-type python struct{}
-
-func (python) Name() string { return "python" }
-
-func (python) Markers() []string { return testplan.Markers["python"] }
 
 // pythonProbe prints the interpreter's version and the versions of the
 // packages the plan needs; a package that does not import is absent.
@@ -51,17 +39,6 @@ for mod, dist in (("pytest", "pytest"), ("coverage", "coverage"), ("pytest_cov",
     out[mod] = v
 print(json.dumps(out))
 `
-
-// pythonVersions is what pythonProbe found; ok is false when py did not run.
-func pythonVersions(py, dir string) (map[string]string, bool) {
-	cmd := exec.Command(py, "-c", pythonProbe)
-	cmd.Dir = dir
-	raw, err := cmd.Output()
-	if err != nil {
-		return nil, false
-	}
-	return parseProbe(raw)
-}
 
 // parseProbe reads pythonProbe's output.
 func parseProbe(raw []byte) (map[string]string, bool) {
@@ -139,83 +116,6 @@ func PythonSourceRoots(dir string, files []string) []string {
 	return roots
 }
 
-func (python) Plan(env Env) (*Plan, error) {
-	dir := env.Module.Dir
-	py := testplan.ProjectInterpreter(dir, env.Root)
-	p := &Plan{Tool: "pytest", Results: filepath.Join(env.Out, "results.xml")}
-	versions, ran := pythonVersions(py, dir)
-	if !ran {
-		p.Hint = fmt.Sprintf("cannot run %s: install Python 3 or create the project's .venv", py)
-		return p, nil
-	}
-	p.Toolchain = pythonToolchain(py, versions)
-	if _, ok := versions["pytest"]; !ok {
-		if testplan.UsesPytest(dir) {
-			p.Hint = fmt.Sprintf("pytest is not installed for %s: run %s -m pip install pytest", py, py)
-		} else {
-			p.Hint = "unittest has no JUnit reporter: install pytest (it runs unittest suites) or pass --test-command"
-		}
-		return p, nil
-	}
-	reporter := pytestReporter(p.Results, env.Root)
-	p.Mutate = pythonMutate(py, env.Module.Rel, env.Root)
-	if !env.Level.Coverage {
-		p.Steps = []Step{{Argv: append([]string{py, "-m", "pytest"}, reporter...)}}
-		return p, nil
-	}
-	covVersion, hasCoverage := versions["coverage"]
-	if !hasCoverage {
-		p.Hint = fmt.Sprintf("coverage is not installed for %s: run %s -m pip install coverage", py, py)
-		return p, nil
-	}
-	if !versionAtLeast(covVersion, 5, 0) {
-		pythonWithoutJSON(p, env, py, covVersion, reporter)
-		return p, nil
-	}
-	covDir := filepath.Join(env.Out, "coverage")
-	data := filepath.Join(covDir, ".coverage")
-	jsonRep := filepath.Join(covDir, "coverage.json")
-	roots := PythonSourceRoots(dir, env.Module.sources())
-	pluginVersion, hasPlugin := versions["pytest_cov"]
-	// --cov-context needs coverage.py 5.0 and pytest-cov 2.8; older ones reject it
-	contexts := hasPlugin && versionAtLeast(covVersion, 5, 0) && versionAtLeast(pluginVersion, 2, 8)
-	if hasPlugin {
-		args := append([]string{py, "-m", "pytest"}, pytestCov(roots, contexts)...)
-		args = append(append(args, "--cov-report="), reporter...)
-		p.Steps = []Step{{Argv: args, Env: []string{"COVERAGE_FILE=" + data}}}
-	} else {
-		run := coverageStep(covVersion, data, []string{py, "-m", "coverage", "run", "--branch"})
-		if len(roots) > 0 {
-			run.Argv = append(run.Argv, "--source="+strings.Join(roots, ","))
-		}
-		run.Argv = append(append(run.Argv, "-m", "pytest"), reporter...)
-		p.Steps = []Step{run}
-	}
-	jsonStep := coverageStep(covVersion, data, []string{py, "-m", "coverage", "json", "--show-contexts"})
-	jsonStep.Argv, jsonStep.Optional = append(jsonStep.Argv, "-o", jsonRep), true
-	p.Steps = append(p.Steps, jsonStep)
-	prefix := modulePrefix(env.Module.Rel)
-	p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(jsonRep, prefix) }
-	p.Prepare = func() error { return os.MkdirAll(covDir, 0o777) }
-	if env.Level.PerTest {
-		pythonFootprints(p, env, py, data, jsonRep, contexts)
-	}
-	return p, nil
-}
-
-// pythonWithoutJSON is the plan under coverage.py < 5.0, which has no
-// `coverage json` (and no per-test contexts): the plain pytest run, its
-// results stored, coverage (and at --per-test footprints) Missing with
-// the upgrade line. The Python tiers of docs/design-footprints.md §6:
-// degrade, never fail the module.
-func pythonWithoutJSON(p *Plan, env Env, py, version string, reporter []string) {
-	p.Steps = []Step{{Argv: append([]string{py, "-m", "pytest"}, reporter...)}}
-	p.missing(store.Coverage, fmt.Sprintf("coverage.py %s has no `coverage json` (5.0+ does): run %s -m pip install -U coverage pytest-cov", version, py))
-	if env.Level.PerTest {
-		p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(py).Error())
-	}
-}
-
 // pytestReporter makes pytest write xunit1 JUnit (node ids) to results,
 // cancels a fail-fast -x in addopts and leaves the store under root out of
 // collection.
@@ -259,45 +159,6 @@ func coverageStep(version, data string, argv []string) Step {
 		return Step{Argv: argv, Env: []string{"COVERAGE_FILE=" + data}}
 	}
 	return Step{Argv: append(argv, "--data-file="+data)}
-}
-
-// pythonFootprints adds the collector to the run: the direct-target plugin
-// and the C tracer on pytest, then the helper reading the per-test contexts
-// out of the data file. Without contexts the module keeps level 0 data and
-// Footprints says what to install.
-func pythonFootprints(p *Plan, env Env, py, data, jsonRep string, contexts bool) {
-	if !contexts {
-		p.Footprints = func() (*footprint.Doc, error) { return nil, footprint.PythonNoContexts(py) }
-		return
-	}
-	files := footprint.NewPythonFiles(env.Out)
-	p.Select = func(keys, tests []string) { pythonSelect(p, env, files.Dir, keys, tests) }
-	run := &p.Steps[0]
-	run.Argv = append(run.Argv, pytestPlugins(footprint.PythonPlugin)...)
-	run.Env = append(run.Env, files.Env(os.Getenv("PYTHONPATH"))...)
-	p.Steps = append(p.Steps, Step{Argv: []string{py, "-I", files.Helper, data, env.Module.Dir, files.Contexts}, Optional: true})
-	prepare := p.Prepare
-	p.Prepare = func() error {
-		if err := prepare(); err != nil {
-			return err
-		}
-		return files.Install()
-	}
-	p.Footprints = func() (*footprint.Doc, error) {
-		return footprint.BuildPython(env.Root, env.Module.Dir, jsonRep, py, files)
-	}
-}
-
-// pythonMutate runs pytest with the reporter, narrowed to node ids.
-func pythonMutate(py, rel, root string) *MutateCommand {
-	prefix := modulePrefix(rel)
-	return &MutateCommand{Tool: "pytest", Selects: true, Command: func(_, results string, tests []string) testplan.Command {
-		argv := append([]string{py, "-m", "pytest"}, pytestReporter(results, root)...)
-		for _, t := range tests {
-			argv = append(argv, strings.TrimPrefix(t, prefix))
-		}
-		return testplan.Command{Argv: argv}
-	}}
 }
 
 // modulePrefix is the repo-relative prefix of a module's paths ("" at the root).

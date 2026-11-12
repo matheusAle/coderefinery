@@ -86,9 +86,20 @@ func TestPytestXunit1IDsAreNodeIDs(t *testing.T) {
 	if got := r.Failing(); !reflect.DeepEqual(got, []string{"tests/test_zoo.py::test_error", "tests/test_zoo.py::test_fail"}) {
 		t.Errorf("failing %v", got)
 	}
-	if p, f, s, e := r.Counts(); p != 7 || f != 1 || s != 1 || e != 1 {
-		t.Errorf("counts %d %d %d %d", p, f, s, e)
+	if got, want := statusCounts(r), map[Status]int{Pass: 7, Fail: 1, Skip: 1, Error: 1}; !reflect.DeepEqual(got, want) {
+		t.Errorf("counts %v, want %v", got, want)
 	}
+}
+
+// statusCounts is how many non-parent cases have each status.
+func statusCounts(r *Run) map[Status]int {
+	out := map[Status]int{}
+	for _, c := range r.Cases {
+		if !c.Parent {
+			out[c.Status]++
+		}
+	}
+	return out
 }
 
 func TestPytestXunit2ResolvesTheModuleFromTheClassname(t *testing.T) {
@@ -290,8 +301,8 @@ func TestGoTestsFixtureStream(t *testing.T) {
 	if c := get(t, r, p+"::TestTierRate/gold"); c.Base != p+"::TestTierRate" || c.File != "pricing/pricing_test.go" {
 		t.Errorf("subtest %+v", c)
 	}
-	if pass, _, _, _ := r.Counts(); pass != 8 {
-		t.Errorf("pass %d", pass)
+	if got := statusCounts(r); !reflect.DeepEqual(got, map[Status]int{Pass: 8}) {
+		t.Errorf("counts %v", got)
 	}
 }
 

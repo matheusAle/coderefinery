@@ -16,14 +16,12 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/react"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
 // JSCollector reads the per-test footprints of a Jest or Vitest run: the
 // hooks' files, with each test the hooks could not attribute rerun alone.
-// The default plan (nodeFootprints) and a wrapped user command
-// (internal/measure) build one each.
+// A wrapped Jest or Vitest command (internal/measure) builds one.
 type JSCollector struct {
 	Root, Dir string // the repo root and the run's dir (absolute)
 	Runner    string // jest or vitest
@@ -45,41 +43,6 @@ type JSCollector struct {
 
 // Converter is the V8 converter's argv for the dirs appended (in, out).
 func (c *JSCollector) Converter() []string { return []string{"node", c.Files.Converter(), c.Dir} }
-
-// nodeFootprints adds the collector to a Jest or Vitest plan.
-func nodeFootprints(p *plan, root, runner string) {
-	c := &JSCollector{Root: root, Dir: p.dir, Runner: runner, Files: footprint.NewJSFiles(p.out), Final: p.coverageRep,
-		Results: func() (*testresult.Run, error) { return loadResults(root, p) }}
-	p.cleanup = append(p.cleanup, c.Files.Stale()...)
-	var err error
-	switch runner {
-	case "jest":
-		err = jestCollector(c, p)
-	case "vitest":
-		err = vitestCollector(c, p)
-	default: // mocha: the run goes on, the module just has no footprints
-		p.footprints = func() (*footprint.Doc, error) {
-			return nil, fmt.Errorf("%s has no per-test collector yet (Jest and Vitest have one)", runner)
-		}
-		return
-	}
-	if err != nil {
-		p.hint = "cannot set up per-test footprints: " + err.Error()
-		return
-	}
-	p.footprints = c.Build
-}
-
-// jestCollector: the hook diffs `__coverage__` (babel-plugin-istanbul) per
-// test in the normal run, which jestConfig already pointed at the setup
-// file (a generated config wrapping the user's, or CLI flags).
-func jestCollector(c *JSCollector, p *plan) error {
-	setup := JestSetupFile(c.Files)
-	p.setup(func() error { return c.Files.Install(map[string]string{setup: c.Files.JestSetup()}) })
-	c.Tool = JestFootprintTool(p.dir, c.Root)
-	c.Rerun = append(append(react.NodeBin(p.dir, c.Root, "jest"), JestRerunArgs...), p.jest.hookArgs()...)
-	return nil
-}
 
 // JestFootprintTool names the Jest per-test collector of dir.
 func JestFootprintTool(dir, root string) string {
@@ -106,33 +69,6 @@ func VitestRerunArgs(v8 bool) []string {
 		return []string{"--coverage.enabled=false"}
 	}
 	return append(append([]string(nil), vitestIstanbul...), "--coverage.reporter=json")
-}
-
-// vitestCollector: with @vitest/coverage-istanbul the hook diffs
-// `__VITEST_COVERAGE__` in the run itself (Vitest started on the generated
-// config); with coverage-v8 only, the normal run stays as is and a second
-// run takes V8 precise coverage per test (it would starve Vitest's own
-// report), converted by the project's ast-v8-to-istanbul (VitestPerTest).
-func vitestCollector(c *JSCollector, p *plan) error {
-	v8, version, err := VitestPerTest(p.dir, c.Root)
-	if err != nil {
-		return err
-	}
-	c.V8, c.Tool = v8, VitestFootprintTool(version, v8)
-	config, write := VitestHookFiles(c.Files, p.dir, react.VitestUserConfig(p.dir), v8)
-	p.setup(func() error { return c.Files.Install(write) })
-	bin := append(react.NodeBin(p.dir, c.Root, "vitest"), "run", "--config", config, "--root", p.dir)
-	c.Rerun = append(append([]string(nil), bin...), VitestRerunArgs(v8)...)
-	if v8 {
-		p.steps = append(p.steps,
-			step{argv: append(append([]string(nil), c.Rerun...), "--reporter=dot"), env: []string{"CI=true"}, optional: true},
-			step{argv: append(c.Converter(), c.Files.Raw, c.Files.Converted), optional: true})
-		return nil
-	}
-	run := &p.steps[0]
-	reporter, _ := NodeReporter("vitest", p.results)
-	run.argv = append(append(append([]string(nil), bin...), reporter...), VitestIstanbulArgs(p.covDir())...)
-	return nil
 }
 
 // Build reads the hooks' files, reruns alone each test the hooks could not
