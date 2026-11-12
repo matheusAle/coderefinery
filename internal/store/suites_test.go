@@ -129,7 +129,7 @@ func TestMigrationFiveAddsSuites(t *testing.T) {
 }
 
 // A bundle an older coderefinery exported is a single-snapshot store of its
-// schema; opened by this build (measure --base-bundle, diff), it migrates
+// schema; opened by this build (measure --store on a gunzipped bundle), it migrates
 // and reads as one suite "test" per module.
 func TestOldBundleReadsAsOneSuiteTestPerModule(t *testing.T) {
 	ctx := context.Background()

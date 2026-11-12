@@ -13,7 +13,7 @@ import (
 // NotJudged is a section a command could not judge (§2.5): the measure
 // layers it needed and did not find (or found stale), and the one-line
 // reason printed in text and stored in the not_judged table. A section
-// that is not judged never counts as clean in diff, and gates.require
+// that is not judged never counts as clean in a gate, and gates.require
 // turns it into ExitNotJudged.
 type NotJudged struct {
 	Layer   findings.Layer `json:"layer"`   // assay or refine

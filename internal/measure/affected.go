@@ -79,15 +79,9 @@ func openAffected(opts *Options, rep *Report, stderr io.Writer) (*impactMode, er
 	return &impactMode{base: base, changes: changes}, nil
 }
 
-// wholeNote is the note of a job that runs whole instead of a selection:
-// why ("" = the base never measured it).
-func wholeNote(j *job, why string) string {
-	if j.call == nil {
-		if why == "" {
-			return "impact: the base snapshot never measured this module: it runs whole"
-		}
-		return "impact: whole module: " + why
-	}
+// wholeNote is the note of a call whose suite runs whole instead of a
+// selection: why ("" = the baseline never measured the suite).
+func wholeNote(why string) string {
 	if why == "" {
 		why = "the baseline has no run of this suite"
 	}
@@ -245,7 +239,7 @@ func (im *impactMode) rootChange(opts Options) string {
 }
 
 // commandOf is the command sha256 a call's run options hold ("" when they
-// hold none: a run of diff's module path).
+// hold none: a run stored before measure took calls).
 func commandOf(options string) string {
 	var o struct {
 		Command string `json:"command"`

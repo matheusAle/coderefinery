@@ -30,7 +30,7 @@ const decideUsage = `Usage: coderefinery decide accept KEY... --why TEXT [--who 
 Record a human decision about a finding in .coderefinery/decisions/decisions.jsonl
 (one JSON line per event, committed and reviewed in the pull request like code;
 merge=union). An accepted finding is still reported, marked "accepted (who: why)",
-and never fails a gate (assay, refine, diff); an expired one gates again.
+and never fails a gate (assay, refine, measure --gate); an expired one gates again.
 
 KEY is a finding key (crap:src/cart.py#cart.Cart/total), the 8-character id printed
 next to every finding (or 4+ of its leading digits), or a pattern with * that

@@ -5,8 +5,7 @@
 // Every CLI measure is a call (docs/design-monorepo.md §4, call.go): one
 // (project, suite) and the test command after --, wrapped by its runner's
 // family (family.go), whose plan is the Plan below. Nothing groups files
-// into modules or guesses a command, except diff's module path
-// (diffpath.go), deleted with diff in R3.
+// into modules or guesses a command.
 //
 // # The plan contract
 //

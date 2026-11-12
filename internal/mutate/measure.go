@@ -109,15 +109,13 @@ type Request struct {
 	// Impact mode (measure --base; Changed is set): only functions the
 	// change touches are mutated (Changed reports whether head lines lo..hi
 	// of a file changed since the base). Every other site carries its
-	// outcome from the base's mutants run of the module (BaseMutants in
-	// BaseStore, another store for a bundle; Renames maps its base paths
-	// onto the head): a kill when every killer still exists and none is a
+	// outcome from the baseline's mutants run of the suite (BaseMutants, in
+	// the same store; Renames maps its base paths onto the head): a kill when every killer still exists and none is a
 	// changed test (Changes: in a new or changed test file), a survivor
 	// when no changed test covers it (§3.5). A site of an unchanged
 	// function the base never judged is left out (not judged), so a base
 	// without mutants mutates the changed functions only.
 	Changed     func(path string, lo, hi int) bool
-	BaseStore   *store.Store
 	BaseMutants int64
 	Renames     map[string]string
 	Changes     map[string]bool
@@ -385,29 +383,22 @@ func formRanks(fs []store.Func) []int {
 // loadPrevious reads the previous mutants run of the module's suite (any
 // other key).
 func (e *engine) loadPrevious() error {
-	src, runID := e.s, e.req.BaseMutants
+	runID := e.req.BaseMutants
 	switch {
 	case e.req.Changed != nil && runID == 0:
 		return nil // impact mode, the base has no mutants: nothing carries
-	case e.req.Changed != nil:
-		src = e.req.BaseStore
-	default:
+	case e.req.Changed == nil:
 		run, ok, err := e.s.LatestRun(e.ctx, e.req.Key.Module, e.req.Key.Suite, store.Mutants)
 		if err != nil || !ok {
 			return err
 		}
 		runID = run.ID
 	}
-	ms, err := src.Mutants(e.ctx, runID)
+	ms, err := e.s.Mutants(e.ctx, runID)
 	if err != nil {
 		return err
 	}
-	if src != e.s { // ids of another store mean nothing here
-		for i := range ms {
-			ms[i].ID = 0
-		}
-	}
-	funcs, err := src.MutantFuncs(e.ctx, runID)
+	funcs, err := e.s.MutantFuncs(e.ctx, runID)
 	if err != nil {
 		return err
 	}
@@ -416,7 +407,7 @@ func (e *engine) loadPrevious() error {
 		if _, done := ranks[f.ID]; done {
 			continue
 		}
-		all, err := src.Funcs(e.ctx, f.FileVersion)
+		all, err := e.s.Funcs(e.ctx, f.FileVersion)
 		if err != nil {
 			return err
 		}

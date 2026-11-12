@@ -106,36 +106,6 @@ func TestReadTreeKeysARootGitIgnoresOnItsContent(t *testing.T) {
 	}
 }
 
-func TestInputHashChangesWithModuleFilesInputsAndToolchainOnly(t *testing.T) {
-	root := t.TempDir()
-	testutil.WriteFile(t, filepath.Join(root, "a", "x.py"), "X = 1\n")
-	testutil.WriteFile(t, filepath.Join(root, "b", "y.py"), "Y = 1\n")
-	testutil.WriteFile(t, filepath.Join(root, "uv.lock"), "v1")
-	m := Module{Lang: "python", Dir: filepath.Join(root, "a"), Rel: "a"}
-	p := &Plan{Tool: "pytest", Toolchain: "python 3.12"}
-	hash := func() string {
-		tree, err := ReadTree(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return tree.InputHash(m, p, []string{"uv.lock", "absent.lock"})
-	}
-	base := hash()
-	testutil.WriteFile(t, filepath.Join(root, "b", "y.py"), "Y = 2\n")
-	if hash() != base {
-		t.Fatal("another module's file changed a's hash")
-	}
-	testutil.WriteFile(t, filepath.Join(root, "uv.lock"), "v2")
-	lock := hash()
-	if lock == base {
-		t.Fatal("a root input did not change the hash")
-	}
-	p.Toolchain = "python 3.13"
-	if hash() == lock {
-		t.Fatal("the toolchain did not change the hash")
-	}
-}
-
 func TestExcludedMatchesPrefixesAndGlobs(t *testing.T) {
 	for _, c := range []struct {
 		rel  string

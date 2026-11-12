@@ -3,8 +3,7 @@
 // .coderefinery/history/<YYYY-MM>.jsonl (text first, through
 // internal/store, which indexes it), and `coderefinery history` folds the
 // lines into one row per snapshot (commit, tree), newest first. measure
-// without --record, assay and refine write nothing; the diff still
-// appends its own line (R3 removes that).
+// without --record, assay and refine write nothing.
 //
 // A line carries the suite's own numbers as metrics and the repository's
 // as totals. Lines of schema 1 (totals only) still fold.
@@ -28,7 +27,6 @@ const (
 	Record = "record" // `measure --record`: schema 2, one line per (commit, project, suite)
 	Assay  = "assay"
 	Refine = "refine"
-	Diff   = "diff"
 )
 
 // Totals beyond store's indexed keys: the finding kinds without a §4.1 name.
@@ -90,45 +88,6 @@ func Counts(fs []findings.Finding, judged map[findings.Kind]bool) map[string]flo
 		out[TotalKey(f.Kind)]++
 	}
 	return out
-}
-
-// Entry is one run to record.
-type Entry struct {
-	Event    string
-	Commit   string // "" outside git
-	Tree     string
-	Snapshot int64 // its measured layers become the line's layers (0: none)
-	Totals   map[string]float64
-	Tool     string // coderefinery version
-}
-
-// Append writes e's line: layers from the snapshot's runs, the current
-// branch from git (none when detached or outside git).
-func Append(ctx context.Context, s *store.Store, e Entry) error {
-	layers, err := layersOf(ctx, s, e.Snapshot)
-	if err != nil {
-		return err
-	}
-	return s.AppendHistory(ctx, store.HistoryLine{Commit: e.Commit, Tree: e.Tree, Branch: branch(s.Root()), Event: e.Event,
-		Tool: e.Tool, Layers: layers, Totals: e.Totals})
-}
-
-func layersOf(ctx context.Context, s *store.Store, snap int64) ([]string, error) {
-	if snap == 0 {
-		return nil, nil
-	}
-	runs, err := s.Runs(ctx, snap)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, r := range runs {
-		if !slices.Contains(out, string(r.Key.Layer)) {
-			out = append(out, string(r.Key.Layer))
-		}
-	}
-	sort.Strings(out)
-	return out, nil
 }
 
 func branch(root string) string {

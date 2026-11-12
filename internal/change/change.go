@@ -2,7 +2,7 @@
 // what changed between the base commit and the working tree, read from git
 // (`git diff -M -U0` plus the untracked files), as per-file hunks,
 // head-side changed lines, a base→head line map and the rename map. The
-// ratchet (internal/diff) reads it to tell changed code apart; impact
+// gates (internal/gate) read it to tell changed code apart; impact
 // selection (internal/impact) to pick the tests a change can affect and to
 // carry the others' footprints onto the head.
 package change

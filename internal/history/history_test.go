@@ -104,9 +104,9 @@ When              Commit        crap_over  Change
 	eq(t, "empty", b.String(), "history: no runs recorded yet (measure --record adds a line)\n")
 }
 
-// Append writes the line text first with the tool and the snapshot's
-// layers; it survives deleting the database (schema 3 keeps the tool).
-func TestAppendWritesToolAndLayersAndReimports(t *testing.T) {
+// Recorded writes the line text first with the tool and the suite; it
+// survives deleting the database (schema 3 keeps the tool).
+func TestRecordedWritesToolAndSuiteAndReimports(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	now := func() time.Time { return time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC) }
 	s, err := store.Open(ctx, root, store.Options{Tool: "vtest", Now: now})
@@ -120,16 +120,12 @@ func TestAppendWritesToolAndLayersAndReimports(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Append(ctx, s, Entry{Event: Assay, Commit: "c1", Tree: "tree1", Snapshot: snap.ID, Totals: map[string]float64{"crap_over": 2}, Tool: "v9"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := Recorded(ctx, s, Recording{Snapshot: snap, Project: "apps/web", Suite: "dom", Kind: "unit", Tool: "v9"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 	raw, _ := os.ReadFile(filepath.Join(store.Dir(root), "history", "2026-11.jsonl"))
-	eq(t, "text", string(raw), `{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"assay","tool":"v9","layers":[],"totals":{"crap_over":2}}
-{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
+	eq(t, "text", string(raw), `{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
 `)
 	if err := os.Remove(store.DBPath(root)); err != nil {
 		t.Fatal(err)
@@ -140,12 +136,12 @@ func TestAppendWritesToolAndLayersAndReimports(t *testing.T) {
 	}
 	defer s.Close()
 	lines, err := s.History(ctx)
-	if err != nil || len(lines) != 2 {
+	if err != nil || len(lines) != 1 {
 		t.Fatalf("%v %+v", err, lines)
 	}
-	eq(t, "re-imported", []any{lines[0].Event, lines[0].Tool, lines[0].Totals, lines[1].Event, lines[1].Src, lines[1].Line},
-		[]any{"assay", "v9", map[string]float64{"crap_over": 2}, "record", "history/2026-11.jsonl", 2})
-	eq(t, "the record line's suite", []any{lines[1].Schema, lines[1].Project, lines[1].Suite, lines[1].Kind},
+	eq(t, "re-imported", []any{lines[0].Event, lines[0].Tool, lines[0].Src, lines[0].Line},
+		[]any{"record", "v9", "history/2026-11.jsonl", 1})
+	eq(t, "the record line's suite", []any{lines[0].Schema, lines[0].Project, lines[0].Suite, lines[0].Kind},
 		[]any{2, "apps/web", "dom", "unit"})
 	if !strings.HasPrefix(string(raw), `{"schema":2,`) {
 		t.Fatal("one JSON object per line")

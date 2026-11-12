@@ -7,7 +7,7 @@ import (
 )
 
 // Section is one section of a command's text output (an --only name of
-// assay or refine, a part of diff).
+// assay or refine, a part of the gates block).
 //
 // Conventions every command follows: the first column of a findings table
 // is "ID" (the finding's Short, what `decide` accepts), rows are added

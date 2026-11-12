@@ -14,10 +14,10 @@ import (
 )
 
 // siteFiles is the call's site files with covRun its coverage run (0:
-// none, the project's files only). Diff's module path keeps its module's.
+// none, the project's files only).
 func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun int64) ([]string, error) {
 	out := append([]string(nil), j.env.Module.Files...)
-	if j.call == nil || covRun == 0 || s == nil {
+	if covRun == 0 || s == nil {
 		return out, nil
 	}
 	rows, err := s.Coverage(ctx, covRun)
@@ -54,7 +54,7 @@ func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun
 // plannedSiteFiles is siteFiles for --mutants --plan, which runs nothing:
 // the coverage run is the suite's latest stored one.
 func plannedSiteFiles(ctx context.Context, s *store.Store, opts Options, j *job) ([]string, error) {
-	if j.call == nil || s == nil {
+	if s == nil {
 		return j.env.Module.Files, nil
 	}
 	mod, ok, err := j.findSuite(ctx, s)

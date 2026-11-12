@@ -1,16 +1,13 @@
 // Package testplan holds what a test command is made of: the argument
 // vector a mutation worker runs (Command), the runners' test selectors
-// (selectors.go), and the marker lookup and quoting their builders share.
+// (selectors.go), and the file reading and quoting their builders share.
 // It decides no command: every command is a measure call's (design-monorepo
 // §4.4).
 package testplan
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
-
-	"github.com/matheusAle/coderefinery/internal/discover"
 )
 
 // Command is an argument vector and its extra environment.
@@ -34,27 +31,6 @@ func (c Command) Display() string {
 		quoted[i] = ShellQuote(a)
 	}
 	return prefix + strings.Join(quoted, " ")
-}
-
-// Nearest is runner.nearest: the first dir from start (a file's parent)
-// up to stop that holds marker as a file; "" when none.
-func Nearest(start, marker, stop string) string {
-	current := start
-	if !discover.IsDir(start) {
-		current = filepath.Dir(start)
-	}
-	stop = discover.Resolve(stop)
-	current = discover.Resolve(current)
-	for {
-		if discover.IsFile(filepath.Join(current, marker)) {
-			return current
-		}
-		parent := filepath.Dir(current)
-		if current == stop || parent == current {
-			return ""
-		}
-		current = parent
-	}
 }
 
 // ReadOrEmpty is a file's text, "" when it cannot be read.

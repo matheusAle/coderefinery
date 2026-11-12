@@ -357,7 +357,7 @@ func TestMeasureExitCodes(t *testing.T) {
 		{[]string{"--repeat", "0"}, "coderefinery: --repeat needs an integer ≥ 1, got \"0\"\n"},
 		{[]string{"--mutants=some"}, "coderefinery: --mutants=some: want changed or all\n"},
 		{[]string{"--base", "main", "--changed"}, "coderefinery: unknown flag --changed\n"},
-		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: --base-bundle does not combine with --suite: point --store at the baseline's store\n"},
+		{[]string{"--base-bundle", "x.db.gz"}, "coderefinery: unknown flag --base-bundle\n"},
 		{[]string{"--set", "measure.test-command.svc=make test"},
 			"coderefinery: --set measure.test-command.svc=make test: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)\n"},
 		{[]string{"--set", "store.keep=0"}, "coderefinery: config: store.keep must be ≥ 1, got 0\n"},

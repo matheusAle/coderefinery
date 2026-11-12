@@ -40,10 +40,21 @@ func TestHelpMentionsVersionAndNoArgsIsAUsageError(t *testing.T) {
 }
 
 func TestUnknownCommandNamesItAndExits1(t *testing.T) {
-	for _, cmd := range []string{"--versions", "crap", "dry", "mutate", "test", "tests", "react"} {
+	for _, cmd := range []string{"--versions", "crap", "dry", "mutate", "test", "tests", "react", "diff"} {
 		code, stdout, stderr := runCapture([]string{cmd}, "v1")
 		if code != 1 || stdout != "" || stderr != "coderefinery: unknown command \""+cmd+"\"\n\n"+usage {
 			t.Fatalf("%s: got code=%d stdout=%q stderr=%q", cmd, code, stdout, stderr)
+		}
+	}
+}
+
+// diff is gone (measure --base REF --gate replaced it, design-monorepo
+// §13.1): no alias, whatever its old flags.
+func TestDiffIsAnUnknownCommandWithItsOldFlags(t *testing.T) {
+	for _, args := range [][]string{{"diff", "--base", "main"}, {"diff", "--base-bundle", "base.db.gz", "--no-measure"}, {"diff", "--help"}} {
+		code, stdout, stderr := runCapture(args, "v1")
+		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "coderefinery: unknown command \"diff\"\n") {
+			t.Errorf("%v: got code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
 		}
 	}
 }
@@ -111,10 +122,10 @@ func TestUsageListsTheCommandsAndEachHelpIsDispatched(t *testing.T) {
 			listed = append(listed, f[0])
 		}
 	}
-	if want := []string{"measure", "assay", "refine", "diff", "history", "decide", "export", "update", "version"}; !reflect.DeepEqual(listed, want) {
+	if want := []string{"measure", "assay", "refine", "history", "decide", "export", "update", "version"}; !reflect.DeepEqual(listed, want) {
 		t.Fatalf("usage lists %v, want %v:\n%s", listed, want, usage)
 	}
-	for _, cmd := range []string{"measure", "assay", "refine", "diff", "history", "decide", "export"} {
+	for _, cmd := range []string{"measure", "assay", "refine", "history", "decide", "export"} {
 		code, stdout, _ := runCapture([]string{cmd, "--help"}, "v1")
 		if code != 0 || !strings.HasPrefix(stdout, "Usage: coderefinery "+cmd+" ") {
 			t.Errorf("%s --help: code=%d stdout=%q", cmd, code, stdout[:min(60, len(stdout))])

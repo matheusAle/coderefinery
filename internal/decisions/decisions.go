@@ -12,14 +12,15 @@
 //   - A revoke ends an acceptance; a later accept starts a new one.
 //   - Keys are line-number free (internal/findings), so an acceptance
 //     survives edits around the finding. A renamed file changes the key:
-//     the diff maps base paths to head paths before it asks; the old
+//     the gate maps base paths to head paths before it asks; the old
 //     decision becomes stale and `decide prune` revokes it.
 //   - Stale: an accepted or expired key that matches no current finding of
 //     a kind the current snapshot judged. Kinds not judged are never stale,
 //     so a store that has not run refine never loses refine's decisions.
 //
-// Gates (assay, refine, diff) call Load then Apply: an accepted finding is
-// still reported, with Status findings.Accepted, and never gates.
+// Gates (assay, refine, measure --gate) call Load then Apply: an accepted
+// finding is still reported, with Status findings.Accepted, and never
+// gates.
 package decisions
 
 import (

@@ -42,7 +42,7 @@ func (d *demoStore) cover(t *testing.T, lines ...int) {
 func (d *demoStore) impact(runner Runner, base int64) Request {
 	req := d.request(runner, ModeChanged)
 	req.Changed = func(string, int, int) bool { return false }
-	req.BaseStore, req.BaseMutants = d.s, base
+	req.BaseMutants = base
 	return req
 }
 

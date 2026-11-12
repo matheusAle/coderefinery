@@ -69,7 +69,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Coverage: r.Coverage, Footprints: r.Footprints,
 		Results: r.Results, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
 		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
-		Changed: r.Changed, BaseStore: r.BaseStore, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}
+		Changed: r.Changed, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}
 	if len(r.Lines) > 0 {
 		req.Lines = map[int]bool{}
 		for _, l := range r.Lines {

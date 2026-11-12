@@ -1,10 +1,9 @@
 package main
 
-// Impact against a base outside measure's calls: diff measures the head
-// in impact mode against the base it checked out (its module path, R3),
-// and refine --base scopes its listing to the change. Measure's own
-// impact selection (--base REF --affected) and the equivalence of an
-// --affected run and a full run are in affected_e2e_test.go.
+// refine --base scopes its listing to the change, and the helpers the
+// impact tests share. Measure's impact selection (--base REF --affected)
+// and the equivalence of an --affected run and a full run are in
+// affected_e2e_test.go.
 
 import (
 	"os"
@@ -45,42 +44,6 @@ func dropStore(t *testing.T, root string) {
 		if err := os.Remove(store.DBPath(root) + suffix); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-	}
-}
-
-// TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact:
-// a Python repository whose .venv is untracked (git worktree has only
-// tracked files): diff links it into the base checkout, measures the base
-// there, then measures the head against it in impact mode.
-func TestDiffMeasuresTheBaseInACheckoutWithTheHeadsVenvAndTheHeadByImpact(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs pytest twice")
-	}
-	needsDir("fixtures/python-footprints/.venv")(t)
-	root := copyFixture(t, "python-footprints")
-	testutil.InitRepo(t, root)
-	testutil.WriteFile(t, filepath.Join(root, ".gitignore"), "/.coderefinery/*\n!/.coderefinery/config.json\n.venv\n__pycache__/\n")
-	testutil.Git(t, root, "add", "-A")
-	testutil.Git(t, root, "commit", "-qm", "base")
-	testutil.Git(t, root, "branch", "-M", "main")
-	testutil.Git(t, root, "checkout", "-qb", "change")
-	edit("tests/unit/test_pricing.py", "== 25", "== 25.0")(t, root)
-	testutil.Git(t, root, "commit", "-qam", "change")
-	// the head's per-test call sets the levels diff measures both sides at;
-	// the store has no snapshot of the base, so diff checks it out
-	measureOK(t, root, "--per-test")
-	d := diffRun(t, root, "--base", "main", "--verbose")
-	if d.code != 0 {
-		t.Fatalf("diff exit %d\n%s", d.code, d.stderr)
-	}
-	for _, want := range []string{"measuring the base", "impact: base", "from the checkout", "impact: ran 4 tests, carried 4",
-		filepath.Join("work", "base", ".venv", "bin", "python") + " -m pytest"} {
-		if !strings.Contains(d.stderr, want) {
-			t.Errorf("stderr lacks %q:\n%s", want, d.stderr)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(root, ".coderefinery", "work", "base")); !os.IsNotExist(err) {
-		t.Errorf("the checkout is removed after the diff: %v", err)
 	}
 }
 

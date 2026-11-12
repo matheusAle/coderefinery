@@ -25,9 +25,6 @@ import (
 // ProducerRenders is the renders layer's producer version (§3.3).
 const ProducerRenders = 1
 
-// rendersOptions is the canonical options of a renders run key.
-const rendersOptions = "{}"
-
 // rendersRunners are the runners the profiler hook supports.
 var rendersRunners = map[string]bool{"vitest": true, "jest": true}
 
@@ -82,12 +79,9 @@ func renders(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 }
 
 func rendersModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer) (LayerReport, error) {
-	key := func(module int64) store.RunKey {
-		k := store.RunKey{Module: module, Layer: store.Renders, InputHash: j.hash, Producer: ProducerRenders, Options: rendersOptions}
-		if j.call != nil { // a call's renders run is its suite's (suite name and command in the options)
-			k.Suite, k.Options = j.call.suite, j.opts.footprints
-		}
-		return k
+	key := func(module int64) store.RunKey { // the suite's run (suite name and command in the options)
+		return store.RunKey{Module: module, Suite: j.call.suite, Layer: store.Renders, InputHash: j.hash, Producer: ProducerRenders,
+			Options: j.opts.footprints}
 	}
 	mod, _, err := s.FindModule(ctx, j.env.Module.Rel, j.env.Module.Lang)
 	if err != nil {

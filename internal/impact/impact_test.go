@@ -163,9 +163,9 @@ func seedFixture(t *testing.T, sd seed) *fixture {
 	if err != nil || base == nil {
 		t.Fatalf("locate: %v %v", base, err)
 	}
-	runs, ok := base.Module(".", sd.lang)
+	runs, ok := base.Suite(".", sd.lang, store.DefaultSuite)
 	if !ok || !runs.Has(store.Footprints) || runs.Has(store.Mutants) {
-		t.Fatalf("module runs %+v", runs)
+		t.Fatalf("suite runs %+v", runs)
 	}
 	return &fixture{root: root, commit: commit, lang: sd.lang, s: s, base: base, runs: runs}
 }

@@ -5,7 +5,7 @@
 // a section lacked, and the measure command that would supply it) and the
 // exit-code table with its mapping (Exit).
 //
-// assay, refine, diff and export render through it, so every command
+// assay, refine, measure --gate and export render through it, so every command
 // prints the same table shape, the same not-judged lines and the same JSON
 // envelope, and exits by the same rules. It never reads the store; callers
 // pass findings and not-judged sections in.
@@ -24,7 +24,7 @@ const (
 	ExitOK        = 0 // ok; no unaccepted finding at or over a threshold
 	ExitError     = 1 // usage, config, git or internal error
 	ExitCannot    = 2 // cannot measure: a test or build failed, no results, a tool missing
-	ExitGate      = 3 // gate failed: an unaccepted finding at/over threshold (diff: a regression)
+	ExitGate      = 3 // gate failed: an unaccepted finding at/over threshold (measure --gate: a regression)
 	ExitNotJudged = 4 // a layer listed in gates.require is missing or stale
 )
 

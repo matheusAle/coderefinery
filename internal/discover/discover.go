@@ -25,7 +25,7 @@ var Extensions = map[string]string{
 
 // DependencyDirs are installed dependencies a project keeps untracked
 // (node_modules, Python virtualenvs): linked, never copied, into mutation
-// workers and diff's base checkout (docs/design-cli.md §3.7).
+// workers (docs/design-cli.md §3.7).
 var DependencyDirs = map[string]bool{"node_modules": true, ".venv": true, "venv": true}
 
 // SkipDirs and TestDirs are pruned during the walk (exact names).

@@ -12,7 +12,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testresult"
@@ -48,13 +47,12 @@ func selectivePytest(inv runner.Invocation, level Level, sel runner.Selection) *
 	return p
 }
 
-// impactWithFake measures a base commit on diff's module path at
-// --per-test, commits a change to a() and measures the head in impact mode
-// against the base (headEnv set), the pytest family replaced by
-// selectivePytest. It returns the head's report.
+// impactWithFake measures a base commit with a per-test call, commits a
+// change to a() and measures the head with --base (the base commit)
+// --affected (headEnv set), the pytest family replaced by selectivePytest.
+// It returns the head's report.
 func impactWithFake(t *testing.T, headEnv ...string) *Report {
 	t.Helper()
-	requireTools(t, "python3")
 	withFamily(t, "pytest", selectivePytest)
 	root := discover.Resolve(t.TempDir())
 	testutil.InitRepo(t, root)
@@ -63,35 +61,22 @@ func impactWithFake(t *testing.T, headEnv ...string) *Report {
 	calc := testutil.WriteFile(t, filepath.Join(root, "calc.py"), "def a():\n    return 1\n\ndef b():\n    return 2\n")
 	testutil.Git(t, root, "add", "-A")
 	testutil.Git(t, root, "commit", "-qm", "base")
+	base := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
 	ctx := context.Background()
 	var log strings.Builder
-	opts := Options{Root: root, Config: config.Default(), PerTest: true, Repeat: 1, Verbose: true, Stderr: &log}
+	call := &Call{Project: ".", Suite: "test", Command: []string{"python3", "-m", "pytest"}}
+	opts := Options{Root: root, Config: config.Default(), Call: call, PerTest: true, Repeat: 1, Verbose: true, Stderr: &log}
 	t.Cleanup(func() { t.Log(log.String()) })
-	if base, err := RunDiff(ctx, opts); err != nil || base.Exit != 0 || len(base.Modules) != 1 || len(base.Modules[0].Layers) != 3 {
-		t.Fatalf("base: %v %+v", err, base)
-	}
-	tree, err := ReadTree(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := store.Open(ctx, root, store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
-	if err != nil || !ok {
-		t.Fatalf("the base snapshot: %v", err)
-	}
-	if opts.BaseFrom, err = impact.NewBase(ctx, s, snap, impact.FromStore); err != nil {
-		t.Fatal(err)
+	if rep, err := Run(ctx, opts); err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || len(rep.Modules[0].Layers) != 3 {
+		t.Fatalf("base: %v %+v", err, rep)
 	}
 	testutil.WriteFile(t, calc, "def a():\n    return 1 + 0\n\ndef b():\n    return 2\n")
 	testutil.Git(t, root, "commit", "-qam", "head")
 	for i := 0; i+1 < len(headEnv); i += 2 {
 		t.Setenv(headEnv[i], headEnv[i+1])
 	}
-	head, err := RunDiff(ctx, opts)
+	call.Base, call.Affected = base, true
+	head, err := Run(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +88,12 @@ func impactWithFake(t *testing.T, headEnv ...string) *Report {
 
 // Bug 6: the selected run wrote no footprints; the head snapshot used to
 // keep the selection's results alone (1 of 2 tests) and an error footprints
-// run, with exit 0. The module is measured whole instead.
-func TestImpactMeasuresTheWholeModuleWhenTheSelectedRunLacksALayer(t *testing.T) {
+// run, with exit 0. The suite is measured whole instead.
+func TestAffectedRunsTheWholeSuiteWhenTheSelectedRunLacksALayer(t *testing.T) {
 	head := impactWithFake(t)
 	m := head.Modules[0]
-	if m.Action != ActionRan || !strings.HasPrefix(m.Impact.Fallback, "the selected run stored no footprints: the coverage report maps") {
+	if m.Action != ActionRan || !strings.HasPrefix(m.Impact.Fallback, "the selected run stored no footprints: the coverage report maps") ||
+		!strings.Contains(m.Note, "affected: the suite runs whole: the selected run stored no footprints") {
 		t.Fatalf("action %s fallback %q note %q", m.Action, m.Impact.Fallback, m.Note)
 	}
 	want := []layerRow{{store.Results, store.RunOK, false, false, ""}, {store.Coverage, store.RunOK, false, false, ""},
@@ -127,7 +113,7 @@ func TestImpactFailsWhenTheHeadLacksALayerTheBaseHad(t *testing.T) {
 		t.Fatalf("exit %d lost %v note %q layers %+v", head.Exit, m.Lost, m.Note, layerRows(m))
 	}
 	if m.Tests != (Counts{Pass: 2}) {
-		t.Errorf("smoke: the whole module still ran: %+v", m.Tests)
+		t.Errorf("smoke: the whole suite still ran: %+v", m.Tests)
 	}
 }
 

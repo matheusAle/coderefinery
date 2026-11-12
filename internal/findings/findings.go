@@ -7,10 +7,10 @@
 // the same problem keeps the same key while the code around it is edited.
 // Short is the 8-character id printed next to every finding; `decide`
 // accepts either. Renames (git diff -M mapping base paths to head paths
-// before keys are compared) are the diff's job (Phase 3), not this package's.
+// before keys are compared) are the gate's job (internal/gate), not this package's.
 //
 // The package is stdlib-only and imports nothing internal, so every layer
-// (store, assay, refine, diff, decide, export) can share it.
+// (store, assay, refine, gate, decide, export) can share it.
 package findings
 
 import (
@@ -323,7 +323,7 @@ func Index(fs []Finding) map[Key]Finding {
 // Status is a head finding's classification against the base (§4.4 step 5).
 type Status string
 
-// Statuses. Accepted is set by the diff when a decision covers the key.
+// Statuses. Accepted is set by the gate when a decision covers the key.
 const (
 	New       Status = "new"       // over in head, absent or under in base: a regression
 	Worsened  Status = "worsened"  // over in both, head worse: gates.findings.worsened decides
@@ -331,7 +331,7 @@ const (
 	Unchanged Status = "unchanged" // over in both, same value: old debt
 	Fixed     Status = "fixed"     // over in base, absent or under in head: an improvement
 	Accepted  Status = "accepted"  // covered by an active decision; never gates
-	// NewlyJudged is set by the diff: over in head, in a function the base
+	// NewlyJudged is set by the gate: over in head, in a function the base
 	// never judged for its kind, on a line the change did not touch. Old
 	// code seen for the first time: reported, never gates.
 	NewlyJudged Status = "newly-judged"
@@ -341,7 +341,7 @@ const (
 // It returns "" when neither side is over (nothing to report). Worsened
 // and Improved apply only to valued kinds: a higher or lower head Value.
 // Decisions, sections not judged and mutation-score changes are the
-// diff's (internal/diff).
+// gate's (internal/gate).
 func Classify(base, head *Finding) Status {
 	baseOver := base != nil && base.Over
 	headOver := head != nil && head.Over

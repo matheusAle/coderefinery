@@ -78,7 +78,7 @@ type Input struct {
 	// section judged on one side only blocks (exit 4) only through Require,
 	// and the head's findings in a section the base did not judge are
 	// first-judged: new on a line the change added or edited, newly judged
-	// elsewhere. Without it (diff) such a section blocks and only the head
+	// elsewhere. Without it such a section blocks and only the head
 	// findings in changed code are compared.
 	Lenient bool
 	// Defer says why a new survivor is deferred ("" when it is not): the

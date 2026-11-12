@@ -54,9 +54,8 @@ func (s *Store) VacuumInto(ctx context.Context, path string) error {
 // from which every other snapshot, the runs and file versions only they
 // reached, and the history and decision index (text-first: the project's
 // JSONL files are the truth) are deleted, then vacuumed again. The bundle
-// is a valid store of SchemaVersion that Open reads as is (diff
-// --base-bundle opens it as the base; diff also keeps the base it
-// measured in a checkout this way).
+// is a valid store of SchemaVersion that Open reads as is: gunzipped, it
+// is a baseline store for measure --store (CI restores main's this way).
 func (s *Store) BundleSnapshot(ctx context.Context, snapshotID int64, path string) error {
 	if _, ok, err := s.SnapshotByID(ctx, snapshotID); err != nil {
 		return err

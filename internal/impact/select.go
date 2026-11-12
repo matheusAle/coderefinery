@@ -1,7 +1,7 @@
 package impact
 
-// Selection (docs/design-cli.md §4.4 step 3): which tests of one module a
-// change can affect. A test runs when
+// Selection (docs/design-cli.md §4.4 step 3, docs/design-monorepo.md §10):
+// which tests of a call's suite a change can affect. A test runs when
 //
 //	(a) it lives in a new or changed test file (the whole file runs);
 //	(b) its base footprint touches a changed function: a hunk's base-side
@@ -11,10 +11,10 @@ package impact
 //	(c) it has no footprint in the base (nothing says what it runs);
 //	(d) it touches a deleted source file.
 //
-// The whole module runs when a changed file matches impact.full-run-on, is
+// The whole suite runs when a changed file matches impact.full-run-on, is
 // not a source file (a data file a test may read), is a test helper no test
-// lives in, or when the base has no per-test footprints for the module
-// (module level: an unchanged module keeps its runs by input hash). Files
+// lives in, or when the baseline has no per-test footprints for the suite
+// (an unchanged suite keeps its runs by input hash). Files
 // matching impact.ignore never count. When nothing is selected but a source
 // file changed, the cheapest test runs (an anchor): the coverage tool must
 // report the changed file's executable lines and arms.
@@ -34,7 +34,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
-// Input is one module to select for.
+// Input is one call's suite to select for, in its project's module.
 type Input struct {
 	Root    string // absolute project root
 	Base    *Base
@@ -42,22 +42,11 @@ type Input struct {
 	Changes *change.Changes
 	Module  string // module dir relative to the root, "." at the root
 	Lang    string
-	// Owns reports whether a repo-relative path belongs to this module (its
-	// deepest module dir): a change elsewhere does not concern it.
+	// Owns reports whether a repo-relative path concerns the suite: a
+	// change elsewhere does not.
 	Owns      func(path string) bool
 	Ignore    []string // impact.ignore globs
 	FullRunOn []string // impact.full-run-on globs
-	// Suite is set for a call's suite (measure --affected): the reasons
-	// name the suite and the baseline instead of the module and the base.
-	Suite bool
-}
-
-// noun is what the whole-run reasons name: the module, or a call's suite.
-func (in Input) noun() string {
-	if in.Suite {
-		return "suite"
-	}
-	return "module"
 }
 
 // Selection is what runs and what carries for one module.
@@ -135,7 +124,7 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 	}
 	sort.Strings(sel.Changed)
 	if !in.Runs.Has(store.Results) {
-		sel.Whole = "the base snapshot did not measure this " + in.noun()
+		sel.Whole = "the base snapshot did not measure this suite"
 		return sel, nil
 	}
 	var err error
@@ -161,10 +150,7 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 		}
 	}
 	if !in.Runs.Has(store.Footprints) {
-		sel.Whole = "the base has no per-test footprints for this module (module-level selection: measure --per-test the base)"
-		if in.Suite {
-			sel.Whole = "the baseline holds no per-test footprints for this suite (measure the baseline with --per-test)"
-		}
+		sel.Whole = "the baseline holds no per-test footprints for this suite (measure the baseline with --per-test)"
 		return sel, nil
 	}
 	if sel.footprints, err = in.Base.Store.Footprints(ctx, in.Runs.Footprints.ID); err != nil {
@@ -412,7 +398,7 @@ func (s *Selection) loaded(ctx context.Context, in Input) string {
 			continue
 		}
 		if hit[old] {
-			return p + " is run at load time only, by test files impact cannot name: the whole " + in.noun() + " runs"
+			return p + " is run at load time only, by test files impact cannot name: the whole suite runs"
 		}
 	}
 	return ""

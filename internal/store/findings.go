@@ -19,7 +19,7 @@ type NotJudged struct {
 // WriteFindings replaces one layer's findings and not-judged sections of a
 // snapshot: assay and refine each own their layer's rows. Every finding is
 // Filled (validated) first and must belong to layer. Status is not stored
-// (the diff computes it).
+// (the gate computes it).
 func (tx *Tx) WriteFindings(snapshotID int64, layer findings.Layer, fs []findings.Finding, notJudged []NotJudged) error {
 	if layer != findings.Assay && layer != findings.Refine {
 		return fmt.Errorf("store: findings layer %q", layer)

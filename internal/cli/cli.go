@@ -1,8 +1,8 @@
 // Package cli is the command surface of docs/design-cli.md §2: the global
 // flags (--root --config --set --json --verbose --quiet), one flag parser,
 // the exit-code table and the registered commands (measure, assay, refine,
-// diff, export); cmd/coderefinery sends a command line here when Handles says it
-// names one.
+// history, decide, export); cmd/coderefinery sends a command line here when
+// Handles says it names one.
 package cli
 
 import (

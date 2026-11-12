@@ -3,7 +3,7 @@ package gate
 // The ratchet's text: the totals before → after, then one table per class
 // (new, newly judged, deferred, worsened, fixed, improved, accepted;
 // unchanged as a count), then what was not judged. measure --gate prints
-// it under its gates block; diff (until R3) under its own header.
+// it under its gates block.
 
 import (
 	"fmt"

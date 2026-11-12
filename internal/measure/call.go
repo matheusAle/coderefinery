@@ -65,8 +65,6 @@ func (c *Call) validate(root string, o Options) error {
 		return &UsageError{"--gate needs --base REF: the gates judge the call against the baseline"}
 	case c.Kind == store.KindE2E && o.Mutants != "":
 		return &UsageError{"--kind e2e is never mutated: drop --mutants (and --lines)"}
-	case o.BaseBundle != "":
-		return &UsageError{"--base-bundle does not combine with --suite: point --store at the baseline's store"}
 	}
 	if c.Gate != nil {
 		cfg := o.Config
@@ -91,27 +89,20 @@ func errorMsg(err error) string {
 	return err.Error()
 }
 
-// callJob is what a job of a call carries beyond diff's module path's.
+// callJob is the call a job measures.
 type callJob struct {
 	call  *Call
 	sha   string // the command's sha256 (runner.CommandSHA)
 	suite int64  // the suite's store id; 0 until the store has it
 }
 
-// label names the job in progress lines and notes: "lang dir" on diff's
-// module path, "project suite" for a call.
+// label names the job in progress lines and notes: "project suite".
 func (j *job) label() string {
-	if j.call != nil {
-		return j.call.call.Project + " " + j.call.call.Suite
-	}
-	return j.env.Module.Lang + " " + j.env.Module.Rel
+	return j.call.call.Project + " " + j.call.call.Suite
 }
 
-// suiteID is the run key's suite: the call's, 0 on diff's module path.
+// suiteID is the run key's suite: the call's (0 until the store has it).
 func (j *job) suiteID() int64 {
-	if j.call == nil {
-		return 0
-	}
 	return j.call.suite
 }
 
@@ -201,9 +192,6 @@ func removeCallRaw(root, out string) error {
 // suite's other runs out of the snapshot (UnlinkSuite): the head
 // snapshot holds one run set per (project, suite).
 func (j *job) storeSuite(tx *store.Tx, snap, module int64, layers []store.Layer) error {
-	if j.call == nil {
-		return nil
-	}
 	c := j.call.call
 	u, err := tx.Suite(module, c.Suite, j.inv.Runner.Name, c.Kind)
 	if err != nil {
@@ -220,7 +208,7 @@ func (j *job) findSuite(ctx context.Context, s *store.Store) (store.Module, bool
 		return store.Module{}, false, nil
 	}
 	mod, ok, err := s.FindModule(ctx, j.env.Module.Rel, j.env.Module.Lang)
-	if err != nil || !ok || j.call == nil {
+	if err != nil || !ok {
 		return mod, ok, err
 	}
 	u, found, err := s.FindSuite(ctx, mod.ID, j.call.call.Suite)

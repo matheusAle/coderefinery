@@ -1,12 +1,12 @@
 // Package impact is measure's impact mode (docs/design-cli.md §4.4 step 3,
-// docs/product-direction.md §5 "what runs in CI on the diff"): from the
-// base snapshot (the store's, or the one diff checked out) and the change set
-// (internal/change: hunks, renames, the line map), pick the tests a change
+// docs/design-monorepo.md §10, measure --base REF --affected): from the
+// baseline snapshot in the store and the change set (internal/change:
+// hunks, renames, the line map), pick the tests of a call's suite a change
 // can affect (Select), and once they ran, carry every other test's
 // results, coverage, footprints and targets onto the head with their lines
 // remapped (Carry), so the head snapshot is complete without running the
-// whole suite. A module whose base has no per-test footprints is selected
-// whole (module level: unchanged modules keep their runs by input hash).
+// whole suite. A suite whose baseline has no per-test footprints runs
+// whole.
 package impact
 
 import (
@@ -24,13 +24,12 @@ const FromStore = "store"
 type Base struct {
 	Store  *store.Store
 	Snap   store.Snapshot
-	Commit string // the merge base the snapshot measured
-	From   string // FromStore, or the caller's word (diff: store, bundle, cache, checkout)
-	runs   map[string]ModuleRuns
+	Commit string                // the commit the snapshot measured
+	From   string                // FromStore
 	suites map[string]ModuleRuns // by module and suite name (Suite)
 }
 
-// ModuleRuns are a module's runs in the base snapshot (ID 0 = not measured).
+// ModuleRuns are a suite's runs in the base snapshot (ID 0 = not measured).
 type ModuleRuns struct {
 	Results, Coverage, Footprints, Mutants store.Run
 }
@@ -56,14 +55,11 @@ func (m ModuleRuns) of(l store.Layer) store.Run {
 	return store.Run{}
 }
 
-func moduleKey(dir, lang string) string { return lang + "\x00" + dir }
+func suiteKey(dir, lang, suite string) string { return lang + "\x00" + dir + "\x00" + suite }
 
-func suiteKey(dir, lang, suite string) string { return moduleKey(dir, lang) + "\x00" + suite }
-
-// NewBase wraps an open store and its snapshot of the base commit (diff's
-// base: the store's, a bundle's or a checkout's).
-func NewBase(ctx context.Context, s *store.Store, snap store.Snapshot, from string) (*Base, error) {
-	b := &Base{Store: s, Snap: snap, Commit: snap.Commit, From: from}
+// newBase wraps an open store and its snapshot of the base commit.
+func newBase(ctx context.Context, s *store.Store, snap store.Snapshot) (*Base, error) {
+	b := &Base{Store: s, Snap: snap, Commit: snap.Commit, From: FromStore}
 	return b, b.load(ctx)
 }
 
@@ -72,10 +68,9 @@ func (b *Base) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.runs, b.suites = map[string]ModuleRuns{}, map[string]ModuleRuns{}
+	b.suites = map[string]ModuleRuns{}
 	for _, r := range runs {
-		k, u := moduleKey(r.Module.Dir, r.Module.Lang), suiteKey(r.Module.Dir, r.Module.Lang, r.Suite.Name)
-		b.runs[k] = b.runs[k].with(r)
+		u := suiteKey(r.Module.Dir, r.Module.Lang, r.Suite.Name)
 		b.suites[u] = b.suites[u].with(r)
 	}
 	return nil
@@ -96,30 +91,11 @@ func (m ModuleRuns) with(r store.Run) ModuleRuns {
 	return m
 }
 
-// Module is the base runs of a module (ok false: the base never measured it).
-func (b *Base) Module(dir, lang string) (ModuleRuns, bool) {
-	m, ok := b.runs[moduleKey(dir, lang)]
-	return m, ok
-}
-
 // Suite is the base runs of a (project, suite) of a call (ok false: the
 // base never measured it): the project's module of the runner's language.
 func (b *Base) Suite(dir, lang, suite string) (ModuleRuns, bool) {
 	m, ok := b.suites[suiteKey(dir, lang, suite)]
 	return m, ok
-}
-
-// Layers is every layer some module of the base measured.
-func (b *Base) Layers() map[store.Layer]bool {
-	out := map[store.Layer]bool{}
-	for _, m := range b.runs {
-		for _, l := range []store.Layer{store.Results, store.Coverage, store.Footprints, store.Mutants} {
-			if m.of(l).ID != 0 {
-				out[l] = true
-			}
-		}
-	}
-	return out
 }
 
 // Short is the base commit as printed.
@@ -143,7 +119,7 @@ func Locate(ctx context.Context, local *store.Store, commit string) (*Base, erro
 	}
 	for _, snap := range snaps {
 		if snap.Commit == commit && !snap.Dirty && snap.Complete {
-			return NewBase(ctx, local, snap, FromStore)
+			return newBase(ctx, local, snap)
 		}
 	}
 	return nil, nil
@@ -173,7 +149,7 @@ func Baseline(ctx context.Context, s *store.Store, root, ref string) (*Base, str
 		}
 		tried[snap.Commit] = true
 		if _, err := change.Git(root, "merge-base", "--is-ancestor", snap.Commit, commit); err == nil {
-			b, err := NewBase(ctx, s, snap, FromStore)
+			b, err := newBase(ctx, s, snap)
 			return b, commit, err
 		}
 	}

@@ -31,7 +31,7 @@ type Options struct {
 	Root   string // absolute
 	Config config.Config
 	// Call is the (project, suite) call (call.go): Run needs one (a bare
-	// measure exits 1); RunDiff, diff's module path, takes none (R3).
+	// measure exits 1).
 	Call             *Call
 	Positionals      []string
 	PerTest          bool
@@ -40,22 +40,17 @@ type Options struct {
 	Lines            []int
 	IncludeUncovered bool
 	Repeat           int
-	// BaseBundle is --base-bundle, which no call takes (R3 deletes it).
-	BaseBundle string
-	// BaseFrom is the base diff located: RunDiff measures in impact mode
-	// against it (impact.go). R3: deleted with diff.
-	BaseFrom       *impact.Base
-	Fresh          bool
-	PlanOnly       bool
-	NoCoverage     bool
-	MaxWorkers     int
-	TimeoutFactor  float64
-	MinTimeout     float64
-	KeepRaw        bool
-	Verbose, Quiet bool
-	Tool           string // the coderefinery version recorded in the store
-	Store          string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
-	Stderr         io.Writer
+	Fresh            bool
+	PlanOnly         bool
+	NoCoverage       bool
+	MaxWorkers       int
+	TimeoutFactor    float64
+	MinTimeout       float64
+	KeepRaw          bool
+	Verbose, Quiet   bool
+	Tool             string // the coderefinery version recorded in the store
+	Store            string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
+	Stderr           io.Writer
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
 	Mutator Mutator
@@ -121,8 +116,8 @@ type MutantsRequest struct {
 	// From config: mutants.react false (NoReact), mutants.confirm-survivors
 	// false (NoConfirmSurvivors), mutants.confirm-kills false (NoConfirmKills).
 	NoReact, NoConfirmSurvivors, NoConfirmKills bool
-	// Suite is a call's suite id (store.Tx.Suite), SuiteName and CommandSHA
-	// what its run options hold; 0 and "" on diff's module path.
+	// Suite is the call's suite id (store.Tx.Suite), SuiteName and
+	// CommandSHA what its run options hold.
 	Suite                 int64
 	SuiteName, CommandSHA string
 	// Run ids of this snapshot's layers for the module (0 = not measured).
@@ -135,12 +130,11 @@ type MutantsRequest struct {
 	Verbose                       bool // --verbose: print each command and mutant
 	// Impact mode (--base, --mutants=changed): only functions Changed
 	// (head lines lo..hi of a file changed since the base) are mutated;
-	// every other site carries its outcome from the base's mutants run of
-	// the module (BaseMutants in BaseStore, 0 = none; Renames maps base
-	// paths onto the head) unless a ChangedTests test (new, or in a new or
+	// every other site carries its outcome from the baseline's mutants run
+	// of the suite (BaseMutants, in the call's store, 0 = none; Renames maps
+	// base paths onto the head) unless a ChangedTests test (new, or in a new or
 	// changed test file) kills or covers it.
 	Changed      func(path string, lo, hi int) bool
-	BaseStore    *store.Store
 	BaseMutants  int64
 	Renames      map[string]string
 	ChangedTests map[string]bool
@@ -258,32 +252,14 @@ func (o Options) validate() error {
 // runOptions are the canonical options of each layer's run key.
 type runOptions struct{ results, coverage, footprints string }
 
-func (o Options) runOptions() (runOptions, error) {
-	res := map[string]any{}
-	if o.Repeat > 1 {
-		res["repeat"] = o.Repeat
-	}
-	cov := map[string]any{}
-	var r runOptions
-	var err error
-	if r.results, err = store.CanonicalJSON(res); err != nil {
-		return r, err
-	}
-	if r.coverage, err = store.CanonicalJSON(cov); err != nil {
-		return r, err
-	}
-	r.footprints, err = store.CanonicalJSON(nil)
-	return r, err
-}
-
-// job is a call, or one module of diff's module path, with its plan.
+// job is a call with its plan.
 type job struct {
 	env  Env
 	inv  runner.Invocation // the command, recognised: its family builds the plan
 	plan *Plan
 	hash string
 	opts runOptions
-	call *callJob // a call's; nil on diff's module path
+	call *callJob
 }
 
 // Run measures a call. The returned error is an internal, git or usage
@@ -402,9 +378,7 @@ func reusable(ctx context.Context, s *store.Store, j *job) ([]store.Run, error) 
 func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, stderr io.Writer, im *impactMode) (ModuleReport, error) {
 	m, p := j.env.Module, j.plan
 	mr := ModuleReport{Dir: m.Rel, Lang: m.Lang, Tool: p.Tool, InputHash: j.hash, Commands: []string{}, Layers: []LayerReport{}}
-	if j.call != nil {
-		mr.Suite, mr.Runner, mr.Kind = j.call.call.Suite, j.inv.Runner.String(), j.call.call.Kind
-	}
+	mr.Suite, mr.Runner, mr.Kind = j.call.call.Suite, j.inv.Runner.String(), j.call.call.Kind
 	for _, st := range p.Steps {
 		mr.Commands = append(mr.Commands, st.Display())
 	}
@@ -415,7 +389,7 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 			return mr, err
 		}
 	}
-	if reuse != nil && im != nil && j.call != nil {
+	if reuse != nil && im != nil {
 		stale, err := im.staleReuse(ctx, opts, j)
 		if err != nil {
 			return mr, err
@@ -426,8 +400,8 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 	}
 	var sel *impact.Selection
 	var in impact.Input
-	if im != nil && j.call != nil && opts.Fresh && p.Hint == "" {
-		mr.Note = joinNotes(mr.Note, wholeNote(j, "--fresh measures it whole"))
+	if im != nil && opts.Fresh && p.Hint == "" {
+		mr.Note = joinNotes(mr.Note, wholeNote("--fresh measures it whole"))
 	}
 	if im != nil && reuse == nil && p.Hint == "" && !opts.Fresh {
 		var ok bool
@@ -438,10 +412,10 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		if ok {
 			mr.Impact = im.report(sel)
 		} else {
-			mr.Note = joinNotes(mr.Note, wholeNote(j, ""))
+			mr.Note = joinNotes(mr.Note, wholeNote(""))
 		}
 		if sel != nil && sel.Whole != "" {
-			mr.Note = joinNotes(mr.Note, wholeNote(j, sel.Whole))
+			mr.Note = joinNotes(mr.Note, wholeNote(sel.Whole))
 			sel = nil
 		}
 	}
@@ -577,9 +551,7 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
-	if j.call != nil {
-		callOutcome(tree, opts, j, mr, o)
-	}
+	callOutcome(tree, opts, j, mr, o)
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
 }
 
@@ -650,7 +622,7 @@ func carry(ctx context.Context, s *store.Store, tree *Tree, j *job, runs []store
 		if err != nil {
 			return err
 		}
-		if j.call != nil && len(runs) > 0 {
+		if len(runs) > 0 {
 			layers := make([]store.Layer, len(runs))
 			for i, r := range runs {
 				layers[i] = r.Key.Layer
@@ -763,11 +735,8 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		}
 	}
 	protect := []int64{snap.ID}
-	if im != nil && im.base.Store == s {
-		protect = append(protect, im.base.Snap.ID) // the next impact run's base
-	}
 	if b := rep.Baseline; b != nil && b.Base != nil {
-		protect = append(protect, b.Base.Snap.ID) // the call's gates judge against it after measure
+		protect = append(protect, b.Base.Snap.ID) // --affected's baseline; the call's gates judge against it after measure
 	}
 	if _, err := s.GC(ctx, store.GCOptions{Keep: opts.Config.Store.Keep, Protect: protect,
 		MaxBytes: int64(opts.Config.Store.MaxMB) << 20}); err != nil {
@@ -804,9 +773,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
-		if j.call != nil {
-			req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
-		}
+		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err
