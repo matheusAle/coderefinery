@@ -12,14 +12,14 @@ import (
 
 func init() {
 	register(&command{name: "history", usage: historyUsage, run: runHistory, flags: []Flag{
-		{Name: "limit", Kind: Value}, {Name: "metric", Kind: Value}, {Name: "since", Kind: Value}}})
+		{Name: "limit", Kind: Value}, {Name: "metric", Kind: Value}, {Name: "since", Kind: Value}, {Name: "suite", Kind: Value}}})
 }
 
-const historyUsage = `Usage: coderefinery history [--limit N] [--metric NAME] [--since YYYY-MM-DD]
+const historyUsage = `Usage: coderefinery history [--limit N] [--metric NAME] [--since YYYY-MM-DD] [--suite PROJECT/SUITE]
 
-How the project evolved: measure, assay and refine (and diff) each append one line to
-.coderefinery/history/<YYYY-MM>.jsonl (commit, tree, branch, tool version, measured
-layers, totals). history folds them into one row per snapshot (commit and tree), newest
+How the project evolved: "measure --record" appends one line per (commit, project, suite)
+to .coderefinery/history/<YYYY-MM>.jsonl (commit, tree, branch, tool version, measured
+layers, the suite's metrics, the repository's totals). Nothing else records. history folds them into one row per snapshot (commit and tree), newest
 first: CRAP offenders, duplicate pairs, mutation score, survivors, zero-kill and
 shadowed tests, tests, suite seconds; then the trend from the oldest row shown to
 the newest. The files are the record (commit them; merge=union); the store indexes them.
@@ -29,6 +29,8 @@ Flags:
   --metric NAME      print one total per snapshot with its change, e.g. crap_over,
                      dup_pairs, score, survived, zero_kill, shadowed, tests, suite_s
   --since DATE       only lines on or after DATE (YYYY-MM-DD, UTC)
+  --suite P/S        one suite's own numbers (project dir, slash, suite name: apps/web/dom;
+                     a root project is just the suite name); schema 1 lines drop out
   --json             {"sections": {"history": {"rows": [...], "lines": [...]}}}: the
                      folded rows and the lines they fold, newest first
 `
@@ -65,6 +67,9 @@ func runHistory(ctx context.Context, c *Context) int {
 		if l.At >= since {
 			lines = append(lines, l)
 		}
+	}
+	if spec := c.Flags["suite"]; spec != "" {
+		lines = history.OfSuite(lines, spec)
 	}
 	rows := history.Fold(lines)
 	if limit > 0 && len(rows) > limit {
