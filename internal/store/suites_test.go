@@ -282,3 +282,42 @@ func TestUnlinkSuiteKeepsOneRunSetPerSuite(t *testing.T) {
 	eq(t, "the runs stay stored, newest first", len(runs), 3)
 	eq(t, "newest first", runs[0].ID > runs[1].ID && runs[1].ID > runs[2].ID, true)
 }
+
+// RunFiles names the files a coverage run hit: a row with no hit line (a
+// file the tool never loaded, at 0 %) is no input of the run.
+func TestRunFilesNamesOnlyTheFilesTheRunHit(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t, t.TempDir())
+	var run int64
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		sn, err := tx.Snapshot("c1", "tree1", false)
+		if err != nil {
+			return err
+		}
+		m, err := tx.Module(".", "python", "pytest")
+		if err != nil {
+			return err
+		}
+		ran, err := tx.FileVersion("core/a.py", "b1", 3)
+		if err != nil {
+			return err
+		}
+		unloaded, err := tx.FileVersion("api/b.py", "b2", 3)
+		if err != nil {
+			return err
+		}
+		w, err := tx.NewRun(sn.ID, RunKey{Module: m.ID, Layer: Coverage, InputHash: "h", Producer: 1, Options: "{}"})
+		if err != nil {
+			return err
+		}
+		run = w.ID()
+		if err := w.Coverage([]FileCoverage{{FileVersion: ran, Exec: BitsOf(1, 2), Hit: BitsOf(1)},
+			{FileVersion: unloaded, Exec: BitsOf(1, 2)}}); err != nil {
+			return err
+		}
+		return w.Finish(RunOK, "", 1)
+	}))
+	files, err := s.RunFiles(ctx, run)
+	must(t, err)
+	eq(t, "files", files, []string{"core/a.py"})
+}
