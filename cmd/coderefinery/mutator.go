@@ -24,6 +24,7 @@ type mutantsOptions struct {
 	NoReact          bool   `json:"no_react,omitempty"`
 	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
 	NoConfirmKills   bool   `json:"no_confirm_kills,omitempty"`
+	Attribution      string `json:"attribution,omitempty"` // own-project-first (complete: none)
 }
 
 // mutantSites is measure.SiteLister: the sites internal/mutate would
@@ -50,7 +51,7 @@ func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSi
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
 	opts, err := store.CanonicalJSON(mutantsOptions{Suite: r.SuiteName, Command: r.CommandSHA, Lines: r.Lines, IncludeUncovered: r.IncludeUncovered,
-		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills})
+		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Attribution: r.Attribution})
 	if err != nil {
 		return measure.MutantsResult{}, err
 	}
@@ -70,6 +71,9 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 		Results: r.Results, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
 		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
 		Changed: r.Changed, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests}
+	for _, o := range r.Owners {
+		req.Owners = append(req.Owners, mutate.Owner{Run: o.Run, Project: o.Project})
+	}
 	if len(r.Lines) > 0 {
 		req.Lines = map[int]bool{}
 		for _, l := range r.Lines {

@@ -122,10 +122,10 @@ func TestUsageListsTheCommandsAndEachHelpIsDispatched(t *testing.T) {
 			listed = append(listed, f[0])
 		}
 	}
-	if want := []string{"measure", "assay", "refine", "history", "decide", "export", "update", "version"}; !reflect.DeepEqual(listed, want) {
+	if want := []string{"measure", "assay", "refine", "history", "decide", "store", "export", "update", "version"}; !reflect.DeepEqual(listed, want) {
 		t.Fatalf("usage lists %v, want %v:\n%s", listed, want, usage)
 	}
-	for _, cmd := range []string{"measure", "assay", "refine", "history", "decide", "export"} {
+	for _, cmd := range []string{"measure", "assay", "refine", "history", "decide", "store", "export"} {
 		code, stdout, _ := runCapture([]string{cmd, "--help"}, "v1")
 		if code != 0 || !strings.HasPrefix(stdout, "Usage: coderefinery "+cmd+" ") {
 			t.Errorf("%s --help: code=%d stdout=%q", cmd, code, stdout[:min(60, len(stdout))])

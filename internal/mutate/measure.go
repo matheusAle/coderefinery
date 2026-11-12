@@ -119,6 +119,19 @@ type Request struct {
 	BaseMutants int64
 	Renames     map[string]string
 	Changes     map[string]bool
+	// Owners (mutants.attribution own-project-first, design-monorepo §9.2)
+	// are the baseline's mutants runs of other projects' own suites, in
+	// this store. A covered site in a function of an owner's project that
+	// the owner's run killed, the function's form unchanged since (the same
+	// digest), is not run: it keeps that outcome, killers included
+	// (carried). Sites in changed functions run as usual.
+	Owners []Owner
+}
+
+// Owner is a project's own suite's mutants run in the baseline.
+type Owner struct {
+	Run     int64  // its mutants run
+	Project string // its project dir ("." the root)
 }
 
 // Mutant is one stored mutant with the names a report prints.
@@ -134,10 +147,13 @@ type Report struct {
 	Note                                      string   // the counts, then how the run degraded (the run's note)
 	Mutants                                   []Mutant // by path and byte offset
 	Ran, Carried, Killed, Survived, Uncovered int
-	Unstable                                  []string // canary failures the stored results pass (or lack): worker-unstable
-	Failing                                   []string // canary failures the stored results fail too
-	Flaky                                     []string // tests that failed at random within the run: credited with no kill
-	Seconds                                   float64
+	// Owned is how many of the carried sites kept an owner's kill
+	// (Request.Owners) instead of running.
+	Owned    int
+	Unstable []string // canary failures the stored results pass (or lack): worker-unstable
+	Failing  []string // canary failures the stored results fail too
+	Flaky    []string // tests that failed at random within the run: credited with no kill
+	Seconds  float64
 }
 
 // unstablePrefix marks a worker-unstable test row of a mutants run;
@@ -187,6 +203,7 @@ type fileSites struct {
 	digests map[formKey]string
 	covered []bool
 	ident   []identity
+	owner   []identity // ident numbered against the owners' runs (Request.Owners)
 	nth     []int      // store.Mutant.Nth of each site
 	plan    *groupPlan // nil: the file cannot be tested (note says why)
 }
@@ -199,6 +216,7 @@ type siteOutcome struct {
 	narrowed bool
 	carried  int64 // the base mutant's id (0 when it lives in another store)
 	reused   bool  // carried from a previous run
+	owned    bool  // carried from an owner's kill (Request.Owners)
 	set      bool
 }
 
@@ -235,17 +253,23 @@ type engine struct {
 	prev     map[identity]store.Mutant
 	prevForm map[identity]string // the previous digest of the site's form
 	prevKeys map[siteKey]int     // how many previous sites share each key
-	files    []*fileSites
-	out      map[siteRef]*siteOutcome
-	toRun    []siteRef
-	groups   map[string]*groupPlan
-	pool     *workerPool
-	notes    []string
-	unstable map[string]testresult.Case // worker-only failures
-	failing  map[string]bool
-	flaky    map[string]testresult.Case // tests failing at random within the run (Failure: why)
-	status   store.RunStatus
-	lock     sync.Mutex
+	// owned are the owners' killed sites (Request.Owners), ownedForm their
+	// form's digest, ownedKeys how many sites of each key the owners' runs
+	// hold.
+	owned     map[identity]store.Mutant
+	ownedForm map[identity]string
+	ownedKeys map[siteKey]int
+	files     []*fileSites
+	out       map[siteRef]*siteOutcome
+	toRun     []siteRef
+	groups    map[string]*groupPlan
+	pool      *workerPool
+	notes     []string
+	unstable  map[string]testresult.Case // worker-only failures
+	failing   map[string]bool
+	flaky     map[string]testresult.Case // tests failing at random within the run (Failure: why)
+	status    store.RunStatus
+	lock      sync.Mutex
 }
 
 func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error) {
@@ -267,6 +291,7 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 	e := &engine{ctx: ctx, s: s, req: req, root: discover.Resolve(req.Root), stderr: req.Stderr, runner: req.Runner,
 		cov: map[string]store.FileCoverage{}, covered: map[string]bool{}, fps: map[string][]store.Footprint{},
 		results: map[string]store.Test{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
+		owned: map[identity]store.Mutant{}, ownedForm: map[identity]string{}, ownedKeys: map[siteKey]int{},
 		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
 		failing: map[string]bool{}, flaky: map[string]testresult.Case{}, status: store.RunOK}
 	if e.stderr == nil {
@@ -308,6 +333,9 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 		if err := e.loadPrevious(); err != nil {
 			return nil, err
 		}
+	}
+	if err := e.loadOwners(); err != nil {
+		return nil, err
 	}
 	return e, nil
 }
@@ -394,13 +422,29 @@ func (e *engine) loadPrevious() error {
 		}
 		runID = run.ID
 	}
-	ms, err := e.s.Mutants(e.ctx, runID)
+	ms, ids, funcs, err := e.readSites(runID)
 	if err != nil {
 		return err
 	}
+	for i, id := range ids {
+		e.prev[id] = ms[i]
+		e.prevForm[id] = funcs[ms[i].Func].Digest
+		e.prevKeys[id.siteKey]++
+	}
+	return nil
+}
+
+// readSites reads a stored mutants run's mutants with each one's identity
+// (its function's rank among its form's, base paths renamed onto the
+// head) and the functions they belong to.
+func (e *engine) readSites(runID int64) ([]store.Mutant, []identity, map[int64]store.Func, error) {
+	ms, err := e.s.Mutants(e.ctx, runID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	funcs, err := e.s.MutantFuncs(e.ctx, runID)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	ranks := map[int64]int{} // func id -> rank in its form
 	for _, f := range funcs {
@@ -409,7 +453,7 @@ func (e *engine) loadPrevious() error {
 		}
 		all, err := e.s.Funcs(e.ctx, f.FileVersion)
 		if err != nil {
-			return err
+			return nil, nil, nil, err
 		}
 		for i, r := range formRanks(all) {
 			ranks[all[i].ID] = r
@@ -425,12 +469,34 @@ func (e *engine) loadPrevious() error {
 		m, f := ms[i], funcs[ms[i].Func]
 		return siteKey{f.Path, f.Namespace, f.Form, ranks[f.ID], m.Line - f.StartLine, m.Op, m.Original, m.Replacement}
 	}, func(i int) int { return ms[i].StartByte })
-	for i, id := range ids {
-		e.prev[id] = ms[i]
-		e.prevForm[id] = funcs[ms[i].Func].Digest
-		e.prevKeys[id.siteKey]++
+	return ms, ids, funcs, nil
+}
+
+// loadOwners reads the owners' kills (Request.Owners): the killed sites
+// of each owner's run in its own project's functions.
+func (e *engine) loadOwners() error {
+	for _, o := range e.req.Owners {
+		ms, ids, funcs, err := e.readSites(o.Run)
+		if err != nil {
+			return err
+		}
+		for i, id := range ids {
+			f := funcs[ms[i].Func]
+			e.ownedKeys[id.siteKey]++
+			if ms[i].Outcome != store.Killed || !inProject(f.Path, o.Project) {
+				continue
+			}
+			e.owned[id] = ms[i]
+			e.ownedForm[id] = f.Digest
+		}
 	}
 	return nil
+}
+
+// inProject reports whether the repo-relative path lies in the project
+// dir ("." holds every path).
+func inProject(path, project string) bool {
+	return project == "." || path == project || strings.HasPrefix(path, project+"/")
 }
 
 // gitBlob is `git hash-object` of content: what measure stores file
@@ -475,9 +541,13 @@ func (e *engine) addFile(f File) error {
 	for _, id := range fs.ident {
 		count[id.siteKey]++
 	}
+	fs.owner = append([]identity(nil), fs.ident...)
 	for i, id := range fs.ident {
 		if n := e.prevKeys[id.siteKey]; n > 0 && n != count[id.siteKey] {
 			fs.ident[i].n = -1
+		}
+		if n := e.ownedKeys[id.siteKey]; n > 0 && n != count[id.siteKey] {
+			fs.owner[i].n = -1
 		}
 	}
 	return nil
@@ -591,8 +661,15 @@ func (e *engine) carryAndSelect() error {
 				e.out[ref] = &siteOutcome{status: store.Uncovered, set: true}
 				continue
 			}
+			digest := f.digests[formKey{s.Namespace, s.FormID}]
+			if m, ok := e.owned[f.owner[si]]; ok && e.ownedForm[f.owner[si]] == digest && (e.req.Lines == nil || e.req.Lines[s.Line]) {
+				o := carriedOutcome(m)
+				o.owned = true
+				e.out[ref] = o
+				continue
+			}
 			prev, had := e.prev[f.ident[si]]
-			same := had && e.prevForm[f.ident[si]] == f.digests[formKey{s.Namespace, s.FormID}]
+			same := had && e.prevForm[f.ident[si]] == digest
 			if e.req.Changed != nil {
 				e.impactSite(ref, f, s, prev, had, same)
 				continue
@@ -1261,6 +1338,9 @@ func (e *engine) report(seconds float64) Report {
 			case o.status != store.Uncovered:
 				rep.Ran++
 			}
+			if o.owned {
+				rep.Owned++
+			}
 			switch o.status {
 			case store.Killed:
 				rep.Killed++
@@ -1291,6 +1371,10 @@ func (e *engine) report(seconds float64) Report {
 	}
 	if len(rep.Failing) > 0 {
 		notes = append(notes, fmt.Sprintf("%d test(s) failing before mutation not credited", len(rep.Failing)))
+	}
+	if rep.Owned > 0 {
+		notes = append(notes, fmt.Sprintf("own-project-first: %d site(s) other projects' own suites kill in the baseline kept "+
+			"their outcome, not re-run", rep.Owned))
 	}
 	notes = append([]string{fmt.Sprintf("%d killed, %d survived, %d uncovered (%d run, %d carried)",
 		rep.Killed, rep.Survived, rep.Uncovered, rep.Ran, rep.Carried)}, notes...)

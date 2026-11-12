@@ -138,6 +138,19 @@ type MutantsRequest struct {
 	BaseMutants  int64
 	Renames      map[string]string
 	ChangedTests map[string]bool
+	// Owners is mutants.attribution own-project-first's (design-monorepo
+	// §9.2): the baseline's mutants runs of the other projects' own suites;
+	// a site of such a project's unchanged function its owner killed keeps
+	// that outcome instead of running. Attribution is the config value,
+	// part of the run's key ("" for complete).
+	Owners      []MutantsOwner
+	Attribution string
+}
+
+// MutantsOwner is a project's own suite's mutants run in the baseline.
+type MutantsOwner struct {
+	Run     int64
+	Project string
 }
 
 // SourceFile is a source file and the blob its file version is stored under.
@@ -777,6 +790,19 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err
+			}
+		}
+		if opts.Config.Mutants.Attribution == config.AttributionOwnProjectFirst && j.call != nil {
+			req.Attribution = config.AttributionOwnProjectFirst
+			if req.Owners, err = owners(ctx, s, rep.Baseline, j.call.call.Project); err != nil {
+				return err
+			}
+			if rep.Baseline == nil || rep.Baseline.Base == nil {
+				note := "own-project-first: no baseline snapshot (--base REF with a stored snapshot): every site runs"
+				rep.Notes = append(rep.Notes, note)
+				if !opts.Quiet {
+					fmt.Fprintln(stderr, note)
+				}
 			}
 		}
 		for _, l := range mr.Layers {

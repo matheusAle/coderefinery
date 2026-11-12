@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/branch"
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/report"
@@ -180,7 +181,12 @@ func (j *judge) kills() error {
 	j.res.Sections[Kills] = map[string]any{"rows": rowsKind, "tests": data, "killed": killed, "attributed": attributed,
 		"zero_kill": zero, "shadowed": shadowed, "unattributed": map[string]int{"timeout": j.view.Unattributed[store.SentinelTimeout],
 			"build": j.view.Unattributed[store.SentinelBuild]}, "left_out": leftOut}
-	j.res.Text = append(j.res.Text, report.Section{Name: Kills, Title: "Kills", Summary: summary, Table: tb})
+	sec := report.Section{Name: Kills, Title: "Kills", Summary: summary, Table: tb}
+	if j.opts.Config.Mutants.Attribution == config.AttributionOwnProjectFirst {
+		sec.Lines = append(sec.Lines, "mutants.attribution own-project-first: a test is credited only with its own project's mutants; "+
+			"unique, shadowed and levels across projects are judged only under complete")
+	}
+	j.res.Text = append(j.res.Text, sec)
 	if t, b := j.view.Unattributed[store.SentinelTimeout], j.view.Unattributed[store.SentinelBuild]; t+b > 0 {
 		j.res.Notes = append(j.res.Notes, fmt.Sprintf("refine: unattributed kills: %d <timeout>, %d <build>", t, b))
 	}
@@ -237,6 +243,16 @@ func (j *judge) leftOutSection() {
 		j.res.Text = append(j.res.Text, report.Section{Name: notMutatedWhy, Title: "Tests of suites without mutants",
 			Summary: fmt.Sprintf("%d %s of %d %s with no mutants run; not judged until they run (the command is yours: commands are never stored)",
 				n, plural(n, "test", "tests"), len(suites), plural(len(suites), "suite", "suites")), Table: tb})
+	}
+	if ids := j.leftOut[crossOnlyWhy]; len(ids) > 0 {
+		tb := report.NewTable("ID", "Test", "Not judged")
+		for _, id := range ids {
+			j.row(tb, "", []string{j.caseFile(id)}, "", id, "kills only other projects' mutants")
+		}
+		n := len(ids)
+		j.res.Text = append(j.res.Text, report.Section{Name: crossOnlyWhy, Title: "Tests judged only across projects",
+			Summary: fmt.Sprintf("%d %s %s only other projects' mutants; under mutants.attribution own-project-first kills across "+
+				"projects are not judged (complete judges them)", n, plural(n, "test", "tests"), plural(n, "kills", "kill")), Table: tb})
 	}
 	if types := j.leftOut[typeOnlyWhy]; len(types) > 0 {
 		tb := report.NewTable("ID", "Test", "Not judged")

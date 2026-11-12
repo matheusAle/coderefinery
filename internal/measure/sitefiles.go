@@ -67,3 +67,25 @@ func plannedSiteFiles(ctx context.Context, s *store.Store, opts Options, j *job)
 	}
 	return siteFiles(ctx, s, opts, j, r.ID)
 }
+
+// owners is mutants.attribution own-project-first's owners (design-monorepo
+// §9.2): the baseline snapshot's usable mutants runs of suites of other
+// projects than the call's, e2e left out (never mutated). None without a
+// baseline snapshot.
+func owners(ctx context.Context, s *store.Store, b *Baseline, project string) ([]MutantsOwner, error) {
+	if b == nil || b.Base == nil || b.Base.Store != s {
+		return nil, nil
+	}
+	runs, err := s.Runs(ctx, b.Base.Snap.ID)
+	if err != nil {
+		return nil, err
+	}
+	var out []MutantsOwner
+	for _, r := range runs {
+		if r.Key.Layer != store.Mutants || r.Module.Dir == project || r.Status == store.RunError || r.Suite.Kind == store.KindE2E {
+			continue
+		}
+		out = append(out, MutantsOwner{Run: r.ID, Project: r.Module.Dir})
+	}
+	return out, nil
+}
