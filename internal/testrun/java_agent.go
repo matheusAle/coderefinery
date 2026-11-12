@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -36,13 +37,19 @@ func (a jacocoAgent) reportGoal() string {
 }
 
 // javaOwnAgent finds a prepare-agent execution bound in the module's
-// effective POM. A POM chain (the module, its local parents, parents in the
-// local repository) that never names jacoco-maven-plugin skips the probe.
-func javaOwnAgent(dir string) (jacocoAgent, bool) {
+// effective POM, asked of mvn (the executable and the options of the run,
+// so -o, -s, -P and -pl apply to the probe too). A POM chain (the module,
+// its local parents, parents in the local repository) that never names
+// jacoco-maven-plugin skips the probe.
+func javaOwnAgent(dir string, mvn []string) (jacocoAgent, bool) {
 	if !mentionsJacoco(dir) {
 		return jacocoAgent{}, false
 	}
-	cmd := exec.Command("mvn", "-q", "help:effective-pom", "-Doutput=/dev/stdout")
+	args := append([]string(nil), mvn[1:]...)
+	if !slices.Contains(args, "-q") && !slices.Contains(args, "--quiet") {
+		args = append(args, "-q")
+	}
+	cmd := exec.Command(mvn[0], append(args, "help:effective-pom", "-Doutput=/dev/stdout")...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

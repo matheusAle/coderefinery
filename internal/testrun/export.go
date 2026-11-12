@@ -35,7 +35,11 @@ type Step struct {
 // PlanModule plans one module (language as discover names it, dir
 // absolute, files its selected source files) with every output under out.
 func PlanModule(root, language, dir string, files []string, out string, coverage, footprints bool) *ModulePlan {
-	p := buildPlanAt(root, module{language: language, dir: dir, files: files}, Options{NoCoverage: !coverage, Footprints: footprints}, out)
+	return buildPlanAt(root, module{language: language, dir: dir, files: files}, Options{NoCoverage: !coverage, Footprints: footprints}, out).export()
+}
+
+// export is the plan as measure consumes it.
+func (p *plan) export() *ModulePlan {
 	mp := &ModulePlan{Tool: p.tool, Hint: p.hint, Results: p.results, Coverage: p.coverageRep, Granularity: p.granularity,
 		Collect: p.collect, Footprints: p.footprints, Note: p.note}
 	for _, s := range p.steps {

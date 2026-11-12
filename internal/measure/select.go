@@ -148,41 +148,14 @@ func nodeSelect(p *Plan, env Env, keys, files []string) {
 	}
 }
 
-// javaSelect is Surefire's -Dtest: Class#m1+m2 for selected methods of a
-// plain test id (<file>::<Class>::<method>), the whole class for a test
-// file and for ids it cannot name a method of (nested classes, parameters).
+// javaSelect is Surefire's -Dtest with the specs of the keys and files
+// (testplan.JavaTestSpecs).
 func javaSelect(p *Plan, keys, files []string) {
-	whole := map[string]bool{}
-	methods := map[string][]string{}
-	for _, f := range files {
-		whole[strings.TrimSuffix(filepath.Base(f), ".java")] = true
-	}
-	for _, k := range keys {
-		parts := strings.Split(k, "::")
-		class := strings.TrimSuffix(filepath.Base(parts[0]), ".java")
-		if len(parts) != 3 || strings.ContainsAny(parts[1]+parts[2], "$([ ") || parts[1] != class {
-			if args := testplan.JavaTestArgs([]string{k}); args != nil {
-				whole[strings.TrimPrefix(args[0], "-Dtest=")] = true
-			}
-			continue
-		}
-		methods[class] = append(methods[class], parts[2])
-	}
-	var specs []string
-	for class := range whole {
-		specs = append(specs, class)
-	}
-	for class, ms := range methods {
-		if !whole[class] {
-			sort.Strings(ms)
-			specs = append(specs, class+"#"+strings.Join(ms, "+"))
-		}
-	}
+	specs := testplan.JavaTestSpecs(keys, files)
 	if len(specs) == 0 || len(p.Steps) == 0 {
 		return
 	}
-	sort.Strings(specs)
-	p.Steps[0].Argv = append(p.Steps[0].Argv, "-Dtest="+strings.Join(specs, ","), "-Dsurefire.failIfNoSpecifiedTests=false")
+	p.Steps[0].Argv = append(p.Steps[0].Argv, testplan.SurefireArgs(specs)...)
 }
 
 // rustSelect is a nextest filterset: the ids' names, every test of an

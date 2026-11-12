@@ -56,10 +56,7 @@ func (java) Plan(env Env) (*Plan, error) {
 			Command: func(string, string, []string) testplan.Command {
 				return testplan.Command{Argv: []string{gradle, "cleanTest", "test", "--continue"}}
 			}}
-		if env.Level.PerTest {
-			p.Footprints = nil
-			p.Note = joinNotes(p.Note, "Gradle has no per-test collector yet (Maven has one): level 0 data only")
-		}
+		gradleLevel0(p, env.Level)
 	}
 	if env.Level.Coverage && mp.Coverage != "" {
 		report, files := mp.Coverage, env.Module.sources()
