@@ -347,6 +347,11 @@ func (j *judge) matrix() {
 	j.testFile = map[string]string{}
 	known := map[string]bool{}
 	typeOnly := j.typeOnly()
+	ownFirst := j.opts.Config.Mutants.Attribution == config.AttributionOwnProjectFirst
+	crossOnly := map[string]bool{}
+	if ownFirst {
+		crossOnly = j.crossOnly()
+	}
 	for _, t := range d.tests {
 		c := testresult.Case{ID: t.Key, Locator: t.Locator, File: t.File, Suite: t.Suite, Name: t.Name, Base: t.Base,
 			Status: testresult.Status(t.Status), Duration: t.Duration, Failure: t.Failure}
@@ -371,6 +376,9 @@ func (j *judge) matrix() {
 			continue
 		case typeOnly[t.Key]:
 			j.leftOut[typeOnlyWhy] = append(j.leftOut[typeOnlyWhy], t.Key)
+			continue
+		case crossOnly[t.Key]:
+			j.leftOut[crossOnlyWhy] = append(j.leftOut[crossOnlyWhy], t.Key)
 			continue
 		}
 		known[t.Key] = true
@@ -408,6 +416,8 @@ func (j *judge) matrix() {
 			Mutant: mu.Replacement, Start: mu.StartByte, End: mu.EndByte, Killed: mu.Outcome == store.Killed, Sentinel: mu.Sentinel}
 		for _, id := range mu.KilledBy {
 			switch {
+			case known[id] && ownFirst && !inProject(mu.Path, d.projectOf[id]):
+				// own-project-first: a kill across projects is judged only under complete
 			case known[id]:
 				tm.KilledBy = append(tm.KilledBy, id)
 				m.Kills[id] = append(m.Kills[id], i)
@@ -465,6 +475,40 @@ func (j *judge) matrix() {
 	for _, r := range j.rows {
 		j.rowKills[r.ID] = r.KillIndices()
 	}
+}
+
+// crossOnlyWhy is the left-out reason, under mutants.attribution
+// own-project-first, of the tests whose only kills are of other projects'
+// mutants (design-monorepo §9.2): a dependent's suite skips the sites the
+// owner already kills, so its tests are judged on their own project only.
+const crossOnlyWhy = "own-project-first"
+
+// crossOnly is the tests whose every kill is of a mutant outside their
+// project.
+func (j *judge) crossOnly() map[string]bool {
+	own, cross := map[string]bool{}, map[string]bool{}
+	for _, mu := range j.d.mutants {
+		for _, id := range mu.KilledBy {
+			if inProject(mu.Path, j.d.projectOf[id]) {
+				own[id] = true
+			} else {
+				cross[id] = true
+			}
+		}
+	}
+	out := map[string]bool{}
+	for id := range cross {
+		if !own[id] {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// inProject reports whether the repo-relative path lies in the project
+// dir ("." and "" hold every path).
+func inProject(path, project string) bool {
+	return project == "." || project == "" || path == project || strings.HasPrefix(path, project+"/")
 }
 
 // typeOnlyWhy is the left-out reason of the tests that assert types only.
