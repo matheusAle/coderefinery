@@ -224,6 +224,20 @@ func (j *judge) leftOutSection() {
 			Summary: fmt.Sprintf("%d %s of e2e suites; never mutated, so kills cannot judge %s", n, plural(n, "test", "tests"),
 				plural(n, "it", "them")), Table: tb})
 	}
+	if ids := j.leftOut[notMutatedWhy]; len(ids) > 0 {
+		tb := report.NewTable("ID", "Test", "Not judged")
+		suites := map[suiteRef]int{}
+		for _, id := range ids {
+			ref := j.d.noMutants[id]
+			suites[ref]++
+			j.row(tb, "", []string{j.caseFile(id)}, "", id, fmt.Sprintf("%s %s ran no mutants: coderefinery measure --project %s --suite %s --mutants -- <command>",
+				ref.project, ref.suite, ref.project, ref.suite))
+		}
+		n := len(ids)
+		j.res.Text = append(j.res.Text, report.Section{Name: notMutatedWhy, Title: "Tests of suites without mutants",
+			Summary: fmt.Sprintf("%d %s of %d %s with no mutants run; not judged until they run (the command is yours: commands are never stored)",
+				n, plural(n, "test", "tests"), len(suites), plural(len(suites), "suite", "suites")), Table: tb})
+	}
 	if types := j.leftOut[typeOnlyWhy]; len(types) > 0 {
 		tb := report.NewTable("ID", "Test", "Not judged")
 		for _, id := range types {
