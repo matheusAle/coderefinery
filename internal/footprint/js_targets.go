@@ -157,14 +157,20 @@ func (tf *jsTestFile) declarator(root, dir string, n *syntax.Node) {
 var jsSourceSuffixes = []string{"", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
 	"/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.mjs"}
 
-// resolveJSImport is a relative specifier's source file, repo-relative; ""
-// for a package, an alias or a file that does not exist. TypeScript's
-// "./m.js" naming "./m.ts" is followed.
+// resolveJSImport is a specifier's source file, repo-relative: a relative
+// one from dir, a bare one through a node_modules workspace link
+// (resolveJSPackage); "" for a dependency, an alias or a file that does not
+// exist. TypeScript's "./m.js" naming "./m.ts" is followed.
 func resolveJSImport(root, dir, spec string) string {
 	if !strings.HasPrefix(spec, "./") && !strings.HasPrefix(spec, "../") {
-		return ""
+		return resolveJSPackage(root, dir, spec)
 	}
-	base := filepath.Join(dir, filepath.FromSlash(spec))
+	return jsSourceFile(root, filepath.Join(dir, filepath.FromSlash(spec)))
+}
+
+// jsSourceFile is the source file a module path names (base itself, with
+// an extension, or its index), repo-relative; "" when none exists.
+func jsSourceFile(root, base string) string {
 	cands := []string{}
 	for _, s := range jsSourceSuffixes {
 		cands = append(cands, base+s)
