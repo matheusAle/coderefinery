@@ -62,7 +62,9 @@ func anyIn(parts, names []string) bool {
 	return false
 }
 
-func isSource(path string) bool { return LanguageOf(path) != "" && !IsTestFile(path) }
+func isSource(path string) bool {
+	return LanguageOf(path) != "" && !IsTestFile(path) && !discover.IsToolConfig(path)
+}
 
 // IterSourceFiles is dryer discover.iter_source_files.
 func IterSourceFiles(roots []string) []string { return discover.IterFiles(roots, isSource) }

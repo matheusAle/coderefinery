@@ -191,8 +191,42 @@ func walk(root string, keep func(path string) bool, pruneTests bool) []string {
 	return found
 }
 
-// IsSource is crapper's walk filter: a known language and not a test file.
-func IsSource(path string) bool { return LanguageOf(path) != "" && !IsTestFile(path) }
+// toolConfigTools are the tools whose <tool>.config.<js|ts flavour> files
+// configure a runner or bundler and are never source.
+var toolConfigTools = map[string]bool{
+	"vitest": true, "jest": true, "playwright": true, "cypress": true, "babel": true, "eslint": true,
+	"prettier": true, "webpack": true, "vite": true, "rollup": true, "tsup": true, "postcss": true,
+	"tailwind": true, "svelte": true, "next": true, "nuxt": true,
+}
+
+// toolConfigRC are the dotfile configs of those tools (.babelrc.js, ...).
+var toolConfigRC = map[string]bool{".babelrc": true, ".eslintrc": true, ".prettierrc": true, ".postcssrc": true, ".mocharc": true}
+
+var toolConfigExts = map[string]bool{".js": true, ".cjs": true, ".mjs": true, ".ts": true, ".cts": true, ".mts": true}
+
+// IsToolConfig reports whether path is a runner or build tool config file
+// (vitest.config.ts, jest.config.cjs, .babelrc.js, karma.conf.js, ...):
+// never source, so never filled at 0%, scored, compared or mutated.
+func IsToolConfig(path string) bool {
+	name := filepath.Base(path)
+	ext := filepath.Ext(name)
+	if !toolConfigExts[ext] {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ext)
+	if stem == "karma.conf" || toolConfigRC[stem] {
+		return true
+	}
+	// <tool>.config, and <tool>.config.<variant>.
+	tool, rest, _ := strings.Cut(stem, ".")
+	return toolConfigTools[tool] && (rest == "config" || strings.HasPrefix(rest, "config."))
+}
+
+// IsSource is crapper's walk filter: a known language, not a test file and
+// not a tool config.
+func IsSource(path string) bool {
+	return LanguageOf(path) != "" && !IsTestFile(path) && !IsToolConfig(path)
+}
 
 // IterSourceFiles is discover.iter_source_files: walk each root, resolve,
 // dedup, sort by posix string.
