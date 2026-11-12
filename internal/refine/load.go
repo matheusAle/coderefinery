@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -189,7 +191,37 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 	}
 	sort.Strings(d.projects)
 	d.coverage = d.union()
+	d.mutants = unionMutants(d.mutants)
 	return d, nil
+}
+
+// unionMutants is one row per site over the suites' mutants runs
+// (design-monorepo §9.2): killed when any suite killed it, by the union of
+// their killers; else survived when any suite ran it; else uncovered.
+func unionMutants(ms []mutant) []mutant {
+	rank := map[store.Outcome]int{store.Killed: 2, store.Survived: 1}
+	at := map[string]int{}
+	var out []mutant
+	for _, m := range ms {
+		k := strings.Join([]string{m.Path, strconv.Itoa(m.StartByte), strconv.Itoa(m.EndByte), m.Op, m.Original, m.Replacement, m.Label}, "\x00")
+		i, seen := at[k]
+		if !seen {
+			at[k] = len(out)
+			out = append(out, m)
+			continue
+		}
+		u := &out[i]
+		if rank[m.Outcome] > rank[u.Outcome] {
+			u.Outcome, u.Sentinel = m.Outcome, m.Sentinel
+		}
+		for _, t := range m.KilledBy {
+			if !slices.Contains(u.KilledBy, t) {
+				u.KilledBy = append(u.KilledBy, t)
+			}
+		}
+		sort.Strings(u.KilledBy)
+	}
+	return out
 }
 
 // union is each file's coverage over the runs that are not e2e: lines and
@@ -213,6 +245,9 @@ func (d *data) union() []fileCov {
 			}
 			if len(u.units) == 0 && len(c.units) > 0 {
 				u.gran = c.gran
+			}
+			if u.lang == measure.CommandLang { // an opaque command's runs name no language: a runner's does
+				u.lang = c.lang
 			}
 			u.exec, u.hit, u.taken = store.Or(u.exec, c.exec), store.Or(u.hit, c.hit), store.Or(u.taken, c.taken)
 			have := map[int]bool{}
