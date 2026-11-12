@@ -238,7 +238,7 @@ func javashopDoc(t *testing.T) *Doc {
 			javaPricingID: hits(9, 0, 1, 2, 3)}},
 		{id: "shop.gone.GoneTest\tx()\t[engine:junit-jupiter]", probes: map[uint64][]bool{javaPricingID: hits(9, 0)}},
 	}
-	return buildJava(root, root, classes, sessions)
+	return buildJava(root, root, root, classes, sessions)
 }
 
 func TestBuildJavaTakesTheUniverseFromTheProbeMap(t *testing.T) {
@@ -460,7 +460,7 @@ class PTest {
 
 func TestJavaTargetsResolveTheCallsOfTheTestMethod(t *testing.T) {
 	root := javaModule(t, javaTargetTest)
-	targets := newJavaTargets(newIndex(root), root, root)
+	targets := newJavaTargets(newIndex(root), root)
 	names := func(c Case) []string {
 		var out []string
 		for _, tg := range targets.of(c) {

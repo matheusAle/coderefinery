@@ -18,11 +18,12 @@ import (
 )
 
 // javaWrapPlan is the mvn and gradle families' plan: testrun.WrapJava's
-// one step (the user's argv with measure's arguments), Prepare writing the
-// listener or the init scripts and clearing stale reports, Collect copying
-// the build dirs' reports into inv.Results and the coverage dir, Coverage
-// reading them. Results are read from inv.Dir, as Plan.LoadResults'
-// default does.
+// steps (the user's argv with measure's arguments, then Maven's report over
+// the reactor), Prepare writing the listener or the init script and
+// clearing stale reports, Collect copying the build dirs' reports into
+// inv.Results and the coverage dir, Coverage reading them against every
+// Java source of the repo. Results are read from inv.Dir, as
+// Plan.LoadResults' default does.
 func javaWrapPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 	mp := testrun.WrapJava(inv, level, sel)
 	p := fromTestrun(Env{Level: level}, mp)
@@ -34,8 +35,9 @@ func javaWrapPlan(inv runner.Invocation, level Level, sel runner.Selection) *Pla
 		gradleLevel0(p, level)
 	}
 	if level.Coverage && mp.Coverage != "" {
-		files := javaSourcesUnder(inv.Dir)
-		p.Coverage = func() (*Coverage, error) { return loadJacocoReports(inv.Root, mp.Coverage, files) }
+		p.Coverage = func() (*Coverage, error) {
+			return loadJacocoReports(mp.Coverage, newJacocoSources(inv.Root, javaSourcesUnder(inv.Root)))
+		}
 	}
 	return p
 }
@@ -49,8 +51,9 @@ func gradleLevel0(p *Plan, l Level) {
 	}
 }
 
-// javaSourcesUnder is every Java main source file below dir (test files,
-// build output and hidden dirs such as .coderefinery left out), absolute.
+// javaSourcesUnder is every Java main source file below dir, the repo
+// root (test files, build output and hidden dirs such as .coderefinery
+// left out), absolute.
 func javaSourcesUnder(dir string) []string {
 	dir = discover.Resolve(dir)
 	return discover.IterFiles([]string{dir}, func(path string) bool {
@@ -60,10 +63,13 @@ func javaSourcesUnder(dir string) []string {
 	})
 }
 
-// loadJacocoReports reads every JaCoCo XML report in dir (one per Maven
-// module, or per Gradle project and test task) into one coverage: each
-// report names its own module's classes.
-func loadJacocoReports(root, dir string, files []string) (*Coverage, error) {
+// loadJacocoReports reads every JaCoCo XML report in dir (one per module
+// of the Maven reactor, or per Gradle project) into one
+// coverage of the repo's sources (design-monorepo §5.3): each report names
+// its own module's classes, whichever tests ran them, so an internal
+// module's file and its method counters come from its dependents' tests
+// too.
+func loadJacocoReports(dir string, sources jacocoSources) (*Coverage, error) {
 	reports, _ := filepath.Glob(filepath.Join(dir, "*.xml"))
 	sort.Strings(reports)
 	if len(reports) == 0 {
@@ -71,7 +77,7 @@ func loadJacocoReports(root, dir string, files []string) (*Coverage, error) {
 	}
 	cov := &Coverage{Tool: "jacoco", Granularity: footprint.GranBranchCount, Files: map[string]*CoverageFile{}}
 	for _, r := range reports {
-		got, err := LoadJacocoXML(r, root, files)
+		got, err := loadJacocoXML(r, sources, testrun.JacocoReportModule(r))
 		if err != nil {
 			return nil, err
 		}

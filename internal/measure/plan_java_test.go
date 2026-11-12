@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/testrun"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -21,7 +23,7 @@ func TestLoadJacocoXMLKeepsLinesBranchCountsAndMethodCounters(t *testing.T) {
  <sourcefile name="Calc.java"><line nr="1" mi="0" ci="3" mb="0" cb="0"/><line nr="5" mi="0" ci="2" mb="1" cb="1"/><line nr="6" mi="2" ci="0" mb="0" cb="0"/></sourcefile>
  <sourcefile name="Gone.java"><line nr="1" mi="1" ci="0" mb="0" cb="0"/></sourcefile>
 </package></report>`)
-	cov, err := LoadJacocoXML(report, dir, []string{src, test})
+	cov, err := loadJacocoXML(report, newJacocoSources(dir, []string{src, test}), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,45 @@ func TestLoadJacocoXMLKeepsLinesBranchCountsAndMethodCounters(t *testing.T) {
 	}
 	want := []MethodCount{{File: "svc/src/main/java/shop/Calc.java", Name: "add", Line: 4, Covered: 5, Missed: 2},
 		{File: "svc/src/main/java/shop/Calc.java", Name: "<init>", Line: 1, Covered: 3}}
-	if !reflect.DeepEqual(cov.Methods, want) || cov.Note != "1 source files of the JaCoCo report are not among the module's sources" {
+	if !reflect.DeepEqual(cov.Methods, want) || cov.Note != "1 source files of the JaCoCo report are not among the repo's main sources" {
 		t.Errorf("methods %+v note %q", cov.Methods, cov.Note)
+	}
+}
+
+// design-monorepo §5.3: a reactor's reports resolve against every main
+// source of the repo; a package two modules hold resolves in the report's
+// own module (its name, JacocoReportName, says which), else the first by
+// path.
+func TestJacocoReportKeysResolveInTheReportsModuleFirst(t *testing.T) {
+	dir := discover.Resolve(t.TempDir())
+	var files []string
+	for _, rel := range []string{"app/src/main/java/mono/Util.java", "core/src/main/java/mono/Util.java",
+		"core/src/main/java/mono/core/MathX.java", "core/src/test/java/mono/core/MathXTest.java"} {
+		files = append(files, testutil.WriteFile(t, filepath.Join(dir, filepath.FromSlash(rel)), "package mono;\n"))
+	}
+	sources := newJacocoSources(dir, files)
+	cases := []struct{ key, module, want string }{
+		{"mono/Util.java", "core", "core/src/main/java/mono/Util.java"},
+		{"mono/Util.java", "app", "app/src/main/java/mono/Util.java"},
+		{"mono/Util.java", "", "app/src/main/java/mono/Util.java"},
+		{"mono/Util.java", "gradle-app-test", "app/src/main/java/mono/Util.java"},
+		{"mono/core/MathX.java", "app", "core/src/main/java/mono/core/MathX.java"},
+		{"mono/core/MathXTest.java", "core", ""},
+		{"other/Util.java", "core", ""},
+	}
+	for _, c := range cases {
+		if got := sources.resolve(c.key, c.module); got != c.want {
+			t.Errorf("%s in %q: %q, want %q", c.key, c.module, got, c.want)
+		}
+	}
+	// smoke: a report named for core reads core's copy through the loader
+	report := testutil.WriteFile(t, filepath.Join(dir, "reports", testrun.JacocoReportName(dir, filepath.Join(dir, "core"))),
+		`<report name="core"><package name="mono"><sourcefile name="Util.java"><line nr="3" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package></report>`)
+	cov, err := loadJacocoReports(filepath.Dir(report), sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := covKeys(cov); !reflect.DeepEqual(got, []string{"core/src/main/java/mono/Util.java"}) {
+		t.Errorf("reports: %v", got)
 	}
 }
