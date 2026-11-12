@@ -251,7 +251,7 @@ python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "202
   **impact demo** (`impact_change.py` renames one local variable in one
   sampled function on a fixed line range of the pinned SHA, the replacement
   count checked, and commits it; then `measure --per-test --mutants --base
-  HEAD~1 --plan --verbose <sample>` and the same without `--plan`, timed,
+  HEAD~1 --affected --plan --verbose <sample> <call>` and the same without `--plan`, timed,
   `--json`; `refine`; the clone is reset to the pinned SHA), a copy of the
   store (`<repo>/store/`), and `pairs.py $PAIRS <repo>` (default 3). After
   every step it lists and kills, by pid, test processes a run left behind
