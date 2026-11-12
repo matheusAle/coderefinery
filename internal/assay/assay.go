@@ -91,7 +91,10 @@ type Result struct {
 	JSX       PairSummary
 	React     ReactSummary
 	Scoped    string // "" or what --changed/--base listed ("changed files", "changed since main")
-	Exit      int
+	// NotRun is the test files no stored suite's results name (advice,
+	// design-monorepo §13.3 G1): never gating, never changing Exit.
+	NotRun []string
+	Exit   int
 
 	decisions *decisions.Set // who accepted which finding and why, for the text notes
 }
@@ -151,6 +154,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	res.decisions.Apply(fs)
+	runsOf := res.Snapshot.ID
+	if w.cov.snap != nil {
+		runsOf = w.cov.snap.ID
+	}
+	if res.NotRun, err = NotRunBySuite(ctx, s, root, runsOf, opts.Config.Paths.Exclude); err != nil {
+		return nil, err
+	}
 	shown, scoped, err := w.changedOnly(fs)
 	if err != nil {
 		return nil, err

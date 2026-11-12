@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matheusAle/coderefinery/internal/assay"
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -84,7 +85,10 @@ type Result struct {
 	Sections  map[string]any // JSON section data
 	Text      []report.Section
 	Notes     []string // stderr lines
-	Exit      int
+	// NotRun is the test files no stored suite's results name (advice,
+	// design-monorepo §13.3 G1): never gating, never changing Exit.
+	NotRun []string
+	Exit   int
 }
 
 // Run judges the snapshot of the working tree and stores the findings.
@@ -115,6 +119,15 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		tableRows: map[*report.Table][]rowRef{}}
 	if err := j.all(); err != nil {
 		return nil, err
+	}
+	if s != nil && d != nil {
+		if res.NotRun, err = assay.NotRunBySuite(ctx, s, opts.Root, d.snap.ID, opts.Config.Paths.Exclude); err != nil {
+			return nil, err
+		}
+		if len(res.NotRun) > 0 {
+			res.Sections[assay.NotRunSection] = res.NotRun
+			res.Text = append(res.Text, assay.NotRunText(res.NotRun))
+		}
 	}
 	if s != nil {
 		if err := j.decide(ctx, s); err != nil {

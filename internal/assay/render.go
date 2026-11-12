@@ -22,6 +22,9 @@ func (r *Result) WriteJSON(w io.Writer) error {
 	if r.Scoped != "" {
 		doc.Sections["scope"] = r.Scoped
 	}
+	if len(r.NotRun) > 0 {
+		doc.Sections[NotRunSection] = r.NotRun
+	}
 	doc.Findings, doc.NotJudged = r.Findings, r.NotJudged
 	return doc.Write(w)
 }
@@ -68,6 +71,9 @@ func (r *Result) WriteText(w io.Writer, top int, quiet bool) {
 		if sec == SectionReact && r.React.Profiled {
 			t.Sections = append(t.Sections, r.rendersSection(top))
 		}
+	}
+	if len(r.NotRun) > 0 {
+		t.Sections = append(t.Sections, NotRunText(r.NotRun))
 	}
 	t.Write(w)
 }
