@@ -1,0 +1,832 @@
+package gate
+
+// The per-call gate (design-monorepo §11.3, §11.4; design-cli §4.5):
+// `measure --base REF --gate` judges its own (project, suite) in the view
+// measure left, the baseline snapshot with this suite's runs replaced by
+// the call's. Metric gates use the suite's own numbers (history.Own); the
+// finding ratchet covers the project's files and the suite's tests. A
+// survivor, or an uncovered changed line, in a function the baseline shows
+// another suite covering is deferred: listed, never failing the call.
+//
+// With no baseline snapshot in the store (the cache is missing), no-drop
+// compares with the newest history line of the (project, suite) recorded
+// on the base branch at an ancestor of the merge base; with none it is not
+// judged. Absolute and changed-lines gates need only git, and every finding
+// is first-judged: it fails only on a line the change added or edited.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/matheusAle/coderefinery/internal/assay"
+	"github.com/matheusAle/coderefinery/internal/change"
+	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/crap"
+	"github.com/matheusAle/coderefinery/internal/decisions"
+	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/history"
+	"github.com/matheusAle/coderefinery/internal/impact"
+	"github.com/matheusAle/coderefinery/internal/refine"
+	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/source"
+	"github.com/matheusAle/coderefinery/internal/store"
+)
+
+// Options is one per-call judgement.
+type Options struct {
+	Root      string // absolute
+	Config    config.Config
+	Overrides []string // --gate KEY=VALUE, keys below gates
+	Project   string   // the call's project dir
+	Suite     string
+	Base      string // --base REF
+	Snapshot  int64  // the head snapshot measure completed
+	Tool      string
+	Store     string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
+	Now       func() time.Time
+	Stderr    io.Writer
+}
+
+// Baseline sources.
+const (
+	FromStore   = "store"
+	FromHistory = "history"
+)
+
+// Baseline is what the call was judged against.
+type Baseline struct {
+	From      string `json:"from"` // FromStore or FromHistory
+	Ref       string `json:"ref"`
+	MergeBase string `json:"merge_base"`
+	Commit    string `json:"commit,omitempty"` // the snapshot's or the history line's ("" when none)
+	Branch    string `json:"branch,omitempty"` // the history line's
+	Snapshot  int64  `json:"snapshot,omitempty"`
+}
+
+// Metric statuses.
+const (
+	Pass      = "pass"
+	Failed    = "fail"
+	NotJudged = "not judged"
+)
+
+// Metric is one rule of a metric gate.
+type Metric struct {
+	Gate   string   `json:"gate"` // coverage, mutation, crap, duplication
+	Rule   string   `json:"rule"` // no-drop, min, max, changed-lines
+	Before *float64 `json:"before"`
+	After  *float64 `json:"after"`
+	Limit  float64  `json:"limit"` // no-drop: the tolerance; else the floor or ceiling
+	Hit    int      `json:"hit,omitempty"`
+	Of     int      `json:"of,omitempty"` // changed-lines: covered lines (killed mutants) of the changed executable lines (judged mutants)
+	Status string   `json:"status"`
+	Reason string   `json:"reason,omitempty"`
+	layer  string   // what a not-judged rule lacks, for gates.require
+}
+
+// Pragma is a coverage-ignore pragma on a line the change added or edited
+// (design-monorepo §13.4).
+type Pragma struct {
+	File  string `json:"file"`
+	Line  int    `json:"line"`
+	Token string `json:"token,omitempty"`
+	Gates bool   `json:"gates"` // gates.findings.coverage-ignore is fail
+}
+
+// DeferredLine is an uncovered changed line another suite covers in the
+// baseline.
+type DeferredLine struct {
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Reason string `json:"reason"` // "covered by apps/web unit in the baseline"
+}
+
+// Verdict is a judged call.
+type Verdict struct {
+	Project  string           `json:"project"`
+	Suite    string           `json:"suite"`
+	Baseline Baseline         `json:"baseline"`
+	Rules    config.GateRules `json:"rules"`
+	Metrics  []Metric         `json:"metrics"`
+	Ratchet  *Outcome         `json:"ratchet"`
+	Pragmas  []Pragma         `json:"coverage_ignore"`
+	Deferred []DeferredLine   `json:"deferred_lines"`
+	Missing  []string         `json:"missing_layers"` // gates.require layers the call did not measure
+	Exit     int              `json:"exit"`
+}
+
+// Exit is a call's exit with its verdict (design-cli §2.7): 2 (cannot
+// measure) wins over 3 (a gate failed), 3 over 4 (not judged).
+func Exit(measured int, v *Verdict) int {
+	if v == nil || measured == report.ExitCannot || measured == report.ExitError {
+		return measured
+	}
+	return v.Exit
+}
+
+// Judge assays and refines the head snapshot, then judges the call.
+func Judge(ctx context.Context, o Options) (*Verdict, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Stderr == nil {
+		o.Stderr = io.Discard
+	}
+	rules, err := Resolve(o.Config.Gates, o.Project, o.Suite, o.Overrides)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := assay.Run(ctx, assay.Options{Root: o.Root, Config: o.Config, Tool: o.Tool, Store: o.Store, Now: o.Now,
+		Stderr: o.Stderr}); err != nil {
+		return nil, fmt.Errorf("gates: assay: %w", err)
+	}
+	if _, err := refine.Run(ctx, refine.Options{Root: o.Root, Config: o.Config, Tool: o.Tool, Store: o.Store, Now: o.Now,
+		Stderr: o.Stderr}); err != nil {
+		return nil, fmt.Errorf("gates: refine: %w", err)
+	}
+	s, err := store.Open(ctx, o.Root, store.Options{Tool: o.Tool, Now: o.Now, Path: o.Store})
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	j := &judgement{o: o, s: s, rules: rules, cov: map[int64]map[string]store.FileCoverage{}, fns: map[string][]span{}}
+	if err := j.read(ctx); err != nil {
+		return nil, err
+	}
+	v := &Verdict{Project: o.Project, Suite: o.Suite, Baseline: j.baseline, Rules: rules, Pragmas: []Pragma{},
+		Deferred: []DeferredLine{}, Missing: []string{}}
+	if v.Ratchet, err = j.ratchet(ctx); err != nil {
+		return nil, err
+	}
+	if v.Metrics, v.Deferred, err = j.metrics(ctx); err != nil {
+		return nil, err
+	}
+	v.Pragmas = j.pragmas()
+	v.Missing = j.missing()
+	v.Exit = v.exit()
+	return v, nil
+}
+
+// judgement is one Judge's state.
+type judgement struct {
+	o        Options
+	s        *store.Store
+	rules    config.GateRules
+	baseline Baseline
+	changes  *change.Changes
+	head     store.Snapshot
+	base     *store.Snapshot // nil: no baseline snapshot in the store
+	headRuns []store.Run
+	baseRuns []store.Run
+	headFs   []findings.Finding
+	baseFs   []findings.Finding
+	assayed  bool // the baseline snapshot was assayed
+	refined  bool
+	line     *store.HistoryLine // the history line no-drop falls back to
+	cov      map[int64]map[string]store.FileCoverage
+	fns      map[string][]span // a head file's functions (crap's readers)
+	spans    map[string]span   // a mutated function's head span, by its Ref
+}
+
+// read locates the baseline and reads both sides' runs and findings.
+func (j *judgement) read(ctx context.Context) error {
+	head, ok, err := j.s.SnapshotByID(ctx, j.o.Snapshot)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("gates: the head snapshot %d is not in the store", j.o.Snapshot)
+	}
+	j.head = head
+	mergeBase, err := change.MergeBase(j.o.Root, j.o.Base)
+	if err != nil {
+		return fmt.Errorf("--base %s: %v", j.o.Base, err)
+	}
+	j.baseline = Baseline{From: FromHistory, Ref: j.o.Base, MergeBase: mergeBase}
+	b, err := impact.Locate(ctx, j.s, mergeBase)
+	if err != nil {
+		return err
+	}
+	since := mergeBase
+	if b != nil {
+		j.base = &b.Snap
+		since = b.Snap.Commit
+		j.baseline.From, j.baseline.Commit, j.baseline.Snapshot = FromStore, b.Snap.Commit, b.Snap.ID
+	}
+	if j.changes, err = change.ReadChanges(j.o.Root, since); err != nil {
+		return err
+	}
+	if j.headRuns, err = j.s.Runs(ctx, head.ID); err != nil {
+		return err
+	}
+	if j.headFs, err = j.s.Findings(ctx, head.ID); err != nil {
+		return err
+	}
+	if j.base == nil {
+		return j.historyLine(ctx, mergeBase)
+	}
+	if j.baseRuns, err = j.s.Runs(ctx, j.base.ID); err != nil {
+		return err
+	}
+	if j.baseFs, err = j.s.Findings(ctx, j.base.ID); err != nil {
+		return err
+	}
+	judged, err := j.s.JudgedLayers(ctx, j.base.ID)
+	if err != nil {
+		return err
+	}
+	j.assayed, j.refined = judged[findings.Assay], judged[findings.Refine]
+	return nil
+}
+
+// historyLine finds the newest record line of the call's (project, suite)
+// on the base branch whose commit is an ancestor of the merge base.
+func (j *judgement) historyLine(ctx context.Context, mergeBase string) error {
+	lines, err := j.s.History(ctx)
+	if err != nil {
+		return err
+	}
+	branch := baseBranch(j.o.Root, j.o.Base)
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		if l.Event != history.Record || l.Suite != j.o.Suite || l.Project != j.o.Project || l.Branch != branch || l.Metrics == nil {
+			continue
+		}
+		if l.Commit != mergeBase {
+			if _, err := change.Git(j.o.Root, "merge-base", "--is-ancestor", l.Commit, mergeBase); err != nil {
+				continue
+			}
+		}
+		j.line = &lines[i]
+		j.baseline.Commit, j.baseline.Branch = l.Commit, l.Branch
+		return nil
+	}
+	j.baseline.Branch = branch
+	return nil
+}
+
+// baseBranch is the branch --base names: a remote-tracking ref's branch
+// (origin/main: main), else the ref itself.
+func baseBranch(root, ref string) string {
+	if out, err := change.Git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", ref); err == nil {
+		ref = strings.TrimSpace(out)
+	}
+	if out, err := change.Git(root, "remote"); err == nil {
+		for _, remote := range strings.Fields(out) {
+			if rest, ok := strings.CutPrefix(ref, remote+"/"); ok {
+				return rest
+			}
+		}
+	}
+	return ref
+}
+
+// own reports whether r is a run of the call's suite.
+func (j *judgement) own(r store.Run) bool { return history.OwnRun(r, j.o.Project, j.o.Suite) }
+
+func (j *judgement) inProject(path string) bool { return history.InProject(path, j.o.Project) }
+
+// ratchet classifies the findings of the project's files and the suite's
+// tests (Lenient: a section the baseline did not judge is first-judged).
+func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
+	head, err := ReadSide(ctx, j.s, j.head)
+	if err != nil {
+		return nil, err
+	}
+	base := Side{}
+	switch {
+	case j.base == nil:
+		base.NotJudged = notJudged("no baseline snapshot in the store (store cache missing)", GateSections...)
+	default:
+		if base, err = ReadSide(ctx, j.s, *j.base); err != nil {
+			return nil, err
+		}
+		if !j.assayed {
+			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never assayed", "crap", "dry", "jsx", "react")...)
+		}
+		if !j.refined {
+			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never refined", "gaps", "kills", "dups")...)
+		}
+	}
+	if err := j.readSpans(ctx); err != nil {
+		return nil, err
+	}
+	headTests, err := j.tests(ctx, j.headRuns)
+	if err != nil {
+		return nil, err
+	}
+	baseTests, err := j.tests(ctx, j.baseRuns)
+	if err != nil {
+		return nil, err
+	}
+	j.scope(&head, headTests)
+	j.scope(&base, baseTests)
+	set, err := decisions.Load(ctx, j.s, j.o.Now())
+	if err != nil {
+		return nil, err
+	}
+	th := j.o.Config.Thresholds
+	return Classify(Input{Base: base, Head: head, Changes: j.changes, Decisions: set, Rules: j.rules.Findings,
+		Require: j.rules.Require, Lenient: true, Defer: j.deferSurvivor, Labels: DefaultLabels(th.Crap, th.Dry, th.JSX)}), nil
+}
+
+// notJudged is a not-judged row per section, for a side with no findings.
+func notJudged(reason string, sections ...string) []report.NotJudged {
+	var out []report.NotJudged
+	for _, sec := range sections {
+		out = append(out, report.NotJudged{Section: sec, Reason: reason})
+	}
+	return out
+}
+
+// tests is the canonical test ids of the call's suite's results runs.
+func (j *judgement) tests(ctx context.Context, runs []store.Run) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, r := range runs {
+		if r.Key.Layer != store.Results || !j.own(r) {
+			continue
+		}
+		ts, err := j.s.Tests(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range ts {
+			out[t.Key] = true
+		}
+	}
+	return out, nil
+}
+
+// scope narrows a side to the call's findings: those in the project's
+// files (a pair when either side is), and the test findings of the suite's
+// tests; mutation scores of the project's functions.
+func (j *judgement) scope(side *Side, tests map[string]bool) {
+	var fs []findings.Finding
+	for _, f := range side.Findings {
+		if j.inScope(f, tests) {
+			fs = append(fs, f)
+		}
+	}
+	side.Findings = fs
+	if side.Scores != nil {
+		scores := map[string]Score{}
+		for ref, sc := range side.Scores {
+			if file, _, _ := strings.Cut(ref, "#"); j.inProject(file) {
+				scores[ref] = sc
+			}
+		}
+		side.Scores = scores
+	}
+}
+
+func (j *judgement) inScope(f findings.Finding, tests map[string]bool) bool {
+	switch f.Kind {
+	case findings.ZeroKill, findings.Shadowed:
+		id := strings.TrimSuffix(f.Key.Subject(), "@"+j.o.Suite) // @suite on a collision (§7)
+		return tests[id]
+	}
+	for _, sp := range spans(f) {
+		if j.inProject(sp.file) {
+			return true
+		}
+	}
+	return false
+}
+
+// readSpans reads the head span of every mutated function of the view.
+func (j *judgement) readSpans(ctx context.Context) error {
+	j.spans = map[string]span{}
+	for _, r := range j.headRuns {
+		if r.Key.Layer != store.Mutants {
+			continue
+		}
+		funcs, err := j.s.MutantFuncs(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, f := range funcs {
+			j.spans[findings.Ref(f.Path, f.Namespace, f.Form)] = span{f.Path, f.StartLine, f.EndLine}
+		}
+	}
+	return nil
+}
+
+// deferSurvivor is Input.Defer: a new survivor whose function another
+// suite covers in the baseline.
+func (j *judgement) deferSurvivor(e Entry) string {
+	best := ""
+	for ref := range j.spans {
+		if len(ref) > len(best) && strings.HasPrefix(e.Key.Subject(), ref+"#") {
+			best = ref
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	sp := j.spans[best]
+	return j.coveredElsewhere(sp.file, sp.lo, sp.hi)
+}
+
+// coveredElsewhere names the first other non-e2e suite whose baseline
+// coverage hits a line of the head range [lo, hi] of path, mapped from the
+// base through the change set ("covered by apps/web unit in the
+// baseline"); "" when none does or there is no baseline snapshot.
+func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
+	if j.base == nil {
+		return ""
+	}
+	f := j.changes.Changed(path)
+	basePath := path
+	if f != nil {
+		if f.OldPath == "" {
+			return "" // added: the baseline cannot cover it
+		}
+		basePath = f.OldPath
+	}
+	for _, r := range j.baseRuns {
+		if r.Key.Layer != store.Coverage || j.own(r) || r.Suite.Kind == store.KindE2E || r.Status == store.RunError {
+			continue
+		}
+		rows, err := j.coverage(r.ID)
+		if err != nil {
+			continue
+		}
+		row, ok := rows[basePath]
+		if !ok {
+			continue
+		}
+		for _, l := range row.Hit.Ints() {
+			hl := l
+			if f != nil {
+				if hl, ok = f.MapLine(l); !ok {
+					continue
+				}
+			}
+			if hl >= lo && hl <= hi {
+				return fmt.Sprintf("covered by %s %s in the baseline", r.Module.Dir, r.Suite.Name)
+			}
+		}
+	}
+	return ""
+}
+
+// coverage is a coverage run's rows by path (read once).
+func (j *judgement) coverage(run int64) (map[string]store.FileCoverage, error) {
+	if rows, ok := j.cov[run]; ok {
+		return rows, nil
+	}
+	list, err := j.s.Coverage(context.Background(), run)
+	if err != nil {
+		return nil, err
+	}
+	rows := map[string]store.FileCoverage{}
+	for _, c := range list {
+		rows[c.Path] = c
+	}
+	j.cov[run] = rows
+	return rows, nil
+}
+
+// functionAt is the head span of the innermost function of path holding
+// line (crap's readers), ok = false outside every function.
+func (j *judgement) functionAt(path string, line int) (span, bool) {
+	fns, ok := j.fns[path]
+	if !ok {
+		if text, err := source.Read(filepath.Join(j.o.Root, filepath.FromSlash(path))); err == nil {
+			if parsed, err := crap.FunctionsInFile(discover.LanguageOf(path), text, path, j.o.Root); err == nil {
+				for _, fn := range parsed {
+					fns = append(fns, span{path, fn.StartLine, fn.EndLine})
+				}
+			}
+		}
+		j.fns[path] = fns
+	}
+	best, found := span{}, false
+	for _, fn := range fns {
+		if fn.lo <= line && line <= fn.hi && (!found || fn.hi-fn.lo < best.hi-best.lo) {
+			best, found = fn, true
+		}
+	}
+	return best, found
+}
+
+// metrics judges every metric rule set for the call.
+func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, error) {
+	after, layers, err := history.Own(ctx, j.s, j.headRuns, j.headFs, true, j.o.Project, j.o.Suite)
+	if err != nil {
+		return nil, nil, err
+	}
+	before, beforeWhy := map[string]float64{}, ""
+	switch {
+	case j.base != nil:
+		if before, _, err = history.Own(ctx, j.s, j.baseRuns, j.baseFs, j.assayed, j.o.Project, j.o.Suite); err != nil {
+			return nil, nil, err
+		}
+		beforeWhy = "the baseline snapshot has no %s of " + j.o.Project + " " + j.o.Suite
+	case j.line != nil:
+		before = j.line.Metrics
+		beforeWhy = "the history line has no %s of " + j.o.Project + " " + j.o.Suite
+	default:
+		beforeWhy = "no baseline: no history line of " + j.o.Project + " " + j.o.Suite + " on " + j.baseline.Branch + " (store cache missing)"
+	}
+	var out []Metric
+	var deferred []DeferredLine
+	g := j.rules
+	pct := []struct {
+		gate, key, layer string
+		rule             config.MetricGate
+	}{{"coverage", history.MetricCoverage, string(store.Coverage), g.Coverage}, {"mutation", store.TotalScore, string(store.Mutants), g.Mutation}}
+	for _, m := range pct {
+		a, hasA := after[m.key]
+		b, hasB := before[m.key]
+		if m.rule.NoDrop != nil && *m.rule.NoDrop {
+			tol := opt(m.rule.Tolerance)
+			r := Metric{Gate: m.gate, Rule: "no-drop", Limit: tol, layer: m.layer}
+			r.judge(hasA, hasB, a, b, layers, m.layer, beforeWhy, func() bool { return a >= round1(b-tol)-1e-9 })
+			out = append(out, r)
+		}
+		if m.rule.Min != nil {
+			r := Metric{Gate: m.gate, Rule: "min", Limit: *m.rule.Min, layer: m.layer}
+			r.judge(hasA, true, a, 0, layers, m.layer, "", func() bool { return a >= *m.rule.Min-1e-9 })
+			out = append(out, r)
+		}
+		if m.rule.ChangedLines != nil {
+			r := Metric{Gate: m.gate, Rule: "changed-lines", Limit: *m.rule.ChangedLines, layer: m.layer}
+			var ds []DeferredLine
+			if m.gate == "coverage" {
+				r.Hit, r.Of, ds, err = j.changedCoverage(ctx)
+			} else {
+				r.Hit, r.Of, err = j.changedMutants(ctx)
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			deferred = append(deferred, ds...)
+			j.changedLines(&r, layers, m.layer)
+			out = append(out, r)
+		}
+	}
+	counts := []struct {
+		gate, key string
+		rule      config.CountGate
+	}{{"crap", store.TotalCrapOver, g.Crap}, {"duplication", store.TotalDupPairs, g.Duplication}}
+	for _, m := range counts {
+		a, hasA := after[m.key]
+		b, hasB := before[m.key]
+		if m.rule.NoDrop != nil && *m.rule.NoDrop {
+			tol := opt(m.rule.Tolerance)
+			r := Metric{Gate: m.gate, Rule: "no-drop", Limit: tol}
+			r.judge(hasA, hasB, a, b, nil, "", beforeWhy, func() bool { return a <= b+tol+1e-9 })
+			if m.gate == "crap" {
+				r.layer = string(store.Coverage)
+			}
+			out = append(out, r)
+		}
+		if m.rule.Max != nil {
+			r := Metric{Gate: m.gate, Rule: "max", Limit: float64(*m.rule.Max)}
+			r.judge(hasA, true, a, 0, nil, "", "", func() bool { return a <= float64(*m.rule.Max) })
+			out = append(out, r)
+		}
+	}
+	return out, deferred, nil
+}
+
+func opt(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func round1(v float64) float64 { return math.Round(10*v) / 10 }
+
+// judge sets r's numbers and status: not judged when the call lacks the
+// layer (layer among layers; "" needs none) or the baseline lacks the
+// number (beforeWhy, formatted with the gate's name), else pass or fail
+// by ok.
+func (r *Metric) judge(hasA, hasB bool, a, b float64, layers []string, layer, beforeWhy string, ok func() bool) {
+	if hasA {
+		r.After = &a
+	}
+	if hasB && beforeWhy != "" {
+		r.Before = &b
+	}
+	switch {
+	case !hasA && layer != "" && !contains(layers, layer):
+		r.Status, r.Reason = NotJudged, "this call measured no "+layer+" (run measure"+measureFlag(layer)+")"
+	case !hasA:
+		r.Status, r.Reason = NotJudged, "this call has no "+r.Gate+" number"
+	case !hasB:
+		r.Status, r.Reason = NotJudged, strings.Replace(beforeWhy, "%s", r.Gate, 1)
+	case ok():
+		r.Status = Pass
+	default:
+		r.Status = Failed
+	}
+}
+
+// changedLines judges a changed-lines rule from its counts.
+func (j *judgement) changedLines(r *Metric, layers []string, layer string) {
+	switch {
+	case !contains(layers, layer):
+		r.Status, r.Reason = NotJudged, "this call measured no "+layer+" (run measure"+measureFlag(layer)+")"
+	case r.Of == 0:
+		r.Status, r.Reason = Pass, "no changed executable line"
+		if layer == string(store.Mutants) {
+			r.Reason = "no judged mutant on a changed line"
+		}
+	default:
+		pct := 100 * float64(r.Hit) / float64(r.Of)
+		r.After = &pct
+		r.Status = Pass
+		if pct < r.Limit-1e-9 {
+			r.Status = Failed
+		}
+	}
+}
+
+func measureFlag(layer string) string {
+	switch layer {
+	case string(store.Mutants):
+		return " --mutants"
+	case string(store.Footprints):
+		return " --per-test"
+	case string(store.Renders):
+		return " --renders"
+	}
+	return " without --no-coverage"
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// changedCoverage counts the executable lines of the project's files the
+// change added or edited (changed lines ∩ exec, design-monorepo §13.4)
+// and those the suite ran; an uncovered one in a function another suite
+// covers in the baseline is deferred and left out.
+func (j *judgement) changedCoverage(ctx context.Context) (hit, of int, deferred []DeferredLine, err error) {
+	for _, r := range j.headRuns {
+		if r.Key.Layer != store.Coverage || !j.own(r) {
+			continue
+		}
+		rows, err := j.coverage(r.ID)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		paths := make([]string, 0, len(rows))
+		for p := range rows {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			f := j.changes.Changed(p)
+			if f == nil || !j.inProject(p) {
+				continue
+			}
+			row := rows[p]
+			for _, l := range row.Exec.Ints() {
+				if !f.Touches(l, l) {
+					continue
+				}
+				if row.Hit.Has(l) {
+					hit, of = hit+1, of+1
+					continue
+				}
+				if fn, ok := j.functionAt(p, l); ok {
+					if why := j.coveredElsewhere(p, fn.lo, fn.hi); why != "" {
+						deferred = append(deferred, DeferredLine{File: p, Line: l, Reason: why})
+						continue
+					}
+				}
+				of++
+			}
+		}
+	}
+	return hit, of, deferred, nil
+}
+
+// changedMutants counts the suite's judged mutants (killed or survived) on
+// lines of the project's files the change added or edited, and the killed
+// ones; a survivor another suite may kill (deferred) is left out.
+func (j *judgement) changedMutants(ctx context.Context) (hit, of int, err error) {
+	for _, r := range j.headRuns {
+		if r.Key.Layer != store.Mutants || !j.own(r) {
+			continue
+		}
+		ms, err := j.s.Mutants(ctx, r.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		funcs, err := j.s.MutantFuncs(ctx, r.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, m := range ms {
+			fn, ok := funcs[m.Func]
+			if !ok || !j.inProject(fn.Path) {
+				continue
+			}
+			f := j.changes.Changed(fn.Path)
+			if f == nil || !f.Touches(m.Line, m.Line) {
+				continue
+			}
+			switch m.Outcome {
+			case store.Killed:
+				hit, of = hit+1, of+1
+			case store.Survived:
+				if j.coveredElsewhere(fn.Path, fn.StartLine, fn.EndLine) == "" {
+					of++
+				}
+			}
+		}
+	}
+	return hit, of, nil
+}
+
+// pragmas is the coverage-ignore findings of the project's files on lines
+// the change added or edited (refine reports every pragma as advice).
+func (j *judgement) pragmas() []Pragma {
+	out := []Pragma{}
+	for _, f := range j.headFs {
+		if f.Kind != findings.CoverageIgnore || !j.inProject(f.File) {
+			continue
+		}
+		c := j.changes.Changed(f.File)
+		if c == nil || !c.Touches(f.Line, f.Line) {
+			continue
+		}
+		p := Pragma{File: f.File, Line: f.Line, Gates: j.rules.Findings.CoverageIgnore == config.Fail}
+		var d struct {
+			Pragma string `json:"pragma"`
+		}
+		if decodeDetail(f, &d) {
+			p.Token = d.Pragma
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].File != out[b].File {
+			return out[a].File < out[b].File
+		}
+		return out[a].Line < out[b].Line
+	})
+	return out
+}
+
+// missing is the gates.require layers the call's own runs lack (an error
+// run does not count).
+func (j *judgement) missing() []string {
+	out := []string{}
+	for _, l := range j.rules.Require {
+		found := false
+		for _, r := range j.headRuns {
+			if j.own(r) && string(r.Key.Layer) == l && r.Status != store.RunError {
+				found = true
+			}
+		}
+		if !found {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// exit is 3 when a rule fails, else 4 when a required layer was not
+// judged, else 0.
+func (v *Verdict) exit() int {
+	fails := v.Ratchet.Regressions > 0
+	blocked := len(v.Missing) > 0 || v.Ratchet.Exit == report.ExitNotJudged
+	for _, m := range v.Metrics {
+		fails = fails || m.Status == Failed
+		blocked = blocked || m.Status == NotJudged && m.layer != "" && contains(v.Rules.Require, m.layer)
+	}
+	for _, p := range v.Pragmas {
+		fails = fails || p.Gates
+	}
+	switch {
+	case fails:
+		return report.ExitGate
+	case blocked:
+		return report.ExitNotJudged
+	}
+	return report.ExitOK
+}
+
+// decodeDetail decodes f's detail into v (false when it has none).
+func decodeDetail(f findings.Finding, v any) bool {
+	return len(f.Detail) > 0 && json.Unmarshal(f.Detail, v) == nil
+}

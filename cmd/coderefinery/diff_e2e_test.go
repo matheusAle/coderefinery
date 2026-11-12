@@ -21,67 +21,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
-// branchy is a Go function whose CC is cases+1 and that no test covers:
-// CRAP = CC² + CC (cases 9: CC 10, CRAP 110; cases 1: CC 2, CRAP 6).
-func branchy(name string, cases int) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "func %s(n int) int {\n\tswitch n {\n", name)
-	for i := 1; i <= cases; i++ {
-		fmt.Fprintf(&b, "\tcase %d:\n\t\treturn %d\n", i, i*10)
-	}
-	b.WriteString("\t}\n\treturn 0\n}\n")
-	return b.String()
-}
-
-// goRepo is a git repository on branch main holding a Go module whose
-// calc.go is header + the given functions, with one passing test of Add.
-func goRepo(t *testing.T, funcs ...string) string {
-	t.Helper()
-	dir := filepath.Join(discover.Resolve(t.TempDir()), "proj")
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	testutil.InitRepo(t, dir)
-	testutil.WriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/proj\n\ngo 1.21\n")
-	testutil.WriteFile(t, filepath.Join(dir, ".gitignore"),
-		"/.coderefinery/*\n!/.coderefinery/config.json\n!/.coderefinery/history/\n!/.coderefinery/decisions/\n")
-	writeCalc(t, dir, "calc.go", funcs...)
-	testutil.WriteFile(t, filepath.Join(dir, "calc_test.go"), "package calc\n\nimport \"testing\"\n\n"+
-		"func TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"add\")\n\t}\n}\n")
-	commitAll(t, dir, "base")
-	testutil.Git(t, dir, "branch", "-M", "main")
-	return dir
-}
-
-func writeCalc(t *testing.T, dir, file string, funcs ...string) {
-	t.Helper()
-	src := "package calc\n\n// Add adds.\nfunc Add(a, b int) int { return a + b }\n"
-	for _, f := range funcs {
-		src += "\n" + f
-	}
-	testutil.WriteFile(t, filepath.Join(dir, file), src)
-}
-
-func commitAll(t *testing.T, dir, msg string) {
-	t.Helper()
-	testutil.Git(t, dir, "add", "-A")
-	testutil.Git(t, dir, "commit", "-q", "-m", msg)
-}
-
-// goCall is the measure call of goRepo's module.
-var goCall = []string{"--suite", "test", "--", "go", "test", "./..."}
-
-// judgeBase measures, assays and refines the checked-out commit.
-func judgeBase(t *testing.T, dir string) {
-	t.Helper()
-	measureOK(t, dir, goCall...)
-	for _, cmd := range []string{"assay", "refine"} {
-		if code, _, stderr := runCapture([]string{cmd, "--root", dir, "--report-only"}, "v0.0.0-test"); code != 0 {
-			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
-		}
-	}
-}
-
 type diffed struct {
 	code           int
 	stdout, stderr string
@@ -162,13 +101,6 @@ func (d diffed) total(name string) string {
 	return "absent"
 }
 
-func opt(v *float64) string {
-	if v == nil {
-		return "n/a"
-	}
-	return fmt.Sprintf("%g", *v)
-}
-
 func wantClasses(t *testing.T, d diffed, want ...string) {
 	t.Helper()
 	slices.Sort(want)
@@ -183,8 +115,6 @@ func wantExit(t *testing.T, d diffed, want int) {
 		t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", d.code, want, d.stdout, d.stderr)
 	}
 }
-
-const crapGrade = "crap:calc.go#example.com/proj/Grade"
 
 func TestDiffNewOffenderFails(t *testing.T) {
 	dir := goRepo(t, branchy("Small", 1))
@@ -492,33 +422,6 @@ func lastDiffTotals(t *testing.T, dir string) map[string]float64 {
 	return out
 }
 
-// versionCalc is calc.go of the never-judged scenario: Valid on line 4
-// (the only line the base mutates), Version's condition on line 8, its
-// early return on line 9, its sum on line 11, then Grade.
-func versionCalc(cond, early string, gradeCases int) string {
-	return "package calc\n\n// Valid reports whether v is a version number.\nfunc Valid(v int) bool { return v > 0 }\n\n" +
-		"// Version is major.minor as one number, -1 when either is negative.\nfunc Version(major, minor int) int {\n" +
-		"\t" + cond + " {\n\t\t" + early + "\n\t}\n\treturn major*100 + minor\n}\n\n" + branchy("Grade", gradeCases)
-}
-
-// versionTests checks Version with a negative pair and, when sum, the
-// exact sum (weak: only that it is not 0).
-func versionTests(sum bool) string {
-	check := "Version(1, 2) != 102"
-	if !sum {
-		check = "Version(1, 2) == 0"
-	}
-	return "package calc\n\nimport \"testing\"\n\nfunc TestValid(t *testing.T) {\n\tif !Valid(1) || Valid(0) {\n\t\tt.Fatal(\"valid\")\n\t}\n}\n\n" +
-		"func TestVersion(t *testing.T) {\n\tif Version(-1, -1) != -1 || " + check + " {\n\t\tt.Fatal(\"version\")\n\t}\n}\n"
-}
-
-const (
-	versionCond  = "if major < 0 || minor < 0"
-	versionEarly = "return -1"
-	versionFn    = "survivor:calc.go#example.com/proj/defn/Version#"
-	versionOr    = versionFn + "logical:||→&&#0" // Version(-1, -1) and Version(1, 2) cannot tell || from &&
-)
-
 // versionSurvivors is "<class> line <n>" of each Version survivor entry
 // (its key's mutation sites), and whether one is the || → && site.
 func (d diffed) versionSurvivors() (classes map[string]int, or bool) {
@@ -607,7 +510,7 @@ func TestDiffSurvivorsOfAFunctionTheBaseNeverMutationTested(t *testing.T) {
 	}
 	code, stdout, _ := runCapture([]string{"diff", "--root", dir, "--base", "main", "--no-measure"}, "v0.0.0-test")
 	for _, want := range []string{fmt.Sprintf("ratchet: PASS · %d newly judged · 1 worsened · 1 fixed", judged),
-		fmt.Sprintf("Newly judged: never judged on the base, on lines this change did not touch; reported, passes (%d)", judged),
+		fmt.Sprintf("Newly judged: never judged on the base, on lines this change did not touch; reported, passes (gates.findings.newly-judged=warn) (%d)", judged),
 		string(findings.Key(versionOr).Short()), "not mutation-tested on the base"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("text report lacks %q:\n%s", want, stdout)

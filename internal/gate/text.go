@@ -218,3 +218,135 @@ func (o *Outcome) Findings() []findings.Finding {
 	}
 	return out
 }
+
+// String is the baseline as the gates block names it: "baseline: store
+// (main 9b8e7d)", "baseline: history (store cache missing) · main 3f2a1c",
+// or with no history line "baseline: history (store cache missing) · none".
+func (b Baseline) String() string {
+	if b.From == FromStore {
+		return fmt.Sprintf("baseline: store (%s %s)", b.Ref, report.ShortHash(b.Commit))
+	}
+	s := "baseline: history (store cache missing)"
+	if b.Commit == "" {
+		return s + " · no history line on " + b.Branch
+	}
+	return fmt.Sprintf("%s · %s %s", s, b.Branch, report.ShortHash(b.Commit))
+}
+
+// WriteText prints the gates block (design-monorepo §11.3): the verdict
+// with the call and its baseline, one line per metric rule, the finding
+// ratchet, coverage-ignore pragmas on changed lines, deferred items and
+// missing layers, then the ratchet's tables.
+func (v *Verdict) WriteText(w io.Writer, verbose bool) {
+	word := map[int]string{report.ExitOK: "PASS", report.ExitGate: "FAIL", report.ExitNotJudged: "NOT JUDGED"}[v.Exit]
+	fmt.Fprintf(w, "gates: %s · %s %s · %s\n", word, v.Project, v.Suite, v.Baseline)
+	tb := report.NewTable("", "", "", "")
+	for _, m := range v.Metrics {
+		tb.Add("  "+m.Gate, m.value(), m.rule(), m.verdict())
+	}
+	o := v.Ratchet
+	tb.Add("  findings", o.Summary(), "", ratchetWord(o))
+	if len(v.Pragmas) > 0 {
+		var where []string
+		gates := false
+		for _, p := range v.Pragmas {
+			where = append(where, report.Loc(p.File, p.Line))
+			gates = gates || p.Gates
+		}
+		word := "warn"
+		if gates {
+			word = "FAIL"
+		}
+		tb.Add("  coverage-ignore", fmt.Sprintf("%d %s on changed lines", len(v.Pragmas), plural(len(v.Pragmas), "pragma", "pragmas")),
+			strings.Join(where, ", "), word)
+	}
+	for _, e := range o.Class(Deferred) {
+		tb.Add("  deferred", "survivor "+string(e.Short)+" in "+report.Loc(e.File, e.Line), "("+e.Note+")", "judged by store merge")
+	}
+	for _, d := range v.Deferred {
+		tb.Add("  deferred", "uncovered line "+report.Loc(d.File, d.Line), "("+d.Reason+")", "judged by store merge")
+	}
+	for _, l := range v.Missing {
+		tb.Add("  require", l+" not measured by this call", "gates.require", "NOT JUDGED")
+	}
+	writeRows(w, tb)
+	o.WriteTables(w, verbose)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// ratchetWord is the findings line's verdict: FAIL (and the classes that
+// fail), NOT JUDGED when a section blocks, else pass.
+func ratchetWord(o *Outcome) string {
+	if o.Regressions > 0 {
+		var classes []string
+		for _, c := range []findings.Status{findings.New, findings.NewlyJudged, findings.Worsened} {
+			for _, e := range o.Class(c) {
+				if e.Gates {
+					classes = append(classes, strings.ReplaceAll(string(c), "-", " "))
+					break
+				}
+			}
+		}
+		return "FAIL (" + strings.Join(classes, ", ") + ")"
+	}
+	if o.Exit == report.ExitNotJudged {
+		return "NOT JUDGED"
+	}
+	return "pass"
+}
+
+// value is a rule's numbers: "81.2 % → 79.9 %", "6/8 75.0 %", "3 → 4".
+func (m Metric) value() string {
+	pctGate := m.Gate == "coverage" || m.Gate == "mutation"
+	num := func(v *float64) string {
+		if v == nil {
+			return "-"
+		}
+		if pctGate {
+			return report.Fixed(*v, 1) + " %"
+		}
+		return report.Fixed(*v, 0)
+	}
+	switch m.Rule {
+	case "no-drop":
+		return num(m.Before) + " → " + num(m.After)
+	case "changed-lines":
+		if m.Of == 0 {
+			return "-"
+		}
+		return fmt.Sprintf("%d/%d %s", m.Hit, m.Of, num(m.After))
+	}
+	return num(m.After)
+}
+
+// rule is "no-drop (tolerance 0.5)", "min 60 %", "max 3", "changed-lines 80 %".
+func (m Metric) rule() string {
+	unit := ""
+	if m.Gate == "coverage" || m.Gate == "mutation" {
+		unit = " %"
+	}
+	if m.Rule == "no-drop" {
+		return fmt.Sprintf("no-drop (tolerance %g)", m.Limit)
+	}
+	return fmt.Sprintf("%s %g%s", m.Rule, m.Limit, unit)
+}
+
+// verdict is pass, FAIL or "not judged: why".
+func (m Metric) verdict() string {
+	switch m.Status {
+	case Failed:
+		return "FAIL"
+	case NotJudged:
+		return "not judged: " + m.Reason
+	}
+	if m.Reason != "" {
+		return "pass (" + m.Reason + ")"
+	}
+	return "pass"
+}
