@@ -48,7 +48,7 @@ func when(at string) string {
 // the newest.
 func WriteTable(w io.Writer, rows []Row) {
 	if len(rows) == 0 {
-		fmt.Fprintln(w, "history: no runs recorded yet (measure, assay and refine each add a line)")
+		fmt.Fprintln(w, "history: no runs recorded yet (measure --record adds a line)")
 		return
 	}
 	var shown []column

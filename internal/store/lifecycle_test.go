@@ -214,7 +214,7 @@ func TestTextFilesAreTheTruth(t *testing.T) {
 	}
 	hist, err := s.History(ctx)
 	must(t, err)
-	eq(t, "history round trip", hist[0], HistoryLine{Schema: 1, At: "2026-10-31T23:00:00Z", Commit: "c1", Tree: "t1", Branch: "main", Event: "measure",
+	eq(t, "history round trip", hist[0], HistoryLine{Schema: HistorySchema, At: "2026-10-31T23:00:00Z", Commit: "c1", Tree: "t1", Branch: "main", Event: "measure",
 		Layers: []string{"results", "coverage"}, Totals: map[string]float64{TotalCrapOver: 290, TotalScore: 0.8, "future_total": 1}, Src: "history/2026-10.jsonl", Line: 1})
 	var crapOver float64
 	must(t, s.r.QueryRow("SELECT json_extract(totals, '$.crap_over') FROM history WHERE commit_sha = 'c2'").Scan(&crapOver))

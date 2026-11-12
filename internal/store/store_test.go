@@ -71,7 +71,7 @@ func TestOpenCreatesTheCurrentSchema(t *testing.T) {
 	must(t, s.w.QueryRow("PRAGMA user_version").Scan(&uv))
 	eq(t, "pragmas journal_mode/foreign_keys/auto_vacuum/user_version", []any{jm, fk, av, uv}, []any{"wal", 1, 2, SchemaVersion})
 
-	wantTables := []string{"cov", "cov_method", "decision", "file", "file_version", "finding", "footprint", "func", "history",
+	wantTables := []string{"cov", "cov_method", "decision", "file", "file_version", "finding", "footprint", "func", "history", "judged_layer",
 		"kill", "meta", "module", "mutant", "not_judged", "render", "run", "search_doc", "snapshot", "snapshot_run",
 		"suite", "target", "test", "text_import", "unit"}
 	eq(t, "STRICT tables", strs(t, s, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND strict = 1 ORDER BY name"), wantTables)

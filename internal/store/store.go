@@ -38,7 +38,7 @@ const (
 
 // SchemaVersion is the schema this build creates and reads
 // (PRAGMA user_version). Older stores are migrated, newer ones refused.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // ErrNewerSchema is returned by Open for a store a newer coderefinery built.
 var ErrNewerSchema = errors.New("store built by a newer coderefinery")

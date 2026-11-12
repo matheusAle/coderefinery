@@ -21,6 +21,9 @@ func eq(t *testing.T, what string, got, want any) {
 	}
 }
 
+// measuredEvent is the event schema 1 lines of the old `measure` runs carry.
+const measuredEvent = "measure"
+
 func line(at, commit, event string, totals map[string]float64, layers ...string) store.HistoryLine {
 	return store.HistoryLine{Schema: 1, At: at, Commit: commit, Tree: "t" + commit, Event: event, Layers: layers, Totals: totals}
 }
@@ -45,26 +48,11 @@ func TestCountsAreOverThresholdFindingsOfJudgedKinds(t *testing.T) {
 	}(), []findings.Kind(nil))
 }
 
-// Judged reads the latest assay and the latest refine line of one
-// snapshot: an --only run after a full one narrows what counts as judged.
-func TestJudgedIsTheLatestAssayAndRefineLineOfTheSnapshot(t *testing.T) {
-	lines := []store.HistoryLine{
-		line("2026-11-01T00:00:00Z", "a", Assay, map[string]float64{"crap_over": 3, "dup_pairs": 0}),
-		line("2026-11-01T00:01:00Z", "a", Refine, map[string]float64{"zero_kill": 0, "shadowed": 1, "survived": 2}),
-		line("2026-11-01T00:02:00Z", "a", Assay, map[string]float64{"crap_over": 2}),
-		line("2026-11-01T00:03:00Z", "a", Measure, map[string]float64{"jsx_pairs": 1}), // not a judging event
-		line("2026-11-01T00:04:00Z", "b", Assay, map[string]float64{"react_violations": 0}),
-	}
-	eq(t, "snapshot a", Judged(lines, "a", "ta"), map[findings.Kind]bool{findings.Crap: true, findings.ZeroKill: true,
-		findings.Shadowed: true, findings.Survivor: true})
-	eq(t, "unknown snapshot", Judged(lines, "c", "tc"), map[findings.Kind]bool{})
-}
-
 // Fold keeps one row per snapshot: each total from the latest line that
 // carries it, the union of layers and events, newest first.
 func TestFoldIsOneRowPerSnapshotNewestFirst(t *testing.T) {
 	rows := Fold([]store.HistoryLine{
-		line("2026-11-01T10:00:00Z", "a", Measure, map[string]float64{"tests": 8, "suite_s": 1.5}, "coverage", "results"),
+		line("2026-11-01T10:00:00Z", "a", measuredEvent, map[string]float64{"tests": 8, "suite_s": 1.5}, "coverage", "results"),
 		line("2026-11-01T10:01:00Z", "a", Assay, map[string]float64{"crap_over": 3}),
 		line("2026-11-02T09:00:00Z", "b", Assay, map[string]float64{"crap_over": 2}),
 		line("2026-11-02T09:05:00Z", "a", Assay, map[string]float64{"crap_over": 4}),
@@ -80,8 +68,8 @@ func TestWriteTableShowsTheTotalsAndTheTrend(t *testing.T) {
 	rows := Fold([]store.HistoryLine{
 		line("2026-11-01T10:00:00Z", "1111111111111", Assay, map[string]float64{"crap_over": 290, "dup_pairs": 41}),
 		line("2026-11-02T10:00:00Z", "2222222222222", Assay, map[string]float64{"crap_over": 288, "dup_pairs": 41}),
-		line("2026-11-01T10:01:00Z", "1111111111111", Measure, map[string]float64{"score": 85.7}, "mutants"),
-		line("2026-11-02T10:01:00Z", "2222222222222", Measure, map[string]float64{"score": 100}, "mutants"),
+		line("2026-11-01T10:01:00Z", "1111111111111", measuredEvent, map[string]float64{"score": 85.7}, "mutants"),
+		line("2026-11-02T10:01:00Z", "2222222222222", measuredEvent, map[string]float64{"score": 100}, "mutants"),
 	})
 	var b bytes.Buffer
 	WriteTable(&b, rows)
@@ -113,7 +101,7 @@ When              Commit        crap_over  Change
 	}
 	b.Reset()
 	WriteTable(&b, nil)
-	eq(t, "empty", b.String(), "history: no runs recorded yet (measure, assay and refine each add a line)\n")
+	eq(t, "empty", b.String(), "history: no runs recorded yet (measure --record adds a line)\n")
 }
 
 // Append writes the line text first with the tool and the snapshot's
@@ -135,13 +123,13 @@ func TestAppendWritesToolAndLayersAndReimports(t *testing.T) {
 	if err := Append(ctx, s, Entry{Event: Assay, Commit: "c1", Tree: "tree1", Snapshot: snap.ID, Totals: map[string]float64{"crap_over": 2}, Tool: "v9"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Measured(ctx, s, snap, "v9"); err != nil {
+	if err := Recorded(ctx, s, Recording{Snapshot: snap, Project: "apps/web", Suite: "dom", Kind: "unit", Tool: "v9"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 	raw, _ := os.ReadFile(filepath.Join(store.Dir(root), "history", "2026-11.jsonl"))
-	eq(t, "text", string(raw), `{"schema":1,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"assay","tool":"v9","layers":[],"totals":{"crap_over":2}}
-{"schema":1,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"measure","tool":"v9","layers":[],"totals":{}}
+	eq(t, "text", string(raw), `{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"assay","tool":"v9","layers":[],"totals":{"crap_over":2}}
+{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
 `)
 	if err := os.Remove(store.DBPath(root)); err != nil {
 		t.Fatal(err)
@@ -156,8 +144,48 @@ func TestAppendWritesToolAndLayersAndReimports(t *testing.T) {
 		t.Fatalf("%v %+v", err, lines)
 	}
 	eq(t, "re-imported", []any{lines[0].Event, lines[0].Tool, lines[0].Totals, lines[1].Event, lines[1].Src, lines[1].Line},
-		[]any{"assay", "v9", map[string]float64{"crap_over": 2}, "measure", "history/2026-11.jsonl", 2})
-	if !strings.HasPrefix(string(raw), `{"schema":1,`) {
+		[]any{"assay", "v9", map[string]float64{"crap_over": 2}, "record", "history/2026-11.jsonl", 2})
+	eq(t, "the record line's suite", []any{lines[1].Schema, lines[1].Project, lines[1].Suite, lines[1].Kind},
+		[]any{2, "apps/web", "dom", "unit"})
+	if !strings.HasPrefix(string(raw), `{"schema":2,`) {
 		t.Fatal("one JSON object per line")
 	}
+}
+
+// Lines of schema 1 (totals only, no project or suite) keep folding next to
+// schema 2 record lines, and --suite drops them.
+func TestSchemaOneLinesStillFold(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	dir := filepath.Join(store.Dir(root), "history")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"schema":1,"at":"2026-10-01T10:00:00Z","commit":"old","tree":"told","event":"assay","layers":[],"totals":{"crap_over":7}}
+{"schema":1,"at":"2026-10-01T10:01:00Z","commit":"old","tree":"told","event":"measure","layers":["results"],"totals":{"tests":9,"suite_s":1.5}}
+`
+	if err := os.WriteFile(filepath.Join(dir, "2026-10.jsonl"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC) }
+	s, err := store.Open(ctx, root, store.Options{Tool: "vtest", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.AppendHistory(ctx, store.HistoryLine{Commit: "new", Tree: "tnew", Event: Record, Project: "apps/web", Suite: "dom",
+		Layers: []string{"results"}, Metrics: map[string]float64{"tests": 3, "coverage": 81.2}, Totals: map[string]float64{"tests": 12}}); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := s.History(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "schemas", []int{lines[0].Schema, lines[1].Schema, lines[2].Schema}, []int{1, 1, 2})
+	rows := Fold(lines)
+	eq(t, "rows", []any{len(rows), rows[0].Commit, rows[0].Totals, rows[1].Commit, rows[1].Totals, rows[1].Events},
+		[]any{2, "new", map[string]float64{"tests": 12}, "old", map[string]float64{"crap_over": 7, "tests": 9, "suite_s": 1.5},
+			[]string{"assay", "measure"}})
+	suite := Fold(OfSuite(lines, "apps/web/dom"))
+	eq(t, "one suite", []any{len(suite), suite[0].Commit, suite[0].Totals}, []any{1, "new", map[string]float64{"tests": 3, "coverage": 81.2}})
+	eq(t, "another suite", len(OfSuite(lines, "apps/web/e2e")), 0)
 }

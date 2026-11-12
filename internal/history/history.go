@@ -1,19 +1,18 @@
-// Package history is the run history of docs/design-cli.md §4.1: every
-// measure, assay, refine (and diff) run appends one summary line to
+// Package history is the run history of docs/design-monorepo.md §11.4:
+// `measure --record` appends one line per (commit, project, suite) to
 // .coderefinery/history/<YYYY-MM>.jsonl (text first, through
 // internal/store, which indexes it), and `coderefinery history` folds the
-// lines into one row per snapshot (commit, tree), newest first.
+// lines into one row per snapshot (commit, tree), newest first. measure
+// without --record, assay and refine write nothing; the diff still
+// appends its own line (R3 removes that).
 //
-// Totals are counts the gates care about. assay and refine write a
-// finding-kind total only for the kinds they judged (TotalKey; a section
-// in scope and not "not judged"), so a line also says what was judged:
-// Judged turns the lines of a snapshot back into those kinds, which
-// `decide prune` and the diff use to tell "judged, nothing found" from
-// "never judged".
+// A line carries the suite's own numbers as metrics and the repository's
+// as totals. Lines of schema 1 (totals only) still fold.
 package history
 
 import (
 	"context"
+	"maps"
 	"math"
 	"os/exec"
 	"slices"
@@ -26,10 +25,10 @@ import (
 
 // Events.
 const (
-	Measure = "measure"
-	Assay   = "assay"
-	Refine  = "refine"
-	Diff    = "diff"
+	Record = "record" // `measure --record`: schema 2, one line per (commit, project, suite)
+	Assay  = "assay"
+	Refine = "refine"
+	Diff   = "diff"
 )
 
 // Totals beyond store's indexed keys: the finding kinds without a §4.1 name.
@@ -140,84 +139,180 @@ func branch(root string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Measured appends measure's line for snap: tests (leaf cases of the
-// results layers), suite_s (their seconds), and from the mutants layers
-// mutants, killed, survived, uncovered and the score, the percentage of
-// mutants killed (uncovered ones count as not killed), 1 decimal.
-func Measured(ctx context.Context, s *store.Store, snap store.Snapshot, tool string) error {
-	runs, err := s.Runs(ctx, snap.ID)
+// Recording is the one suite a `measure --record` call stores a line for.
+type Recording struct {
+	Snapshot store.Snapshot
+	Project  string // the project dir, relative to the root
+	Suite    string
+	Kind     string // the suite's kind ("" when not inferred)
+	Tool     string // coderefinery version
+}
+
+// Recorded appends the schema 2 line of rec (§11.4): the suite's own
+// numbers as metrics (coverage, score, crap_over, dup_pairs, tests,
+// seconds, failed) and the repository's as totals, both from the
+// snapshot's view. A number its layer did not measure is left out.
+func Recorded(ctx context.Context, s *store.Store, rec Recording) error {
+	runs, err := s.Runs(ctx, rec.Snapshot.ID)
 	if err != nil {
 		return err
 	}
-	t := map[string]float64{}
+	var mine, all acc
+	var layers []string
+	files := map[string]bool{}
 	for _, r := range runs {
-		switch r.Key.Layer {
-		case store.Results:
-			if err := addResults(ctx, s, r, t); err != nil {
-				return err
-			}
-		case store.Mutants:
-			if err := addMutants(ctx, s, r, t); err != nil {
-				return err
-			}
+		own := r.Key.Suite != 0 && r.Suite.Name == rec.Suite && r.Module.Dir == rec.Project
+		if err := all.add(ctx, s, r, nil); err != nil {
+			return err
+		}
+		if !own {
+			continue
+		}
+		if !slices.Contains(layers, string(r.Key.Layer)) {
+			layers = append(layers, string(r.Key.Layer))
+		}
+		if err := mine.add(ctx, s, r, files); err != nil {
+			return err
 		}
 	}
-	if n := t[store.TotalMutants]; n > 0 {
-		t[store.TotalScore] = math.Round(1000*t[store.TotalKilled]/n) / 10
-	}
-	return Append(ctx, s, Entry{Event: Measure, Commit: snap.Commit, Tree: snap.Tree, Snapshot: snap.ID, Totals: t, Tool: tool})
-}
-
-func addResults(ctx context.Context, s *store.Store, r store.Run, t map[string]float64) error {
-	tests, err := s.Tests(ctx, r.ID)
+	sort.Strings(layers)
+	fs, err := s.Findings(ctx, rec.Snapshot.ID)
 	if err != nil {
 		return err
 	}
-	for _, c := range tests {
-		if !c.Parent {
-			t[store.TotalTests]++
+	metrics := mine.numbers()
+	totals := all.numbers()
+	if v, ok := totals[MetricSeconds]; ok { // the table's and --metric's name for it
+		totals[store.TotalSuiteSeconds] = v
+		delete(totals, MetricSeconds)
+	}
+	delete(totals, MetricCoverage) // coverage of a repository is the union's: assay's, not a sum of suites
+	for _, f := range fs {
+		if !f.Over {
+			continue
+		}
+		key := TotalKey(f.Kind)
+		if f.Kind != findings.Crap && f.Kind != findings.Dup {
+			continue
+		}
+		totals[key]++
+		if files[f.File] {
+			metrics[key]++
 		}
 	}
-	t[store.TotalSuiteSeconds] = math.Round(100*(t[store.TotalSuiteSeconds]+r.Seconds)) / 100
-	return nil
+	return s.AppendHistory(ctx, store.HistoryLine{Commit: rec.Snapshot.Commit, Tree: rec.Snapshot.Tree, Branch: branch(s.Root()),
+		Event: Record, Tool: rec.Tool, Project: rec.Project, Suite: rec.Suite, Kind: rec.Kind, Layers: layers,
+		Metrics: metrics, Totals: totals})
 }
 
-func addMutants(ctx context.Context, s *store.Store, r store.Run, t map[string]float64) error {
-	ms, err := s.Mutants(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-	for _, m := range ms {
-		t[store.TotalMutants]++
-		switch m.Outcome {
-		case store.Killed:
-			t[store.TotalKilled]++
-		case store.Survived:
-			t[store.TotalSurvived]++
-		case store.Uncovered:
-			t[TotalUncovered]++
-		}
-	}
-	return nil
+// acc sums the numbers of runs.
+type acc struct {
+	tests, failed, mutants, killed, survived, uncovered int
+	seconds                                             float64
+	exec, hit                                           int
+	ranTests, ranMutants, ranCov                        bool
 }
 
-// Judged is the finding kinds judged on the snapshot (commit, tree): the
-// kinds whose total the latest assay line and the latest refine line of
-// that snapshot carry. A kind no such line names was never judged there.
-func Judged(lines []store.HistoryLine, commit, tree string) map[findings.Kind]bool {
-	latest := map[string]store.HistoryLine{}
-	for _, l := range lines { // oldest first: the last one wins
-		if l.Commit == commit && l.Tree == tree && (l.Event == Assay || l.Event == Refine) {
-			latest[l.Event] = l
+func (a *acc) add(ctx context.Context, s *store.Store, r store.Run, files map[string]bool) error {
+	switch r.Key.Layer {
+	case store.Results:
+		a.ranTests = true
+		tests, err := s.Tests(ctx, r.ID)
+		if err != nil {
+			return err
 		}
-	}
-	out := map[findings.Kind]bool{}
-	for k, key := range totalKeys {
-		if l, ok := latest[string(k.Layer())]; ok {
-			if _, has := l.Totals[key]; has {
-				out[k] = true
+		for _, c := range tests {
+			if c.Parent {
+				continue
+			}
+			a.tests++
+			if c.Status == store.TestFail || c.Status == store.TestError {
+				a.failed++
 			}
 		}
+		a.seconds += r.Seconds
+	case store.Coverage:
+		a.ranCov = true
+		cov, err := s.Coverage(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range cov {
+			a.exec += c.Exec.Count()
+			a.hit += c.Hit.Count()
+			if files != nil {
+				files[c.Path] = true
+			}
+		}
+	case store.Mutants:
+		a.ranMutants = true
+		ms, err := s.Mutants(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			a.mutants++
+			switch m.Outcome {
+			case store.Killed:
+				a.killed++
+			case store.Survived:
+				a.survived++
+			case store.Uncovered:
+				a.uncovered++
+			}
+		}
+	}
+	return nil
+}
+
+// Metric names of a record line beyond store's indexed keys.
+const (
+	MetricCoverage = "coverage"
+	MetricSeconds  = "seconds"
+	MetricFailed   = "failed"
+)
+
+func round1(v float64) float64 { return math.Round(10*v) / 10 }
+
+func (a *acc) numbers() map[string]float64 {
+	out := map[string]float64{}
+	if a.ranTests {
+		out[store.TotalTests] = float64(a.tests)
+		out[MetricFailed] = float64(a.failed)
+		out[MetricSeconds] = math.Round(100*a.seconds) / 100
+	}
+	if a.ranCov && a.exec > 0 {
+		out[MetricCoverage] = round1(100 * float64(a.hit) / float64(a.exec))
+	}
+	if a.ranMutants && a.mutants > 0 {
+		out[store.TotalScore] = round1(100 * float64(a.killed) / float64(a.mutants))
+		out[store.TotalMutants] = float64(a.mutants)
+		out[store.TotalKilled] = float64(a.killed)
+		out[store.TotalSurvived] = float64(a.survived)
+		out[TotalUncovered] = float64(a.uncovered)
+	}
+	return out
+}
+
+// OfSuite is lines narrowed to the (project, suite) a record line is for:
+// project/suite, e.g. "apps/web/dom" (a project dir is a path, so the last
+// slash splits). Lines of schema 1 and other suites drop out. Each kept
+// line's metrics stand in for its totals, so Fold shows the suite's numbers.
+func OfSuite(lines []store.HistoryLine, spec string) []store.HistoryLine {
+	project, suite := ".", spec
+	if i := strings.LastIndex(spec, "/"); i >= 0 {
+		project, suite = spec[:i], spec[i+1:]
+	}
+	var out []store.HistoryLine
+	for _, l := range lines {
+		if l.Suite != suite || (l.Project != project && !(project == "." && l.Project == "")) {
+			continue
+		}
+		l.Totals = maps.Clone(l.Metrics)
+		if v, ok := l.Totals[MetricSeconds]; ok {
+			l.Totals[store.TotalSuiteSeconds] = v
+		}
+		out = append(out, l)
 	}
 	return out
 }

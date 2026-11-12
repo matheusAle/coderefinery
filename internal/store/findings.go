@@ -30,6 +30,9 @@ func (tx *Tx) WriteFindings(snapshotID int64, layer findings.Layer, fs []finding
 	if _, err := tx.exec("DELETE FROM not_judged WHERE snapshot_id = ? AND layer = ?", snapshotID, layer); err != nil {
 		return err
 	}
+	if _, err := tx.exec("INSERT OR IGNORE INTO judged_layer(snapshot_id, layer) VALUES (?, ?)", snapshotID, layer); err != nil {
+		return err
+	}
 	for _, f := range fs {
 		if err := f.Fill(); err != nil {
 			return err
@@ -81,6 +84,25 @@ func (s *Store) Findings(ctx context.Context, snapshotID int64) ([]findings.Find
 		out = append(out, f)
 	}
 	findings.Sort(out)
+	return out, rows.Err()
+}
+
+// JudgedLayers is the layers (assay, refine) that wrote findings for the
+// snapshot: they ran, whether or not they found anything.
+func (s *Store) JudgedLayers(ctx context.Context, snapshotID int64) (map[findings.Layer]bool, error) {
+	rows, err := s.r.QueryContext(ctx, "SELECT layer FROM judged_layer WHERE snapshot_id = ?", snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[findings.Layer]bool{}
+	for rows.Next() {
+		var l findings.Layer
+		if err := rows.Scan(&l); err != nil {
+			return nil, err
+		}
+		out[l] = true
+	}
 	return out, rows.Err()
 }
 

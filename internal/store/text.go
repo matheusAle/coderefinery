@@ -26,6 +26,11 @@ import (
 // TextSchema is the schema of history lines and decision events.
 const TextSchema = 1
 
+// HistorySchema is the schema history lines are written in (§11.4): one
+// line per (commit, project, suite). Lines of schema TextSchema (1) still
+// read and fold.
+const HistorySchema = 2
+
 // History totals keys (§4.1). Totals may carry others; these are indexed.
 const (
 	TotalFunctions       = "functions"
@@ -46,17 +51,22 @@ const (
 
 // HistoryLine is one line of .coderefinery/history/<YYYY-MM>.jsonl (§4.1).
 type HistoryLine struct {
-	Schema int                `json:"schema"`
-	At     string             `json:"at"` // RFC 3339 UTC, whole seconds; also picks the month file
-	Commit string             `json:"commit"`
-	Tree   string             `json:"tree"`
-	Branch string             `json:"branch,omitempty"`
-	Event  string             `json:"event"`          // measure|assay|refine|diff
-	Tool   string             `json:"tool,omitempty"` // coderefinery version that wrote the line
-	Layers []string           `json:"layers"`
-	Totals map[string]float64 `json:"totals"`
-	Src    string             `json:"-"` // set by reads: file relative to .coderefinery/
-	Line   int                `json:"-"` // set by reads: 1-based line in Src
+	Schema int    `json:"schema"`
+	At     string `json:"at"` // RFC 3339 UTC, whole seconds; also picks the month file
+	Commit string `json:"commit"`
+	Tree   string `json:"tree"`
+	Branch string `json:"branch,omitempty"`
+	Event  string `json:"event"`          // record (schema 2); measure|assay|refine|diff (schema 1, diff)
+	Tool   string `json:"tool,omitempty"` // coderefinery version that wrote the line
+	// Project, Suite and Kind name the suite a schema 2 record line is for.
+	Project string             `json:"project,omitempty"`
+	Suite   string             `json:"suite,omitempty"`
+	Kind    string             `json:"kind,omitempty"`
+	Layers  []string           `json:"layers"`
+	Metrics map[string]float64 `json:"metrics,omitempty"` // the suite's own numbers (schema 2)
+	Totals  map[string]float64 `json:"totals"`            // the repository's, from the snapshot's view
+	Src     string             `json:"-"`                 // set by reads: file relative to .coderefinery/
+	Line    int                `json:"-"`                 // set by reads: 1-based line in Src
 }
 
 // Verdict is a decision event's verdict.
@@ -101,7 +111,7 @@ func DecisionState(events []Decision) map[findings.Key]Decision {
 // AppendHistory appends line to history/<YYYY-MM>.jsonl (At's month; At
 // defaults to now) and indexes it. Schema is set to TextSchema.
 func (s *Store) AppendHistory(ctx context.Context, line HistoryLine) error {
-	line.Schema = TextSchema
+	line.Schema = HistorySchema
 	if line.At == "" {
 		line.At = s.stamp()
 	}
@@ -359,7 +369,7 @@ func (tx *Tx) insertHistory(raw []byte, src string, line int) error {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return fmt.Errorf("%w: %v", errBadLine, err)
 	}
-	if h.Schema != TextSchema || h.Event == "" {
+	if (h.Schema != TextSchema && h.Schema != HistorySchema) || h.Event == "" {
 		return fmt.Errorf("%w: schema %d, event %q", errBadLine, h.Schema, h.Event)
 	}
 	if _, err := time.Parse(time.RFC3339, h.At); err != nil {
@@ -375,8 +385,14 @@ func (tx *Tx) insertHistory(raw []byte, src string, line int) error {
 	if len(obj.Totals) == 0 || string(obj.Totals) == "null" {
 		totals = "{}"
 	}
-	err := tx.execP(`INSERT INTO history(at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, h.At, h.Commit, h.Tree, h.Branch, h.Event, h.Tool, string(layers), totals, src, line)
+	if h.Metrics == nil {
+		h.Metrics = map[string]float64{}
+	}
+	metrics, _ := json.Marshal(h.Metrics)
+	err := tx.execP(`INSERT INTO history(at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line,
+		schema, project, suite, kind, metrics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.At, h.Commit, h.Tree, h.Branch, h.Event, h.Tool, string(layers), totals, src, line,
+		h.Schema, h.Project, h.Suite, h.Kind, string(metrics))
 	return err
 }
 
@@ -398,18 +414,25 @@ func (tx *Tx) insertDecision(raw []byte, src string, line int) error {
 
 // History is every indexed history line, oldest first (at, file, line).
 func (s *Store) History(ctx context.Context) ([]HistoryLine, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line
-		FROM history ORDER BY at, src, line`)
+	rows, err := s.r.QueryContext(ctx, `SELECT at, commit_sha, tree_hash, branch, event, tool, layers, totals, src, line,
+		schema, project, suite, kind, metrics FROM history ORDER BY at, src, line`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []HistoryLine
 	for rows.Next() {
-		h := HistoryLine{Schema: TextSchema}
-		var layers, totals string
-		if err := rows.Scan(&h.At, &h.Commit, &h.Tree, &h.Branch, &h.Event, &h.Tool, &layers, &totals, &h.Src, &h.Line); err != nil {
+		h := HistoryLine{}
+		var layers, totals, metrics string
+		if err := rows.Scan(&h.At, &h.Commit, &h.Tree, &h.Branch, &h.Event, &h.Tool, &layers, &totals, &h.Src, &h.Line,
+			&h.Schema, &h.Project, &h.Suite, &h.Kind, &metrics); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(metrics), &h.Metrics); err != nil {
+			return nil, err
+		}
+		if len(h.Metrics) == 0 {
+			h.Metrics = nil
 		}
 		if err := json.Unmarshal([]byte(layers), &h.Layers); err != nil {
 			return nil, err

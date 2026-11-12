@@ -30,7 +30,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -50,6 +49,16 @@ var Sections = []string{SectionCrap, SectionDry, SectionJSX, SectionReact}
 // sectionKinds is the finding kinds each section writes.
 var sectionKinds = map[string]findings.Kind{SectionCrap: findings.Crap, SectionDry: findings.Dup, SectionJSX: findings.JSX,
 	SectionReact: findings.React}
+
+// SectionKinds is the finding kinds each assay section writes, by section
+// name.
+func SectionKinds() map[string][]findings.Kind {
+	out := make(map[string][]findings.Kind, len(sectionKinds))
+	for name, k := range sectionKinds {
+		out[name] = []findings.Kind{k}
+	}
+	return out
+}
 
 // Options is a parsed `coderefinery assay`.
 type Options struct {
@@ -142,9 +151,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	res.decisions.Apply(fs)
-	if err := record(ctx, s, res, sections, fs, njs, opts.Tool); err != nil {
-		return nil, err
-	}
 	shown, scoped, err := w.changedOnly(fs)
 	if err != nil {
 		return nil, err
@@ -306,22 +312,6 @@ func touches(f findings.Finding, set map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// record appends assay's history line: per judged section its kind's
-// over-threshold count, and the functions crap scored.
-func record(ctx context.Context, s *store.Store, res *Result, sections []string, fs []findings.Finding, njs []report.NotJudged,
-	tool string) error {
-	judged := map[findings.Kind]bool{}
-	for _, sec := range sections {
-		judged[sectionKinds[sec]] = !slices.ContainsFunc(njs, func(nj report.NotJudged) bool { return nj.Section == sec })
-	}
-	totals := history.Counts(fs, judged)
-	if judged[findings.Crap] {
-		totals[store.TotalFunctions] = float64(res.Crap.Functions)
-	}
-	return history.Append(ctx, s, history.Entry{Event: history.Assay, Commit: res.Snapshot.Commit, Tree: res.Snapshot.Tree,
-		Snapshot: res.Snapshot.ID, Totals: totals, Tool: tool})
 }
 
 // changedOnly is the findings to list: all of them, or with --changed /

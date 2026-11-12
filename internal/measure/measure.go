@@ -737,8 +737,9 @@ func finish(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep *
 		return err
 	}
 	rep.Snapshot.Complete = true
-	if opts.Call == nil || opts.Call.Record { // a call writes history only with --record (R2 finishes it)
-		if err := history.Measured(ctx, s, snap, opts.Tool); err != nil {
+	if opts.Call != nil && opts.Call.Record { // history is written only on an explicit --record (§11.4)
+		if err := history.Recorded(ctx, s, history.Recording{Snapshot: snap, Project: opts.Call.Project, Suite: opts.Call.Suite,
+			Kind: opts.Call.Kind, Tool: opts.Tool}); err != nil {
 			return err
 		}
 	}
