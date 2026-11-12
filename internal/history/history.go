@@ -149,60 +149,94 @@ type Recording struct {
 }
 
 // Recorded appends the schema 2 line of rec (§11.4): the suite's own
-// numbers as metrics (coverage, score, crap_over, dup_pairs, tests,
-// seconds, failed) and the repository's as totals, both from the
+// numbers as metrics (Own) and the repository's as totals, both from the
 // snapshot's view. A number its layer did not measure is left out.
 func Recorded(ctx context.Context, s *store.Store, rec Recording) error {
 	runs, err := s.Runs(ctx, rec.Snapshot.ID)
 	if err != nil {
 		return err
 	}
-	var mine, all acc
-	var layers []string
-	files := map[string]bool{}
-	for _, r := range runs {
-		own := r.Key.Suite != 0 && r.Suite.Name == rec.Suite && r.Module.Dir == rec.Project
-		if err := all.add(ctx, s, r, nil); err != nil {
-			return err
-		}
-		if !own {
-			continue
-		}
-		if !slices.Contains(layers, string(r.Key.Layer)) {
-			layers = append(layers, string(r.Key.Layer))
-		}
-		if err := mine.add(ctx, s, r, files); err != nil {
-			return err
-		}
-	}
-	sort.Strings(layers)
 	fs, err := s.Findings(ctx, rec.Snapshot.ID)
 	if err != nil {
 		return err
 	}
-	metrics := mine.numbers()
-	totals := all.numbers()
+	judged, err := s.JudgedLayers(ctx, rec.Snapshot.ID)
+	if err != nil {
+		return err
+	}
+	metrics, layers, err := Own(ctx, s, runs, fs, judged[findings.Assay], rec.Project, rec.Suite)
+	if err != nil {
+		return err
+	}
+	var all acc
+	for _, r := range runs {
+		if err := all.add(ctx, s, r, ""); err != nil {
+			return err
+		}
+	}
+	totals := all.numbers(false)
 	if v, ok := totals[MetricSeconds]; ok { // the table's and --metric's name for it
 		totals[store.TotalSuiteSeconds] = v
 		delete(totals, MetricSeconds)
 	}
 	delete(totals, MetricCoverage) // coverage of a repository is the union's: assay's, not a sum of suites
 	for _, f := range fs {
-		if !f.Over {
-			continue
-		}
-		key := TotalKey(f.Kind)
-		if f.Kind != findings.Crap && f.Kind != findings.Dup {
-			continue
-		}
-		totals[key]++
-		if files[f.File] {
-			metrics[key]++
+		if f.Over && (f.Kind == findings.Crap || f.Kind == findings.Dup) {
+			totals[TotalKey(f.Kind)]++
 		}
 	}
 	return s.AppendHistory(ctx, store.HistoryLine{Commit: rec.Snapshot.Commit, Tree: rec.Snapshot.Tree, Branch: branch(s.Root()),
 		Event: Record, Tool: rec.Tool, Project: rec.Project, Suite: rec.Suite, Kind: rec.Kind, Layers: layers,
 		Metrics: metrics, Totals: totals})
+}
+
+// Own is the numbers of (project, suite) in a snapshot's runs and
+// findings: the per-call gates' metrics and a record line's
+// (design-monorepo §11.3, §11.4), and the layers its own runs hold.
+//   - coverage: line coverage % of the project's files by the suite's
+//     coverage run (executable lines as the tool reports them);
+//   - score: killed / (killed + survived) % of the suite's mutants run (every
+//     project's sites it ran), with the counts of each outcome;
+//   - crap_over, dup_pairs: CRAP and duplicate findings over their
+//     threshold in the project's files (absent unless assayed: assay
+//     judged the snapshot);
+//   - tests, failed, seconds: its results run.
+func Own(ctx context.Context, s *store.Store, runs []store.Run, fs []findings.Finding, assayed bool, project, suite string) (map[string]float64, []string, error) {
+	var mine acc
+	var layers []string
+	for _, r := range runs {
+		if !OwnRun(r, project, suite) {
+			continue
+		}
+		if !slices.Contains(layers, string(r.Key.Layer)) {
+			layers = append(layers, string(r.Key.Layer))
+		}
+		if err := mine.add(ctx, s, r, project); err != nil {
+			return nil, nil, err
+		}
+	}
+	sort.Strings(layers)
+	metrics := mine.numbers(true)
+	if assayed {
+		metrics[store.TotalCrapOver], metrics[store.TotalDupPairs] = 0, 0
+	}
+	for _, f := range fs {
+		if f.Over && (f.Kind == findings.Crap || f.Kind == findings.Dup) && InProject(f.File, project) {
+			metrics[TotalKey(f.Kind)]++
+		}
+	}
+	return metrics, layers, nil
+}
+
+// OwnRun reports whether r is a run of (project, suite).
+func OwnRun(r store.Run, project, suite string) bool {
+	return r.Key.Suite != 0 && r.Suite.Name == suite && r.Module.Dir == project
+}
+
+// InProject reports whether the repo-relative path lies in the project dir
+// ("." holds every path).
+func InProject(path, project string) bool {
+	return project == "." || project == "" || path == project || strings.HasPrefix(path, project+"/")
 }
 
 // acc sums the numbers of runs.
@@ -213,7 +247,9 @@ type acc struct {
 	ranTests, ranMutants, ranCov                        bool
 }
 
-func (a *acc) add(ctx context.Context, s *store.Store, r store.Run, files map[string]bool) error {
+// add adds run r; project ("" for every file) narrows the coverage to the
+// project's files.
+func (a *acc) add(ctx context.Context, s *store.Store, r store.Run, project string) error {
 	switch r.Key.Layer {
 	case store.Results:
 		a.ranTests = true
@@ -238,11 +274,11 @@ func (a *acc) add(ctx context.Context, s *store.Store, r store.Run, files map[st
 			return err
 		}
 		for _, c := range cov {
+			if project != "" && !InProject(c.Path, project) {
+				continue
+			}
 			a.exec += c.Exec.Count()
 			a.hit += c.Hit.Count()
-			if files != nil {
-				files[c.Path] = true
-			}
 		}
 	case store.Mutants:
 		a.ranMutants = true
@@ -274,7 +310,10 @@ const (
 
 func round1(v float64) float64 { return math.Round(10*v) / 10 }
 
-func (a *acc) numbers() map[string]float64 {
+// numbers is a's numbers; own scores the mutants as the per-call gate
+// does (killed / (killed + survived)), else as the repository's totals
+// (killed / every mutant).
+func (a *acc) numbers(own bool) map[string]float64 {
 	out := map[string]float64{}
 	if a.ranTests {
 		out[store.TotalTests] = float64(a.tests)
@@ -284,8 +323,12 @@ func (a *acc) numbers() map[string]float64 {
 	if a.ranCov && a.exec > 0 {
 		out[MetricCoverage] = round1(100 * float64(a.hit) / float64(a.exec))
 	}
-	if a.ranMutants && a.mutants > 0 {
-		out[store.TotalScore] = round1(100 * float64(a.killed) / float64(a.mutants))
+	if judged := a.killed + a.survived; a.ranMutants && a.mutants > 0 && (!own || judged > 0) {
+		if own {
+			out[store.TotalScore] = round1(100 * float64(a.killed) / float64(judged))
+		} else {
+			out[store.TotalScore] = round1(100 * float64(a.killed) / float64(a.mutants))
+		}
 		out[store.TotalMutants] = float64(a.mutants)
 		out[store.TotalKilled] = float64(a.killed)
 		out[store.TotalSurvived] = float64(a.survived)
