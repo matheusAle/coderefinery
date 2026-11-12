@@ -89,15 +89,6 @@ func TestJestCallKeepsTitlesExactRepeatsDistinctAndSkipsTheStoreDir(t *testing.T
 	}
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
 // B2 with the real runner: a Vitest browser project whose provider is not
 // installed makes Vitest exit 1 with no test case.
 func TestVitestBrowserProjectWithoutProviderIsAFailedRun(t *testing.T) {

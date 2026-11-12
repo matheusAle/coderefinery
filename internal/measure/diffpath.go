@@ -76,14 +76,8 @@ func RunDiff(ctx context.Context, opts Options) (*Report, error) {
 	return rep, nil
 }
 
-// selectsFiles are the families whose selection may name a whole test
-// file (pytest node ids, the JS runners' files). R3: deleted with diff.
-var selectsFiles = map[string]bool{"pytest": true, "vitest": true, "jest": true, "node --test": true}
-
 // diffJob is a module's default command, recognised and planned by its
-// family. Its plan narrows to the tests impact mode selects, and the new
-// or changed test files where the family can name a file; elsewhere such a
-// selection runs the module whole (a superset is fine). R3: deleted with
+// family, narrowable to the tests impact mode selects. R3: deleted with
 // diff.
 func diffJob(opts Options, m Module, level Level) *job {
 	out := filepath.Join(store.Dir(opts.Root), store.WorkDirName, "raw", filepath.FromSlash(Slug(m.Lang, m.Rel)))
@@ -92,20 +86,7 @@ func diffJob(opts Options, m Module, level Level) *job {
 	inv := runner.Invocation{Runner: r, Argv: argv, Root: opts.Root, Dir: m.Dir,
 		Results: filepath.Join(out, "results"), CoverageDir: filepath.Join(out, "coverage")}
 	p := invocationPlan(inv, level)
-	if p.Hint == "" && selects[r.Name] {
-		p.Select = func(keys, files []string) {
-			tests := keys
-			if len(files) > 0 {
-				if !selectsFiles[r.Name] {
-					return
-				}
-				tests = append(append([]string(nil), keys...), files...)
-			}
-			narrowed := familyPlan(inv, level, runner.Selection{Tests: tests})
-			narrowed.Mutate, narrowed.Select = p.Mutate, p.Select
-			*p = *narrowed
-		}
-	}
+	narrowable(inv, level, p)
 	return &job{env: Env{Root: opts.Root, Module: m, Out: out, Level: level, Verbose: opts.Verbose}, inv: inv, plan: p}
 }
 

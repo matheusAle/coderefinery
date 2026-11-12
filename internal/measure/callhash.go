@@ -22,7 +22,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
@@ -179,7 +178,8 @@ func resolveCallHash(ctx context.Context, s *store.Store, t *Tree, opts Options,
 
 // carryOtherSuites completes the head snapshot with every other (project,
 // suite) of the store it lacks (design-monorepo §6.1 step 5): with --base,
-// the baseline snapshot's runs of the suite; without it (or with no
+// the baseline snapshot's runs of the suite (§10.1: the merge base's, else
+// an ancestor's); without it (or with no
 // baseline snapshot in the store), the newest stored run of the suite
 // whose files half still matches, with every layer of its input hash. It
 // returns the suites carried ("project suite") and notes.
@@ -195,11 +195,7 @@ func carryOtherSuites(ctx context.Context, s *store.Store, t *Tree, opts Options
 	var notes []string
 	var baseRuns []store.Run
 	if ref := j.call.call.Base; ref != "" {
-		commit, err := change.MergeBase(opts.Root, ref)
-		if err != nil {
-			return nil, nil, &UsageError{fmt.Sprintf("--base %s: %v", ref, err)}
-		}
-		base, err := impact.Locate(ctx, s, commit)
+		base, commit, err := baseline(ctx, s, opts.Root, ref)
 		if err != nil {
 			return nil, nil, err
 		}

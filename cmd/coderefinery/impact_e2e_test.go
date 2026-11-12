@@ -1,11 +1,10 @@
 package main
 
-// Impact against a base on the paths that still have it: diff measures
-// the head in impact mode against the base it checked out (its module
-// path, R3), and refine --base scopes its listing to the change. Measure's
-// own impact selection (--base REF --affected) comes with P6, which
-// brings back the equivalence of an impact run and a full run per
-// fixture (TestImpactSelectionIsEquivalentToAFullRun, R1's git history).
+// Impact against a base outside measure's calls: diff measures the head
+// in impact mode against the base it checked out (its module path, R3),
+// and refine --base scopes its listing to the change. Measure's own
+// impact selection (--base REF --affected) and the equivalence of an
+// --affected run and a full run are in affected_e2e_test.go.
 
 import (
 	"os"

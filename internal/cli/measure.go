@@ -46,8 +46,8 @@ repo's other suites, so assay and refine see the whole repo
                          (default: inferred per file); e2e is never mutated
   --base REF             the baseline: the head snapshot carries the other suites'
                          runs from the store's snapshot of merge-base(HEAD, REF)
-  --affected             run only the tests the change since --base can affect
-                         (not implemented yet: P6)
+  --affected             run only the tests the change since --base can affect, by
+                         the baseline's per-test footprints, and carry the others
   --gate [KEY=VALUE]     judge the suite against the gates (not implemented yet: P5)
   --record               append this call's history line
 

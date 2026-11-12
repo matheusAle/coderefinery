@@ -416,8 +416,20 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 			return mr, err
 		}
 	}
+	if reuse != nil && im != nil && j.call != nil {
+		stale, err := im.staleReuse(ctx, opts, j)
+		if err != nil {
+			return mr, err
+		}
+		if stale != "" {
+			reuse = nil
+		}
+	}
 	var sel *impact.Selection
 	var in impact.Input
+	if im != nil && j.call != nil && opts.Fresh && p.Hint == "" {
+		mr.Note = joinNotes(mr.Note, wholeNote(j, "--fresh measures it whole"))
+	}
 	if im != nil && reuse == nil && p.Hint == "" && !opts.Fresh {
 		var ok bool
 		var err error
@@ -427,10 +439,10 @@ func measureModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 		if ok {
 			mr.Impact = im.report(sel)
 		} else {
-			mr.Note = joinNotes(mr.Note, "impact: the base snapshot never measured this module: it runs whole")
+			mr.Note = joinNotes(mr.Note, wholeNote(j, ""))
 		}
 		if sel != nil && sel.Whole != "" {
-			mr.Note = joinNotes(mr.Note, "impact: whole module: "+sel.Whole)
+			mr.Note = joinNotes(mr.Note, wholeNote(j, sel.Whole))
 			sel = nil
 		}
 	}
@@ -566,15 +578,23 @@ func run(ctx context.Context, s *store.Store, tree *Tree, opts Options, j *job, 
 		out = io.Discard
 	}
 	o := execute(j.env, j.plan, opts.Repeat, out, stderr, opts.Verbose)
-	if j.call != nil && o.coverage != nil { // design-monorepo §13.4
+	if j.call != nil {
+		callOutcome(tree, opts, j, mr, o)
+	}
+	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+}
+
+// callOutcome completes a call's outcome before it is stored: the source
+// files its coverage tool left out at 0% and the lines pragmas ignore
+// (design-monorepo §13.4), and the input hash over the repo files the
+// outcome names (§6.3).
+func callOutcome(tree *Tree, opts Options, j *job, mr *ModuleReport, o outcome) {
+	if o.coverage != nil {
 		FillUnloaded(opts.Root, o.coverage, SourceFilesOf(opts.Root, j.env.Module.Lang, opts.Config.Paths.Exclude))
 		mr.Ignored = ignoredOf(opts.Root, o.coverage)
 	}
-	if j.call != nil { // the input hash folds the repo files the run named (design-monorepo §6.3)
-		j.hash = j.callHash(tree, opts, outcomeFiles(o))
-		mr.InputHash = j.hash
-	}
-	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+	j.hash = j.callHash(tree, opts, outcomeFiles(o))
+	mr.InputHash = j.hash
 }
 
 // prepareRun runs the plan's setup writes.
