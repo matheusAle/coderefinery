@@ -192,11 +192,14 @@ func walk(root string, keep func(path string) bool, pruneTests bool) []string {
 }
 
 // toolConfigTools are the tools whose <tool>.config.<js|ts flavour> files
-// configure a runner or bundler and are never source.
+// configure a runner or bundler and are never source. The list holds
+// Vitest's default coverage exclude (karma … prettier), so the JS
+// runners' coverage leaves out exactly these files (ToolConfigGlobs).
 var toolConfigTools = map[string]bool{
 	"vitest": true, "jest": true, "playwright": true, "cypress": true, "babel": true, "eslint": true,
 	"prettier": true, "webpack": true, "vite": true, "rollup": true, "tsup": true, "postcss": true,
-	"tailwind": true, "svelte": true, "next": true, "nuxt": true,
+	"tailwind": true, "svelte": true, "next": true, "nuxt": true, "karma": true, "ava": true, "nyc": true,
+	"build": true,
 }
 
 // toolConfigRC are the dotfile configs of those tools (.babelrc.js, ...).
@@ -220,6 +223,18 @@ func IsToolConfig(path string) bool {
 	// <tool>.config, and <tool>.config.<variant>.
 	tool, rest, _ := strings.Cut(stem, ".")
 	return toolConfigTools[tool] && (rest == "config" || strings.HasPrefix(rest, "config."))
+}
+
+// ToolConfigGlobs are IsToolConfig's files as root-relative globs, for a
+// coverage tool's exclude: <tool>.config.* and karma.conf.*. The dotfile
+// configs (.babelrc.js, ...) are left to the caller's dotted-file rule.
+func ToolConfigGlobs() []string {
+	tools := make([]string, 0, len(toolConfigTools))
+	for t := range toolConfigTools {
+		tools = append(tools, t)
+	}
+	sort.Strings(tools)
+	return []string{"**/{" + strings.Join(tools, ",") + "}.config.*", "**/karma.conf.*"}
 }
 
 // IsSource is crapper's walk filter: a known language, not a test file and

@@ -22,8 +22,9 @@ import (
 // repo root: include, then exclude. Excluded: the walk's pruned dirs and
 // test dirs at any depth, test files, declaration files, dotted files and
 // dirs (Vitest's default, so a runner's own dotted config never counts),
-// the runners' config files (Vitest's default list); the dotted rule
-// also drops coderefinery's own dir.
+// the runners' and bundlers' config files (discover.IsToolConfig, which
+// holds Vitest's default list: never source, so never in coverage); the
+// dotted rule also drops coderefinery's own dir.
 func jsRepoGlobs() (include, exclude []string) {
 	var exts []string
 	for ext, lang := range discover.Extensions {
@@ -42,13 +43,9 @@ func jsRepoGlobs() (include, exclude []string) {
 	for _, s := range discover.JSTestSuffixes {
 		exclude = append(exclude, "**/*"+s)
 	}
-	exclude = append(exclude, "**/*.d.ts", "**/.*", "**/.*/**", jsRunnerConfigs)
+	exclude = append(append(exclude, "**/*.d.ts", "**/.*", "**/.*/**"), discover.ToolConfigGlobs()...)
 	return include, exclude
 }
-
-// jsRunnerConfigs are the runners' and bundlers' config files (Vitest's
-// default coverage exclude): loaded by the runner, never a source.
-const jsRunnerConfigs = "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*"
 
 // escapeGlob makes a path literal inside a glob (picomatch, minimatch,
 // node's matchesGlob): every glob character gets a backslash.

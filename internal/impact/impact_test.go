@@ -256,6 +256,7 @@ func TestBuildFilesDataFilesAndHelpersRunTheWholeModule(t *testing.T) {
 	cases := map[string]struct{ path, content, want string }{
 		"full-run-on": {"pyproject.toml", "[project]\n", "pyproject.toml changed (impact.full-run-on)"},
 		"data file":   {"tests/data.json", "{}\n", "tests/data.json changed and is not a source file (a test may read it)"},
+		"tool config": {"babel.config.js", "module.exports = {};\n", "babel.config.js changed and is not a source file (a test may read it)"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

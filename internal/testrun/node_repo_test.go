@@ -34,7 +34,8 @@ func TestVitestRepoCoverageAnchorsTheSourceGlobsAtTheRoot(t *testing.T) {
 		"--coverage.include=" + esc + "/" + jsExts, "--coverage.include=" + jsExts, "--coverage.exclude=**/node_modules/**"})
 	for _, want := range []string{esc + "/**/node_modules/**", esc + "/**/test/**", esc + "/**/__tests__/**", esc + "/**/*.test.ts",
 		esc + "/**/*.spec.jsx", esc + "/**/*.d.ts", esc + "/**/.*", esc + "/**/.*/**", esc + "/**/dist/**",
-		esc + "/**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*"} {
+		esc + "/**/{ava,babel,build,cypress,eslint,jest,karma,next,nuxt,nyc,playwright,postcss,prettier,rollup,svelte,tailwind,tsup,vite,vitest,webpack}.config.*",
+		esc + "/**/karma.conf.*"} {
 		if !slices.Contains(args, "--coverage.exclude="+want) {
 			t.Errorf("no exclude %s", want)
 		}

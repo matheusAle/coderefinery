@@ -24,6 +24,34 @@ func TestLanguageOfAndTestFiles(t *testing.T) {
 	}
 }
 
+// design-monorepo §13.9: runner and bundler configs are not source; the
+// JS runners' coverage excludes the same files (ToolConfigGlobs).
+func TestIsToolConfig(t *testing.T) {
+	cases := map[string]bool{
+		"apps/web/vitest.config.js": true, "vitest.config.ts": true, "vitest.config.unit.mts": true, "jest.config.cjs": true,
+		"playwright.config.ts": true, "tailwind.config.js": true, "next.config.mjs": true, "build.config.ts": true,
+		"ava.config.js": true, "karma.conf.js": true, ".babelrc.js": true, ".eslintrc.cjs": true, ".mocharc.js": true,
+		"vitest.config.json": false, "vitest.workspace.ts": false, "src/config.js": false, "myvite.config.js": false,
+		"vite.configs.js": false, "src/app.js": false, "karma.conf.py": false,
+	}
+	for in, want := range cases {
+		if got := IsToolConfig(in); got != want {
+			t.Errorf("IsToolConfig(%q) = %v, want %v", in, got, want)
+		}
+		if want && IsSource(in) {
+			t.Errorf("IsSource(%q): a tool config is not source", in)
+		}
+	}
+	if !IsSource("src/app.js") || !IsSource("src/config.js") {
+		t.Error("an ordinary JS file named config is source")
+	}
+	eq := ToolConfigGlobs()
+	if len(eq) != 2 || eq[0] != "**/{ava,babel,build,cypress,eslint,jest,karma,next,nuxt,nyc,playwright,postcss,prettier,rollup,svelte,tailwind,tsup,vite,vitest,webpack}.config.*" ||
+		eq[1] != "**/karma.conf.*" {
+		t.Errorf("ToolConfigGlobs() = %q", eq)
+	}
+}
+
 func TestIterSourceFilesSkipsTestAndBuildDirs(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	for _, rel := range []string{"src/app.py", "tests/hidden.py", "target/gen.py", "src/notes.md", "src/x_test.py"} {

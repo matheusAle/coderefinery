@@ -155,7 +155,7 @@ func Select(ctx context.Context, in Input) (*Selection, error) {
 			sel.Whole = p + " changed (impact.full-run-on)"
 			return sel, nil
 		}
-		if discover.LanguageOf(p) == "" {
+		if discover.LanguageOf(p) == "" || discover.IsToolConfig(p) {
 			sel.Whole = p + " changed and is not a source file (a test may read it)"
 			return sel, nil
 		}

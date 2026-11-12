@@ -102,7 +102,9 @@ func wholeNote(j *job, why string) string {
 // (a source file its repo-wide coverage reports, a test file of its
 // results), when it is a new source file of the runner's language (the
 // run's coverage may report it), or, for a file of no language (a build
-// file, data), when it lies in a dir of a file the suite executed: an
+// file, data) or a runner's or bundler's config (discover.IsToolConfig:
+// no source, so impact.Select runs the suite whole for it), when it lies
+// in a dir of a file the suite executed: an
 // internal package's package.json runs its dependents' suites whole
 // (impact.full-run-on), another project's does not.
 func (im *impactMode) callScope(ctx context.Context, opts Options, j *job, runs impact.ModuleRuns) (func(string) bool, string, error) {
@@ -154,7 +156,7 @@ func (im *impactMode) callScope(ctx context.Context, opts Options, j *job, runs 
 			return strings.HasPrefix(p, prefix) && !others[p]
 		case strings.HasPrefix(p, prefix):
 			return true
-		case discover.LanguageOf(p) == "":
+		case discover.LanguageOf(p) == "" || discover.IsToolConfig(p): // a build file or a runner's config
 			return ran[path.Dir(p)]
 		}
 		f := im.changes.Files[p]

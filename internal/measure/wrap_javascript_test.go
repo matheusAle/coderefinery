@@ -300,7 +300,8 @@ func repoExcludes(root string) []string {
 		out = append(out, "--exclude="+root+"/**/*"+s)
 	}
 	for _, g := range []string{"**/*.d.ts", "**/.*", "**/.*/**",
-		"**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*"} {
+		"**/{ava,babel,build,cypress,eslint,jest,karma,next,nuxt,nyc,playwright,postcss,prettier,rollup,svelte,tailwind,tsup,vite,vitest,webpack}.config.*",
+		"**/karma.conf.*"} {
 		out = append(out, "--exclude="+root+"/"+g)
 	}
 	return out
