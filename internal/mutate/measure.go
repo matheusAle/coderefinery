@@ -71,6 +71,9 @@ type TestCommand struct {
 	ReportFile string // the tool's JUnit file, relative to dir (nextest)
 	ReportDir  string // the tool's TEST-*.xml dir, relative to dir (Surefire)
 	Selects    bool   // Command honours tests
+	// GoArgv and GoEnv are a go test call's argv and leading assignments
+	// (measure.MutateCommand): what the schemata engine builds from.
+	GoArgv, GoEnv []string
 }
 
 // Request is one module's mutants run.
@@ -173,8 +176,12 @@ func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	defer func() { _ = e.pool.close() }() // the pool exists once a site runs
-	defer e.reap()                        // an interrupted run too
+	defer func() { // the pool exists once a site runs
+		if e.pool != nil {
+			_ = e.pool.close()
+		}
+	}()
+	defer e.reap() // an interrupted run too
 	for _, f := range req.Files {
 		if err := e.addFile(f); err != nil {
 			return Report{}, err
@@ -185,6 +192,9 @@ func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
 	}
 	if err := e.runAll(ctx); err != nil {
 		return Report{}, err
+	}
+	if e.sch != nil {
+		e.note("%s", e.sch.stats())
 	}
 	rep := e.report(time.Since(started).Seconds())
 	if err := e.write(ctx, &rep); err != nil {
@@ -263,7 +273,8 @@ type engine struct {
 	out       map[siteRef]*siteOutcome
 	toRun     []siteRef
 	groups    map[string]*groupPlan
-	pool      *workerPool
+	pool      pool
+	sch       *goSchemata // the schemata engine's state; nil = mirrors (workdir.go)
 	notes     []string
 	unstable  map[string]testresult.Case // worker-only failures
 	failing   map[string]bool
@@ -774,7 +785,7 @@ func (e *engine) runAll(ctx context.Context) error {
 	if len(e.toRun) == 0 {
 		return nil
 	}
-	pool, err := newWorkerPool(e.root, e.req.Lang, e.req.MaxWorkers, len(e.toRun), e.req.WorkMaxMB, e.stderr)
+	pool, err := e.newPool()
 	if err != nil {
 		return err
 	}
@@ -800,6 +811,11 @@ func (e *engine) runAll(ctx context.Context) error {
 	for _, g := range order {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if e.sch != nil {
+			if err := e.sch.prepare(ctx, e, g, byGroup[g]); err != nil {
+				return err
+			}
 		}
 		if err := e.runCanary(g); err != nil {
 			return err
@@ -845,8 +861,27 @@ func (g *groupPlan) resultsPath(worker, dir string) string {
 	return filepath.Join(worker, store.DirName, "results.xml")
 }
 
+// newPool is the run's workers: the schemata engine's (schemata.go) when
+// CODEREFINERY_MUTANTS_ENGINE=schemata and the call is go test, else
+// mirrors of the project (workdir.go).
+func (e *engine) newPool() (pool, error) {
+	if schemataWanted(e.req.Command) {
+		s, err := newGoSchemata(e)
+		if err != nil {
+			return nil, err
+		}
+		e.sch = s
+		return s, nil
+	}
+	return newWorkerPool(e.root, e.req.Lang, e.req.MaxWorkers, len(e.toRun), e.req.WorkMaxMB, e.stderr)
+}
+
 // once runs the group's tests (nil = all) in a worker and parses the report.
 func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.Duration) (CommandResult, *testresult.Run, error) {
+	if e.sch != nil {
+		cmd, results, t := e.sch.command(g, worker, tests, timeout)
+		return e.execute(g, cmd, e.sch.cwd, results, t)
+	}
 	dir := mappedCwd(worker, e.root, g.cwd)
 	results := g.resultsPath(worker, dir)
 	if results != "" {
@@ -860,7 +895,12 @@ func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.
 			_ = os.MkdirAll(filepath.Dir(results), 0o777)
 		}
 	}
-	cmd := g.tc.Command(dir, results, tests)
+	return e.execute(g, g.tc.Command(dir, results, tests), dir, results, timeout)
+}
+
+// execute runs cmd in dir and reads its report (results, or go test -json
+// on stdout).
+func (e *engine) execute(g *groupPlan, cmd Command, dir, results string, timeout time.Duration) (CommandResult, *testresult.Run, error) {
 	if cmd.Prepare != nil {
 		if err := cmd.Prepare(); err != nil {
 			return CommandResult{}, nil, fmt.Errorf("preparing the run: %v", err)
@@ -1035,7 +1075,7 @@ func median(seconds []float64) float64 {
 // parallel calls fn for items 0..n-1 on min(n, pool limit) workers, each
 // worker taking the next item; an interrupted run is no verdict.
 func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i int) error) error {
-	count := min(n, e.pool.limit)
+	count := min(n, e.pool.size())
 	workers := make([]string, count)
 	for i := range workers {
 		w, err := e.pool.worker(i)
@@ -1115,7 +1155,7 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 	if !g.tc.Selects || len(ids) > maxSelected {
 		ids = nil
 	}
-	err := e.parallel(ctx, min(len(refs), e.pool.limit), func(worker string, _ int) error {
+	err := e.parallel(ctx, min(len(refs), e.pool.size()), func(worker string, _ int) error {
 		res, run, err := e.once(g, worker, ids, timeout)
 		if err != nil || res.TimedOut {
 			return nil // no report, or a run cut short: no verdict
@@ -1272,6 +1312,9 @@ func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, timeout time.
 // mutated calls fn with the site applied in the worker's copy, then puts
 // the file back.
 func (e *engine) mutated(worker string, ref siteRef, fn func()) error {
+	if e.sch != nil {
+		return e.sch.mutated(worker, ref, e.files[ref.file], fn)
+	}
 	f := e.files[ref.file]
 	s := f.sites[ref.site]
 	dest := filepath.Join(worker, filepath.FromSlash(f.Path))

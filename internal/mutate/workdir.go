@@ -161,6 +161,15 @@ type workerPool struct {
 	limit int // most workers the size cap and --max-workers allow
 }
 
+// pool is where a run's tests run: worker i (a dir the run's commands
+// see), how many workers run at once, and the cleanup at the end of the run.
+// workerPool mirrors the project; goSchemata (schemata.go) mirrors nothing.
+type pool interface {
+	worker(i int) (string, error)
+	size() int
+	close() error
+}
+
 // newWorkerPool clears leftovers of an earlier run (store.ClearWork: a
 // constant path inside root, never a symlink) and sizes the pool: at most
 // maxWorkers (0 = cores) and sites, and no more copies than fit in
@@ -205,6 +214,8 @@ func (p *workerPool) worker(i int) (string, error) {
 	}
 	return p.dirs[i], nil
 }
+
+func (p *workerPool) size() int { return p.limit }
 
 // close removes every worker (store.ClearWork, the same constant path)
 // and its temp dir.

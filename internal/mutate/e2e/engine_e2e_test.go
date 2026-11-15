@@ -184,7 +184,8 @@ func storeLayers(t *testing.T, root string, passed int) mutantsFixture {
 		Mode: mutate.ModeAll, MinTimeout: 300, MaxWorkers: 4, Stderr: &strings.Builder{},
 		Results: r.Results, Coverage: r.Coverage, Footprints: r.Footprints,
 		Command: &mutate.TestCommand{Tool: r.Command.Tool, Command: r.Command.Command, GoJSON: r.Command.GoJSON,
-			ReportFile: r.Command.ReportFile, ReportDir: r.Command.ReportDir, Selects: r.Command.Selects}}
+			ReportFile: r.Command.ReportFile, ReportDir: r.Command.ReportDir, Selects: r.Command.Selects,
+			GoArgv: r.Command.GoArgv, GoEnv: r.Command.GoEnv}}
 	if req.Results == 0 || req.Coverage == 0 || req.Footprints == 0 {
 		t.Fatalf("layers %+v", rep.Modules[0].Layers)
 	}
@@ -303,6 +304,67 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnGo(t *testing.T) {
 		"pricing/pricing.go:28 >= -> > @654":   "killed example.com/shop/quote::TestShippingIsFreeFrom100",
 		"quote/quote.go:21 false -> true @577": "uncovered",
 	})
+}
+
+// The schemata engine (CODEREFINERY_MUTANTS_ENGINE=schemata,
+// docs/design-mutants-engine.md) stores what the mirrors store: every
+// site's outcome, sentinel, killers and narrowing, from one build of the
+// test binaries and no mirror; nothing is left in the project or the temp
+// dir.
+func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test and mutants twice")
+	}
+	root := copyFixture(t, "go-footprints")
+	f := storeLayers(t, root, 8)
+	ctx := context.Background()
+	req := f.req
+	req.Key.Options = `{"engine":"mirrors"}`
+	mirrors, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv(mutate.EngineEnv, mutate.EngineSchemata)
+	req.Key.Options = `{"engine":"schemata"}`
+	schemata, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mv, sv := verdicts(mirrors), verdicts(schemata)
+	if !reflect.DeepEqual(mv, sv) {
+		for k := range mv {
+			if mv[k] != sv[k] {
+				t.Errorf("%s: mirrors %q schemata %q", k, mv[k], sv[k])
+			}
+		}
+		t.Fatalf("the engines judge differently (%d vs %d sites)", len(mv), len(sv))
+	}
+	for k, want := range map[string]string{
+		"pricing/pricing.go:28 >= -> > @654":   "killed example.com/shop/quote::TestShippingIsFreeFrom100",
+		"quote/quote.go:31 + -> - @791":        "survived",
+		"quote/quote.go:21 false -> true @577": "uncovered",
+	} {
+		if sv[k] != want {
+			t.Errorf("%s: got %q want %q", k, sv[k], want)
+		}
+	}
+	if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
+		t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
+	}
+	if !strings.Contains(schemata.Note, "schemata: 12 site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s)") ||
+		schemata.Status != store.RunOK {
+		t.Errorf("status %s note %q", schemata.Status, schemata.Note)
+	}
+	for _, dir := range []string{filepath.Join(root, ".coderefinery", "work", "mutants"), filepath.Join(root, ".coderefinery", "work", "workers")} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s is left behind", dir)
+		}
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+	}
 }
 
 func TestMutantsEngineNarrowsLikeTheFullSuiteOnJS(t *testing.T) {

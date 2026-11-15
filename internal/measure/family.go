@@ -213,7 +213,11 @@ func callMutate(inv runner.Invocation) *MutateCommand {
 		pyRoots = mutate.PythonImportRoots(inv.Root)
 	}
 	goJSON := len(real.Steps) > 0 && real.Steps[0].Stdout != ""
-	return &MutateCommand{Tool: real.Tool, GoJSON: goJSON, Selects: selects[inv.Runner.Name],
+	var goArgv, goEnv []string
+	if inv.Runner.Name == "go test" {
+		goEnv, goArgv = runner.SplitAssignments(inv.Argv)
+	}
+	return &MutateCommand{Tool: real.Tool, GoJSON: goJSON, Selects: selects[inv.Runner.Name], GoArgv: goArgv, GoEnv: goEnv,
 		Command: func(dir, results string, tests []string) testplan.Command {
 			w := inv
 			w.Dir, w.Root = dir, workerRoot(dir, rel)

@@ -421,3 +421,41 @@ func TestClearWork(t *testing.T) {
 		t.Fatalf("followed the symlink: %v", err)
 	}
 }
+
+func TestClearWorkEntryRemovesOneListedEntryOnly(t *testing.T) {
+	root := t.TempDir()
+	gone := filepath.Join(Dir(root), WorkDirName, "mutants", "r1-a", "bin", "x.test")
+	sibling := filepath.Join(Dir(root), WorkDirName, "mutants", "r2-b", "lock")
+	for _, p := range []string{gone, sibling} {
+		must(t, os.MkdirAll(filepath.Dir(p), 0o777))
+		must(t, os.WriteFile(p, []byte("x"), 0o666))
+	}
+	must(t, ClearWorkEntry(root, MutantRuns, "r1-a"))
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(gone))); !os.IsNotExist(err) {
+		t.Fatalf("entry not removed: %v", err)
+	}
+	if _, err := os.Stat(sibling); err != nil {
+		t.Fatalf("a sibling run was removed: %v", err)
+	}
+	for _, name := range []string{"", ".", "..", "../raw", "r2-b/lock", `r2-b\lock`} {
+		if err := ClearWorkEntry(root, MutantRuns, name); err == nil || !strings.Contains(err.Error(), "is not one entry") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(sibling); err != nil {
+		t.Fatalf("a refused name removed something: %v", err)
+	}
+	// a symlinked .coderefinery is refused as by ClearWork
+	outside := t.TempDir()
+	victim := filepath.Join(outside, WorkDirName, "mutants", "r3-c", "precious")
+	must(t, os.MkdirAll(filepath.Dir(victim), 0o777))
+	must(t, os.WriteFile(victim, []byte("x"), 0o666))
+	linked := t.TempDir()
+	must(t, os.Symlink(outside, Dir(linked)))
+	if err := ClearWorkEntry(linked, MutantRuns, "r3-c"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("symlinked .coderefinery: %v", err)
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("followed the symlink: %v", err)
+	}
+}
