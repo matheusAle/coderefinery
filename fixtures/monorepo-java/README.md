@@ -28,7 +28,8 @@ coderefinery measure --project app  --suite integration --kind integration -- mv
     -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CheckoutIT -Dit.failIfNoSpecifiedTests=false
 ```
 
-Each command runs from its project dir. `app` needs the reactor (`-f ../pom.xml`): `-am` builds `core` first (its
+Run each from the fixture root (the repository root of a git copy): measure runs the command after `--` from the
+`--project` dir, so `app` needs the reactor (`-f ../pom.xml`): `-am` builds `core` first (its
 classes), `-Dtest=` keeps core's own tests out of app's suites, and the `-Dit.test` filter keeps the failsafe run
 to the one IT.
 

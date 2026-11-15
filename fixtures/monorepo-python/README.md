@@ -26,8 +26,8 @@ coderefinery measure --project api  --suite unit -- python -m pytest
 coderefinery measure --project api  --suite integration --kind integration -- python -m pytest -c pytest-integration.ini
 ```
 
-Each command runs from its project dir (`core`, `api`), with the fixture's `.venv` python (`../.venv/bin/python`
-when it is not on PATH). The `unit` call of api keeps the user's `-m 'not integration'` from `api/pyproject.toml`;
+Run each from the fixture root (the repository root of a git copy): measure runs the command after `--` from the
+`--project` dir (`core`, `api`), with the fixture's `.venv` python (`../.venv/bin/python` when it is not on PATH). The `unit` call of api keeps the user's `-m 'not integration'` from `api/pyproject.toml`;
 the integration call swaps the ini file, so it selects the test the first one deselects.
 
 ## Expected facts

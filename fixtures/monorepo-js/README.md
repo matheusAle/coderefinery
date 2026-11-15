@@ -23,13 +23,15 @@ coderefinery measure --project apps/web --suite unit -- npx vitest run --project
 coderefinery measure --project apps/web --suite dom  -- npx vitest run --project dom
 ```
 
-Run each from the project directory (`packages/core`, `apps/web`) unless the tool says otherwise.
+Run each from the fixture root (the repository root of a git copy): `--project` names the project, and measure
+runs the command after `--` from that project's directory (`packages/core`, `apps/web`).
 
 ## Expected facts
 
 Suites: `core/unit` (3 tests), `web/unit` (`price.test.js`, 3 tests), `web/dom` (`price.test.js` again plus
 `render.dom.test.js`, 4 tests). `apps/web/test/price.test.js` is one file run by two suites, so its test ids
-collide and get the `@suite` form.
+collide and get the `@suite` form. Both copies kill the same mutants; refine judges them as one test (kills
+unioned), so neither copy is ever shadowed by the other or zero-kill while the other kills.
 
 | fact | value |
 |---|---|

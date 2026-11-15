@@ -23,7 +23,8 @@ coderefinery measure --project svc --suite unit -- go test ./...
 coderefinery measure --project svc --suite integration --kind integration -- go test -tags integration -run TestCheckout ./...
 ```
 
-Each runs from the project directory. A project's own `go test` covers only its own packages; the cross-module
+Run each from the fixture root (the repository root of a git copy): measure runs the command after `--` from the
+`--project` dir. A project's own `go test` covers only its own packages; the cross-module
 coverage needs `-coverpkg` to name lib as well (measure adds it, design §5.3).
 
 ## Expected facts
