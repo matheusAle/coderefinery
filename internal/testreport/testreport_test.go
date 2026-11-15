@@ -1,8 +1,10 @@
 package testreport
 
 import (
+	"fmt"
 	"math"
 	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/testresult"
@@ -118,5 +120,97 @@ func TestShadowedRowsCanBeDeletedWithoutLosingKills(t *testing.T) {
 	}
 	if len(kept) != 4 {
 		t.Fatalf("deleting the offenders lost kills: %v", kept)
+	}
+}
+
+// verdicts is each row as "id: cover|shadowed by X|zero-kill, unique=N
+// copies=[...]", sorted by id: the whole judgement of a matrix.
+func verdicts(rows []Row) []string {
+	var out []string
+	for _, r := range rows {
+		v := "cover"
+		switch {
+		case r.ZeroKill():
+			v = "zero-kill"
+		case len(r.ShadowedBy) > 0:
+			v = fmt.Sprintf("shadowed by %v", r.ShadowedBy)
+		case !r.InCover:
+			v = "kept, not in the cover"
+		}
+		out = append(out, fmt.Sprintf("%s: %s, kills=%d unique=%d copies=%v offender=%v", r.ID, v, r.Kills, r.Unique, r.Copies, r.Offender()))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// design-monorepo §7: one test file run by two suites of a project gives
+// two ids (" @unit", " @dom") that kill the same mutants. Judged as two
+// tests, the covering set's tie between them is broken by duration, so
+// which copy is shadowed flips with the timings of the run (a gate failed
+// on it with nothing changed). Judged as one test (Matrix.Copies) neither
+// copy shadows the other whatever the durations, the kill only they make
+// is unique, and another test their union covers is shadowed by both.
+func TestCopiesOfOneTestNeverShadowEachOther(t *testing.T) {
+	kills := map[string][]int{"p @unit": {0, 1}, "p @dom": {0, 1}, "q": {1}}
+	fast := map[string]float64{"p @unit": 0.01, "p @dom": 0.02, "q": 0.5}
+	slow := map[string]float64{"p @unit": 0.02, "p @dom": 0.01, "q": 0.5}
+
+	// the flip, as two tests
+	two := matrix(2, kills, nil)
+	if a, b := verdicts(Analyze(two, fast)), verdicts(Analyze(two, slow)); reflect.DeepEqual(a, b) {
+		t.Fatalf("as two tests the tie should follow the durations: %q", a)
+	}
+
+	one := matrix(2, kills, nil)
+	one.Copies = map[string]string{"p @unit": "web\x00p", "p @dom": "web\x00p"}
+	want := []string{
+		"p @dom: cover, kills=2 unique=1 copies=[p @unit] offender=false",
+		"p @unit: cover, kills=2 unique=1 copies=[p @dom] offender=false",
+		"q: shadowed by [p @dom p @unit], kills=1 unique=0 copies=[] offender=true",
+	}
+	for i, d := range []map[string]float64{fast, slow, nil, fast, slow} {
+		if got := verdicts(Analyze(one, d)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("run %d: got\n%q\nwant\n%q", i, got, want)
+		}
+	}
+	// smoke: the copies' rows are both in the cover, and nothing of theirs is an offender
+	for _, r := range Analyze(one, slow) {
+		if r.ID != "q" && (!r.InCover || r.Offender() || len(r.ShadowedBy) != 0) {
+			t.Fatalf("%s: %+v", r.ID, r)
+		}
+	}
+}
+
+// A copy that kills nothing while another copy kills is no zero-kill; when
+// every copy kills nothing, each copy is; a test shadowed by another test
+// is shadowed in each of its copies.
+func TestCopiesAreZeroKillAndShadowedOnlyAsOneTest(t *testing.T) {
+	m := matrix(3, map[string][]int{"z @unit": {2}, "z @dom": {}, "n @unit": {}, "n @dom": {}, "s @unit": {0}, "s @dom": {0}, "big": {0, 1}}, nil)
+	m.Copies = map[string]string{"z @unit": "web\x00z", "z @dom": "web\x00z", "n @unit": "web\x00n", "n @dom": "web\x00n",
+		"s @unit": "web\x00s", "s @dom": "web\x00s"}
+	want := []string{
+		"big: cover, kills=2 unique=1 copies=[] offender=false",
+		"n @dom: zero-kill, kills=0 unique=0 copies=[n @unit] offender=true",
+		"n @unit: zero-kill, kills=0 unique=0 copies=[n @dom] offender=true",
+		"s @dom: shadowed by [big], kills=1 unique=0 copies=[s @unit] offender=true",
+		"s @unit: shadowed by [big], kills=1 unique=0 copies=[s @dom] offender=true",
+		"z @dom: cover, kills=0 unique=0 copies=[z @unit] offender=false",
+		"z @unit: cover, kills=1 unique=1 copies=[z @dom] offender=false",
+	}
+	got := verdicts(Analyze(m, nil))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+	// smoke: deleting every offender keeps every kill
+	kept := map[int]bool{}
+	for _, r := range Analyze(m, nil) {
+		if !r.Offender() {
+			for _, k := range r.KillIndices() {
+				kept[k] = true
+			}
+		}
+	}
+	if !reflect.DeepEqual(kept, map[int]bool{0: true, 1: true, 2: true}) {
+		t.Fatalf("kept kills %v", kept)
 	}
 }

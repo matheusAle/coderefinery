@@ -342,7 +342,8 @@ func isFuzzSeed(c testresult.Case) bool {
 // every mutant with its real killers.
 func (j *judge) matrix() {
 	d := j.d
-	m := &testreport.Matrix{Kills: map[string][]int{}, Unattributed: map[string]int{}, Flaky: map[string]bool{}, Kinds: map[string]testreport.Level{}}
+	m := &testreport.Matrix{Kills: map[string][]int{}, Unattributed: map[string]int{}, Flaky: map[string]bool{}, Kinds: map[string]testreport.Level{},
+		Copies: map[string]string{}}
 	j.leftOut = map[string][]string{}
 	j.testFile = map[string]string{}
 	known := map[string]bool{}
@@ -382,6 +383,9 @@ func (j *judge) matrix() {
 			continue
 		}
 		known[t.Key] = true
+		if cp := d.copyOf[t.Key]; cp != "" { // one test file in several suites: one test to the math (design-monorepo §7)
+			m.Copies[t.Key] = cp
+		}
 		if kind := d.kinds[t.Key]; kind != "" {
 			m.Kinds[t.Key] = testreport.Level(kind)
 		}

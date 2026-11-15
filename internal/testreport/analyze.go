@@ -29,18 +29,28 @@ type Row struct {
 	Runs               int // functions executed per contexts; -1 when unknown
 	InCover            bool
 	ShadowedBy         []string
-	Flaky              bool
-	Cases              int
-	Duration           float64 // seconds; +Inf when unknown
-	kills              []int
-	namespaces         map[string]bool
+	// Copies is the ids of this test in its project's other suites (the
+	// same bare id, design-monorepo §7), sorted; nil for a test one suite
+	// runs. Copies are one test to the set cover (see Analyze).
+	Copies []string
+	// TestKills is the kills of the test over its copies (the union); Kills
+	// without copies.
+	TestKills  int
+	Flaky      bool
+	Cases      int
+	Duration   float64 // seconds; +Inf when unknown
+	kills      []int
+	namespaces map[string]bool
 }
 
 // KillIndices is the row's kills: ascending indices into Matrix.Mutants.
 func (r Row) KillIndices() []int { return r.kills }
 
 // Offender is a zero-kill or shadowed row (exit 3).
-func (r Row) Offender() bool { return !r.Flaky && (r.Kills == 0 || len(r.ShadowedBy) > 0) }
+func (r Row) Offender() bool { return !r.Flaky && (r.ZeroKill() || len(r.ShadowedBy) > 0) }
+
+// ZeroKill is a row whose test kills nothing in any of its copies.
+func (r Row) ZeroKill() bool { return r.Kills == 0 && r.TestKills == 0 }
 
 var levelDirs = []struct {
 	level Level
@@ -97,9 +107,18 @@ func LevelOf(file string) (Level, bool) {
 }
 
 // Analyze computes the rows over the whole matrix (§4 definitions).
+//
+// The copies of one test (its ids in a project's several suites,
+// Matrix.Copies; design-monorepo §7) are one test to the math: one
+// candidate of the covering set with the union of their kills, its level
+// the lowest and its duration the shortest of theirs. So copies never
+// shadow each other, a kill they share is unique when no other test kills
+// it, and a copy that kills nothing while another copy kills is not
+// zero-kill. Each copy keeps its own row (its own Kills); a shadowed test
+// is shadowed in each of its copies, and a covering test is named by its
+// copies that kill what it covers.
 func Analyze(m *Matrix, durations map[string]float64) []Row {
 	rows := make([]Row, len(m.Tests))
-	owners := map[int]int{} // mutant -> number of non-flaky rows killing it
 	for i, c := range m.Tests {
 		r := Row{ID: c.ID, File: c.File, Runs: -1, Cases: 1, Flaky: m.Flaky[c.ID], kills: m.Kills[c.ID], namespaces: map[string]bool{}}
 		if n := m.caseCounts[c.ID]; n > 0 {
@@ -134,14 +153,31 @@ func Analyze(m *Matrix, durations map[string]float64) []Row {
 				r.Level = Integration
 			}
 		}
-		if !r.Flaky {
-			for _, k := range r.kills {
-				owners[k]++
-			}
-		}
 		rows[i] = r
 	}
+	units, unitOf := unitsOf(m, rows)
+	owners := map[int]int{} // mutant -> number of tests (units) killing it
+	var candidates []int
+	universe := map[int]bool{}
+	for u, t := range units {
+		if len(t.live) == 0 {
+			continue
+		}
+		candidates = append(candidates, u)
+		for _, k := range t.kills {
+			owners[k]++
+			universe[k] = true
+		}
+	}
 	for i := range rows {
+		t := units[unitOf[i]]
+		rows[i].TestKills = len(t.kills)
+		for _, j := range t.rows {
+			if j != i {
+				rows[i].Copies = append(rows[i].Copies, rows[j].ID)
+			}
+		}
+		sort.Strings(rows[i].Copies)
 		if rows[i].Flaky {
 			continue
 		}
@@ -151,42 +187,108 @@ func Analyze(m *Matrix, durations map[string]float64) []Row {
 			}
 		}
 	}
-	universe := map[int]bool{}
-	var candidates []int
-	for i, r := range rows {
-		if r.Flaky {
-			continue
-		}
-		candidates = append(candidates, i)
-		for _, k := range r.kills {
-			universe[k] = true
-		}
-	}
-	cover := greedy(rows, candidates, universe)
+	cover := greedy(units, candidates, universe)
 	inCover := map[int]bool{}
-	for _, i := range cover {
-		rows[i].InCover = true
-		inCover[i] = true
+	for _, u := range cover {
+		inCover[u] = true
 	}
-	for i := range rows {
-		r := &rows[i]
-		if r.Flaky || r.InCover || r.Kills == 0 {
+	for u, t := range units {
+		if len(t.live) == 0 {
 			continue
 		}
-		own := map[int]bool{}
-		for _, k := range r.kills {
-			own[k] = true
+		var by []string
+		if !inCover[u] && len(t.kills) > 0 {
+			own := map[int]bool{}
+			for _, k := range t.kills {
+				own[k] = true
+			}
+			for _, c := range greedy(units, cover, own) {
+				by = append(by, units[c].killersOf(rows, own)...)
+			}
 		}
-		for _, j := range greedy(rows, cover, own) {
-			r.ShadowedBy = append(r.ShadowedBy, rows[j].ID)
+		for _, i := range t.live {
+			rows[i].InCover = inCover[u]
+			rows[i].ShadowedBy = by
 		}
 	}
 	return rows
 }
 
-// greedy is the covering-set heuristic: the row with the most uncovered
-// kills; ties to the lower level, the shorter duration, the smaller ID.
-func greedy(rows []Row, candidates []int, universe map[int]bool) []int {
+// unit is one test to the covering set: a row, or the copies of one test
+// in a project's several suites.
+type unit struct {
+	id       string // the smallest id of its live rows (the tie-break)
+	rows     []int  // its rows, ascending
+	live     []int  // its rows that are not flaky
+	kills    []int  // the union of the live rows' kills, ascending
+	level    Level  // the lowest of the live rows'
+	duration float64
+}
+
+// unitsOf groups the rows by Matrix.Copies (a row without one is its own
+// unit), in row order; unitOf is each row's unit.
+func unitsOf(m *Matrix, rows []Row) (units []unit, unitOf []int) {
+	unitOf = make([]int, len(rows))
+	at := map[string]int{}
+	for i, r := range rows {
+		key := "\x00" + r.ID
+		if c := m.Copies[r.ID]; c != "" {
+			key = c
+		}
+		u, ok := at[key]
+		if !ok {
+			u = len(units)
+			at[key] = u
+			units = append(units, unit{duration: math.Inf(1)})
+		}
+		unitOf[i] = u
+		units[u].rows = append(units[u].rows, i)
+	}
+	for u := range units {
+		t := &units[u]
+		set := map[int]bool{}
+		for _, i := range t.rows {
+			r := rows[i]
+			if r.Flaky {
+				continue
+			}
+			if len(t.live) == 0 || r.ID < t.id {
+				t.id = r.ID
+			}
+			if len(t.live) == 0 || levelOrder[r.Level] < levelOrder[t.level] {
+				t.level = r.Level
+			}
+			t.live = append(t.live, i)
+			t.duration = min(t.duration, r.Duration)
+			for _, k := range r.kills {
+				set[k] = true
+			}
+		}
+		t.kills = sortedInts(set)
+	}
+	return units, unitOf
+}
+
+// killersOf is the ids of the unit's live rows that kill a mutant of own,
+// sorted.
+func (t unit) killersOf(rows []Row, own map[int]bool) []string {
+	var out []string
+	for _, i := range t.live {
+		for _, k := range rows[i].kills {
+			if own[k] {
+				out = append(out, rows[i].ID)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// greedy is the covering-set heuristic over units: the one with the most
+// uncovered kills; ties to the lower level, the shorter duration, the
+// smaller ID.
+func greedy(units []unit, candidates []int, universe map[int]bool) []int {
 	left := map[int]bool{}
 	for k := range universe {
 		left[k] = true
@@ -200,7 +302,7 @@ func greedy(rows []Row, candidates []int, universe map[int]bool) []int {
 				continue
 			}
 			gain := 0
-			for _, k := range rows[i].kills {
+			for _, k := range units[i].kills {
 				if left[k] {
 					gain++
 				}
@@ -208,7 +310,7 @@ func greedy(rows []Row, candidates []int, universe map[int]bool) []int {
 			if gain == 0 {
 				continue
 			}
-			if best < 0 || better(rows[i], gain, rows[best], bestGain) {
+			if best < 0 || better(units[i], gain, units[best], bestGain) {
 				best, bestGain = i, gain
 			}
 		}
@@ -217,24 +319,24 @@ func greedy(rows []Row, candidates []int, universe map[int]bool) []int {
 		}
 		used[best] = true
 		picked = append(picked, best)
-		for _, k := range rows[best].kills {
+		for _, k := range units[best].kills {
 			delete(left, k)
 		}
 	}
 	return picked
 }
 
-func better(a Row, ga int, b Row, gb int) bool {
+func better(a unit, ga int, b unit, gb int) bool {
 	if ga != gb {
 		return ga > gb
 	}
-	if levelOrder[a.Level] != levelOrder[b.Level] {
-		return levelOrder[a.Level] < levelOrder[b.Level]
+	if levelOrder[a.level] != levelOrder[b.level] {
+		return levelOrder[a.level] < levelOrder[b.level]
 	}
-	if a.Duration != b.Duration {
-		return a.Duration < b.Duration
+	if a.duration != b.duration {
+		return a.duration < b.duration
 	}
-	return a.ID < b.ID
+	return a.id < b.id
 }
 
 // LevelGroup is one form killed at two or more levels.

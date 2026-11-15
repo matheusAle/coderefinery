@@ -37,6 +37,12 @@ type Matrix struct {
 	// Kinds is the declared kind of each test's suite (measure --kind),
 	// by test ID; a test without one has its level inferred (§4).
 	Kinds map[string]Level
+
+	// Copies groups the copies of one test: the ids one test file gets in
+	// a project's several suites (" @<suite>", design-monorepo §7) map to
+	// one key (any string; refine uses project and bare id). Analyze
+	// judges them as one test. A test one suite runs has no entry.
+	Copies map[string]string
 }
 
 // Fold collapses cases onto the row rowOf names ("" = the case's own ID):
@@ -55,6 +61,9 @@ func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix {
 	}
 	if m.Runs != nil {
 		out.Runs = map[string]map[string]bool{}
+	}
+	if m.Copies != nil {
+		out.Copies = map[string]string{}
 	}
 	group := map[string]*testresult.Case{}
 	var order []string
@@ -79,6 +88,9 @@ func (m *Matrix) Fold(rowOf func(c testresult.Case) string) *Matrix {
 			g.Duration += c.Duration
 		}
 		counts[base]++
+		if cp := m.Copies[c.ID]; cp != "" && base == c.ID { // a case folded onto its base is one row of every suite already
+			out.Copies[base] = cp
+		}
 		if k := m.Kinds[c.ID]; k != "" {
 			out.Kinds[base] = k
 		}

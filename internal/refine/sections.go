@@ -56,6 +56,7 @@ type killRow struct {
 	Cases         int      `json:"cases"`
 	InCover       bool     `json:"in_cover"`
 	ShadowedBy    []string `json:"shadowed_by"`
+	Copies        []string `json:"copies,omitempty"` // its ids in the project's other suites: one test to the math
 	Flaky         bool     `json:"flaky"`
 	Duration      *float64 `json:"duration"`
 }
@@ -71,10 +72,12 @@ func shadowText(r testreport.Row) string {
 	switch {
 	case r.Flaky:
 		return "(flaky; left out)"
-	case r.Kills == 0 && r.Runs >= 0:
+	case r.ZeroKill() && r.Runs >= 0:
 		return fmt.Sprintf("(no kills; runs %d %s)", r.Runs, plural(r.Runs, "fn", "fns"))
-	case r.Kills == 0:
+	case r.ZeroKill():
 		return "(no kills)"
+	case len(r.ShadowedBy) == 0 && r.Kills == 0: // its copies in other suites kill
+		return "(kills as " + strings.Join(r.Copies, ", ") + ")"
 	case len(r.ShadowedBy) == 0:
 		return "-"
 	}
@@ -99,7 +102,7 @@ func (j *judge) kills() error {
 	data := []killRow{}
 	for _, r := range rows {
 		kr := killRow{ID: r.ID, File: r.File, Level: string(r.Level), LevelInferred: r.LevelInferred, Kills: r.Kills, Unique: r.Unique,
-			Fns: r.Fns, Runs: r.Runs, Cases: r.Cases, InCover: r.InCover, ShadowedBy: append([]string{}, r.ShadowedBy...), Flaky: r.Flaky}
+			Fns: r.Fns, Runs: r.Runs, Cases: r.Cases, InCover: r.InCover, ShadowedBy: append([]string{}, r.ShadowedBy...), Copies: r.Copies, Flaky: r.Flaky}
 		if !math.IsInf(r.Duration, 1) {
 			d := r.Duration
 			kr.Duration = &d
@@ -109,7 +112,7 @@ func (j *judge) kills() error {
 			continue
 		}
 		f := findings.Finding{File: r.File, Over: true}
-		if r.Kills == 0 {
+		if r.ZeroKill() {
 			zero++
 			f.Key = findings.TestKey(findings.ZeroKill, r.ID)
 			f.Detail = detail(map[string]any{"level": r.Level, "runs": r.Runs, "cases": r.Cases})
