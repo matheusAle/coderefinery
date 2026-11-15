@@ -30,7 +30,7 @@ func TestExitMapsGatesNotJudgedAndReportOnly(t *testing.T) {
 	advice := finding(t, findings.AdviceKey(findings.Arm, "src/a.py#a/f#1"), 0, 0, true, "")
 	accepted := gate
 	accepted.Status = findings.Accepted
-	noMutants := Missing(findings.Refine, "kills", store.Mutants)
+	noMutants := Missing(findings.Refine, "kills", Call{}, store.Mutants)
 	cases := []struct {
 		name       string
 		fs         []findings.Finding
@@ -60,28 +60,28 @@ func TestNotJudgedReasonsNameTheLayersAndTheDeepestMeasureCommand(t *testing.T) 
 		nj   NotJudged
 		want NotJudged
 	}{
-		{Missing(findings.Refine, "kills", store.Mutants),
-			NotJudged{findings.Refine, "kills", []store.Layer{store.Mutants}, false, "missing mutants: run coderefinery measure --mutants"}},
-		{Missing(findings.Refine, "gaps", store.Mutants, store.Coverage, store.Mutants),
-			NotJudged{findings.Refine, "gaps", []store.Layer{store.Coverage, store.Mutants}, false, "missing coverage+mutants: run coderefinery measure --mutants"}},
-		{Missing(findings.Assay, "crap", store.Coverage, store.Results),
-			NotJudged{findings.Assay, "crap", []store.Layer{store.Results, store.Coverage}, false, "missing results+coverage: run coderefinery measure"}},
-		{Missing(findings.Refine, "footprints", store.Footprints),
-			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints}, false, "missing footprints: run coderefinery measure --per-test"}},
-		{Missing(findings.Refine, "footprints", store.Mutants, store.Footprints),
-			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints, store.Mutants}, false, "missing footprints+mutants: run coderefinery measure --per-test --mutants"}},
-		{Missing(findings.Assay, "react", store.Renders),
-			NotJudged{findings.Assay, "react", []store.Layer{store.Renders}, false, "missing renders: run coderefinery measure --renders"}},
-		{MissingWhy(findings.Assay, "crap", map[store.Layer]string{store.Coverage: "python .: coverage.py 4.5.4 has no coverage json (5.0+ does): run py -m pip install -U coverage pytest-cov"}, store.Coverage),
+		{Missing(findings.Refine, "kills", Call{}, store.Mutants),
+			NotJudged{findings.Refine, "kills", []store.Layer{store.Mutants}, false, "missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>"}},
+		{Missing(findings.Refine, "gaps", Call{}, store.Mutants, store.Coverage, store.Mutants),
+			NotJudged{findings.Refine, "gaps", []store.Layer{store.Coverage, store.Mutants}, false, "missing coverage+mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>"}},
+		{Missing(findings.Assay, "crap", Call{}, store.Coverage, store.Results),
+			NotJudged{findings.Assay, "crap", []store.Layer{store.Results, store.Coverage}, false, "missing results+coverage: run coderefinery measure --project DIR --suite NAME -- <command>"}},
+		{Missing(findings.Refine, "footprints", Call{}, store.Footprints),
+			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints}, false, "missing footprints: run coderefinery measure --project DIR --suite NAME --per-test -- <command>"}},
+		{Missing(findings.Refine, "footprints", Call{}, store.Mutants, store.Footprints),
+			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints, store.Mutants}, false, "missing footprints+mutants: run coderefinery measure --project DIR --suite NAME --per-test --mutants -- <command>"}},
+		{Missing(findings.Assay, "react", Call{}, store.Renders),
+			NotJudged{findings.Assay, "react", []store.Layer{store.Renders}, false, "missing renders: run coderefinery measure --project DIR --suite NAME --renders -- <command>"}},
+		{MissingWhy(findings.Assay, "crap", Call{}, map[store.Layer]string{store.Coverage: "python .: coverage.py 4.5.4 has no coverage json (5.0+ does): run py -m pip install -U coverage pytest-cov"}, store.Coverage),
 			NotJudged{findings.Assay, "crap", []store.Layer{store.Coverage}, false,
 				"missing coverage: python .: coverage.py 4.5.4 has no coverage json (5.0+ does): run py -m pip install -U coverage pytest-cov"}},
-		{MissingWhy(findings.Refine, "footprints", map[store.Layer]string{store.Footprints: "java .: per-test footprints need javac (level 0 data only)"}, store.Mutants, store.Footprints),
+		{MissingWhy(findings.Refine, "footprints", Call{}, map[store.Layer]string{store.Footprints: "java .: per-test footprints need javac (level 0 data only)"}, store.Mutants, store.Footprints),
 			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints, store.Mutants}, false,
-				"missing footprints+mutants: java .: per-test footprints need javac (level 0 data only); run coderefinery measure --mutants"}},
-		{MissingWhy(findings.Refine, "footprints", nil, store.Footprints),
-			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints}, false, "missing footprints: run coderefinery measure --per-test"}},
-		{Stale(findings.Assay, "crap", "3 files changed since measure", store.Coverage),
-			NotJudged{findings.Assay, "crap", []store.Layer{store.Coverage}, true, "stale coverage (3 files changed since measure): run coderefinery measure"}},
+				"missing footprints+mutants: java .: per-test footprints need javac (level 0 data only); run coderefinery measure --project DIR --suite NAME --mutants -- <command>"}},
+		{MissingWhy(findings.Refine, "footprints", Call{}, nil, store.Footprints),
+			NotJudged{findings.Refine, "footprints", []store.Layer{store.Footprints}, false, "missing footprints: run coderefinery measure --project DIR --suite NAME --per-test -- <command>"}},
+		{Stale(findings.Assay, "crap", "3 files changed since measure", Call{}, store.Coverage),
+			NotJudged{findings.Assay, "crap", []store.Layer{store.Coverage}, true, "stale coverage (3 files changed since measure): run coderefinery measure --project DIR --suite NAME -- <command>"}},
 	}
 	for _, c := range cases {
 		if !reflect.DeepEqual(c.nj, c.want) {
@@ -95,15 +95,15 @@ func TestNotJudgedReasonsNameTheLayersAndTheDeepestMeasureCommand(t *testing.T) 
 	if got := FromStore(store.NotJudged{Layer: findings.Refine, Section: "x", Reason: "hand written"}); !reflect.DeepEqual(got, NotJudged{findings.Refine, "x", []store.Layer{}, false, "hand written"}) {
 		t.Errorf("foreign reason: %+v", got)
 	}
-	if got := Missing(findings.Refine, "kills", store.Mutants).String(); got != "refine kills: missing mutants: run coderefinery measure --mutants" {
+	if got := Missing(findings.Refine, "kills", Call{}, store.Mutants).String(); got != "refine kills: missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>" {
 		t.Errorf("String = %q", got)
 	}
 }
 
 func TestRequiredKeepsOnlySectionsMissingARequiredLayer(t *testing.T) {
-	kills := Missing(findings.Refine, "kills", store.Mutants)
-	gaps := Missing(findings.Refine, "gaps", store.Coverage, store.Mutants)
-	fps := Missing(findings.Refine, "footprints", store.Footprints)
+	kills := Missing(findings.Refine, "kills", Call{}, store.Mutants)
+	gaps := Missing(findings.Refine, "gaps", Call{}, store.Coverage, store.Mutants)
+	fps := Missing(findings.Refine, "footprints", Call{}, store.Footprints)
 	got := Required([]NotJudged{kills, gaps, fps}, []string{"coverage"})
 	if !reflect.DeepEqual(got, []NotJudged{gaps}) {
 		t.Fatalf("Required = %+v", got)
@@ -120,7 +120,7 @@ func TestDocWritesTheEnvelopeDeterministically(t *testing.T) {
 	doc := NewDoc("assay", SnapshotOf(store.Snapshot{ID: 7, Commit: "abc", Tree: "t1", Dirty: true, Tool: "v0.2.0", Created: created, Complete: true}))
 	doc.Sections["crap"] = map[string]any{"functions": 2, "threshold": 10}
 	doc.Findings = []findings.Finding{low, high}
-	doc.NotJudged = []NotJudged{Missing(findings.Refine, "kills", store.Mutants), Missing(findings.Assay, "react", store.Renders)}
+	doc.NotJudged = []NotJudged{Missing(findings.Refine, "kills", Call{}, store.Mutants), Missing(findings.Assay, "react", Call{}, store.Renders)}
 	var buf bytes.Buffer
 	if err := doc.Write(&buf); err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestDocWritesTheEnvelopeDeterministically(t *testing.T) {
         "renders"
       ],
       "stale": false,
-      "reason": "missing renders: run coderefinery measure --renders"
+      "reason": "missing renders: run coderefinery measure --project DIR --suite NAME --renders -- \u003ccommand\u003e"
     },
     {
       "layer": "refine",
@@ -189,7 +189,7 @@ func TestDocWritesTheEnvelopeDeterministically(t *testing.T) {
         "mutants"
       ],
       "stale": false,
-      "reason": "missing mutants: run coderefinery measure --mutants"
+      "reason": "missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- \u003ccommand\u003e"
     }
   ]
 }
@@ -276,9 +276,9 @@ func TestTextPrintsSectionsNotJudgedInlineAndTheRestAtTheEnd(t *testing.T) {
 			{Name: "react", Title: "React", Summary: "2 units"},
 		},
 		NotJudged: []NotJudged{
-			Missing(findings.Refine, "kills", store.Mutants),
-			Missing(findings.Assay, "react", store.Renders),
-			Missing(findings.Refine, "footprints", store.Footprints),
+			Missing(findings.Refine, "kills", Call{}, store.Mutants),
+			Missing(findings.Assay, "react", Call{}, store.Renders),
+			Missing(findings.Refine, "footprints", Call{}, store.Footprints),
 		},
 	}
 	var buf bytes.Buffer
@@ -292,11 +292,11 @@ aaaa1111  30.0
 Duplicates: none at score ≥ 0.80
 
 React: 2 units
-  not judged: missing renders: run coderefinery measure --renders
+  not judged: missing renders: run coderefinery measure --project DIR --suite NAME --renders -- <command>
 
 Not judged
-  refine footprints: missing footprints: run coderefinery measure --per-test
-  refine kills: missing mutants: run coderefinery measure --mutants
+  refine footprints: missing footprints: run coderefinery measure --project DIR --suite NAME --per-test -- <command>
+  refine kills: missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>
 `
 	if buf.String() != want {
 		t.Fatalf("text:\n%s\nwant:\n%s", buf.String(), want)
@@ -309,11 +309,11 @@ ID        CRAP
 aaaa1111  30.0
 
 React: 2 units
-  not judged: missing renders: run coderefinery measure --renders
+  not judged: missing renders: run coderefinery measure --project DIR --suite NAME --renders -- <command>
 
 Not judged
-  refine footprints: missing footprints: run coderefinery measure --per-test
-  refine kills: missing mutants: run coderefinery measure --mutants
+  refine footprints: missing footprints: run coderefinery measure --project DIR --suite NAME --per-test -- <command>
+  refine kills: missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>
 `
 	if buf.String() != quiet {
 		t.Fatalf("quiet:\n%s\nwant:\n%s", buf.String(), quiet)
@@ -362,5 +362,47 @@ func TestSmokeAssayShapedReport(t *testing.T) {
 	}
 	if code := Exit(back.Findings, back.NotJudged, nil, false); code != ExitGate {
 		t.Fatalf("exit = %d", code)
+	}
+}
+
+// The hint names the call that measures the layers: its (project, suite)
+// when the snapshot holds one, else DIR and NAME; the command is the
+// user's (commands are never stored).
+func TestNotJudgedHintsNameTheCallsProjectAndSuite(t *testing.T) {
+	web := Call{Project: "apps/web", Suite: "dom"}
+	cases := []struct{ got, want string }{
+		{Missing(findings.Refine, "kills", web, store.Mutants).String(),
+			"refine kills: missing mutants: run coderefinery measure --project apps/web --suite dom --mutants -- <command>"},
+		{Missing(findings.Assay, "crap", web, store.Coverage).Reason,
+			"missing coverage: run coderefinery measure --project apps/web --suite dom -- <command>"},
+		{MissingWhy(findings.Refine, "footprints", Call{Project: ".", Suite: "test"}, map[store.Layer]string{store.Footprints: "no javac"},
+			store.Footprints, store.Mutants).Reason, "missing footprints+mutants: no javac; run coderefinery measure --project . --suite test --mutants -- <command>"},
+		{Stale(findings.Assay, "crap", "1 file changed since measure", Call{}, store.Coverage).Reason,
+			"stale coverage (1 file changed since measure): run coderefinery measure --project DIR --suite NAME -- <command>"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("got  %q\nwant %q", c.got, c.want)
+		}
+	}
+	run := func(dir, suite string) store.Run {
+		return store.Run{Module: store.Module{Dir: dir}, Suite: store.Suite{Name: suite}}
+	}
+	calls := []struct {
+		runs []store.Run
+		want Call
+	}{
+		{[]store.Run{run("apps/web", "dom"), run("apps/web", "dom")}, web},
+		{[]store.Run{run("apps/web", "dom"), run("apps/web", "unit")}, Call{}},
+		{nil, Call{}},
+	}
+	for _, c := range calls {
+		if got := CallOf(c.runs); got != c.want {
+			t.Errorf("CallOf(%v) = %+v, want %+v", c.runs, got, c.want)
+		}
+	}
+	// smoke: a filled reason still parses back to its layers
+	if back := FromStore(Missing(findings.Refine, "kills", web, store.Mutants).ToStore()); !reflect.DeepEqual(back.Missing, []store.Layer{store.Mutants}) {
+		t.Errorf("round trip: %+v", back)
 	}
 }

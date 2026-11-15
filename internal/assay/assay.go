@@ -216,6 +216,25 @@ type work struct {
 	ts     tsAnalysis // React analysis of the selected TS/JS files, shared by crap, jsx and react
 }
 
+// call is the (project, suite) of the snapshot assay reads (the coverage
+// snapshot, else the working tree's), for the measure hint of a section it
+// cannot judge; the zero Call when the snapshot holds several, or none.
+func (w *work) call(ctx context.Context) (report.Call, error) {
+	snap := w.cov.snap
+	if snap == nil {
+		cur, ok, err := w.s.FindSnapshot(ctx, w.tree.Commit, w.tree.Hash)
+		if err != nil || !ok {
+			return report.Call{}, err
+		}
+		snap = &cur
+	}
+	runs, err := w.s.Runs(ctx, snap.ID)
+	if err != nil {
+		return report.Call{}, err
+	}
+	return report.CallOf(runs), nil
+}
+
 // sectionOut is what one section produced. files are the repo-relative
 // files it analyzed: stored findings of the section that name none of them
 // are kept (a positional narrowed the run).

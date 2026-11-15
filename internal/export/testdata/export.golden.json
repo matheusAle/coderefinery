@@ -320,7 +320,7 @@
         "footprints"
       ],
       "stale": false,
-      "reason": "missing footprints: run coderefinery measure --per-test"
+      "reason": "missing footprints: run coderefinery measure --project DIR --suite NAME --per-test -- \u003ccommand\u003e"
     }
   ]
 }

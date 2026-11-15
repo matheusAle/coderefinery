@@ -284,7 +284,7 @@ func gapsOf(t *testing.T, o *Outcome) SectionState {
 }
 
 func TestClassifySectionsNotJudged(t *testing.T) {
-	missingMutants := report.Missing(findings.Refine, "gaps", store.Mutants)
+	missingMutants := report.Missing(findings.Refine, "gaps", report.Call{}, store.Mutants)
 	survivor := func(file string, line int) findings.Finding {
 		return finding(t, findings.MutantKey(findings.Survivor, file, "pkg", "F", "cmp", "<", "<=", 0), 0, file, line, "")
 	}
@@ -297,7 +297,7 @@ func TestClassifySectionsNotJudged(t *testing.T) {
 	head := Side{Findings: []findings.Finding{survivor("a.go", 3), survivor("b.go", 3)}}
 	o := Classify(Input{Base: base, Head: head, Changes: changes})
 	want(t, o, report.ExitGate, "new survivor:a.go#pkg/F#cmp:<→<=#0 gates")
-	if nj := gapsOf(t, o); nj.Section != "gaps" || nj.Side != "base" || !nj.Blocks || !strings.HasPrefix(nj.Reason, "missing mutants: run coderefinery measure --mutants") {
+	if nj := gapsOf(t, o); nj.Section != "gaps" || nj.Side != "base" || !nj.Blocks || !strings.HasPrefix(nj.Reason, "missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>") {
 		t.Fatalf("gaps not judged %+v", nj)
 	}
 	o = Classify(Input{Base: base, Head: Side{Findings: []findings.Finding{survivor("b.go", 3)}}, Changes: changes})

@@ -311,10 +311,10 @@ func TestWithoutMutantsKillsAreNotJudged(t *testing.T) {
 		reasons[nj.Section] = nj.Reason
 	}
 	want := map[string]string{
-		Kills:      "missing mutants: run coderefinery measure --mutants",
-		Levels:     "missing mutants: run coderefinery measure --mutants",
-		Gaps:       "missing coverage+mutants: run coderefinery measure --mutants",
-		Footprints: "missing footprints+mutants: run coderefinery measure --per-test --mutants",
+		Kills:      "missing mutants: run coderefinery measure --project . --suite test --mutants -- <command>",
+		Levels:     "missing mutants: run coderefinery measure --project . --suite test --mutants -- <command>",
+		Gaps:       "missing coverage+mutants: run coderefinery measure --project . --suite test --mutants -- <command>",
+		Footprints: "missing footprints+mutants: run coderefinery measure --project . --suite test --per-test --mutants -- <command>",
 	}
 	if !reflect.DeepEqual(reasons, want) || res.Exit != report.ExitOK || len(res.Findings) != 0 {
 		t.Fatalf("not judged %v, exit %d, findings %v", reasons, res.Exit, keys(res.Findings))
@@ -346,7 +346,7 @@ func TestAMissingLayerSaysWhyMeasureCouldNotStoreIt(t *testing.T) {
 	for _, nj := range res.NotJudged {
 		reasons[nj.Section] = nj.Reason
 	}
-	want := map[string]string{Footprints: "missing footprints: go .: " + why, Gaps: "missing coverage: run coderefinery measure"}
+	want := map[string]string{Footprints: "missing footprints: go .: " + why, Gaps: "missing coverage: run coderefinery measure --project . --suite test -- <command>"}
 	if !reflect.DeepEqual(reasons, want) {
 		t.Fatalf("not judged:\n got %v\nwant %v", reasons, want)
 	}
@@ -363,7 +363,7 @@ func TestAMissingLayerSaysWhyMeasureCouldNotStoreIt(t *testing.T) {
 	w = newWorld(t)
 	w.store(t, m)
 	if nj := run(t, w, func(o *Options) { o.Only = map[string]bool{Footprints: true} }).NotJudged; len(nj) != 1 ||
-		nj[0].Reason != "missing footprints+mutants: go .: "+why+"; run coderefinery measure --mutants" {
+		nj[0].Reason != "missing footprints+mutants: go .: "+why+"; run coderefinery measure --project . --suite test --mutants -- <command>" {
 		t.Errorf("footprints without mutants: %+v", nj)
 	}
 }

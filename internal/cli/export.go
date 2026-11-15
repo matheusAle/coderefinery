@@ -66,7 +66,7 @@ func runExport(ctx context.Context, c *Context) int {
 		id = n
 	}
 	if _, err := os.Stat(c.Store); errors.Is(err, os.ErrNotExist) {
-		return fail(c.Stderr, fmt.Errorf("no store at %s: run coderefinery measure", c.Store), nil)
+		return fail(c.Stderr, fmt.Errorf("no store at %s: run coderefinery measure --project DIR --suite NAME -- <command>", c.Store), nil)
 	}
 	s, err := store.Open(ctx, c.Root, store.Options{Tool: c.Env.Version, Path: c.Store})
 	if err != nil {

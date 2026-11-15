@@ -66,7 +66,7 @@ func TestStorePathPrecedence(t *testing.T) {
 	eq(t, "$CODEREFINERY_STORE", at("stores/env.db"), true)
 	code, _, stderr := mainIn(t, dir, "--store", "stores/flag.db", "export", "--sqlite", filepath.Join(dir, "copy.db"))
 	eq(t, "--store beats the environment (export reads only an existing store)", []any{code, stderr},
-		[]any{report.ExitError, "coderefinery: no store at " + filepath.Join(dir, "stores", "flag.db") + ": run coderefinery measure\n"})
+		[]any{report.ExitError, "coderefinery: no store at " + filepath.Join(dir, "stores", "flag.db") + ": run coderefinery measure --project DIR --suite NAME -- <command>\n"})
 	run("--store", "stores/env.db", "export", "--sqlite", filepath.Join(dir, "copy.db"))
 	eq(t, "--store: export read it", at("copy.db"), true)
 	run("--store", "stores/assay.db", "assay")

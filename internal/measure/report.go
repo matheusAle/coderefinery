@@ -97,12 +97,7 @@ func (r *Report) WriteText(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	call := r.Modules[0].Suite != ""
-	if call {
-		fmt.Fprintln(tw, "Project\tSuite\tRunner\tAction\tTests\tLayers")
-	} else {
-		fmt.Fprintln(tw, "Module\tLanguage\tTool\tAction\tTests\tLayers")
-	}
+	fmt.Fprintln(tw, "Project\tSuite\tRunner\tAction\tTests\tLayers")
 	for _, m := range r.Modules {
 		var layers []string
 		for _, l := range m.Layers {
@@ -116,11 +111,7 @@ func (r *Report) WriteText(w io.Writer) {
 		if len(m.Layers) == 0 {
 			tests = "-"
 		}
-		if call {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Suite, m.Runner, m.Action, tests, dash(strings.Join(layers, " ")))
-			continue
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Lang, dash(m.Tool), m.Action, tests, dash(strings.Join(layers, " ")))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Suite, m.Runner, m.Action, tests, dash(strings.Join(layers, " ")))
 	}
 	tw.Flush()
 	if len(r.Carried) > 0 {
@@ -132,15 +123,12 @@ func (r *Report) WriteText(w io.Writer) {
 func (r *Report) writePlan(w io.Writer) {
 	fmt.Fprintf(w, "Plan for tree %s (nothing runs)\n", report.ShortHash(r.Snapshot.Tree))
 	for _, m := range r.Modules {
-		if m.Suite != "" { // design-monorepo §5.1: what was recognised, then the full wrapped steps
-			fmt.Fprintf(w, "\n%s: %s: %s, inputs %s\n", m.label(), m.Runner, m.Action, report.ShortHash(m.InputHash))
-		} else {
-			fmt.Fprintf(w, "\n%s %s (%s): %s, inputs %s\n", m.Lang, m.Dir, dash(m.Tool), m.Action, report.ShortHash(m.InputHash))
-		}
+		// design-monorepo §5.1: what was recognised, then the full wrapped steps
+		fmt.Fprintf(w, "\n%s: %s: %s, inputs %s\n", m.label(), m.Runner, m.Action, report.ShortHash(m.InputHash))
 		if m.Impact != nil {
-			writeSelection(w, m.Impact, r.Verbose, m.Suite != "")
+			writeSelection(w, m.Impact, r.Verbose)
 		}
-		if m.Action == ActionWouldRun || m.Action == ActionWouldImpact || m.Suite != "" && m.Action != ActionCannot {
+		if m.Action != ActionCannot {
 			for _, c := range m.Commands {
 				fmt.Fprintf(w, "  $ %s\n", c)
 			}
@@ -155,14 +143,11 @@ func (r *Report) writePlan(w io.Writer) {
 	r.writeNotes(w)
 }
 
-// writeSelection prints a module's or a call's (suite) impact selection:
-// what runs and why, and how many tests carry (every selected test;
-// --verbose adds the changed files).
-func writeSelection(w io.Writer, im *ImpactReport, verbose, suite bool) {
-	vs, whole := "impact vs "+impact.Short(im.Base), "the whole module runs"
-	if suite {
-		vs, whole = "affected vs "+impact.Short(im.Base), "the suite runs whole"
-	}
+// writeSelection prints a call's impact selection: what runs and why, and
+// how many tests carry (every selected test; --verbose adds the changed
+// files).
+func writeSelection(w io.Writer, im *ImpactReport, verbose bool) {
+	vs, whole := "affected vs "+impact.Short(im.Base), "the suite runs whole"
 	switch {
 	case im.Whole != "":
 		fmt.Fprintf(w, "  %s: %s: %s\n", vs, whole, im.Whole)

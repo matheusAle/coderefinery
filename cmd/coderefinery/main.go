@@ -1,7 +1,8 @@
-// Command coderefinery measures a project's tests once and judges its code
-// and tests from what it stored: `coderefinery measure`, then `assay` (CRAP,
-// duplicates, duplicate JSX, React metrics) and `refine` (test relevance),
-// over one store in .coderefinery/ (docs/design-cli.md).
+// Command coderefinery measures each suite of a project once (a call) and
+// judges its code and tests from what it stored: `coderefinery measure`,
+// then `assay` (CRAP, duplicates, duplicate JSX, React metrics) and
+// `refine` (test relevance), over one store in .coderefinery/
+// (docs/design-cli.md).
 package main
 
 import (
@@ -23,9 +24,9 @@ import (
 const usage = `Usage: coderefinery [global flags] <command> [flags] [path|filter ...]
 
 Commands (measure first; assay and refine read what it stored):
-  measure  run each module's tests once and store what they do in .coderefinery/:
-           results and coverage; per-test footprints (--per-test), the kill matrix
-           (--mutants), React render counts (--renders)
+  measure  run one suite of one project, a call (--project DIR --suite NAME -- <command>),
+           and store what it does: results and coverage; per-test footprints
+           (--per-test), the kill matrix (--mutants), React render counts (--renders)
   assay    judge the code: CRAP, duplicates, duplicate JSX, React metrics
   refine   judge the tests: gaps, kills, footprints, duplicated tests, levels
   history  how the totals evolved: one row per snapshot, newest first, and the trend
@@ -36,7 +37,8 @@ Commands (measure first; assay and refine read what it stored):
   update   replace this binary with the latest release (--check: only report)
   version  print the version
 
-Global flags: --root PATH  --config FILE  --set KEY=VALUE  --json  --verbose  --quiet
+Global flags: --root PATH  --config FILE  --store PATH  --set KEY=VALUE
+              --json  --verbose  --quiet
 
 Run "coderefinery <command> --help" for the command's flags.
 Run "coderefinery --version" to print the version.

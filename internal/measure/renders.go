@@ -135,7 +135,7 @@ func rendersModule(ctx context.Context, s *store.Store, tree *Tree, opts Options
 func profileModule(j *job, verbose bool, out, progress io.Writer) (store.RunStatus, string, []store.Render) {
 	dir, rel, tool := j.env.Module.Dir, j.env.Module.Rel, j.plan.Tool
 	if !rendersRunners[tool] {
-		return store.RunError, fmt.Sprintf("renders need Vitest or Jest (the module runs %s)", tool), nil
+		return store.RunError, fmt.Sprintf("renders need Vitest or Jest (the suite runs %s)", tool), nil
 	}
 	work := filepath.Join(j.env.Out, "renders")
 	old, _ := filepath.Glob(filepath.Join(work, "profile-*.json")) // a --keep-raw run's profiles

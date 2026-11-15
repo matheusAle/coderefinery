@@ -13,7 +13,7 @@ import (
 type NotJudged struct {
 	Layer   findings.Layer
 	Section string // crap, dry, jsx, react, gaps, kills, footprints, dups, levels
-	Reason  string // e.g. "run coderefinery measure --mutants"
+	Reason  string // e.g. "run coderefinery measure --project DIR --suite NAME --mutants -- <command>"
 }
 
 // WriteFindings replaces one layer's findings and not-judged sections of a

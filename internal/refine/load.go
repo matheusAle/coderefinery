@@ -14,6 +14,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -85,6 +86,7 @@ type data struct {
 	notes     []string
 	runsOfMod map[string]map[store.Layer]store.Run
 	ids       store.TestIDs // how test keys read: " @<suite>" on a key two suites of a project share
+	call      report.Call   // the snapshot's one (project, suite), for the measure hints; zero when several
 }
 
 // why is, per layer, why measure could not store it, from the error
@@ -129,6 +131,7 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 	if d.ids, err = s.SnapshotTestIDs(ctx, snap.ID); err != nil {
 		return nil, err
 	}
+	d.call = report.CallOf(runs)
 	for _, r := range runs {
 		if !slices.Contains(d.projects, r.Module.Dir) {
 			d.projects = append(d.projects, r.Module.Dir)

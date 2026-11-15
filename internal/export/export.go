@@ -172,7 +172,7 @@ func Resolve(ctx context.Context, s *store.Store, root string, id int64) (store.
 	}
 	snap, ok, err := s.FindSnapshot(ctx, tree.Commit, tree.Hash)
 	if err == nil && !ok {
-		err = fmt.Errorf("%w of the working tree (tree %s): run coderefinery measure, or pass --snapshot ID", ErrNoSnapshot,
+		err = fmt.Errorf("%w of the working tree (tree %s): run coderefinery measure --project DIR --suite NAME -- <command>, or pass --snapshot ID", ErrNoSnapshot,
 			report.ShortHash(tree.Hash))
 	}
 	return snap, err

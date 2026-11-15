@@ -1,9 +1,11 @@
 package gate
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/report"
 )
 
 // design-cli §2.7: 2 (cannot measure) wins over 3 (a gate failed), 3 over
@@ -58,5 +60,26 @@ func TestInScopeReadsATestIDWithItsSuite(t *testing.T) {
 		if !unit.inScope(plain, tests) || !dom.inScope(plain, tests) {
 			t.Errorf("%s: a non-colliding id of the suite's tests is out of scope", kind)
 		}
+	}
+}
+
+// A rule whose layer the call did not measure names the call that would:
+// its own project and suite, the flag, and the user's command.
+func TestNotMeasuredNamesTheCallsMeasureCommand(t *testing.T) {
+	web := report.Call{Project: "apps/web", Suite: "dom"}
+	got := []string{notMeasured(web, "mutants"), notMeasured(web, "footprints"), notMeasured(web, "coverage")}
+	want := []string{
+		"this call measured no mutants (run coderefinery measure --project apps/web --suite dom --mutants -- <command>)",
+		"this call measured no footprints (run coderefinery measure --project apps/web --suite dom --per-test -- <command>)",
+		"this call measured no coverage (run it without --no-coverage)",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	// smoke: a judged metric without its layer says so with the call
+	var r Metric
+	r.judge(web, false, false, 0, 0, []string{"results"}, "mutants", "", func() bool { return true })
+	if r.Status != NotJudged || r.Reason != want[0] {
+		t.Fatalf("metric: %s %q", r.Status, r.Reason)
 	}
 }

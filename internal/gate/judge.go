@@ -300,6 +300,9 @@ func (j *judgement) own(r store.Run) bool { return history.OwnRun(r, j.o.Project
 
 func (j *judgement) inProject(path string) bool { return history.InProject(path, j.o.Project) }
 
+// call is the judged (project, suite), for the measure hints.
+func (j *judgement) call() report.Call { return report.Call{Project: j.o.Project, Suite: j.o.Suite} }
+
 // ratchet classifies the findings of the project's files and the suite's
 // tests (Lenient: a section the baseline did not judge is first-judged).
 func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
@@ -558,12 +561,12 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 		if m.rule.NoDrop != nil && *m.rule.NoDrop {
 			tol := opt(m.rule.Tolerance)
 			r := Metric{Gate: m.gate, Rule: "no-drop", Limit: tol, layer: m.layer}
-			r.judge(hasA, hasB, a, b, layers, m.layer, beforeWhy, func() bool { return a >= round1(b-tol)-1e-9 })
+			r.judge(j.call(), hasA, hasB, a, b, layers, m.layer, beforeWhy, func() bool { return a >= round1(b-tol)-1e-9 })
 			out = append(out, r)
 		}
 		if m.rule.Min != nil {
 			r := Metric{Gate: m.gate, Rule: "min", Limit: *m.rule.Min, layer: m.layer}
-			r.judge(hasA, true, a, 0, layers, m.layer, "", func() bool { return a >= *m.rule.Min-1e-9 })
+			r.judge(j.call(), hasA, true, a, 0, layers, m.layer, "", func() bool { return a >= *m.rule.Min-1e-9 })
 			out = append(out, r)
 		}
 		if m.rule.ChangedLines != nil {
@@ -592,7 +595,7 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 		if m.rule.NoDrop != nil && *m.rule.NoDrop {
 			tol := opt(m.rule.Tolerance)
 			r := Metric{Gate: m.gate, Rule: "no-drop", Limit: tol}
-			r.judge(hasA, hasB, a, b, nil, "", beforeWhy, func() bool { return a <= b+tol+1e-9 })
+			r.judge(j.call(), hasA, hasB, a, b, nil, "", beforeWhy, func() bool { return a <= b+tol+1e-9 })
 			if m.gate == "crap" {
 				r.layer = string(store.Coverage)
 			}
@@ -600,7 +603,7 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 		}
 		if m.rule.Max != nil {
 			r := Metric{Gate: m.gate, Rule: "max", Limit: float64(*m.rule.Max)}
-			r.judge(hasA, true, a, 0, nil, "", "", func() bool { return a <= float64(*m.rule.Max) })
+			r.judge(j.call(), hasA, true, a, 0, nil, "", "", func() bool { return a <= float64(*m.rule.Max) })
 			out = append(out, r)
 		}
 	}
@@ -620,7 +623,7 @@ func round1(v float64) float64 { return math.Round(10*v) / 10 }
 // layer (layer among layers; "" needs none) or the baseline lacks the
 // number (beforeWhy, formatted with the gate's name), else pass or fail
 // by ok.
-func (r *Metric) judge(hasA, hasB bool, a, b float64, layers []string, layer, beforeWhy string, ok func() bool) {
+func (r *Metric) judge(call report.Call, hasA, hasB bool, a, b float64, layers []string, layer, beforeWhy string, ok func() bool) {
 	if hasA {
 		r.After = &a
 	}
@@ -629,7 +632,7 @@ func (r *Metric) judge(hasA, hasB bool, a, b float64, layers []string, layer, be
 	}
 	switch {
 	case !hasA && layer != "" && !contains(layers, layer):
-		r.Status, r.Reason = NotJudged, "this call measured no "+layer+" (run measure"+measureFlag(layer)+")"
+		r.Status, r.Reason = NotJudged, notMeasured(call, layer)
 	case !hasA:
 		r.Status, r.Reason = NotJudged, "this call has no "+r.Gate+" number"
 	case !hasB:
@@ -646,7 +649,7 @@ func (r *Metric) judge(hasA, hasB bool, a, b float64, layers []string, layer, be
 func (j *judgement) changedLines(r *Metric, layers []string, layer string, deferred int) {
 	switch {
 	case !contains(layers, layer):
-		r.Status, r.Reason = NotJudged, "this call measured no "+layer+" (run measure"+measureFlag(layer)+")"
+		r.Status, r.Reason = NotJudged, notMeasured(j.call(), layer)
 	case r.Of == 0 && deferred > 0:
 		r.Status, r.Reason = Pass, "every uncovered changed line deferred"
 	case r.Of == 0:
@@ -664,16 +667,15 @@ func (j *judgement) changedLines(r *Metric, layers []string, layer string, defer
 	}
 }
 
-func measureFlag(layer string) string {
-	switch layer {
-	case string(store.Mutants):
-		return " --mutants"
-	case string(store.Footprints):
-		return " --per-test"
-	case string(store.Renders):
-		return " --renders"
+// notMeasured is the reason of a rule whose layer the call did not
+// measure, with the call that measures it.
+func notMeasured(call report.Call, layer string) string {
+	flag := map[string]string{string(store.Mutants): "--mutants", string(store.Footprints): "--per-test",
+		string(store.Renders): "--renders"}[layer]
+	if flag == "" {
+		return "this call measured no " + layer + " (run it without --no-coverage)"
 	}
-	return " without --no-coverage"
+	return "this call measured no " + layer + " (run " + call.Measure(flag) + ")"
 }
 
 func contains(list []string, s string) bool {

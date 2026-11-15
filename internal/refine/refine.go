@@ -266,7 +266,11 @@ func (j *judge) narrow(keep func(files []string) bool) {
 }
 
 func (j *judge) missing(section string, layers ...store.Layer) {
-	j.res.NotJudged = append(j.res.NotJudged, report.MissingWhy(findings.Refine, section, j.d.why(layers), layers...))
+	var call report.Call
+	if j.d != nil {
+		call = j.d.call
+	}
+	j.res.NotJudged = append(j.res.NotJudged, report.MissingWhy(findings.Refine, section, call, j.d.why(layers), layers...))
 }
 
 // lacks is the layers of section the snapshot has no run of.

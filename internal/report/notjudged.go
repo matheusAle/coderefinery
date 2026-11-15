@@ -20,49 +20,86 @@ type NotJudged struct {
 	Section string         `json:"section"` // crap, dry, jsx, react, gaps, kills, footprints, dups, levels
 	Missing []store.Layer  `json:"missing"` // results, coverage, footprints, mutants, renders; never empty
 	Stale   bool           `json:"stale"`   // the layers exist but no longer match the files (§2.5)
-	Reason  string         `json:"reason"`  // "missing mutants: run coderefinery measure --mutants"
+	Reason  string         `json:"reason"`  // "missing mutants: run coderefinery measure --project DIR --suite NAME --mutants -- <command>"
 }
 
 // measureLevels orders the store layers from the shallowest measure level
 // to the deepest; the deepest missing one picks the command to suggest.
 var measureLevels = []store.Layer{store.Results, store.Coverage, store.Renders, store.Footprints, store.Mutants}
 
-// measureCommand is what supplies each layer.
-var measureCommand = map[store.Layer]string{
-	store.Results:    "coderefinery measure",
-	store.Coverage:   "coderefinery measure",
-	store.Footprints: "coderefinery measure --per-test",
-	store.Mutants:    "coderefinery measure --mutants",
-	store.Renders:    "coderefinery measure --renders",
+// measureFlag is the measure flag that supplies each layer ("" for the
+// layers every call stores).
+var measureFlag = map[store.Layer]string{
+	store.Footprints: "--per-test",
+	store.Mutants:    "--mutants",
+	store.Renders:    "--renders",
 }
 
-// measureFor is one measure command that supplies every layer of ls:
-// footprints+mutants is "coderefinery measure --per-test --mutants".
-func measureFor(ls []store.Layer) string {
-	cmd := "coderefinery measure"
-	for _, l := range ls {
-		if flag := strings.TrimPrefix(measureCommand[l], "coderefinery measure"); flag != "" && !strings.Contains(cmd, flag) {
-			cmd += flag
+// Call is the (project, suite) whose measure call a hint names
+// (design-monorepo §4: every call names both). An empty field prints as
+// DIR or NAME.
+type Call struct{ Project, Suite string }
+
+// CallOf is the one (project, suite) the runs are of; the zero Call when
+// they are of several, or none.
+func CallOf(runs []store.Run) Call {
+	var out Call
+	for _, r := range runs {
+		c := Call{Project: r.Module.Dir, Suite: r.Suite.Name}
+		switch {
+		case out == Call{}:
+			out = c
+		case c != out:
+			return Call{}
 		}
 	}
-	return cmd
+	return out
+}
+
+// Measure is the call's measure command with flags (the command is the
+// user's: commands are never stored): "coderefinery measure --project
+// apps/web --suite dom --mutants -- <command>".
+func (c Call) Measure(flags ...string) string {
+	project, suite := c.Project, c.Suite
+	if project == "" {
+		project = "DIR"
+	}
+	if suite == "" {
+		suite = "NAME"
+	}
+	return strings.Join(append([]string{"coderefinery measure --project", project, "--suite", suite}, flags...), " ") + " -- <command>"
+}
+
+// measureFor is one measure call that supplies every layer of ls:
+// footprints+mutants is "coderefinery measure --project DIR --suite NAME
+// --per-test --mutants -- <command>".
+func measureFor(call Call, ls []store.Layer) string {
+	var flags []string
+	for _, l := range sortLayers(ls) {
+		if f := measureFlag[l]; f != "" && !slices.Contains(flags, f) {
+			flags = append(flags, f)
+		}
+	}
+	return call.Measure(flags...)
 }
 
 // Missing is a section not judged because the snapshot has none of the
 // given layers (with no store at all, pass results and coverage). The
-// reason names the layers and the measure command that adds the deepest:
-// "missing coverage+mutants: run coderefinery measure --mutants".
-func Missing(layer findings.Layer, section string, missing ...store.Layer) NotJudged {
-	return newNotJudged(layer, section, false, "", missing)
+// reason names the layers and the measure call of call that adds them:
+// "missing coverage+mutants: run coderefinery measure --project DIR --suite
+// NAME --mutants -- <command>".
+func Missing(layer findings.Layer, section string, call Call, missing ...store.Layer) NotJudged {
+	return newNotJudged(layer, section, false, "", call, missing)
 }
 
 // MissingWhy is Missing when measure stored why some layers could not be
 // measured (its error runs' notes, keyed by layer): the reason names each
-// such layer's why, then the measure command for the layers without one,
+// such layer's why, then the measure call for the layers without one,
 // "missing footprints+mutants: java .: per-test footprints need javac …;
-// run coderefinery measure --mutants". With no why it is Missing.
-func MissingWhy(layer findings.Layer, section string, why map[store.Layer]string, missing ...store.Layer) NotJudged {
-	nj := newNotJudged(layer, section, false, "", missing)
+// run coderefinery measure --project . --suite test --mutants -- <command>".
+// With no why it is Missing.
+func MissingWhy(layer findings.Layer, section string, call Call, why map[store.Layer]string, missing ...store.Layer) NotJudged {
+	nj := newNotJudged(layer, section, false, "", call, missing)
 	var parts []string
 	var rest []store.Layer
 	names := make([]string, len(nj.Missing))
@@ -80,7 +117,7 @@ func MissingWhy(layer findings.Layer, section string, why map[store.Layer]string
 		return nj
 	}
 	if len(rest) > 0 {
-		parts = append(parts, "run "+measureFor(rest))
+		parts = append(parts, "run "+measureFor(call, rest))
 	}
 	nj.Reason = "missing " + strings.Join(names, "+") + ": " + strings.Join(parts, "; ")
 	return nj
@@ -89,12 +126,13 @@ func MissingWhy(layer findings.Layer, section string, why map[store.Layer]string
 // Stale is a section not judged because the given layers no longer match
 // the files (a blob changed since measure); detail says how
 // ("3 files changed since measure"): "stale coverage (3 files changed
-// since measure): run coderefinery measure".
-func Stale(layer findings.Layer, section, detail string, stale ...store.Layer) NotJudged {
-	return newNotJudged(layer, section, true, detail, stale)
+// since measure): run coderefinery measure --project DIR --suite NAME --
+// <command>".
+func Stale(layer findings.Layer, section, detail string, call Call, stale ...store.Layer) NotJudged {
+	return newNotJudged(layer, section, true, detail, call, stale)
 }
 
-func newNotJudged(layer findings.Layer, section string, stale bool, detail string, layers []store.Layer) NotJudged {
+func newNotJudged(layer findings.Layer, section string, stale bool, detail string, call Call, layers []store.Layer) NotJudged {
 	ls := sortLayers(layers)
 	word := "missing "
 	if stale {
@@ -109,7 +147,7 @@ func newNotJudged(layer findings.Layer, section string, stale bool, detail strin
 		reason += " (" + detail + ")"
 	}
 	if len(ls) > 0 {
-		reason += ": run " + measureFor(ls)
+		reason += ": run " + measureFor(call, ls)
 	}
 	return NotJudged{Layer: layer, Section: section, Missing: ls, Stale: stale, Reason: reason}
 }
@@ -211,5 +249,6 @@ func SortNotJudged(njs []NotJudged) {
 	})
 }
 
-// String is the text line: "refine kills: missing mutants: run coderefinery measure --mutants".
+// String is the text line: "refine kills: missing mutants: run coderefinery
+// measure --project DIR --suite NAME --mutants -- <command>".
 func (nj NotJudged) String() string { return fmt.Sprintf("%s %s: %s", nj.Layer, nj.Section, nj.Reason) }

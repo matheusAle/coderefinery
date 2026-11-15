@@ -120,7 +120,11 @@ func (w *work) react(ctx context.Context, res *Result) (sectionOut, error) {
 		}
 		sum.NotRendered = notRendered
 	} else if slices.Contains(w.opts.Config.Gates.Require, string(store.Renders)) {
-		out.notJudged = append(out.notJudged, report.Missing(findings.Assay, SectionReact, store.Renders))
+		call, err := w.call(ctx)
+		if err != nil {
+			return out, err
+		}
+		out.notJudged = append(out.notJudged, report.Missing(findings.Assay, SectionReact, call, store.Renders))
 	}
 	res.React = sum
 	return out, nil

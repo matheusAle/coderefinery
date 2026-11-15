@@ -232,12 +232,19 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 		layers = []store.Layer{store.Results, store.Coverage}
 	}
 	why = append(why, notMeasured(uncovered)...)
-	switch {
-	case missing > 0:
-		out.notJudged = append(out.notJudged, report.MissingWhy(findings.Assay, SectionCrap, map[store.Layer]string{store.Coverage: joinWhy(why)}, layers...))
-	case stale > 0:
-		out.notJudged = append(out.notJudged, report.Stale(findings.Assay, SectionCrap,
-			fmt.Sprintf("%d %s changed since measure", stale, plural(stale, "file", "files")), store.Coverage))
+	if missing > 0 || stale > 0 {
+		call, err := w.call(ctx)
+		if err != nil {
+			return out, err
+		}
+		switch {
+		case missing > 0:
+			out.notJudged = append(out.notJudged, report.MissingWhy(findings.Assay, SectionCrap, call,
+				map[store.Layer]string{store.Coverage: joinWhy(why)}, layers...))
+		case stale > 0:
+			out.notJudged = append(out.notJudged, report.Stale(findings.Assay, SectionCrap,
+				fmt.Sprintf("%d %s changed since measure", stale, plural(stale, "file", "files")), call, store.Coverage))
+		}
 	}
 	sum.Suites, sum.E2E = w.cov.suites()
 	if anyApprox {

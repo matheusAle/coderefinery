@@ -176,7 +176,7 @@ func TestAssayWithoutCoverageScoresComplexityOnlyAndSaysWhatIsNotJudged(t *testi
 		t.Fatalf("worst finding = %+v", got)
 	}
 	nj := a.doc.NotJudged
-	if len(nj) != 1 || nj[0].Section != "crap" || nj[0].Reason != "missing results+coverage: run coderefinery measure" ||
+	if len(nj) != 1 || nj[0].Section != "crap" || nj[0].Reason != "missing results+coverage: run coderefinery measure --project DIR --suite NAME -- <command>" ||
 		fmt.Sprint(nj[0].Missing) != "[results coverage]" {
 		t.Fatalf("not judged = %+v", nj)
 	}
@@ -184,7 +184,7 @@ func TestAssayWithoutCoverageScoresComplexityOnlyAndSaysWhatIsNotJudged(t *testi
 	// named with --only and nothing over: exit 4; the text says why
 	text := assayRun(t, root, "--only", "crap")
 	if text.code != report.ExitNotJudged || !strings.Contains(text.stdout, "CRAP: 0 of 9 functions at CC (no coverage) ≥ 10.0\n"+
-		"  not judged: missing results+coverage: run coderefinery measure\n") {
+		"  not judged: missing results+coverage: run coderefinery measure --project DIR --suite NAME -- <command>\n") {
 		t.Fatalf("exit %d\n%s", text.code, text.stdout)
 	}
 	if r := assayRun(t, root, "--only", "crap", "--report-only"); r.code != 0 {
@@ -237,7 +237,7 @@ func TestAssayFindingKeysAreStableAcrossRunsAndEdits(t *testing.T) {
 	if got := edited.keys(findings.Dup); !reflect.DeepEqual(got, wantDup) {
 		t.Fatalf("dup key after the edit = %v", got)
 	}
-	if nj := edited.doc.NotJudged; len(nj) != 1 || nj[0].Reason != "stale coverage (1 file changed since measure): run coderefinery measure" || !nj[0].Stale {
+	if nj := edited.doc.NotJudged; len(nj) != 1 || nj[0].Reason != "stale coverage (1 file changed since measure): run coderefinery measure --project . --suite test -- <command>" || !nj[0].Stale {
 		t.Fatalf("not judged = %+v", nj)
 	}
 	rows := strings.Join(edited.crapRows(t), "\n")
@@ -457,7 +457,7 @@ func TestAFileScopedMeasureKeepsTheCoverageOfTheModulesOtherFiles(t *testing.T) 
 }
 
 // 2026-11-09 re-benchmark, bug 9 (commons-cli): after a full measure, the
-// crap section was "not judged: missing coverage: run coderefinery measure"
+// crap section was "not judged: missing coverage: run coderefinery measure --project DIR --suite NAME -- <command>"
 // because of src/site/*.js, which no measure covers. Running the same
 // measure again changes nothing: the reason lists the files no stored
 // suite covers and the call that would measure them (design-monorepo §4.4:

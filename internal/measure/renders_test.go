@@ -40,7 +40,7 @@ func TestRendersApplyToMeasuredJSModulesThatDependOnReact(t *testing.T) {
 func TestRendersNeedVitestOrJest(t *testing.T) {
 	j := &job{env: Env{Root: t.TempDir(), Module: Module{Lang: "typescript", Rel: "."}}, plan: &Plan{Tool: "mocha"}}
 	status, note, rows := profileModule(j, false, io.Discard, io.Discard)
-	if status != store.RunError || note != "renders need Vitest or Jest (the module runs mocha)" || rows != nil {
+	if status != store.RunError || note != "renders need Vitest or Jest (the suite runs mocha)" || rows != nil {
 		t.Fatalf("profileModule = %s %q %v", status, note, rows)
 	}
 }

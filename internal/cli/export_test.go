@@ -24,7 +24,7 @@ func TestExportCommand(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	code, _, stderr := run("export", "--json")
-	if code != report.ExitError || !strings.Contains(stderr, "no store at ") || !strings.HasSuffix(stderr, "run coderefinery measure\n") {
+	if code != report.ExitError || !strings.Contains(stderr, "no store at ") || !strings.HasSuffix(stderr, "run coderefinery measure --project DIR --suite NAME -- <command>\n") {
 		t.Fatalf("no store: %d %q", code, stderr)
 	}
 	if _, err := os.Stat(store.DBPath(root)); !os.IsNotExist(err) {

@@ -332,9 +332,9 @@ Global flags:
   -h, --help         print this help
 
 Exit status: 0 ok; 1 usage, config, git or internal error; 2 cannot measure (a test
-or build failed, the runner wrote no results, or a tool is missing; other modules
-are still stored); 3 gate failed; 4 a layer gates.require lists is missing (3 wins
-when both apply).
+or build failed, the runner wrote no results, or a tool is missing; the layers the
+call measured and the other suites are still stored); 3 gate failed;
+4 a layer gates.require lists is missing (3 wins when both apply).
 `
 
 // gitignoreBlock is the .gitignore the skill prescribes (§3.2).

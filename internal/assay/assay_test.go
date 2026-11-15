@@ -90,7 +90,7 @@ func TestScopeAndRequired(t *testing.T) {
 	if _, err := scope([]string{"crap", "gaps"}); !errors.As(err, &ue) || ue.Msg != `--only: unknown section "gaps" (one of crap,dry,jsx,react)` {
 		t.Fatalf("unknown section: %v", err)
 	}
-	nj := []report.NotJudged{report.Missing(findings.Assay, SectionCrap, store.Results, store.Coverage)}
+	nj := []report.NotJudged{report.Missing(findings.Assay, SectionCrap, report.Call{}, store.Results, store.Coverage)}
 	cfg := config.Default()
 	cfg.Gates.Require = []string{"mutants"}
 	if got := required(Options{Config: cfg}, nj); !reflect.DeepEqual(got, []string{"mutants"}) {
@@ -161,7 +161,7 @@ func TestRunWithoutAStoreJudgesComplexityAndStoresTheFindings(t *testing.T) {
 	if !reflect.DeepEqual(res.Crap, CrapSummary{Functions: 3, Over: 1, Threshold: 4, Split: true}) {
 		t.Fatalf("crap summary = %+v", res.Crap)
 	}
-	if len(res.NotJudged) != 1 || res.NotJudged[0].Reason != "missing results+coverage: run coderefinery measure" {
+	if len(res.NotJudged) != 1 || res.NotJudged[0].Reason != "missing results+coverage: run coderefinery measure --project DIR --suite NAME -- <command>" {
 		t.Fatalf("not judged = %+v", res.NotJudged)
 	}
 	if res.Exit != report.ExitGate {

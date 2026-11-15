@@ -155,7 +155,7 @@ func fixtureStore(t *testing.T) (root string, s *store.Store, snap store.Snapsho
 			return err
 		}
 		if err := tx.WriteFindings(snap.ID, findings.Refine, []findings.Finding{survivor},
-			report.ToStore([]report.NotJudged{report.Missing(findings.Refine, "footprints", store.Footprints)})); err != nil {
+			report.ToStore([]report.NotJudged{report.Missing(findings.Refine, "footprints", report.Call{}, store.Footprints)})); err != nil {
 			return err
 		}
 		return tx.CompleteSnapshot(snap.ID)

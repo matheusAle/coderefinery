@@ -142,3 +142,29 @@ func TestGoExecIsAHiddenCommand(t *testing.T) {
 		t.Error("__go-exec is not in the usage")
 	}
 }
+
+// The help speaks of the CLI as it is: calls of (project, suite), no
+// modules. The global flags name --store, the exit text says what a failed
+// call leaves stored, and no command's help says "module".
+func TestHelpSpeaksOfCallsNotModules(t *testing.T) {
+	_, top, _ := runCapture([]string{"--help"}, "v1")
+	if !strings.Contains(top, "  measure  run one suite of one project, a call (--project DIR --suite NAME -- <command>),") ||
+		!strings.Contains(top, "Global flags: --root PATH  --config FILE  --store PATH  --set KEY=VALUE\n              --json  --verbose  --quiet\n") {
+		t.Fatalf("top-level help:\n%s", top)
+	}
+	_, measure, _ := runCapture([]string{"measure", "--help"}, "v1")
+	if !strings.Contains(measure, "  --store PATH       the store every command reads and writes") ||
+		!strings.Contains(measure, "the layers the\ncall measured and the other suites are still stored") {
+		t.Fatalf("measure --help: global flags and exit text:\n%s", measure)
+	}
+	for _, cmd := range []string{"", "measure", "assay", "refine", "history", "decide", "store", "export", "update"} {
+		args := []string{"--help"}
+		if cmd != "" {
+			args = []string{cmd, "--help"}
+		}
+		_, help, _ := runCapture(args, "v1")
+		if strings.Contains(strings.ToLower(help), "module") {
+			t.Errorf("%q --help says module:\n%s", cmd, help)
+		}
+	}
+}
