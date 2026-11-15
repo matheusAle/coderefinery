@@ -61,6 +61,11 @@ type merged struct {
 						Gates bool   `json:"gates"`
 					} `json:"entries"`
 					Regressions int `json:"regressions"`
+					Totals      []struct {
+						Name   string   `json:"name"`
+						Before *float64 `json:"before"`
+						After  *float64 `json:"after"`
+					} `json:"totals"`
 				}
 				Deferred []struct {
 					Kind, Project, Suite, File, Mutant, Reason string

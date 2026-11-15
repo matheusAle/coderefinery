@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
@@ -38,6 +37,8 @@ type apartTest struct {
 type mutant struct {
 	store.Mutant
 	Path, Namespace, Name, Form string
+	key                         string // store.SiteKey
+	own                         bool   // on a version the snapshot's own runs mutated (store.Current.Own)
 }
 
 // fileCov is one file's coverage layer: its universe and what ran.
@@ -132,6 +133,10 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 		return nil, err
 	}
 	d.call = report.CallOf(runs)
+	cur, err := s.CurrentVersions(ctx, runs)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range runs {
 		if !slices.Contains(d.projects, r.Module.Dir) {
 			d.projects = append(d.projects, r.Module.Dir)
@@ -189,7 +194,7 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 			}
 		}
 		if r, ok := have[store.Mutants]; ok {
-			if err := d.loadMutants(ctx, s, r); err != nil {
+			if err := d.loadMutants(ctx, s, r, cur); err != nil {
 				return nil, err
 			}
 		}
@@ -211,22 +216,26 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 	return d, nil
 }
 
-// unionMutants is one row per site over the suites' mutants runs
-// (design-monorepo §9.2): killed when any suite killed it, by the union of
-// their killers; else survived when any suite ran it; else uncovered.
+// unionMutants is one row per site (store.SiteKey) over the suites'
+// mutants runs (design-monorepo §9.2): killed when any suite killed it, by
+// the union of their killers; else survived when any suite ran it; else
+// uncovered. The row stands where the snapshot's tree has it when a run of
+// the tree mutated its file.
 func unionMutants(ms []mutant) []mutant {
 	rank := map[store.Outcome]int{store.Killed: 2, store.Survived: 1}
 	at := map[string]int{}
 	var out []mutant
 	for _, m := range ms {
-		k := strings.Join([]string{m.Path, strconv.Itoa(m.StartByte), strconv.Itoa(m.EndByte), m.Op, m.Original, m.Replacement, m.Label}, "\x00")
-		i, seen := at[k]
+		i, seen := at[m.key]
 		if !seen {
-			at[k] = len(out)
+			at[m.key] = len(out)
 			out = append(out, m)
 			continue
 		}
 		u := &out[i]
+		if m.own && !u.own { // the tree's row stands for the site
+			*u, m = m, *u
+		}
 		if rank[m.Outcome] > rank[u.Outcome] {
 			u.Outcome, u.Sentinel = m.Outcome, m.Sentinel
 		}
@@ -295,7 +304,10 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) error {
+// loadMutants reads a mutants run's sites of the snapshot's tree (cur: a
+// carried run's sites of a form that changed since are left out) and its
+// left-out tests.
+func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run, cur *store.Current) error {
 	ms, err := s.Mutants(ctx, r.ID)
 	if err != nil {
 		return err
@@ -306,10 +318,14 @@ func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run) err
 	}
 	for _, m := range ms {
 		f := funcs[m.Func]
+		if !cur.Mutant(f) {
+			continue
+		}
 		for k, t := range m.KilledBy {
 			m.KilledBy[k] = d.ids.ID(r, t)
 		}
-		d.mutants = append(d.mutants, mutant{Mutant: m, Path: f.Path, Namespace: f.Namespace, Name: f.Name, Form: f.Form})
+		d.mutants = append(d.mutants, mutant{Mutant: m, Path: f.Path, Namespace: f.Namespace, Name: f.Name, Form: f.Form,
+			key: store.SiteKey(f, m), own: cur.Own(f)})
 	}
 	tests, err := s.Tests(ctx, r.ID)
 	if err != nil {

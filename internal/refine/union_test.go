@@ -95,8 +95,12 @@ func seed(t *testing.T, w *world, suites ...suiteRun) {
 		if err != nil {
 			return err
 		}
+		digest := w.digest
+		if digest == "" {
+			digest = "d"
+		}
 		fns := []store.Func{{FileVersion: fv, Namespace: "mcore", Name: "clamp", Form: "defn/clamp", StartLine: 1, EndLine: 6,
-			StartByte: 0, EndByte: 90, Complexity: 3, Digest: "d"}}
+			StartByte: 0, EndByte: 90, Complexity: 3, Digest: digest}}
 		if err := tx.Funcs(fns); err != nil {
 			return err
 		}
@@ -429,4 +433,105 @@ func TestFootprintAdviceAcrossProjectsNamesBoth(t *testing.T) {
 	g.Test = "core"
 	what, d = j.across("re-tested dependency", g.File, g.Function, g.Test, g)
 	eq("same project", []any{what, d}, []any{"re-tested dependency", any(g)})
+}
+
+// carryDom links the api dom suite's runs of the snapshot of tree into the
+// working tree's snapshot, as a call that did not run api dom carries them.
+func carryDom(t *testing.T, w *world, from *measure.Tree) {
+	t.Helper()
+	to, err := measure.ReadTree(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(w.ctx, w.root, store.Options{Tool: "vtest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old, _, err := s.FindSnapshot(w.ctx, from.Commit, from.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _, err := s.FindSnapshot(w.ctx, to.Commit, to.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.Runs(w.ctx, old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Update(w.ctx, func(tx *store.Tx) error {
+		for _, r := range runs {
+			if r.Suite.Name == "dom" {
+				if err := tx.CarryRun(snap.ID, r.ID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// design-monorepo §9.2: a call that does not run api dom carries its runs
+// from the snapshot it measured, on clamp as it was then. A line added
+// above clamp moves its mutant down a line and 16 bytes: dom's kill is
+// still the kill of the one site there is while clamp's text is the same,
+// and it speaks for nothing once clamp changed (its digest), where only
+// core's survivor on the new tree counts.
+func TestACarriedSuiteKillsOnlyInTheFormsThatDidNotChange(t *testing.T) {
+	price := pyTest("api/tests/test_price.py", "test_y")
+	coreTest := pyTest("core/tests/test_core.py", "test_x")
+	// clamp's `<` (killed by whom killers name, else a survivor) and its
+	// `>`, which no test reaches, line rows below it
+	clampSites := func(line, start int, killers ...string) []store.Mutant {
+		lt := clampMutant("m1", line, start, killers...)
+		gt := store.Mutant{Site: "m2", Line: line + 2, StartByte: start + 30, EndByte: start + 31, Op: "comparison", Original: ">",
+			Replacement: ">=", Outcome: store.Uncovered}
+		lt.Nth, gt.Nth = 1, 1
+		return []store.Mutant{lt, gt}
+	}
+	for _, c := range []struct {
+		what, digest string
+		gaps         []string
+	}{
+		{"clamp unchanged", "d", nil},
+		{"clamp changed", "d2", []string{"mcore/clamp: survived: < -> <="}},
+	} {
+		w := monoWorld(t)
+		seed(t, w,
+			suiteRun{project: "core", name: "unit", tests: []store.Test{coreTest}, mutants: clampSites(2, 20)},
+			suiteRun{project: "api", name: "dom", tests: []store.Test{price}, mutants: clampSites(2, 20, price.Key)})
+		before, err := measure.ReadTree(w.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, w.root, corePath, "# money helpers\n"+coreInit)
+		w.digest = c.digest
+		seed(t, w, suiteRun{project: "core", name: "unit", tests: []store.Test{coreTest}, mutants: clampSites(3, 36)})
+		carryDom(t, w, before)
+
+		res := run(t, w, nil)
+		if got := gapTexts(t, res, findings.Survivor); !reflect.DeepEqual(got, c.gaps) {
+			t.Errorf("%s: survivors %q, want %q", c.what, got, c.gaps)
+		}
+		var uncovered []string
+		for _, f := range res.Findings {
+			if f.Kind == findings.Uncovered {
+				uncovered = append(uncovered, fmt.Sprintf("%s:%d", f.File, f.Line))
+			}
+		}
+		if want := []string{corePath + ":5"}; !reflect.DeepEqual(uncovered, want) {
+			t.Errorf("%s: uncovered %q, want %q: once, on the line the tree has it", c.what, uncovered, want)
+		}
+		// smoke: one site in the gaps' and the kills' math, whichever run named it
+		var out bytes.Buffer
+		report.Text{Sections: res.Text}.Write(&out)
+		killed := map[string]string{"d": "2 tests, 1 killed mutant (", "d2": "2 tests, 0 killed mutants"}[c.digest]
+		if survived := len(c.gaps); res.Sections[Gaps].(map[string]any)["survived"] != survived || !strings.Contains(out.String(), killed) {
+			t.Errorf("%s: gaps %v\n%s", c.what, res.Sections[Gaps], out.String())
+		}
+	}
 }

@@ -9,7 +9,6 @@ package main
 // and the judgement does not move from one refine to the next.
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,31 +17,21 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
+// refinedStore is refine's judgement of a store (--report-only: exit 0).
+func refinedStore(t *testing.T, root, storePath string) refineDoc {
+	t.Helper()
+	r := refineRun(t, root, "--store", storePath, "--report-only")
+	if r.code != 0 {
+		t.Fatalf("refine: exit %d\n%s", r.code, r.stderr)
+	}
+	return r.doc
+}
+
 // killsJudgement is refine's kills rows as "id cover=<bool> shadowed_by=[...]
 // copies=[...]", sorted, and the ids a row is shadowed by among its own copies.
 func killsJudgement(t *testing.T, root, storePath string) (rows, byOwnCopy []string) {
 	t.Helper()
-	code, stdout, stderr := runCapture([]string{"refine", "--root", root, "--store", storePath, "--report-only", "--json"},
-		"v0.0.0-test")
-	if code != 0 {
-		t.Fatalf("refine: exit %d\n%s", code, stderr)
-	}
-	var doc struct {
-		Sections struct {
-			Kills struct {
-				Tests []struct {
-					ID         string   `json:"id"`
-					InCover    bool     `json:"in_cover"`
-					ShadowedBy []string `json:"shadowed_by"`
-					Copies     []string `json:"copies"`
-				} `json:"tests"`
-			} `json:"kills"`
-		} `json:"sections"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
-		t.Fatalf("refine --json: %v\n%s", err, stdout)
-	}
-	for _, r := range doc.Sections.Kills.Tests {
+	for _, r := range refinedStore(t, root, storePath).Sections.Kills.Tests {
 		rows = append(rows, fmt.Sprintf("%s cover=%v shadowed_by=%v copies=%v", r.ID, r.InCover, r.ShadowedBy, r.Copies))
 		for _, by := range r.ShadowedBy {
 			if bareID(by) == bareID(r.ID) {
@@ -52,6 +41,14 @@ func killsJudgement(t *testing.T, root, storePath string) (rows, byOwnCopy []str
 	}
 	slices.Sort(rows)
 	return rows, byOwnCopy
+}
+
+// gapCounts is refine's gaps section as "<survived> survived, <uncovered>
+// uncovered".
+func gapCounts(t *testing.T, root, storePath string) string {
+	t.Helper()
+	g := refinedStore(t, root, storePath).Sections.Gaps
+	return fmt.Sprintf("%d survived, %d uncovered", g.Survived, g.Uncovered)
 }
 
 // bareID is a test id without the " @unit" or " @dom" of web's suites.
@@ -84,7 +81,11 @@ func wantStableKills(t *testing.T, what, root, storePath string, n int) []string
 // packages/core; core's and web unit's calls gate with --base main
 // --affected --gate --mutants, each into its own store, and `store merge
 // --gate` judges the union. Nothing is wrong, so all three exit 0, and no
-// shadowed finding of a price.test.js copy is new.
+// shadowed finding of a price.test.js copy is new. web dom's runs reach
+// the union carried from main as they were, on index.js before the
+// change: the union reads them on the changed tree, so its mutation score
+// is main's (17 sites, 10 killed), not 45.5 (the 5 percentOf sites the
+// change moved counted twice).
 func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest and mutants")
@@ -115,6 +116,8 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 		}
 	}
 	base := wantStableKills(t, "main", root, baseline, 3)
+	mainGaps := gapCounts(t, root, baseline)
+	eqCall(t, "main's gaps: clamp's two survivors, percentOf's five uncovered", mainGaps, "2 survived, 5 uncovered")
 	eqCall(t, "main: both copies of price.test.js's tests are rows", len(slices.DeleteFunc(slices.Clone(base), func(r string) bool {
 		return !strings.HasPrefix(r, "apps/web/test/price.test.js::")
 	})), 6)
@@ -155,10 +158,18 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	eqCall(t, "the union: no new shadowed test, nothing gates", gating, []string(nil))
 	eqCall(t, "the union passes", m.code, 0)
 	wantStableKills(t, "the union's head", root, head, 3)
+	var score []string
+	for _, tot := range m.doc.Sections.Gates.Ratchet.Totals {
+		if tot.Name == "score" && tot.Before != nil && tot.After != nil {
+			score = append(score, fmt.Sprintf("%.1f → %.1f", *tot.Before, *tot.After))
+		}
+	}
+	eqCall(t, "the union's mutation score: a change to toCents moves no other site", score, []string{"58.8 → 58.8"})
+	eqCall(t, "the union's gaps: each site once", gapCounts(t, root, head), mainGaps)
 
 	// smoke: the text form of the union's verdict passes, and a second merge judges the same
 	code, stdout, _ := runCapture([]string{"store", "merge", "--root", root, a, b, "--into", jobStore(t, "text.db"), "--base", "main",
 		"--gate"}, "v0.0.0-test")
-	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ")
+	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ", "mutation score %     58.8 → 58.8\n")
 	eqCall(t, "text exit", code, 0)
 }

@@ -24,7 +24,6 @@ import (
 	"io"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -156,7 +155,6 @@ type union struct {
 
 // unionSide is one snapshot's union over its suites.
 type unionSide struct {
-	runs     []store.Run
 	cov      map[string]*unionLines // by path: suites that are not e2e
 	sites    []*unionSite           // one per mutation site
 	suites   []string               // "project suite" of the coverage, results and mutants runs that are not e2e
@@ -173,7 +171,9 @@ type unionLines struct {
 // unionSite is one mutation site over the suites' mutants runs.
 type unionSite struct {
 	path, mutation string
-	line           int
+	ref            string // its function (findings.Ref)
+	line           int    // in the snapshot's tree when a run of it mutated the file
+	own            bool   // line is the tree's
 	killed, ran    bool
 	killers        []string // "project suite" that killed it
 }
@@ -181,9 +181,17 @@ type unionSite struct {
 func label(r store.Run) string { return r.Module.Dir + " " + r.Suite.Name }
 
 // readUnion reads the union of a snapshot's usable runs (an error run is
-// left out, as refine leaves it out).
+// left out, as refine leaves it out). A run carried from an earlier tree
+// counts where it still describes the snapshot's (store.Current): its
+// coverage of a file the snapshot's own runs covered at another version
+// is left out, as assay and refine leave it out, and its mutants are the
+// sites of the forms that did not change.
 func readUnion(ctx context.Context, s *store.Store, runs []store.Run) (unionSide, error) {
-	side := unionSide{runs: runs, cov: map[string]*unionLines{}}
+	side := unionSide{cov: map[string]*unionLines{}}
+	cur, err := s.CurrentVersions(ctx, runs)
+	if err != nil {
+		return side, err
+	}
 	at := map[string]*unionSite{}
 	for _, r := range runs {
 		if !slices.Contains(side.projects, r.Module.Dir) {
@@ -206,6 +214,9 @@ func readUnion(ctx context.Context, s *store.Store, runs []store.Run) (unionSide
 				return side, err
 			}
 			for _, c := range rows {
+				if !cur.Coverage(c.Path, c.FileVersion) {
+					continue
+				}
 				u := side.cov[c.Path]
 				if u == nil {
 					u = &unionLines{by: map[string]store.Bits{}}
@@ -225,15 +236,18 @@ func readUnion(ctx context.Context, s *store.Store, runs []store.Run) (unionSide
 			}
 			for _, m := range ms {
 				f, ok := funcs[m.Func]
-				if !ok {
+				if !ok || !cur.Mutant(f) {
 					continue
 				}
-				k := siteKey(f.Path, m)
+				k := store.SiteKey(f, m)
 				site := at[k]
 				if site == nil {
-					site = &unionSite{path: f.Path, line: m.Line, mutation: m.Original + " → " + m.Replacement}
+					site = &unionSite{path: f.Path, ref: findings.Ref(f.Path, f.Namespace, f.Form), mutation: m.Original + " → " + m.Replacement}
 					at[k] = site
 					side.sites = append(side.sites, site)
+				}
+				if !site.own {
+					site.line, site.own = m.Line, cur.Own(f)
 				}
 				site.ran = site.ran || m.Outcome != store.Uncovered
 				if m.Outcome == store.Killed {
@@ -291,58 +305,21 @@ func (side unionSide) numbers(fs []findings.Finding, assayed bool, project strin
 
 // scores is each function's union mutation counts (findings.Ref), the
 // ratchet's per-function scores: a site counts once, killed when any
-// suite killed it.
-func (side unionSide) scores(ctx context.Context, s *store.Store) (map[string]Score, error) {
-	type site struct {
-		ref    string
-		killed bool
-	}
-	sites := map[string]*site{}
-	have := false
-	for _, r := range side.runs {
-		if r.Key.Layer != store.Mutants || r.Status == store.RunError {
-			continue
-		}
-		have = true
-		ms, err := s.Mutants(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		funcs, err := s.MutantFuncs(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range ms {
-			f, ok := funcs[m.Func]
-			if !ok {
-				continue
-			}
-			k := siteKey(f.Path, m)
-			if sites[k] == nil {
-				sites[k] = &site{ref: findings.Ref(f.Path, f.Namespace, f.Form)}
-			}
-			sites[k].killed = sites[k].killed || m.Outcome == store.Killed
-		}
-	}
-	if !have {
-		return nil, nil
+// suite killed it; nil when no usable run stored mutants.
+func (side unionSide) scores() map[string]Score {
+	if !slices.Contains(side.layers, string(store.Mutants)) {
+		return nil
 	}
 	out := map[string]Score{}
-	for _, st := range sites {
-		sc := out[st.ref]
+	for _, site := range side.sites {
+		sc := out[site.ref]
 		sc.Total++
-		if st.killed {
+		if site.killed {
 			sc.Killed++
 		}
-		out[st.ref] = sc
+		out[site.ref] = sc
 	}
-	return out, nil
-}
-
-// siteKey is a mutation site across suites' runs (refine's unionMutants
-// key): its file, byte span and mutation.
-func siteKey(path string, m store.Mutant) string {
-	return strings.Join([]string{path, strconv.Itoa(m.StartByte), strconv.Itoa(m.EndByte), m.Op, m.Original, m.Replacement, m.Label}, "\x00")
+	return out
 }
 
 // ratchet classifies every finding of the union against the baseline's,
@@ -353,9 +330,7 @@ func (u *union) ratchet(ctx context.Context) (*Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	if head.Scores, err = u.head.scores(ctx, j.s); err != nil {
-		return nil, err
-	}
+	head.Scores = u.head.scores()
 	base := Side{}
 	switch {
 	case j.base == nil:
@@ -364,9 +339,7 @@ func (u *union) ratchet(ctx context.Context) (*Outcome, error) {
 		if base, err = ReadSide(ctx, j.s, *j.base); err != nil {
 			return nil, err
 		}
-		if base.Scores, err = u.base.scores(ctx, j.s); err != nil {
-			return nil, err
-		}
+		base.Scores = u.base.scores()
 		if !j.assayed {
 			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never assayed", "crap", "dry", "jsx", "react")...)
 		}

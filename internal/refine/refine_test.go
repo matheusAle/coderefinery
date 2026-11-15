@@ -33,8 +33,9 @@ func Match(a, b string) bool {
 `
 
 type world struct {
-	root string
-	ctx  context.Context
+	root   string
+	ctx    context.Context
+	digest string // seed's clamp digest ("" = "d"): a new one is a changed clamp
 }
 
 func newWorld(t *testing.T) *world {

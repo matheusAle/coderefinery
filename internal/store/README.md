@@ -41,6 +41,14 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 - **Previous mutants.** `s.LatestRun(module, store.Mutants)` is the newest complete run of a
   module's layer whatever its key; `s.MutantFuncs(run)` its mutants' functions (with `Path`), so
   a differential run compares digests and carries outcomes (`internal/mutate`).
+- **Union of a snapshot's suites** (`sites.go`). A snapshot links runs carried from earlier trees
+  as they were, so their rows name the file versions they measured. `SiteKey(func, mutant)` names
+  a site by file, form, form digest, mutation and `Nth` (no byte span), so a carried run's site of
+  an unchanged form is the same site as a run's of this tree; `s.CurrentVersions(runs)` is the
+  versions the snapshot's own runs (not carried) measured: `Mutant(f)` drops a carried mutant of a
+  form that changed since, `Coverage(path, fv)` a carried coverage row of a file measured at
+  another version, `Own(f)` says a row's lines are the tree's (refine's and `store merge --gate`'s
+  unions).
 - **Readers** never wait: a separate read-only pool reads the last committed state (WAL), so
   `assay` can open and read while `measure` writes. A read-only `Store` never takes the write lock
   (`Close` runs `PRAGMA optimize` only after a write; `Open` imports text only when it changed).

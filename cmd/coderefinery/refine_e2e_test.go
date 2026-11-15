@@ -38,12 +38,17 @@ type refineDoc struct {
 				Cases         int      `json:"cases"`
 				InCover       bool     `json:"in_cover"`
 				ShadowedBy    []string `json:"shadowed_by"`
+				Copies        []string `json:"copies"`
 			} `json:"tests"`
 			ZeroKill   int `json:"zero_kill"`
 			Shadowed   int `json:"shadowed"`
 			Killed     int `json:"killed"`
 			Attributed int `json:"attributed"`
 		} `json:"kills"`
+		Gaps struct {
+			Survived  int `json:"survived"`
+			Uncovered int `json:"uncovered"`
+		} `json:"gaps"`
 		Footprints struct {
 			Granularity map[string]string `json:"granularity"`
 			Tests       int               `json:"tests"`
