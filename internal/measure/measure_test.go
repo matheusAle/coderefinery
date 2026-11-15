@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -280,5 +281,70 @@ exit 1`
 	}
 	if ok.Exit != 0 || ok.Modules[0].Layers[0].Status != store.RunOK {
 		t.Fatalf("smoke: exit %d modules %+v", ok.Exit, ok.Modules)
+	}
+}
+
+// runner.EnvCoverageDir: an opaque command's coverage dir may hold an
+// Istanbul coverage-final.json (c8, nyc, Jest) or a JaCoCo XML; each is
+// read by the reader its runner family uses, made repo-relative, and its
+// tool named. Both in one dir merge.
+func TestLoadCoverageDirReadsIstanbulAndJacoco(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	js := testutil.WriteFile(t, filepath.Join(root, "web", "src", "a.js"), "export function a(x) {\n  if (x) return 1;\n  return 2;\n}\n")
+	loc := func(line, from, to int) map[string]any {
+		return map[string]any{"start": map[string]int{"line": line, "column": from}, "end": map[string]int{"line": line, "column": to}}
+	}
+	final, err := json.Marshal(map[string]any{js: map[string]any{"path": js,
+		"statementMap": map[string]any{"0": loc(2, 2, 18), "1": loc(2, 9, 18), "2": loc(3, 2, 11)},
+		"fnMap":        map[string]any{"0": map[string]any{"name": "a", "decl": loc(1, 16, 17), "loc": loc(1, 20, 4), "line": 1}},
+		"branchMap": map[string]any{"0": map[string]any{"type": "if", "loc": loc(2, 2, 18), "line": 2,
+			"locations": []any{loc(2, 2, 18), loc(2, 2, 18)}}},
+		"s": map[string]int{"0": 1, "1": 1, "2": 0}, "f": map[string]int{"0": 1}, "b": map[string][]int{"0": {1, 0}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	istanbul := filepath.Join(root, "out-js")
+	testutil.WriteFile(t, filepath.Join(istanbul, "coverage-final.json"), string(final))
+	cov, err := LoadCoverageDir(root, "web", istanbul)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cov.Files["web/src/a.js"]
+	eqCov(t, "istanbul", []any{cov.Tool, cov.Granularity, covKeys(cov), a.Lines, a.Hit, unitIDsOf(a.Units), a.Taken},
+		[]any{"istanbul", footprint.GranBranch, []string{"web/src/a.js"}, []int{2, 3}, []int{2}, []string{"if@2#0.0", "if@2#0.1"},
+			[]string{"if@2#0.0"}})
+
+	testutil.WriteFile(t, filepath.Join(root, "svc", "src", "main", "java", "shop", "Calc.java"), "package shop;\n")
+	jacoco := filepath.Join(root, "out-java")
+	testutil.WriteFile(t, filepath.Join(jacoco, "jacoco.xml"), `<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
+<report name="svc"><package name="shop">
+ <class name="shop/Calc" sourcefilename="Calc.java"><method name="add" desc="(II)I" line="4"><counter type="INSTRUCTION" missed="2" covered="5"/></method></class>
+ <sourcefile name="Calc.java"><line nr="4" mi="0" ci="2" mb="0" cb="0"/><line nr="5" mi="0" ci="2" mb="1" cb="1"/><line nr="6" mi="2" ci="0" mb="0" cb="0"/></sourcefile>
+</package></report>`)
+	cov, err = LoadCoverageDir(root, "svc", jacoco)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calc := cov.Files["svc/src/main/java/shop/Calc.java"]
+	eqCov(t, "jacoco", []any{cov.Tool, cov.Granularity, covKeys(cov), calc.Lines, calc.Hit, unitIDsOf(calc.Units), calc.Taken, cov.Methods},
+		[]any{"jacoco", footprint.GranBranchCount, []string{"svc/src/main/java/shop/Calc.java"}, []int{4, 5, 6}, []int{4, 5},
+			[]string{"5/0", "5/1"}, []string{"5/0"},
+			[]MethodCount{{File: "svc/src/main/java/shop/Calc.java", Name: "add", Line: 4, Covered: 5, Missed: 2}}})
+
+	// smoke: both reports in one dir merge, each file from its own report
+	both := filepath.Join(root, "out-both")
+	testutil.WriteFile(t, filepath.Join(both, "coverage-final.json"), string(final))
+	testutil.WriteFile(t, filepath.Join(both, "jacoco.xml"), testutil.ReadFile(t, filepath.Join(jacoco, "jacoco.xml")))
+	cov, err = LoadCoverageDir(root, ".", both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eqCov(t, "merged", []any{cov.Tool, covKeys(cov)}, []any{"istanbul + jacoco", []string{"svc/src/main/java/shop/Calc.java", "web/src/a.js"}})
+}
+
+func eqCov(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s:\n got %#v\nwant %#v", what, got, want)
 	}
 }

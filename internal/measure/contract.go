@@ -4,7 +4,8 @@ package measure
 // (family.go opaquePlan): the command writes JUnit XML or go test -json to
 // $CODEREFINERY_RESULTS and may write coverage to
 // $CODEREFINERY_COVERAGE_DIR: coverage.json (coverage.py), coverage.out (a
-// Go coverprofile) or lcov.info (any LCOV tool).
+// Go coverprofile), lcov.info (any LCOV tool), coverage-final.json
+// (Istanbul: c8, nyc, Jest, Vitest's providers) or JaCoCo XML (any *.xml).
 
 import (
 	"fmt"
@@ -50,8 +51,29 @@ func LoadCoverageDir(root, moduleRel, dir string) (*Coverage, error) {
 		mergeCoverage(cov, got)
 		tools = append(tools, got.Tool)
 	}
+	if final := filepath.Join(dir, "coverage-final.json"); discover.IsFile(final) {
+		files, ran, err := footprint.ReadIstanbulReport(final, root)
+		if err != nil {
+			return nil, err
+		}
+		got := coverageOf("istanbul", footprint.GranBranch, files, ran)
+		mergeCoverage(cov, got)
+		tools = append(tools, got.Tool)
+	}
+	if reports, _ := filepath.Glob(filepath.Join(dir, "*.xml")); len(reports) > 0 {
+		sort.Strings(reports)
+		sources := newJacocoSources(root, javaSourcesUnder(root))
+		for _, r := range reports { // a key two modules' sources end with: the project's first
+			got, err := loadJacocoXML(r, sources, moduleRel)
+			if err != nil {
+				return nil, err
+			}
+			mergeCoverage(cov, got)
+		}
+		tools = append(tools, "jacoco")
+	}
 	if len(tools) == 0 {
-		return nil, fmt.Errorf("the test command wrote no coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR")
+		return nil, fmt.Errorf("the test command wrote no coverage.json, coverage.out, lcov.info, coverage-final.json or JaCoCo XML to $CODEREFINERY_COVERAGE_DIR")
 	}
 	cov.Tool = strings.Join(tools, " + ")
 	return cov, nil

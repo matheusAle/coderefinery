@@ -64,7 +64,8 @@ Recognised runners (also behind npx, pnpm exec, yarn, bunx, uv run, poetry run,
 python -m and K=V assignments): vitest, jest, mocha, node --test, pytest, go test,
 mvn/./mvnw, gradle/./gradlew, cargo test, cargo nextest, kaocha. Any other command
 runs as given and must write JUnit or go test -json to $CODEREFINERY_RESULTS; it may
-write coverage.json, coverage.out or lcov.info to $CODEREFINERY_COVERAGE_DIR.
+write coverage.json, coverage.out, lcov.info, Istanbul coverage-final.json or JaCoCo
+XML (*.xml) to $CODEREFINERY_COVERAGE_DIR.
 
 A call whose command and inputs (the project's files, the files its last run
 covered, lockfiles, toolchain versions) are unchanged since a stored run is reused,
