@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
@@ -150,6 +151,10 @@ func WriteSeries(w io.Writer, rows []Row, key string) error {
 		}
 	}
 	if len(have) == 0 {
+		if why, known := notRecorded(key); known {
+			fmt.Fprintf(w, "history: %s is not recorded in the %d %s shown: %s\n", key, len(rows), plural(len(rows), "snapshot", "snapshots"), why)
+			return nil
+		}
 		return fmt.Errorf("--metric %s: no history line has it (recorded: %s)", key, strings.Join(Metrics(rows), ", "))
 	}
 	tb := report.NewTable("When", "Commit", key, "Change")
@@ -164,6 +169,31 @@ func WriteSeries(w io.Writer, rows []Row, key string) error {
 	fmt.Fprintf(w, "history: %s over %d %s, newest first\n\n", key, len(have), plural(len(have), "snapshot", "snapshots"))
 	tb.Write(w)
 	return nil
+}
+
+// notRecorded is why a metric a line can record is absent from every row
+// shown; known is false for a name no line ever records.
+func notRecorded(key string) (why string, known bool) {
+	switch key {
+	case store.TotalScore, store.TotalMutants, store.TotalKilled, store.TotalSurvived, TotalUncovered:
+		return "the mutants layer measures it; record a call with --mutants", true
+	case MetricCoverage:
+		return "the coverage layer measures it, per suite (--suite)", true
+	case store.TotalTests, store.TotalSuiteSeconds, MetricSeconds, MetricFailed:
+		return "no recorded call stored test results", true
+	}
+	for k, total := range totalKeys {
+		if total != key {
+			continue
+		}
+		switch k.Layer() {
+		case findings.Assay:
+			return "assay judges it; run coderefinery assay before measure --record", true
+		case findings.Refine:
+			return "refine judges it; run coderefinery refine before measure --record", true
+		}
+	}
+	return "", false
 }
 
 // Metrics is every totals key the rows carry, sorted.

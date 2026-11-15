@@ -139,14 +139,35 @@ func Recorded(ctx context.Context, s *store.Store, rec Recording) error {
 		delete(totals, MetricSeconds)
 	}
 	delete(totals, MetricCoverage) // coverage of a repository is the union's: assay's, not a sum of suites
-	for _, f := range fs {
-		if f.Over && (f.Kind == findings.Crap || f.Kind == findings.Dup) {
-			totals[TotalKey(f.Kind)]++
-		}
+	notJudged, err := s.NotJudged(ctx, rec.Snapshot.ID)
+	if err != nil {
+		return err
 	}
+	maps.Copy(totals, Counts(fs, judgedKinds(judged, notJudged)))
 	return s.AppendHistory(ctx, store.HistoryLine{Commit: rec.Snapshot.Commit, Tree: rec.Snapshot.Tree, Branch: branch(s.Root()),
 		Event: Record, Tool: rec.Tool, Project: rec.Project, Suite: rec.Suite, Kind: rec.Kind, Layers: layers,
 		Metrics: metrics, Totals: totals})
+}
+
+// totalSections is the kinds a record line's totals count, by the layer
+// and section that judge them.
+var totalSections = map[findings.Kind]store.NotJudged{
+	findings.Crap: {Layer: findings.Assay, Section: "crap"}, findings.Dup: {Layer: findings.Assay, Section: "dry"},
+	findings.ZeroKill: {Layer: findings.Refine, Section: "kills"}, findings.Shadowed: {Layer: findings.Refine, Section: "kills"},
+}
+
+// judgedKinds is the kinds of totalSections whose section judged the
+// snapshot: crap_over and dup_pairs once assay judged it, zero_kill and
+// shadowed once refine judged its kills (with a mutants layer), each 0
+// when clean.
+func judgedKinds(judged map[findings.Layer]bool, notJudged []store.NotJudged) map[findings.Kind]bool {
+	out := map[findings.Kind]bool{}
+	for k, sec := range totalSections {
+		out[k] = judged[sec.Layer] && !slices.ContainsFunc(notJudged, func(nj store.NotJudged) bool {
+			return nj.Layer == sec.Layer && nj.Section == sec.Section
+		})
+	}
+	return out
 }
 
 // Own is the numbers of (project, suite) in a snapshot's runs and

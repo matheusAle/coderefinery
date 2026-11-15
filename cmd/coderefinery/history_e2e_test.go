@@ -124,7 +124,7 @@ func TestEveryRecordAppendsAHistoryLineAndHistoryFoldsThem(t *testing.T) {
 
 	code, stdout, _ := cr(t, root, "history")
 	if code != 0 || !strings.HasPrefix(stdout, "history: 2 snapshots, newest first\n") ||
-		!strings.Contains(stdout, "When              Commit        Branch  CRAP≥  Tests  Suite s  Layers") ||
+		!strings.Contains(stdout, "When              Commit        Branch  CRAP≥  Dups  Tests  Suite s  Layers") ||
 		!strings.Contains(stdout, "trend "+head[:12]+" → ") || !strings.Contains(stdout, "CRAP≥ "+num(first)+" → "+num(second)+" (+1)") {
 		t.Fatalf("history: exit %d\n%s", code, stdout)
 	}
@@ -171,3 +171,73 @@ func TestEveryRecordAppendsAHistoryLineAndHistoryFoldsThem(t *testing.T) {
 }
 
 func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// helpMetrics is the metric names `history --help` gives as examples of
+// --metric.
+func helpMetrics(t *testing.T) []string {
+	t.Helper()
+	code, stdout, stderr := runCapture([]string{"history", "--help"}, "v0.0.0-test")
+	help := stdout + stderr
+	_, after, ok := strings.Cut(help, "e.g. ")
+	list, _, ok2 := strings.Cut(after, "\n  --since")
+	if code != 0 || !ok || !ok2 {
+		t.Fatalf("history --help: exit %d\n%s", code, help)
+	}
+	var out []string
+	for _, f := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		out = append(out, f)
+	}
+	return out
+}
+
+// The help's own examples of --metric hold without --suite: after measure,
+// assay and refine, a --record call's totals carry every one of them
+// (crap_over and dup_pairs 0 when clean, zero_kill and shadowed from
+// refine), so each prints its series and exits 0. A snapshot recorded
+// without assay says crap_over is not recorded, and still exits 0.
+func TestHistoryHelpMetricsAreRecorded(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go not installed")
+	}
+	metrics := helpMetrics(t)
+	eqCall(t, "the help's examples", metrics, []string{"crap_over", "dup_pairs", "score", "survived", "zero_kill", "shadowed", "tests", "suite_s"})
+	root := copyFixture(t, "go-tests")
+	gitRoot(t, root)
+	call := []string{"--suite", "test", "--mutants", "--", "go", "test", "./..."}
+	callOK(t, root, call...)
+	for _, cmd := range []string{"assay", "refine"} {
+		if code, _, stderr := cr(t, root, cmd, "--report-only"); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", cmd, code, stderr)
+		}
+	}
+	callOK(t, root, append([]string{"--record"}, call...)...)
+	lines := historyFile(t, root)
+	eqCall(t, "one line", len(lines), 1)
+	var missing []string
+	for _, m := range metrics {
+		if _, ok := lines[0].Totals[m]; !ok {
+			missing = append(missing, m)
+		}
+	}
+	eqCall(t, "the line's totals carry every example", missing, []string(nil))
+	eqCall(t, "assay judged it clean", []float64{lines[0].Totals["crap_over"], lines[0].Totals["dup_pairs"]}, []float64{0, 0})
+	for _, m := range metrics {
+		code, stdout, stderr := cr(t, root, "history", "--metric", m)
+		if code != 0 || !strings.HasPrefix(stdout, "history: "+m+" over 1 snapshot, newest first\n") {
+			t.Fatalf("history --metric %s: exit %d\n%s%s", m, code, stdout, stderr)
+		}
+	}
+
+	testutil.WriteFile(t, filepath.Join(root, "pricing", "extra.go"), "package pricing\n\nfunc Extra(a int) int { return a + 1 }\n")
+	testutil.Git(t, root, "add", "-A")
+	testutil.Git(t, root, "commit", "-qm", "extra")
+	callOK(t, root, "--record", "--suite", "test", "--", "go", "test", "./...")
+	code, stdout, _ := cr(t, root, "history", "--limit", "1", "--metric", "crap_over")
+	eqCall(t, "not assayed: not recorded, exit 0", []any{code, stdout}, []any{0,
+		"history: crap_over is not recorded in the 1 snapshot shown: assay judges it; run coderefinery assay before measure --record\n"})
+	// smoke: over both snapshots the series shows the one that has it
+	code, stdout, _ = cr(t, root, "history", "--metric", "crap_over")
+	if code != 0 || !strings.HasPrefix(stdout, "history: crap_over over 1 snapshot, newest first\n") {
+		t.Fatalf("history --metric crap_over: exit %d\n%s", code, stdout)
+	}
+}

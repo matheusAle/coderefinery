@@ -185,3 +185,71 @@ func TestSchemaOneLinesStillFold(t *testing.T) {
 	eq(t, "one suite", []any{len(suite), suite[0].Commit, suite[0].Totals}, []any{1, "new", map[string]float64{"tests": 3, "coverage": 81.2}})
 	eq(t, "another suite", len(OfSuite(lines, "apps/web/e2e")), 0)
 }
+
+// A record line's totals carry the counts of the layers that judged the
+// snapshot, 0 when clean: crap_over and dup_pairs once assay judged it,
+// zero_kill and shadowed once refine did. Without a judgement they are
+// absent, and --metric says they are not recorded instead of failing.
+func TestRecordedTotalsCarryTheJudgedLayersCounts(t *testing.T) {
+	ctx := context.Background()
+	record := func(t *testing.T, judge func(tx *store.Tx, snap int64) error) map[string]float64 {
+		t.Helper()
+		root := t.TempDir()
+		s, err := store.Open(ctx, root, store.Options{Tool: "vtest"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var snap store.Snapshot
+		if err := s.Update(ctx, func(tx *store.Tx) error {
+			if snap, err = tx.Snapshot("c1", "tree1", false); err != nil {
+				return err
+			}
+			return judge(tx, snap.ID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := Recorded(ctx, s, Recording{Snapshot: snap, Project: ".", Suite: "unit", Tool: "v9"}); err != nil {
+			t.Fatal(err)
+		}
+		lines, err := s.History(ctx)
+		if err != nil || len(lines) != 1 {
+			t.Fatalf("%v %+v", err, lines)
+		}
+		return lines[0].Totals
+	}
+	shadowed := findings.Finding{Key: findings.TestKey(findings.Shadowed, "t_test.go::TestB"), File: "t_test.go", Over: true}
+	crap := findings.Finding{Key: findings.CrapKey("a.go", "p", "F"), File: "a.go", Over: true}
+
+	eq(t, "assay judged clean, refine not run", record(t, func(tx *store.Tx, snap int64) error {
+		return tx.WriteFindings(snap, findings.Assay, nil, nil)
+	}), map[string]float64{"crap_over": 0, "dup_pairs": 0})
+	eq(t, "both judged", record(t, func(tx *store.Tx, snap int64) error {
+		if err := tx.WriteFindings(snap, findings.Assay, []findings.Finding{crap}, nil); err != nil {
+			return err
+		}
+		return tx.WriteFindings(snap, findings.Refine, []findings.Finding{shadowed}, nil)
+	}), map[string]float64{"crap_over": 1, "dup_pairs": 0, "zero_kill": 0, "shadowed": 1})
+	eq(t, "refine without kills (no mutants layer)", record(t, func(tx *store.Tx, snap int64) error {
+		return tx.WriteFindings(snap, findings.Refine, nil, []store.NotJudged{{Layer: findings.Refine, Section: "kills", Reason: "no mutants"}})
+	}), map[string]float64{})
+	eq(t, "nothing judged", record(t, func(*store.Tx, int64) error { return nil }), map[string]float64{})
+
+	rows := Fold([]store.HistoryLine{{Schema: 2, At: "2026-11-02T10:00:00Z", Commit: "2222222222222", Event: Record,
+		Totals: map[string]float64{"tests": 3}}})
+	var b bytes.Buffer
+	for _, c := range []struct{ metric, want string }{
+		{"crap_over", "history: crap_over is not recorded in the 1 snapshot shown: assay judges it; run coderefinery assay before measure --record\n"},
+		{"shadowed", "history: shadowed is not recorded in the 1 snapshot shown: refine judges it; run coderefinery refine before measure --record\n"},
+		{"score", "history: score is not recorded in the 1 snapshot shown: the mutants layer measures it; record a call with --mutants\n"},
+	} {
+		b.Reset()
+		if err := WriteSeries(&b, rows, c.metric); err != nil {
+			t.Fatalf("%s: %v", c.metric, err)
+		}
+		eq(t, c.metric+" not recorded", b.String(), c.want)
+	}
+	// smoke: a name no line can record still fails, naming the recorded ones
+	err := WriteSeries(&b, rows, "crap")
+	eq(t, "unknown metric", err.Error(), "--metric crap: no history line has it (recorded: tests)")
+}
