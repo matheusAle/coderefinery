@@ -1,9 +1,15 @@
 # design-mutants-engine: mutant schemata over overlays, no mirrors
 
-Status: design, with a Go spike behind `CODEREFINERY_MUTANTS_ENGINE=schemata` (go test calls only; the default
-engine is unchanged). Spike code: `internal/mutate/schemata.go` (engine glue, run dir, cleanup),
-`schemata_go.go` (go list, type check, build, run), `schemata_gosrc.go` (switch insertion); tests in
-`schemata_test.go` and `e2e/engine_e2e_test.go` (`TestSchemataEngineJudgesLikeTheMirrorsOnGo`). Measurements in §12.
+Status: **Go is built, opt-in** (2026-11-16): config `mutants.engine: "mirrors" | "schemata"`, default
+`"mirrors"`; a project overrides it with `projects.<dir>.mutants.engine` (§13). Only go test calls without a
+coverage flag take the schemata engine; every other call, and every other language, runs on mirrors (the
+default and the fallback). The other languages are design (§6). The decisions on the open questions are in §13.
+Code: `internal/mutate/schemata.go` (engine glue, workers), `schemata_go.go` (go list, type check, build, run),
+`schemata_gosrc.go` (switch insertion), `rundir.go` (the run dir of every engine, its sessions, the reaper);
+tests in `schemata_test.go`, `rundir_test.go`, `e2e/engine_e2e_test.go`
+(`TestSchemataEngineJudgesLikeTheMirrorsOnGo`: go-footprints and every monorepo-go call), and in
+`cmd/coderefinery` (`TestAKilledMeasuresTestRunsAreKilledByTheNextRun`, `TestMutantsEngineIsChosenByConfigPerProject`).
+Measurements in §12.
 Related: design-cli §3.5 (carry), §3.7 (workers), design-monorepo §9 (mutation across suites), §11.3 (store merge).
 
 ## 1. Today, and what it costs
@@ -23,7 +29,8 @@ Related: design-cli §3.5 (carry), §3.7 (workers), design-monorepo §9 (mutatio
 - **Cleanup** is `store.ClearWork(root, store.Workers)` at the start and end of a run; each worker's TMPDIR
   is `<system temp>/coderefinery-worker-<hash>`. A `kill -9` leaves the mirrors until the next run, and two
   runs in one checkout (monorepo jobs sharing a runner, `store merge` CI with parallel jobs on one host) clear
-  each other's workers at start.
+  each other's workers at start. (Until 2026-11-16 a `kill -9` also left every running test process behind;
+  both engines now record them and the next run kills them, §9.)
 
 What must not change (§11): the canary (bug 5), timeouts and `confirmTimeouts`, `confirmKills` and
 `uncredit` (flaky killers), confirm-survivors, the process-tree kill and `Reap`, per-test narrowing by
@@ -64,9 +71,9 @@ engine. Verdicts, killers and identities are computed by the same code from the 
 
 ```
 measure.go (unchanged decisions)          pool interface (workdir.go)
-  runCanary / runSites / decide   ──once──▶  workerPool: mirror, rewrite, run in mirror      (today)
+  runCanary / runSites / decide   ──once──▶  workerPool: mirror, rewrite, run in mirror      (mirrors)
   confirmTimeouts / confirmKills  ──mutated▶ goSchemata: switch id or fallback overlay,
-  uncredit / covering / carry                run binaries or go test from the real tree     (spike)
+  uncredit / covering / carry                run binaries or go test from the real tree     (schemata)
 ```
 
 - `pool` = `worker(i)`, `size()`, `close()`; `engine.once` and `engine.mutated` dispatch on `engine.sch`;
@@ -78,25 +85,25 @@ measure.go (unchanged decisions)          pool interface (workdir.go)
   so carry, own-project-first, store merge and refine see the same rows whichever engine ran. The run note
   says which engine ran and why each fallback happened.
 
-## 5. Go (built in the spike)
+## 5. Go (built, opt-in)
 
-### 5.1 Tool features used (go 1.26.1, verified in this spike)
+### 5.1 Tool features used (go 1.26.1, verified in the spike)
 
 - `go test -c -vet=off -overlay=<json> -o <dir>/ <pkgs>` builds one test binary per package in one
   invocation (Go ≥ 1.21 accepts several packages with `-o dir/`); two packages whose binaries share a name
-  (`x.test`) are refused ("cannot write test binary x.test for multiple packages"), so the spike builds
+  (`x.test`) are refused ("cannot write test binary x.test for multiple packages"), so the engine builds
   batches of distinct names.
-- `-overlay` `{"Replace": {path: backing}}` replaces a file, **or adds one** (the spike adds
+- `-overlay` `{"Replace": {path: backing}}` replaces a file, **or adds one** (the engine adds
   `zz_coderefinery_mutants.go`, the helper, to each instrumented package). Documented limits [17]: cgo files
   from outside the include path, files beneath GOMODCACHE, and overlays do not appear at run time of
   `go run`/`go test` (a test reading its own source reads the original: what the real tree has anyway).
 - `runtime.Caller` and panics name the **original** path (verified), so tests that check caller info pass.
   Compile errors name the **backing** path, and cmd/go shortens it wrongly when the backing dir shares a
-  prefix with the cwd (`../ovwork/p.go` printed as `.work/p.go`): the spike never parses go's errors.
+  prefix with the cwd (`../ovwork/p.go` printed as `.work/p.go`): the engine never parses go's errors.
 - **`-cover` ignores `-overlay`** (verified: with `-cover`, `-covermode` or `-coverpkg` the cover-instrumented
   package is compiled from the file on disk; a mutant test that fails without `-cover` passes with it). Mutant
   runs are level 0 (no coverage), but a user's command with a coverage flag would make every mutant
-  survive, so `schemataWanted` sends such calls to the mirrors.
+  survive, so `schemataFor` sends such calls to the mirrors (with a note saying why).
 - `go tool -n test2json` names the test2json binary (since 1.24 it is built on demand into GOCACHE, not
   shipped in `GOTOOLDIR`). A run is `test2json -p <importpath> <bin> -test.paniconexit0 -test.timeout=10m0s
   -test.v=test2json <user test flags> -test.count=1 -test.run=^(…)$ <-args>` from the package dir: the flags
@@ -151,7 +158,7 @@ A site falls back (reason in the note) when the switch would not be the textual 
 - **untyped contexts** (a shift count) and types the file cannot name (literals);
 - **logical chains the textual mutant regroups**: `&&` binds tighter than `||`, so in `a && b && c` the first
   `&&` becomes `a || (b && c)` as text, not `(a || b) && c`; same for `a || b || c`'s second `||`. The
-  spike falls back when the flipped operator meets its old self unparenthesized on the left;
+  engine falls back when the flipped operator meets its old self unparenthesized on the left;
 - **chains go vet may reject**: after the flip, the chain repeats an operand or compares one operand with two
   constants (conservative port of vet's bools check);
 - operand kinds the helpers do not take (string `+`: its textual mutant never compiles), cgo packages, module
@@ -159,7 +166,7 @@ A site falls back (reason in the note) when the switch would not be the textual 
 
 ### 5.3 Compile failures: type-check, demote, repeat
 
-The spike type-checks the original package (needed for the types anyway), instruments, then type-checks
+The engine type-checks the original package (needed for the types anyway), instruments, then type-checks
 the instrumented package **in process** with the helper. Each error position is mapped to the innermost
 switch span that contains it (spans are recorded while rendering); that site is demoted to the fallback and
 the package is checked again (≤ 20 rounds; an error outside every switch sends the package to the
@@ -170,9 +177,15 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 
 ### 5.4 Running and the fallback
 
-- Canary, survivor confirmation and `confirmKills` step 1: the binaries with id 0 (instrumented, all off).
+- Canary and `confirmKills` step 1: every binary with id 0 (instrumented, all off): the canary's timing also
+  bounds the fallback runs, which run the call's whole `go test`.
 - A switched site: the binaries with `CODEREFINERY_MUTANT=<id>`; with covering tests only binaries whose
   `-test.list` holds one of their top-level names run (go test runs the others and they match nothing).
+  A binary that does not link the mutant's package is left out of every run with that mutant active, the
+  survivor confirmation's full suite included: it cannot see the mutant, so its tests pass as they did in the
+  canary. The links are each test main's `Deps` from `go list -e -test -json=ImportPath,Deps` (the binary's
+  `-deps -test` graph, test variants `p [x.test]` unwrapped); when go list fails every binary runs, as go test
+  would. The note counts the skipped binary runs.
   The whole run is one `sh -c` (one session, one timeout, one `killTree`), from each package's dir.
 - A fallback site: the call's own command from the real module dir with `-overlay=<run>/w<i>/overlay.json`
   mapping the file to a copy with that one mutant; it rebuilds as today but writes nothing in the tree and
@@ -200,8 +213,8 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
   into `testdata/`) now writes into the user's tree, and two workers can race on it. Today the canary and the
   measured run already run in the real tree, so a test that dirties the tree does so anyway; the race between
   workers is new. Mitigation: the canary marks such tests (a test failing only under parallel workers is
-  already worker-unstable or flaky by `confirmKills`); a per-language opt-out back to mirrors
-  (`mutants.engine: mirrors`) stays.
+  already worker-unstable or flaky by `confirmKills`); a project whose tests write into its tree keeps mirrors
+  with `projects.<dir>.mutants.engine: "mirrors"` (decision 5, §13).
 - **Go has no warm runner**: every mutant run is a fresh process; reading the id once is correct and
   nothing leaks between mutants.
 - **Warm runners leak state** (Python, JS): module globals and singletons, memoization
@@ -220,35 +233,50 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
   plugin API version; JDK agent support); **Prepare** writes the instrumented files, overlay / plugin / agent
   config under the run dir (Prepare already writes generated files and never the tree); **Steps** become a
   build step run once per group and a run step per mutant (env `CODEREFINERY_MUTANT`, selection);
-  **Collect** and the readers are unchanged. The spike passes `GoArgv`/`GoEnv` through `MutateCommand`; the
-  real version is a `Schemata` part of the plan built by the family.
+  **Collect** and the readers are unchanged. Go passes `GoArgv`/`GoEnv` through `MutateCommand`; a
+  `Schemata` part of the plan built by the family comes with the second language.
 - **Store and store merge.** Rows, identities, killers and `Producer` are unchanged; the engine is not part
-  of the run key (a carried run is valid whichever engine produced it), only of the note. `store merge`
+  of the run key (a carried run is valid whichever engine produced it), only of the note (decision 2): the
+  schemata engine's note is `schemata: N site(s) switched, M by fallback; B build(s) of test binaries, F
+  fallback run(s), S binary run(s) skipped (no link to the mutant's package)`, with the fallback reasons; a
+  call that asked for schemata and runs on mirrors notes why. `store merge`
   unions the same rows. Parallel jobs in one checkout no longer clear each other's workers: each run has its
   own locked dir.
 
 ## 9. Cleanup
 
-- One dir per run: `.coderefinery/work/mutants/r<pid>-<hex start>/` with `lock` (exclusive `flock` for the
-  run's life), `overlay.json`, `src/<k>/` (instrumented files), `bin/<batch>/` (test binaries), `gotmp/`
-  (go's `$WORK`), `w<i>/` (fallback overlay, results). The worker TMPDIRs are the one exception (system temp,
-  design-cli §3.7: a test's temp project inside the repo would sit in the user's git repository); their names
-  derive from the worker paths, so the run dir alone says what to remove.
+- **One dir per run, for both engines** (`rundir.go`): `.coderefinery/work/mutants/r<pid>-<hex start>/`, made
+  as `.r<…>`, locked (exclusive `flock` on `lock`, held for the run's life), then renamed, so a concurrent
+  reaper never sees it unlocked. It holds `sessions` (below) and, for the schemata engine, `overlay.json`,
+  `src/<k>/` (instrumented files), `bin/<batch>/` (test binaries), `gotmp/` (go's `$WORK`), `w<i>/`
+  (fallback overlay, results). Mirrors keep their workers in `.coderefinery/work/workers/`. The worker
+  TMPDIRs are the one exception (system temp, design-cli §3.7: a test's temp project inside the repo would sit
+  in the user's git repository); their names derive from the worker paths, so the run dir alone says what to
+  remove (decision 4).
+- **Sessions.** Every test run is its own session (`CommandRunner`, `Setsid`), as is every go command of the
+  schemata engine. The moment one starts, its leader's pid and start time (wall clock, nanoseconds) are
+  appended to `<run>/sessions`, one line each, written at once.
 - **Normal end, SIGINT/SIGTERM, timeout**: measure's context is cancelled, `killTree` stops every running
-  session, and `Measure`'s deferred `pool.close()` removes the run dir and the temps; the empty
-  `work/mutants` home is removed when no other run is in it.
-- **kill -9, a crash, a panic in a worker goroutine**: nothing runs at exit; the next run's `openRunDir`
-  reaps every run dir whose lock it can take (the flock died with its process) or that has no lock and is
-  over a minute old, temps first. Removal goes through `store.ClearWorkEntry` (a listed single name under
-  the constant home, no symlink on the way) and an `os.Root` for the temps; no path from config or input.
-- Not covered by the spike: test processes of a `kill -9`ed run outlive it (each run is its own session).
-  Follow-up: write each session leader's pid and start time to `<run>/sessions`; the reaper kills those
-  whose pid still has that start time.
+  session, `Reap` kills what finished sessions left, and `Measure`'s deferred closes remove the pool and the
+  run dir with the temps; the empty `work/mutants` home is removed when no other run is in it.
+- **kill -9, a crash, a panic in a worker goroutine**: nothing runs at exit. The next mutants run in the root
+  reaps, before it opens its own dir, every run dir whose lock it can take (the flock died with its process),
+  or that has no lock or a pending name and is over a minute old. For each recorded session: a leader alive
+  whose start time (from the process table: `ps -o etime`, `/proc/<pid>/stat` on Linux) is within 3 s of the
+  recorded one is killed with its whole tree (`killTree`: descendants, session, groups); a leader that is gone
+  while members of its session or group live has those killed (a session or group id is not reused while a
+  member lives); a live pid with another start time is another process and is left alone. Then the dir goes,
+  temps first, through `store.ClearWorkEntry` (a listed single name under the constant home, no symlink on the
+  way) and an `os.Root` for the temps; no path from config or input. The run's note says `reaped N mutants run
+  dir(s) a run that died left, killing P process(es) it left running` (decision 7).
+- Source discovery prunes `.coderefinery` (`discover.SkipDirs`): a killed run's mirrors and instrumented
+  copies are not sources of the next run (before, the next run listed them and failed opening their mirrors).
 
 ## 10. Rollout
 
-1. **Go**: the spike, plus `-exec` and `-cover`-free calls only; default-on after the same-verdicts e2e runs
-   on the Go fixtures and the benchmark repos; `mutants.engine: mirrors` remains as the escape hatch.
+1. **Go**: built, opt-in (`mutants.engine: "schemata"`), go test calls without coverage flags; `-exec` calls
+   fall back per site. Default-on after one release and the same-verdicts runs on the benchmark repos;
+   `mutants.engine: "mirrors"` remains as the escape hatch.
 2. **Rust**: the largest disk win (one target dir instead of one per worker); `RUSTC_WRAPPER` + crate `src`
    copy, binaries run per mutant.
 3. **Vitest**, then **Jest** (transform-cache key), per-mutant processes first, warm instance second.
@@ -269,7 +297,8 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 - **Overhead in the off state**: every switched expression is a call; Go inlines the small generic helpers,
   but a hot loop may slow down (not measured separately in the spike; the canary runs the instrumented
   binaries, so the timeout already includes the overhead).
-- **A run killed with -9** leaves its test processes (§9).
+- **A run killed with -9** left its test processes; they now live only until the next mutants run in the
+  root, which kills them (§9). A root nobody measures again keeps them until they end.
 
 ## 12. Measurements (2026-11-15, the spike vs today's engine)
 
@@ -324,7 +353,25 @@ smoke test runs every switched site of a corpus both ways (switch vs textual mut
 | today | nothing | nothing (exit 130) | 10 mirrors (22 MB) + 10 worker temps (218 MB), 31 orphaned test processes | removed at start (ClearWork), processes gone |
 | schemata | nothing | nothing (exit 130) | 1 run dir (23 MB) + 10 worker temps (0.6 MB), 3 orphaned test processes | note `reaped 1 mutants run dir(s) a run that died left`; nothing left |
 
-(`.coderefinery/work/raw` is measure's raw-report dir, not the engine's, and is left as today.)
+(`.coderefinery/work/raw` is measure's raw-report dir, not the engine's, and is left as today.) Since
+2026-11-16 the orphaned test processes of either engine live only until the next run, which kills them (§9).
+
+**The built engine (2026-11-16)**: the real binary on an APFS clone of monorepo-go (a git copy), the README's
+three calls with `--set mutants.engine=<engine> --mutants=all` (each call also measures results and
+coverage), one after the other, a dedicated TMPDIR per engine; load average 29–37. CPU is `time -p`'s user +
+sys of measure and its children; peak disk as above.
+
+| call | engine | wall | CPU user+sys | peak disk | mutants |
+|---|---|---|---|---|---|
+| `lib` unit | schemata | 4.05 s | 2.5 s | 6.2 MB | 1 killed, 2 survived, 5 uncovered |
+| | mirrors | 6.56 s | 3.9 s | 8.8 MB | the same |
+| `svc` unit | schemata | 3.02 s | 1.8 s | 4.3 MB | 7 killed, 2 survived, 4 uncovered |
+| | mirrors | 22.57 s | 11.6 s | 23.7 MB | the same |
+| `svc` integration | schemata | 3.38 s | 1.8 s | 4.0 MB | 6 killed, 2 survived, 5 uncovered |
+| | mirrors | 17.11 s | 9.9 s | 23.6 MB | the same |
+
+Every schemata call: every site switched, one build of test binaries, no fallback. After each engine's three
+calls: no `work/mutants`, no `work/workers`, nothing in the TMPDIR, a clean `git status`, no process left.
 
 ### Expected gains
 
@@ -337,29 +384,40 @@ smoke test runs every switched site of a corpus both ways (switch vs textual mut
   14× less (1.14 GB → 80 MB on sample B) because there is one instrumented build and the fallback builds
   happen at the real paths the cache already knows.
 - **Leftovers**: one locked run dir, reaped by the next run; a `kill -9` leaves 0.6 MB of temp instead of
-  218 MB, and 3 orphaned test processes instead of 31 (fewer processes per run: no `go` build trees).
+  218 MB, and 3 orphaned test processes instead of 31 (fewer processes per run: no `go` build trees), which
+  the next run kills (as it kills the mirrors' 31).
 - **Monorepos and store-merge CI**: overlays cross module boundaries (`go.work`: svc's suite mutates lib with
   no `replace`, verified), and concurrent runs in one checkout no longer clear each other's workers.
 - The relative gain grows with build cost (large packages, many dependents, Rust's `target/`) and shrinks
   with test cost (a suite whose tests dominate gains only the build share).
 
-## 13. Open questions (with the recommended default)
+## 13. Decisions (2026-11-16: every recommended default accepted)
 
-1. **Opt-in or default for Go?** Default: opt-in via `mutants.engine: schemata` for one release, then default,
-   keeping `mirrors` as the escape hatch.
-2. **Record the engine in the run key?** Default: no (identical verdicts are the contract); in the note only.
-3. **Full-suite runs (canary, survivor confirmation) of binaries that do not import the mutated package?**
-   Today's `go test ./...` runs them; they cannot see the mutant (no import) unless a test execs another
-   build. Default: skip them once a package-graph check is in (`go list -deps -test`), behind the same
-   same-verdicts test; the spike runs them for exact parity.
-4. **Worker TMPDIR inside the run dir?** Default: no, system temp (design-cli §3.7 reason), derived names.
-5. **Tests writing into the tree under parallel workers**: default: accept (the canary and measured runs
-   already do), document, keep `mirrors` per project.
-6. **Warm Python runner**: default fork-per-mutant with restart every 100 and on anomaly; no in-process
-   re-run without fork.
-7. **Kill orphaned sessions after kill -9?** Default: yes, by recorded pid + start time.
-8. **Bisect vs in-process type check for other languages**: default: compile once, map diagnostic spans,
-   bisect only unmapped errors.
+1. **Opt-in or default for Go?** Opt-in: `mutants.engine: "mirrors" | "schemata"`, default `"mirrors"`,
+   validated like every key (any other value exits 1: `config: mutants.engine must be "mirrors" or
+   "schemata", got "…"`); `--set mutants.engine=schemata` for one call. Default-on after one release, keeping
+   `mirrors` as the escape hatch. The spike's `CODEREFINERY_MUTANTS_ENGINE` env var is gone.
+2. **The engine in the run key?** No: identical verdicts are the contract; the note says which engine ran (§8).
+3. **Full-suite runs of binaries that do not import the mutated package?** Skipped, after the package-graph
+   check (§5.4, `go list -test` Deps). Same verdicts as mirrors on go-footprints (the survivors' confirmations
+   of quote's mutants skip the pricing binary) and on every monorepo-go call
+   (`TestSchemataEngineJudgesLikeTheMirrorsOnGo`).
+4. **Worker TMPDIR inside the run dir?** No: system temp, names derived from the worker path (§9).
+5. **Tests writing into the tree under parallel workers**: accepted and documented (§7, §11): the race between
+   workers is new, the writes are not. A project keeps mirrors with `projects.<dir>.mutants.engine: "mirrors"`
+   (built: a top-level `projects` section keyed by project dir, holding `mutants.engine` for now; it beats
+   the top level, and `--set projects.<dir>.mutants.engine=…` addresses it).
+6. **Warm Python runner**: fork per mutant from a parent that imported everything with id 0, restart the parent
+   every 100 mutants and on an anomaly; no in-process re-run without a fork (design only, §7).
+7. **Kill orphaned sessions after kill -9?** Yes, by recorded pid and start time, for mirrors too (§9). Test:
+   a Go package whose test hangs under mutation; measure is killed with -9 in the canary, its test processes
+   are checked alive, the next measure kills them and removes the run dir
+   (`TestAKilledMeasuresTestRunsAreKilledByTheNextRun`, both engines; it fails with the reaper disabled).
+8. **Compile failures**: compile once, map each diagnostic's position to the innermost switch span, demote
+   that site, repeat; bisect only what cannot be mapped. Go maps the in-process type check's positions (§5.3);
+   an error outside every switch sends the package to the per-mutant fallback, and a `go test -c` that fails
+   after a clean type check sends the group to it (neither happened on the fixtures or fzf). Bisection is for
+   the languages whose diagnostics carry no position the engine can map (§6).
 
 ## 14. What the spike learned the hard way
 
