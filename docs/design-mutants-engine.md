@@ -1,14 +1,18 @@
 # design-mutants-engine: mutant schemata over overlays, no mirrors
 
-Status: **Go is built, opt-in** (2026-11-16): config `mutants.engine: "mirrors" | "schemata"`, default
-`"mirrors"`; a project overrides it with `projects.<dir>.mutants.engine` (§13). Only go test calls without a
-coverage flag take the schemata engine; every other call, and every other language, runs on mirrors (the
-default and the fallback). The other languages are design (§6). The decisions on the open questions are in §13.
-Code: `internal/mutate/schemata.go` (engine glue, workers), `schemata_go.go` (go list, type check, build, run),
-`schemata_gosrc.go` (switch insertion), `rundir.go` (the run dir of every engine, its sessions, the reaper);
-tests in `schemata_test.go`, `rundir_test.go`, `e2e/engine_e2e_test.go`
-(`TestSchemataEngineJudgesLikeTheMirrorsOnGo`: go-footprints and every monorepo-go call), and in
-`cmd/coderefinery` (`TestAKilledMeasuresTestRunsAreKilledByTheNextRun`, `TestMutantsEngineIsChosenByConfigPerProject`).
+Status: **Go and Rust are built, opt-in** (Go 2026-11-16, Rust 2026-11-16): config `mutants.engine: "mirrors" |
+"schemata"`, default `"mirrors"`; a project overrides it with `projects.<dir>.mutants.engine` (§13). go test
+calls without a coverage flag (§5), and cargo test and cargo nextest calls that do not instrument coverage or
+reuse a build (§6), take the schemata engine; every other call, and every other language, runs on mirrors (the
+default and the fallback). The other languages are design (§6.6). The decisions on the open questions are in §13.
+Code: `internal/mutate/schemata.go` (engine glue, the shared workers and note), `schemata_go.go` (go list, type
+check, build, run), `schemata_gosrc.go` (Go switch insertion), `schemata_rust.go` (the rustc wrapper, the
+sparse copy, cargo builds, diagnostics, fallback slots), `schemata_rustsrc.go` (Rust switch insertion),
+`rundir.go` (the run dir of every engine, its sessions, the reaper); tests in `schemata_test.go`,
+`schemata_rust_test.go`, `rundir_test.go`, `e2e/engine_e2e_test.go` (`TestSchemataEngineJudgesLikeTheMirrorsOnGo`:
+go-footprints and every monorepo-go call; `TestSchemataEngineJudgesLikeTheMirrorsOnRust`: rust-footprints and
+every monorepo-rust call; `TestSchemataEngineFallsBackLikeTheMirrorsOnRust`), and in `cmd/coderefinery`
+(`TestAKilledMeasuresTestRunsAreKilledByTheNextRun`, `TestMutantsEngineIsChosenByConfigPerProject`).
 Measurements in §12.
 Related: design-cli §3.5 (carry), §3.7 (workers), design-monorepo §9 (mutation across suites), §11.3 (store merge).
 
@@ -43,7 +47,8 @@ footprints, own-project-first, carry, and the stored identities and verdicts.
    serves every mutant.
 2. **Overlays, not mirrors.** The instrumented file replaces the original at build or load time; the repo is
    never written. Go `-overlay`, Python an import hook, JS/TS a transform, Java an agent (or classes first on
-   the classpath), Rust a patched copy of one crate's `src` behind a `RUSTC_WRAPPER`.
+   the classpath), Rust a `RUSTC_WRAPPER` compiling the crate from a sparse copy (symlinks but for the
+   instrumented files, §6.1).
 3. **Warm runners where the runtime allows** (Python, JS), with a fork or restart boundary (§7).
 4. **Fallback.** A site the switch cannot hold runs today's way, but still without a mirror: an overlay with
    that one mutant applied.
@@ -74,10 +79,15 @@ measure.go (unchanged decisions)          pool interface (workdir.go)
   runCanary / runSites / decide   ──once──▶  workerPool: mirror, rewrite, run in mirror      (mirrors)
   confirmTimeouts / confirmKills  ──mutated▶ goSchemata: switch id or fallback overlay,
   uncredit / covering / carry                run binaries or go test from the real tree     (schemata)
+                                             rustSchemata: switch id or fallback slot,
+                                             the call's cargo command from the real tree     (schemata)
 ```
 
-- `pool` = `worker(i)`, `size()`, `close()`; `engine.once` and `engine.mutated` dispatch on `engine.sch`;
-  `execute` (prepare, run, collect, parse) is shared. `prepare` runs once per group before the canary.
+- `pool` = `worker(i)`, `size()`, `close()`; `engine.once` and `engine.mutated` dispatch on `engine.sch`, a
+  `schemataEngine` (`prepare`, `mutated`, `command`, `stats`; the workers, ids, fallback reasons and the note's
+  counts are the shared `schBase`); `execute` (prepare, run, collect, parse) is shared. `prepare` runs once per
+  group before the canary. The call reaches the engine as `testplan.Call` (runner, argv, assignments) on the
+  family's mutate command, for the runners it builds (go test, cargo test, cargo nextest).
 - A worker is a slot, not a copy: `<run>/w<i>/` holds only the fallback's mutated file and overlay; its
   TMPDIR is `<system temp>/coderefinery-mutants-<hash of the worker path>` (§9).
 - **Mutant ids.** The switch id is the 1-based rank of the site in the group's run order (`toRun`). It is
@@ -172,7 +182,8 @@ switch span that contains it (spans are recorded while rendering); that site is 
 the package is checked again (≤ 20 rounds; an error outside every switch sends the package to the
 fallback). Only then does `go test -c` run, once; if it still fails, every site of the group falls back. A
 per-file compile + bisect (log₂ n builds per bad file) is the generic route for languages without an
-in-process checker (§6); Go does not need it. Measured: on fzf's sample no switch failed the type check
+in-process checker; Rust maps rustc's JSON diagnostics and bisects only the errors no switch holds (§6.3); Go
+does not need it. Measured: on fzf's sample no switch failed the type check
 (every demotion was decided statically, §12).
 
 ### 5.4 Running and the fallback
@@ -193,7 +204,122 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
   timed binaries, not a build).
 - Results go to `<run>/w<i>/results`; reports are parsed by the same `execute`.
 
-## 6. Other languages (design)
+## 6. Rust (built, opt-in), and the other languages (design)
+
+### 6.1 Mechanism: a rustc wrapper over a sparse copy (`schemata_rust.go`)
+
+Cargo has no overlay. Of the two routes §2 left open, a minimal patched copy of the crate behind a path
+redirect, or a `RUSTC_WRAPPER` substituting the instrumented sources, the engine takes the wrapper:
+
+- **Why not a path redirect.** Cargo would have to build another package in the crate's place: `[patch]` does
+  not replace a workspace member or a path dependency of the same source, and a changed manifest is a write to
+  the project (or a mirror of the workspace, which is what the engine removes). The wrapper works below cargo:
+  cargo resolves, fingerprints and schedules the project as it is, only rustc reads other files.
+- **The copy.** `<run>/tree` is a sparse copy of the root: each dir from the root down to an instrumented
+  file is a real dir holding a symlink to every other entry of the original dir (and a marker file), plus the
+  instrumented file. Nothing else is copied: a few symlinks per level.
+- **The wrapper** (`<run>/rustc-wrapper`, a POSIX `sh` script given as `RUSTC_WRAPPER`;
+  `CODEREFINERY_RUSTC_TREE` and `CODEREFINERY_RUSTC_ROOT` name the copy): a `.rs` argument (a crate root) whose
+  dir is a real dir of the copy (it holds the marker; a dir reached through one of the copy's symlinks does
+  not) is replaced by its copy, with `--remap-path-prefix <copy>=<root>` and then `--remap-path-prefix <the
+  root's dir in the copy>=<that dir as cargo wrote it>` (the last match wins). rustc resolves `mod`, `#[path]`
+  and `include_str!` from the root it is given, so the crate sees the instrumented files and the project's
+  everything else through the symlinks (`#![doc = include_str!("../README.md")]` works); `file!()`, panic
+  locations, `#[track_caller]` and rustc's own diagnostics name the original paths (verified: `file!()` is
+  `src/odd.rs`, a `#[track_caller]` caller inside a switched expression reports its original line, both in
+  `TestSchemataEngineFallsBackLikeTheMirrorsOnRust`). Every other rustc run (dependencies, tests outside the
+  crate's dir, cargo's probes) is passed through.
+- **Cargo never sees the copy.** Its fingerprint of a crate is rustc's dep-info, which names the copy's files:
+  rewriting a copied file (a demotion, a fallback mutant) rebuilds what reads it, and a symlinked file is the
+  project's own, unchanged.
+- The user's own `RUSTC_WRAPPER` (the environment or the call's assignments) is run by ours
+  (`CODEREFINERY_RUSTC_WRAPPER`); a `build.rustc-wrapper` from cargo's config (sccache) is overridden for the
+  run's builds by the environment variable. One target dir, `<run>/target`, holds the instrumented build; a
+  `--target-dir` of the call (it beats `CARGO_TARGET_DIR`) is replaced by it.
+
+### 6.2 Switch insertion (`schemata_rustsrc.go`)
+
+The engine has no Rust type checker, so a switch never names a type: it is an if expression whose branches are
+the textual mutant and the original, each typed by rustc where the original stood:
+
+```
+a + b      if __coderefinery_mutants::on(7) { a - b } else { a + b }
+```
+
+Only one branch runs, so every operand is evaluated once, with the original's moves, borrows and integer
+inference (a literal's type comes from its context in both branches). What is switched:
+
+| site | switched expression |
+|---|---|
+| binary operator | the binary expression; `&&` / `\|\|`: the whole chain of `&&` and `\|\|` around it (the textual mutant regroups it: `&&` binds tighter) |
+| `!`, `-` deleted | the unary expression |
+| `true` / `false` | the literal |
+| `0` / `1` | the binary, unary or cast expression right around it; the index expression it indexes when the element is read as a value (an operand, an argument, an initializer); else the literal alone |
+
+- The mutant branch is the textual mutant of the switched span with no other switch in it (with one mutant
+  active, every other switch is off), on one line, comments dropped; the original branch keeps its newlines
+  and holds the switches nested in it. Every line of the file is kept; the columns of a switch's first line move.
+- Parentheses go only where an if expression needs them (an operand, a receiver, a callee, an indexed value, a
+  statement, a let-else initializer): no `unused_parens` (checked under `#![deny(warnings)]`, editions 2015 to 2024).
+- The switches call a private module appended to the end of the file (lines unchanged), reached through
+  `super::` once per enclosing inline module: an `AtomicUsize` caching `CODEREFINERY_MUTANT`, read once per
+  process; no `unsafe`, nothing newer than Rust 1.43.
+- **Why a literal takes the expression around it.** rustc's deny-by-default lints (`unconditional_panic`,
+  `arithmetic_overflow`) fail the textual mutant's build (`x / 1` becomes `x / 0`; `a[0]` of a one-element
+  array becomes `a[1]`): in the switch's mutant branch they fail the instrumented build at that switch, which is
+  demoted, and its fallback build fails as the textual one does: `<build>` under both engines. A literal
+  switched alone compiles and panics at run time instead: a kill by tests where the mirrors store `<build>`
+  (found by the smoke test). An index expression is switched whole only where it is read: a switched place
+  (`v[0] += 1`, `&mut v[0]`, a `&mut self` method) would act on a copy.
+- **Fallback** (reason in the note): not run-time code (a const or static item, a const fn, a const block, an
+  enum discriminant, an array length in a type or a repeat expression, a const generic argument, an attribute);
+  not an expression (a pattern of a match, let, parameter, for or closure; a tuple field index `p.0`); a macro's
+  tokens (a macro invocation's arguments, a macro_rules body: a macro may do anything with them); a switched
+  expression holding a string literal spanning lines (its mutant branch cannot be one line); code that runs while
+  cargo builds (a build script, a proc-macro crate: one build cannot switch it at run time); a file in no Cargo
+  package or that does not parse.
+
+### 6.3 Compile failures: rustc's diagnostics, demote, bisect
+
+- The build is the call's own command at level 0, building only: `cargo nextest run <the call's args>
+  --no-run --cargo-message-format json` from the module dir, against `<run>/target`, with `TMPDIR=<run>/cargotmp`.
+- Every `compiler-message` at level `error` is mapped by its spans (primary first, then each macro
+  expansion's call site; the remapped file names are relative to the workspace root `cargo metadata --no-deps`
+  gives) and their byte offsets in the copy to the innermost switch holding them: that switch is demoted to the
+  fallback and the build runs again. An error in the helper module demotes its file's switches (a `no_std`
+  crate). rustc stops at type errors before its lints, so a file may take one round per phase (the e2e:
+  `String - &str` in round 1, `k / 0` in round 2, round 3 builds).
+- An error no switch holds (inference across a switch) is bisected over the switches of the files it names
+  (every switch when it names none): the first half switched, the other off, until one is left; log₂ n builds
+  per culprit, and a half whose errors do map demotes those switches at once.
+- At most 20 builds per group (rounds and bisection), then every site falls back; a failed build with no error
+  message sends the group to the fallback too.
+
+### 6.4 Running, and the fallback slots
+
+- A run is the call's own command narrowed as on mirrors (the same `-E 'test(=…)'` filters, the same
+  JUnit report), from the module dir, with `CODEREFINERY_MUTANT=<id>`, against `<run>/target`: cargo finds
+  nothing to rebuild (≈ 0.1 s on the fixtures, serialized on cargo's build-dir lock) and nextest runs the
+  binaries. A test that spawns the crate's binary (`CARGO_BIN_EXE_*`) passes the active mutant on through the env.
+- A fallback site holds a fallback slot (`<run>/fb<i>/`) for its runs: a sparse copy with only its textual
+  mutant, and a target dir of its own (its first run builds the dependencies once). The slot's previous mutant
+  file is rewritten with the original text, not linked back (cargo would keep the mutant's build: the link's
+  modification time is the project file's). One slot, or one per 8 fallback sites up to the workers; a slot
+  runs one mutant at a time. Its timeout grows by factor × the instrumented build's seconds (the canary
+  built nothing).
+- Unlike Go (decision 3), no binary is left out of a mutant's runs: nextest chooses the binaries, and a
+  workspace call's survivor confirmation runs every crate's tests, as on mirrors.
+
+### 6.5 What stays on mirrors
+
+A call that instruments coverage (`instrument-coverage` in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` or
+`CARGO_BUILD_RUSTFLAGS` of the call or the environment, in a `--config` of the call, or `CARGO_LLVM_COV` set):
+its test processes write `.profraw` files into their working dir, the project's package dir (on mirrors, a
+copy's). A call that runs a build made elsewhere (`--archive-file`, `--binaries-metadata`, `--cargo-metadata`,
+`--workspace-remap`, `--target-dir-remap`): there is nothing to instrument. Both run on mirrors with a note.
+`measure`'s own llvm-cov run never reaches the engine: mutant runs are level 0.
+
+### 6.6 Other languages (design)
 
 | | Overlay | Switch | Warm runner | Static / fallback |
 |---|---|---|---|---|
@@ -201,7 +327,6 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 | **JS/TS (Vitest)** | a Vite plugin `transform` hook (enforce `pre`) returning the instrumented code with a source map for the mutated files' real paths; Vite resolves symlinks to real paths, so the workspace relinking of §9.3 disappears | `(globalThis.__cr === 17 ? a - b : a + b)`; JSX deletion `{__cr === 17 ? null : <X/>}` | one Vitest Node-API instance per worker, re-running the selected specs with the active id set in a setup file; `isolate` re-imports modules per test file | module top-level code → `isolate` per file covers it when the file is re-imported; otherwise fallback with a one-mutant transform |
 | **Jest** | a `transform` entry chaining the user's transformer (babel-jest/ts-jest), instrumenting only the mutated files; `getCacheKey` must include the instrumentation digest or Jest's transform cache serves stale code | as Vitest | per-mutant process first; StrykerJS lists no hot reload for Jest [6] | same |
 | **Java** | a `-javaagent` (`ClassFileTransformer`) substituting the instrumented classes, compiled once with `javac` against the test classpath, passed through `argLine` (Maven, keeping `@{argLine}`) or an init script (Gradle); works across reactor modules, so `-pl -am` rebuilds are not needed | `if (Cr.on(17)) … else …` / conditional expressions; the id read into a `static final int` once | a JUnit Platform launcher loop is possible later (PIT's minions [10]); first per-mutant JVM | `static final` compile-time constants are inlined into other classes, `case` labels, annotation values → fallback (Stryker.NET has the same limit [7]) |
-| **Rust** | no overlay in cargo: a copy of **one crate's `src/`** (instrumented) and a `RUSTC_WRAPPER` that swaps that crate's root file for the copy; one shared `CARGO_TARGET_DIR` for the schemata build instead of one per worker | `if __cr::on(17) { a - b } else { a + b }`; trait-dependent ops may not compile → rustc `--error-format=json` spans → demote → rebuild | none: `cargo test --no-run` binaries (or `nextest` archive) run per mutant with the env var, like Go | `const`/`static`, match patterns, array lengths, const generics, macro bodies → fallback with one-mutant copy in the same `src` copy |
 | Clojure, opaque commands | keep the mirrors | | | |
 
 ## 7. Process model, parallelism, state leakage
@@ -247,9 +372,11 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 
 - **One dir per run, for both engines** (`rundir.go`): `.coderefinery/work/mutants/r<pid>-<hex start>/`, made
   as `.r<…>`, locked (exclusive `flock` on `lock`, held for the run's life), then renamed, so a concurrent
-  reaper never sees it unlocked. It holds `sessions` (below) and, for the schemata engine, `overlay.json`,
-  `src/<k>/` (instrumented files), `bin/<batch>/` (test binaries), `gotmp/` (go's `$WORK`), `w<i>/`
-  (fallback overlay, results). Mirrors keep their workers in `.coderefinery/work/workers/`. The worker
+  reaper never sees it unlocked. It holds `sessions` (below) and, for the schemata engine on Go,
+  `overlay.json`, `src/<k>/` (instrumented files), `bin/<batch>/` (test binaries), `gotmp/` (go's `$WORK`),
+  `w<i>/` (fallback overlay, results); on Rust, `rustc-wrapper`, `tree/` (the sparse copy), `target/` (the
+  instrumented build), `cargotmp/` (the builds' TMPDIR), `build/` (the build's nextest config), `fb<i>/`
+  (a fallback slot's copy and target dir), `w<i>/` (results). The target dirs go with the run dir. Mirrors keep their workers in `.coderefinery/work/workers/`. The worker
   TMPDIRs are the one exception (system temp, design-cli §3.7: a test's temp project inside the repo would sit
   in the user's git repository); their names derive from the worker paths, so the run dir alone says what to
   remove (decision 4).
@@ -277,8 +404,8 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 1. **Go**: built, opt-in (`mutants.engine: "schemata"`), go test calls without coverage flags; `-exec` calls
    fall back per site. Default-on after one release and the same-verdicts runs on the benchmark repos;
    `mutants.engine: "mirrors"` remains as the escape hatch.
-2. **Rust**: the largest disk win (one target dir instead of one per worker); `RUSTC_WRAPPER` + crate `src`
-   copy, binaries run per mutant.
+2. **Rust**: built, opt-in (§6), cargo test and cargo nextest calls; one target dir instead of one per
+   worker, a `RUSTC_WRAPPER` over a sparse copy, the call's own nextest run per mutant. Default-on with Go.
 3. **Vitest**, then **Jest** (transform-cache key), per-mutant processes first, warm instance second.
 4. **Python**: import hook first with a process per mutant, fork-per-mutant warm runner second.
 5. **Java**: agent, per-mutant JVM.
@@ -292,6 +419,13 @@ in-process checker (§6); Go does not need it. Measured: on fzf's sample no swit
 - **Toolchain skew**: coderefinery's `go/types` cannot read export data from a newer go → whole packages fall
   back (correct, slower); ship releases built with the newest go.
 - **Tests that write the tree** race across workers (§7).
+- **Rust: the if expression is not the expression.** Temporaries of a branch's tail expression are dropped at
+  the end of the branch block (edition 2024: before its locals), not of the enclosing statement: a lock guard
+  taken inside a switched expression is released earlier than in the original. rustc's const propagation lints
+  see a literal switched alone as a run-time value: `let d = 0; x / d` as a mutant of `let d = 1` fails the
+  textual build (`unconditional_panic` through the local) but panics at run time under the switch (a kill by
+  tests where mirrors store `<build>`; literals next to their operator are covered, §6.2). Not seen on the
+  fixtures or the ripgrep sample.
 - **Timeouts**: binaries are faster than `go test`, so the canary-derived timeout is tighter; `confirmTimeouts`
   still re-runs every `<timeout>` kill with the raised timeout.
 - **Overhead in the off state**: every switched expression is a call; Go inlines the small generic helpers,
@@ -373,6 +507,54 @@ sys of measure and its children; peak disk as above.
 Every schemata call: every site switched, one build of test binaries, no fallback. After each engine's three
 calls: no `work/mutants`, no `work/workers`, nothing in the TMPDIR, a clean `git status`, no process left.
 
+### Rust (2026-11-16, the built engine vs mirrors)
+
+Same machine, rustc and cargo 1.99.1, cargo-nextest 0.9.151, `--max-workers` default (10); load average 14–72
+(other agents). Each project is an APFS clone under the worktree's `.local/tmp` (fixtures: a git copy; ripgrep:
+the bench repo at 91f5d22 without its `target/` and `.coderefinery/`), a dedicated TMPDIR per run. Each call
+first stores its layers (results, coverage, footprints with `--per-test`) with the same command, then the timed
+call `measure --mutants=all --set mutants.engine=<engine>` carries those and runs only the mutants. CPU is
+`time -p`'s user + sys; peak disk the max of `du` of `.coderefinery/work` (mirrors' workers and their target
+dirs, the run dir with its target dirs) plus the TMPDIR, sampled every 0.2 s (ripgrep: 1 s). Cargo builds:
+cargo processes that compiled at least one crate, counted by a logging `RUSTC_WRAPPER` (under schemata the
+user's wrapper, run by the engine's).
+
+| call (sites run / total) | engine | wall | CPU user+sys | peak disk | cargo builds (rustc runs) |
+|---|---|---|---|---|---|
+| rust-footprints `cargo nextest run --workspace`, `--per-test` (6 / 6) | mirrors | 9.33 s | 11.7 s | 14.5 MB | 17 (51) |
+| | schemata | 3.65 s | 4.9 s | 2.5 MB | 1 (3) |
+| monorepo-rust `core_lib` unit (4 / 8) | mirrors | 6.84 s | 6.4 s | 8.8 MB | 11 (33) |
+| | schemata | 3.57 s | 3.6 s | 2.3 MB | 1 (3) |
+| monorepo-rust `app` unit, `-E 'binary(price)'` (9 / 12) | mirrors | 9.12 s | 20.7 s | 30.2 MB | 26 (121) |
+| | schemata | 3.26 s | 6.6 s | 3.5 MB | 1 (5) |
+| monorepo-rust `app` integration, `-E 'binary(checkout)'` (8 / 12) | mirrors | 8.87 s | 18.0 s | 26.8 MB | 23 (106) |
+| | schemata | 2.04 s | 5.4 s | 3.5 MB | 1 (5) |
+| ripgrep `crates/globset/src/glob.rs` (117 / 121), `--project crates/globset`, `--per-test`, `NEXTEST_TEST_THREADS=1 cargo nextest run -p globset` | mirrors | 174.9 s | 790.3 s | 1017 MB | 223 (586) |
+| | schemata | 70.3 s | 264.8 s | 195 MB | 28 (82): 2 instrumented + 26 fallback runs |
+
+Every fixture call: every site switched, one build, no fallback. ripgrep: 102 sites switched, 15 by fallback
+(12 tuple field index, 2 macro argument, 1 the switch does not compile: `tokens[0] == Token::RecursivePrefix`,
+the index switched whole moves a non-Copy element out of the slice, E0508; demoted in round 2) in one fallback
+slot. The schemata peak is two target dirs (the instrumented build and the fallback slot's); mirrors' is ten.
+
+**Verdict parity.** Every site's outcome, sentinel, narrowing and killers are identical under both engines on
+every call: rust-footprints and the three monorepo-rust README calls (`TestSchemataEngineJudgesLikeTheMirrorsOnRust`,
+with `core_lib/src/lib.rs:16 * -> /`, `to_cents`, killed only by app's unit suite and uncovered by core_lib's),
+the fallback test crate (`TestSchemataEngineFallsBackLikeTheMirrorsOnRust`: a pattern, a tuple field, a switch
+of `String + &str` and one of `k / 1` that rustc rejects, both `<build>` under both engines), and all 121 sites
+of the ripgrep sample (99 killed, 18 survived, 4 uncovered; the two `<build>` kills are `self.0` → `self.1`
+tuple fields). No verdict differs.
+
+**Leftovers** (ripgrep sample, interrupted 20 s into the mutant runs; dedicated TMPDIR):
+
+| | normal end | SIGINT | kill -9 | the next run after kill -9 |
+|---|---|---|---|---|
+| mirrors | nothing | nothing (exit 130) | 1 run dir, 10 mirrors with their target dirs (575 MB), 10 empty worker temps, 28 processes left running | note `reaped 1 mutants run dir(s) a run that died left, killing 36 process(es) it left running`; nothing left |
+| schemata | nothing | nothing (exit 130) | 1 run dir (119 MB: copy and target dirs), 10 empty worker temps, 4 processes left running | note `reaped 1 mutants run dir(s) a run that died left, killing 5 process(es) it left running`; nothing left |
+
+After every normal run: no `work/mutants`, no `work/workers`, an empty TMPDIR, a clean `git status`, no process
+left (`.coderefinery/work/raw` is measure's raw-report dir, as for Go).
+
 ### Expected gains
 
 - **Time**: a switched mutant costs one exec of the already-built binaries instead of a compile of the
@@ -390,6 +572,11 @@ calls: no `work/mutants`, no `work/workers`, nothing in the TMPDIR, a clean `git
   no `replace`, verified), and concurrent runs in one checkout no longer clear each other's workers.
 - The relative gain grows with build cost (large packages, many dependents, Rust's `target/`) and shrinks
   with test cost (a suite whose tests dominate gains only the build share).
+- **Rust, measured**: 2.5× wall and 3× CPU on the ripgrep sample, 5.2× less peak disk (two target dirs instead
+  of ten), 223 cargo builds down to 28; 1.9–4.3× wall, 1.8–3.3× CPU and 3.8–8.6× disk on the fixtures. What is
+  left on ripgrep is the tests (one thread, a survivor's confirmation runs the whole globset suite), the
+  fallback slot's builds (26, one at a time), and cargo's no-op check on every run (≈ 0.1 s, serialized on the
+  target dir's lock).
 
 ## 13. Decisions (2026-11-16: every recommended default accepted)
 
@@ -416,8 +603,8 @@ calls: no `work/mutants`, no `work/workers`, nothing in the TMPDIR, a clean `git
 8. **Compile failures**: compile once, map each diagnostic's position to the innermost switch span, demote
    that site, repeat; bisect only what cannot be mapped. Go maps the in-process type check's positions (§5.3);
    an error outside every switch sends the package to the per-mutant fallback, and a `go test -c` that fails
-   after a clean type check sends the group to it (neither happened on the fixtures or fzf). Bisection is for
-   the languages whose diagnostics carry no position the engine can map (§6).
+   after a clean type check sends the group to it (neither happened on the fixtures or fzf). Rust maps rustc's
+   JSON diagnostics by byte offset in the instrumented copy (§6.3); bisection is for an error no switch holds.
 
 ## 14. What the spike learned the hard way
 
@@ -432,6 +619,22 @@ calls: no `work/mutants`, no `work/workers`, nothing in the TMPDIR, a clean `git
 - test2json is no longer a file in `GOTOOLDIR` (go 1.24+): `go tool -n test2json`.
 - Under fzf's `unsafe` code a mutant's crash point depends on the binary's memory layout, so the killer set
   of such a mutant is not reproducible by either engine.
+
+### What the Rust engine learned the hard way
+
+- A switch whose mutant branch holds a literal must keep the literal next to what rustc checks with it:
+  `x / 0` and a constant out-of-bounds array index fail the textual mutant's build (deny-by-default lints), so a
+  literal switched alone made `<build>` kills into kills by tests (the smoke test caught `arr[0]` → `arr[1]`).
+  Switched with its operator or its index expression, the lint fires in the instrumented build at that switch,
+  which falls back and fails its build as the textual mutant does.
+- An index expression switched whole is a copy: only where its element is read; and a comparison reads by
+  reference, so a non-Copy element there does not compile and falls back (ripgrep's one demotion).
+- rustc reports type errors and stops before its lints: demotion takes a round per phase.
+- Cargo's freshness follows rustc's dep-info, which names the sparse copy's files: a fallback slot that linked
+  its previous mutant's file back to the original would keep the mutant compiled (the link's modification time
+  is the original's); the slot rewrites it.
+- `cargo generate-lockfile` (or the first build) writes `Cargo.lock`, an input of the call: a benchmark that
+  stores the layers first must have it before, or the timed call re-runs them.
 
 ## References
 
