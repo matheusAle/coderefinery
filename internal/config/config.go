@@ -29,6 +29,9 @@ type Config struct {
 	Gates      Gates      `json:"gates"`
 	Store      Store      `json:"store"`
 	Work       Work       `json:"work"`
+	// Projects are per-project overrides, keyed by the project's dir
+	// (relative to the root, "." the root): only mutants.engine for now.
+	Projects map[string]Project `json:"projects"`
 }
 
 // Thresholds: CRAP offends at ≥ Crap; a dup or JSX pair at ≥ its score.
@@ -85,6 +88,12 @@ type Mutants struct {
 	// AttributionOwnProjectFirst (skip unchanged sites of another project
 	// that project's own suites kill in the baseline).
 	Attribution string `json:"attribution"`
+	// Engine is how mutants run (docs/design-mutants-engine.md):
+	// EngineMirrors (a copy of the project per worker, every language) or
+	// EngineSchemata (go test calls: every mutant compiled into one build
+	// behind a switch, no copy; any other call, or one with a coverage
+	// flag, still runs on mirrors).
+	Engine string `json:"engine"`
 }
 
 // mutants.attribution values.
@@ -92,6 +101,32 @@ const (
 	AttributionComplete        = "complete"
 	AttributionOwnProjectFirst = "own-project-first"
 )
+
+// mutants.engine values.
+const (
+	EngineMirrors  = "mirrors"
+	EngineSchemata = "schemata"
+)
+
+// Project is one project's overrides (projects.<dir>).
+type Project struct {
+	Mutants ProjectMutants `json:"mutants"`
+}
+
+// ProjectMutants are the mutants keys a project may override; "" = the
+// top level's.
+type ProjectMutants struct {
+	Engine string `json:"engine"`
+}
+
+// MutantsEngine is the mutants engine of the project at dir:
+// projects.<dir>.mutants.engine, else mutants.engine.
+func (c Config) MutantsEngine(dir string) string {
+	if e := c.Projects[dir].Mutants.Engine; e != "" {
+		return e
+	}
+	return c.Mutants.Engine
+}
 
 // Measure: extra root input files of every suite's input hash.
 type Measure struct {
@@ -138,7 +173,7 @@ func Default() Config {
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: AttributionComplete},
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: AttributionComplete, Engine: EngineMirrors},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
@@ -350,6 +385,7 @@ func (c *Config) Set(kv string) error {
 var freeForm = map[string]map[string]bool{
 	"gates.projects":          projectFields,
 	"gates.projects.*.suites": gateFields,
+	"projects":                {"mutants": true},
 }
 
 // walk finds the object holding key's last part in tree, creating
@@ -450,6 +486,13 @@ func (c Config) Validate() error {
 	if a := c.Mutants.Attribution; a != AttributionComplete && a != AttributionOwnProjectFirst {
 		bad(`mutants.attribution must be %q or %q, got %q`, AttributionComplete, AttributionOwnProjectFirst, a)
 	}
+	engine("mutants.engine", c.Mutants.Engine, false, bad)
+	for dir, p := range c.Projects {
+		if !IsProjectDir(dir) {
+			bad("projects: %q must be a clean dir relative to the root", dir)
+		}
+		engine("projects."+dir+".mutants.engine", p.Mutants.Engine, true, bad)
+	}
 	if strings.TrimSpace(c.Store.Path) == "" {
 		bad("store.path must not be empty")
 	}
@@ -463,6 +506,14 @@ func (c Config) Validate() error {
 	}
 	sort.Strings(errs)
 	return errors.New(strings.Join(errs, "; "))
+}
+
+// engine checks a mutants.engine value; unset is allowed below the top
+// level (the top level's applies).
+func engine(key, v string, unset bool, bad func(string, ...any)) {
+	if v != EngineMirrors && v != EngineSchemata && (!unset || v != "") {
+		bad(`%s must be %q or %q, got %q`, key, EngineMirrors, EngineSchemata, v)
+	}
 }
 
 // Limits is the React metric limits by key (the --max-<key> flags of

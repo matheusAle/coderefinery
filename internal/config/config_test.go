@@ -23,7 +23,7 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 		t.Fatalf("gates/store = %+v %+v", c.Gates.Findings, c.Store)
 	}
 	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
-		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: "complete"}) {
+		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: "complete", Engine: "mirrors"}) {
 		t.Fatalf("refine/mutants/gates = %+v %+v %+v", c.Refine, c.Mutants, c.Gates.Require)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {
@@ -102,6 +102,11 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{"thresholds": {"dry": 1.5, "crap": 0}}`, nil, "config: thresholds.crap must be > 0, got 0; thresholds.dry must be in (0, 1], got 1.5"},
 		{`{"measure": {"test-command": {".": "make test"}}}`, nil,
 			"config.json: measure.test-command was removed: pass the test command after -- (coderefinery measure --suite NAME -- <command>)"},
+		{`{}`, []string{"mutants.engine=warp"}, `config: mutants.engine must be "mirrors" or "schemata", got "warp"`},
+		{`{"mutants": {"engine": ""}}`, nil, `config: mutants.engine must be "mirrors" or "schemata", got ""`},
+		{`{}`, []string{"projects.svc.mutants.engine=fast"}, `config: projects.svc.mutants.engine must be "mirrors" or "schemata", got "fast"`},
+		{`{"projects": {"../up": {"mutants": {"engine": "mirrors"}}}}`, nil, `config: projects: "../up" must be a clean dir relative to the root`},
+		{`{}`, []string{"projects.svc.mutants.engin=mirrors"}, `--set projects.svc.mutants.engin=mirrors: unknown key "engin"`},
 		{`{}`, []string{"measure.test-command.svc=make test"},
 			"--set measure.test-command.svc=make test: measure.test-command was removed: pass the test command after --"},
 	}
@@ -116,6 +121,32 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		if !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s %v:\n got %q\nwant %q", c.file, c.sets, got, c.want)
 		}
+	}
+}
+
+// mutants.engine picks the engine for every project; a project's
+// projects.<dir>.mutants.engine beats it, and a project without one keeps
+// the top level's.
+func TestMutantsEngineIsTopLevelUnlessTheProjectOverridesIt(t *testing.T) {
+	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"),
+		`{"mutants": {"engine": "schemata"}, "projects": {"apps/web": {"mutants": {"engine": "mirrors"}}}}`)
+	c, err := Load(path, true, []string{"projects.svc/api.v2.mutants.engine=mirrors", "projects...mutants.engine=schemata"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, dir := range []string{".", "apps/web", "svc/api.v2", "lib"} {
+		got[dir] = c.MutantsEngine(dir)
+	}
+	want := map[string]string{".": "schemata", "apps/web": "mirrors", "svc/api.v2": "mirrors", "lib": "schemata"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("engines = %v, want %v", got, want)
+	}
+	if len(c.Projects) != 3 || c.Projects["lib"].Mutants.Engine != "" {
+		t.Fatalf("projects = %+v", c.Projects)
+	}
+	if d := Default(); d.MutantsEngine("apps/web") != EngineMirrors || d.Projects != nil {
+		t.Fatalf("default engine %q, projects %v", d.MutantsEngine("apps/web"), d.Projects)
 	}
 }
 
