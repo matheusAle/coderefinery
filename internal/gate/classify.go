@@ -15,6 +15,7 @@ package gate
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"slices"
 	"sort"
 	"strings"
@@ -651,7 +652,7 @@ func totals(in Input) []Total {
 		return &v
 	}
 	if b, h := score(in.Base), score(in.Head); b != nil || h != nil {
-		out = append(out, Total{Name: "score", Label: "mutation score %", Before: b, After: h})
+		out = append(out, Total{Name: store.TotalMutationScore, Label: "mutation score % (killed / all sites)", Before: b, After: h})
 	}
 	return out
 }

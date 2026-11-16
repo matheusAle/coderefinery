@@ -1,7 +1,7 @@
 package main
 
 // End to end: history is written only by `measure --record` (design-monorepo
-// §11.4, decision 15): one schema 2 line per (commit, project, suite).
+// §11.4, decision 15): one schema 3 line per (commit, project, suite).
 // measure without --record, assay, refine and decide write none.
 
 import (
@@ -96,7 +96,7 @@ func TestRecordWritesOneLinePerSuite(t *testing.T) {
 	var keys []string
 	for _, l := range lines {
 		keys = append(keys, l.Project+" "+l.Suite)
-		eqCall(t, l.Suite+": schema 2, event record, this commit", []any{l.Schema, l.Event, l.Commit}, []any{2, "record", head})
+		eqCall(t, l.Suite+": schema 3, event record, this commit", []any{l.Schema, l.Event, l.Commit}, []any{3, "record", head})
 	}
 	eqCall(t, "in call order", keys, []string{"packages/core unit", "apps/web unit", "apps/web dom"})
 	eqCall(t, "the suite's kind", []string{lines[0].Kind, lines[2].Kind}, []string{"", "integration"})

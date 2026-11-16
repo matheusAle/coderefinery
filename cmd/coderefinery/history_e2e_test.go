@@ -95,7 +95,7 @@ func TestEveryRecordAppendsAHistoryLineAndHistoryFoldsThem(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 	l := lines[0]
-	if l.Schema != 2 || l.Event != "record" || l.Commit != head || l.Branch != branch || l.Tool != "v0.0.0-test" || l.Project != "." ||
+	if l.Schema != 3 || l.Event != "record" || l.Commit != head || l.Branch != branch || l.Tool != "v0.0.0-test" || l.Project != "." ||
 		l.Suite != "test" || !reflect.DeepEqual(l.Layers, []string{"coverage", "results"}) {
 		t.Errorf("line = %+v", l)
 	}
@@ -200,7 +200,7 @@ func TestHistoryHelpMetricsAreRecorded(t *testing.T) {
 		t.Skip("go not installed")
 	}
 	metrics := helpMetrics(t)
-	eqCall(t, "the help's examples", metrics, []string{"crap_over", "dup_pairs", "score", "survived", "zero_kill", "shadowed", "tests", "suite_s"})
+	eqCall(t, "the help's examples", metrics, []string{"crap_over", "dup_pairs", "mutation_score", "survived", "zero_kill", "shadowed", "tests", "suite_s"})
 	root := copyFixture(t, "go-tests")
 	gitRoot(t, root)
 	call := []string{"--suite", "test", "--mutants", "--", "go", "test", "./..."}

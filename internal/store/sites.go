@@ -37,6 +37,52 @@ type Current struct {
 	covered map[string]map[int64]bool  // path -> versions its coverage rows name
 	mutated map[string]map[int64]bool  // path -> versions its mutants' functions name
 	forms   map[string]map[string]bool // path -> "ns form digest" of every function of those versions
+	deleted map[string]bool            // carried paths the tree no longer holds
+	renames map[string]string          // carried path -> the tree's path
+}
+
+// Follow tells c how the tree moved from the one a carried run measured
+// (the change set against the baseline): the base paths it deleted and the
+// base paths it renamed (to their head paths).
+func (c *Current) Follow(deleted map[string]bool, renames map[string]string) {
+	c.deleted, c.renames = deleted, renames
+}
+
+// Head is path, a file of a carried run, in the snapshot's tree: ok is
+// false when the tree no longer holds it (deleted), else it is the path
+// the tree gives the file (a renamed file's new path).
+func (c *Current) Head(path string) (string, bool) {
+	if to, ok := c.renames[path]; ok {
+		return to, true
+	}
+	return path, !c.deleted[path]
+}
+
+// Site is a mutant's function as the snapshot's tree holds it: ok is false
+// when it is no site of the tree (its file is gone, or Mutant says so).
+// carried says the function belongs to a carried run, whose file may have
+// moved since (Head).
+func (c *Current) Site(carried bool, f Func) (Func, bool) {
+	if carried {
+		path, ok := c.Head(f.Path)
+		if !ok {
+			return f, false
+		}
+		f.Path = path
+	}
+	return f, c.Mutant(f)
+}
+
+// Covered is the tree's path of a coverage row of a run (path at version
+// fv) and whether the row describes the tree (Coverage, after Head).
+func (c *Current) Covered(carried bool, path string, fv int64) (string, bool) {
+	if carried {
+		var ok bool
+		if path, ok = c.Head(path); !ok {
+			return path, false
+		}
+	}
+	return path, c.Coverage(path, fv)
 }
 
 // CurrentVersions reads Current from a snapshot's runs (as Runs lists
@@ -119,3 +165,6 @@ func (c *Current) Mutant(f Func) bool {
 // Own reports whether f's version is one the snapshot's own runs mutated
 // (its lines and bytes are the tree's).
 func (c *Current) Own(f Func) bool { return c.mutated[f.Path][f.FileVersion] }
+
+// MutatedFile reports whether a snapshot's own run mutated path.
+func (c *Current) MutatedFile(path string) bool { return c.mutated[path] != nil }

@@ -20,17 +20,18 @@ const historyUsage = `Usage: coderefinery history [--limit N] [--metric NAME] [-
 How the project evolved: "measure --record" appends one line per (commit, project, suite)
 to .coderefinery/history/<YYYY-MM>.jsonl (commit, tree, branch, tool version, measured
 layers, the suite's metrics, the repository's totals). Nothing else records. history folds them into one row per snapshot (commit and tree), newest
-first: CRAP offenders, duplicate pairs, mutation score, survivors, zero-kill and
+first: CRAP offenders, duplicate pairs, mutation score (killed / all sites; kill_rate, killed / covered, is a suite's), survivors, zero-kill and
 shadowed tests, tests, suite seconds; then the trend from the oldest row shown to
 the newest. The files are the record (commit them; merge=union); the store indexes them.
 
 Flags:
   --limit N          print at most N snapshots (default 20; 0 = all)
   --metric NAME      print one total per snapshot with its change, e.g. crap_over,
-                     dup_pairs, score, survived, zero_kill, shadowed, tests, suite_s
+                     dup_pairs, mutation_score, survived, zero_kill, shadowed, tests, suite_s
   --since DATE       only lines on or after DATE (YYYY-MM-DD, UTC)
   --suite P/S        one suite's own numbers (project dir, slash, suite name: apps/web/dom;
-                     a root project is just the suite name); schema 1 lines drop out
+                     a root project is just the suite name) with its kill_rate; schema 1
+                     lines drop out
   --json             {"sections": {"history": {"rows": [...], "lines": [...]}}}: the
                      folded rows and the lines they fold, newest first
 `
