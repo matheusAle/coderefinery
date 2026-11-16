@@ -109,6 +109,10 @@ var (
 	Work    = WorkDir{WorkDirName}              // everything: collector files, raw reports
 	Workers = WorkDir{WorkDirName + "/workers"} // mutation workers, removed when a run ends
 	Raw     = WorkDir{WorkDirName + "/raw"}     // --keep-raw tool reports
+	// MutantRuns holds one dir per running mutants run (the schemata engine,
+	// internal/mutate schemata.go): removed when the run ends, and by the
+	// next run when its owner died (ClearWorkEntry).
+	MutantRuns = WorkDir{WorkDirName + "/mutants"}
 )
 
 // ClearWork removes one scratch directory of the project at root and
@@ -123,11 +127,29 @@ func ClearWork(root string, d WorkDir) error {
 	if d.rel == "" {
 		return errors.New("store: ClearWork needs store.Work, store.Workers or store.Raw")
 	}
+	return clearWorkPath(root, d.rel)
+}
+
+// ClearWorkEntry removes one entry of a scratch directory, by name: a
+// single path element read from a listing of that directory, never a path
+// (no separator, not . or ..). The checks are ClearWork's.
+func ClearWorkEntry(root string, d WorkDir, name string) error {
+	if d.rel == "" {
+		return errors.New("store: ClearWorkEntry needs a store.WorkDir")
+	}
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("store: %q is not one entry", name)
+	}
+	return clearWorkPath(root, d.rel+"/"+name)
+}
+
+// clearWorkPath removes <root>/.coderefinery/<rel> after ClearWork's checks.
+func clearWorkPath(root, relPath string) error {
 	if !filepath.IsAbs(root) {
 		return fmt.Errorf("store: ClearWork root %q is not absolute", root)
 	}
 	base := Dir(filepath.Clean(root))
-	target := filepath.Join(base, filepath.FromSlash(d.rel))
+	target := filepath.Join(base, filepath.FromSlash(relPath))
 	rel, err := filepath.Rel(base, target)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("store: %s is not inside %s", target, base)
