@@ -77,6 +77,12 @@ type Baseline struct {
 	Snapshot  int64  `json:"snapshot,omitempty"`
 }
 
+// KillRateGate is the name of the gate rows that judge the kill rate
+// (killed / (killed + survived)), the rules config writes under
+// gates.mutation. The mutation score (killed / every site) is another
+// number: a total of the ratchet, never a rule.
+const KillRateGate = "kill-rate"
+
 // Metric statuses.
 const (
 	Pass      = "pass"
@@ -86,7 +92,7 @@ const (
 
 // Metric is one rule of a metric gate.
 type Metric struct {
-	Gate   string   `json:"gate"` // coverage, mutation, crap, duplication
+	Gate   string   `json:"gate"` // coverage, kill-rate, crap, duplication
 	Rule   string   `json:"rule"` // no-drop, min, max, changed-lines
 	Before *float64 `json:"before"`
 	After  *float64 `json:"after"`
@@ -306,7 +312,7 @@ func (j *judgement) call() report.Call { return report.Call{Project: j.o.Project
 // ratchet classifies the findings of the project's files and the suite's
 // tests (Lenient: a section the baseline did not judge is first-judged).
 func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
-	head, err := ReadSide(ctx, j.s, j.head)
+	head, err := ReadSide(ctx, j.s, j.head, j.changes)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +321,7 @@ func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
 	case j.base == nil:
 		base.NotJudged = notJudged("no baseline snapshot in the store (store cache missing)", GateSections...)
 	default:
-		if base, err = ReadSide(ctx, j.s, *j.base); err != nil {
+		if base, err = ReadSide(ctx, j.s, *j.base, nil); err != nil {
 			return nil, err
 		}
 		if !j.assayed {
@@ -409,22 +415,63 @@ func (j *judgement) inScope(f findings.Finding, tests map[string]bool) bool {
 	return false
 }
 
-// readSpans reads the head span of every mutated function of the view.
+// readSpans reads the head span of every mutated function of the view: a
+// function of a run of the call's tree has its lines, and a carried run's
+// has its lines where its file is not one the tree's own runs mutated (the
+// forms that did not change are those runs' own functions), mapped through
+// the change set when the file changed since (store.Current, the rule of
+// the union's sites).
 func (j *judgement) readSpans(ctx context.Context) error {
 	j.spans = map[string]span{}
-	for _, r := range j.headRuns {
-		if r.Key.Layer != store.Mutants {
-			continue
-		}
-		funcs, err := j.s.MutantFuncs(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		for _, f := range funcs {
-			j.spans[findings.Ref(f.Path, f.Namespace, f.Form)] = span{f.Path, f.StartLine, f.EndLine}
+	cur, err := currentTree(ctx, j.s, j.headRuns, j.changes)
+	if err != nil {
+		return err
+	}
+	for _, carried := range []bool{false, true} {
+		for _, r := range j.headRuns {
+			if r.Key.Layer != store.Mutants || r.Carried != carried {
+				continue
+			}
+			funcs, err := j.s.MutantFuncs(ctx, r.ID)
+			if err != nil {
+				return err
+			}
+			for _, f := range funcs {
+				sp, ok := j.headSpan(cur, carried, f)
+				ref := findings.Ref(sp.file, f.Namespace, f.Form)
+				if _, have := j.spans[ref]; ok && !have {
+					j.spans[ref] = sp
+				}
+			}
 		}
 	}
 	return nil
+}
+
+// headSpan is f's span in the tree; ok is false for a carried function
+// the tree does not hold at those lines (its file deleted, mutated by the
+// own runs at another version, or its lines deleted).
+func (j *judgement) headSpan(cur *store.Current, carried bool, f store.Func) (span, bool) {
+	sp := span{f.Path, f.StartLine, f.EndLine}
+	if !carried {
+		return sp, true
+	}
+	path, ok := cur.Head(f.Path)
+	if !ok {
+		return sp, false
+	}
+	sp.file = path
+	if cur.MutatedFile(path) {
+		return sp, cur.Own(store.Func{Path: path, FileVersion: f.FileVersion})
+	}
+	ch := j.changes.Changed(path)
+	if ch == nil {
+		return sp, true
+	}
+	lo, _, okLo := ch.MapSpan(f.StartLine)
+	_, hi, okHi := ch.MapSpan(f.EndLine)
+	sp.lo, sp.hi = lo, hi
+	return sp, okLo && okHi
 }
 
 // deferSurvivor is Input.Defer: a new survivor whose function another
@@ -554,7 +601,7 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 	pct := []struct {
 		gate, key, layer string
 		rule             config.MetricGate
-	}{{"coverage", history.MetricCoverage, string(store.Coverage), g.Coverage}, {"mutation", store.TotalScore, string(store.Mutants), g.Mutation}}
+	}{{"coverage", history.MetricCoverage, string(store.Coverage), g.Coverage}, {KillRateGate, store.TotalKillRate, string(store.Mutants), g.Mutation}}
 	for _, m := range pct {
 		a, hasA := after[m.key]
 		b, hasB := before[m.key]

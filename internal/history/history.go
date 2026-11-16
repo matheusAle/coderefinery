@@ -175,8 +175,8 @@ func judgedKinds(judged map[findings.Layer]bool, notJudged []store.NotJudged) ma
 // (design-monorepo §11.3, §11.4), and the layers its own runs hold.
 //   - coverage: line coverage % of the project's files by the suite's
 //     coverage run (executable lines as the tool reports them);
-//   - score: killed / (killed + survived) % of the suite's mutants run (every
-//     project's sites it ran), with the counts of each outcome;
+//   - kill_rate: killed / (killed + survived) % of the suite's mutants run
+//     (every project's sites it ran), with the counts of each outcome;
 //   - crap_over, dup_pairs: CRAP and duplicate findings over their
 //     threshold in the project's files (absent unless assayed: assay
 //     judged the snapshot);
@@ -290,9 +290,10 @@ const (
 
 func round1(v float64) float64 { return math.Round(10*v) / 10 }
 
-// numbers is a's numbers; own scores the mutants as the per-call gate
-// does (killed / (killed + survived)), else as the repository's totals
-// (killed / every mutant).
+// numbers is a's numbers; own is the kill rate of the mutants as the
+// per-call gate judges it (killed / (killed + survived)), else the
+// mutation score as the repository's totals have it (killed / every
+// mutant).
 func (a *acc) numbers(own bool) map[string]float64 {
 	out := map[string]float64{}
 	if a.ranTests {
@@ -305,9 +306,9 @@ func (a *acc) numbers(own bool) map[string]float64 {
 	}
 	if judged := a.killed + a.survived; a.ranMutants && a.mutants > 0 && (!own || judged > 0) {
 		if own {
-			out[store.TotalScore] = round1(100 * float64(a.killed) / float64(judged))
+			out[store.TotalKillRate] = round1(100 * float64(a.killed) / float64(judged))
 		} else {
-			out[store.TotalScore] = round1(100 * float64(a.killed) / float64(a.mutants))
+			out[store.TotalMutationScore] = round1(100 * float64(a.killed) / float64(a.mutants))
 		}
 		out[store.TotalMutants] = float64(a.mutants)
 		out[store.TotalKilled] = float64(a.killed)

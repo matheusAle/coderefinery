@@ -7,6 +7,7 @@ package gate
 
 import (
 	"fmt"
+	"github.com/matheusAle/coderefinery/internal/store"
 	"io"
 	"strings"
 
@@ -25,7 +26,7 @@ func (o *Outcome) WriteTables(w io.Writer, verbose bool) {
 		tb.Columns[1].Right = true
 		for _, t := range o.Totals {
 			places := 0
-			if t.Name == "score" {
+			if t.Name == store.TotalMutationScore {
 				places = 1
 			}
 			tb.Add("  "+t.Label, report.Opt(t.Before, places)+" → "+report.Opt(t.After, places), delta(t))
@@ -137,7 +138,7 @@ func delta(t Total) string {
 		return ""
 	}
 	d := *t.After - *t.Before
-	if t.Name == "score" {
+	if t.Name == store.TotalMutationScore {
 		return fmt.Sprintf("(%+.1f)", d)
 	}
 	return fmt.Sprintf("(%+.0f)", d)
@@ -309,7 +310,7 @@ func ratchetWord(o *Outcome) string {
 
 // value is a rule's numbers: "81.2 % → 79.9 %", "6/8 75.0 %", "3 → 4".
 func (m Metric) value() string {
-	pctGate := m.Gate == "coverage" || m.Gate == "mutation"
+	pctGate := m.Gate == "coverage" || m.Gate == KillRateGate
 	num := func(v *float64) string {
 		if v == nil {
 			return "-"
@@ -334,7 +335,7 @@ func (m Metric) value() string {
 // rule is "no-drop (tolerance 0.5)", "min 60 %", "max 3", "changed-lines 80 %".
 func (m Metric) rule() string {
 	unit := ""
-	if m.Gate == "coverage" || m.Gate == "mutation" {
+	if m.Gate == "coverage" || m.Gate == KillRateGate {
 		unit = " %"
 	}
 	if m.Rule == "no-drop" {

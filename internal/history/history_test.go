@@ -68,18 +68,18 @@ func TestWriteTableShowsTheTotalsAndTheTrend(t *testing.T) {
 	rows := Fold([]store.HistoryLine{
 		line("2026-11-01T10:00:00Z", "1111111111111", Assay, map[string]float64{"crap_over": 290, "dup_pairs": 41}),
 		line("2026-11-02T10:00:00Z", "2222222222222", Assay, map[string]float64{"crap_over": 288, "dup_pairs": 41}),
-		line("2026-11-01T10:01:00Z", "1111111111111", measuredEvent, map[string]float64{"score": 85.7}, "mutants"),
-		line("2026-11-02T10:01:00Z", "2222222222222", measuredEvent, map[string]float64{"score": 100}, "mutants"),
+		line("2026-11-01T10:01:00Z", "1111111111111", measuredEvent, map[string]float64{"mutation_score": 85.7}, "mutants"),
+		line("2026-11-02T10:01:00Z", "2222222222222", measuredEvent, map[string]float64{"mutation_score": 100}, "mutants"),
 	})
 	var b bytes.Buffer
 	WriteTable(&b, rows)
 	want := `history: 2 snapshots, newest first
 
-When              Commit        Branch  CRAP≥  Dups  Score%  Layers
-2026-11-02 10:01  222222222222            288    41     100  mutants
-2026-11-01 10:01  111111111111            290    41    85.7  mutants
+When              Commit        Branch  CRAP≥  Dups  Mutation score%  Layers
+2026-11-02 10:01  222222222222            288    41              100  mutants
+2026-11-01 10:01  111111111111            290    41             85.7  mutants
 
-trend 111111111111 → 222222222222: CRAP≥ 290 → 288 (-2) · Score% 85.7 → 100 (+14.3)
+trend 111111111111 → 222222222222: CRAP≥ 290 → 288 (-2) · Mutation score% 85.7 → 100 (+14.3)
 `
 	eq(t, "table", b.String(), want)
 	b.Reset()
@@ -93,7 +93,7 @@ When              Commit        crap_over  Change
 2026-11-01 10:01  111111111111        290
 `)
 	err := WriteSeries(&b, rows, "nope")
-	eq(t, "unknown metric", err.Error(), "--metric nope: no history line has it (recorded: crap_over, dup_pairs, score)")
+	eq(t, "unknown metric", err.Error(), "--metric nope: no history line has it (recorded: crap_over, dup_pairs, mutation_score)")
 	b.Reset()
 	WriteTable(&b, rows[1:])
 	if strings.Contains(b.String(), "trend") {
@@ -125,7 +125,7 @@ func TestRecordedWritesToolAndSuiteAndReimports(t *testing.T) {
 	}
 	s.Close()
 	raw, _ := os.ReadFile(filepath.Join(store.Dir(root), "history", "2026-11.jsonl"))
-	eq(t, "text", string(raw), `{"schema":2,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
+	eq(t, "text", string(raw), `{"schema":3,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
 `)
 	if err := os.Remove(store.DBPath(root)); err != nil {
 		t.Fatal(err)
@@ -142,8 +142,8 @@ func TestRecordedWritesToolAndSuiteAndReimports(t *testing.T) {
 	eq(t, "re-imported", []any{lines[0].Event, lines[0].Tool, lines[0].Src, lines[0].Line},
 		[]any{"record", "v9", "history/2026-11.jsonl", 1})
 	eq(t, "the record line's suite", []any{lines[0].Schema, lines[0].Project, lines[0].Suite, lines[0].Kind},
-		[]any{2, "apps/web", "dom", "unit"})
-	if !strings.HasPrefix(string(raw), `{"schema":2,`) {
+		[]any{3, "apps/web", "dom", "unit"})
+	if !strings.HasPrefix(string(raw), `{"schema":3,`) {
 		t.Fatal("one JSON object per line")
 	}
 }
@@ -176,7 +176,7 @@ func TestSchemaOneLinesStillFold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eq(t, "schemas", []int{lines[0].Schema, lines[1].Schema, lines[2].Schema}, []int{1, 1, 2})
+	eq(t, "schemas", []int{lines[0].Schema, lines[1].Schema, lines[2].Schema}, []int{1, 1, 3})
 	rows := Fold(lines)
 	eq(t, "rows", []any{len(rows), rows[0].Commit, rows[0].Totals, rows[1].Commit, rows[1].Totals, rows[1].Events},
 		[]any{2, "new", map[string]float64{"tests": 12}, "old", map[string]float64{"crap_over": 7, "tests": 9, "suite_s": 1.5},
@@ -241,7 +241,7 @@ func TestRecordedTotalsCarryTheJudgedLayersCounts(t *testing.T) {
 	for _, c := range []struct{ metric, want string }{
 		{"crap_over", "history: crap_over is not recorded in the 1 snapshot shown: assay judges it; run coderefinery assay before measure --record\n"},
 		{"shadowed", "history: shadowed is not recorded in the 1 snapshot shown: refine judges it; run coderefinery refine before measure --record\n"},
-		{"score", "history: score is not recorded in the 1 snapshot shown: the mutants layer measures it; record a call with --mutants\n"},
+		{"mutation_score", "history: mutation_score is not recorded in the 1 snapshot shown: the mutants layer measures it; record a call with --mutants\n"},
 	} {
 		b.Reset()
 		if err := WriteSeries(&b, rows, c.metric); err != nil {
@@ -252,4 +252,54 @@ func TestRecordedTotalsCarryTheJudgedLayersCounts(t *testing.T) {
 	// smoke: a name no line can record still fails, naming the recorded ones
 	err := WriteSeries(&b, rows, "crap")
 	eq(t, "unknown metric", err.Error(), "--metric crap: no history line has it (recorded: tests)")
+}
+
+// Lines written before schema 3 named two numbers "score": a line's totals
+// held the mutation score (killed / every site), its metrics the kill rate
+// (killed / (killed + survived)). They read under the names of schema 3,
+// and --metric score still finds the number a view has.
+func TestLinesBeforeSchemaThreeReadWithTheNewScoreNames(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	dir := filepath.Join(store.Dir(root), "history")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"schema":2,"at":"2026-10-01T10:00:00Z","commit":"old","tree":"told","event":"record","project":"apps/web","suite":"unit","layers":["mutants"],"metrics":{"score":83.3,"mutants":12},"totals":{"score":58.8,"mutants":17}}
+{"schema":1,"at":"2026-10-02T10:00:00Z","commit":"older","tree":"tolder","event":"measure","layers":["mutants"],"totals":{"score":40}}
+`
+	if err := os.WriteFile(filepath.Join(dir, "2026-10.jsonl"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, root, store.Options{Tool: "vtest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	lines, err := s.History(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "the record line's metrics and totals", []any{lines[0].Metrics, lines[0].Totals},
+		[]any{map[string]float64{"kill_rate": 83.3, "mutants": 12}, map[string]float64{"mutation_score": 58.8, "mutants": 17}})
+	eq(t, "a schema 1 line's totals", lines[1].Totals, map[string]float64{"mutation_score": 40})
+	eq(t, "the suite view's numbers", Fold(OfSuite(lines, "apps/web/unit"))[0].Totals, map[string]float64{"kill_rate": 83.3, "mutants": 12})
+
+	var b bytes.Buffer
+	if err := WriteSeries(&b, Fold(lines), "score"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "--metric score reads the mutation score", b.String(), `history: mutation_score over 2 snapshots, newest first
+
+When              Commit  mutation_score  Change
+2026-10-02 10:00  older               40   -18.8
+2026-10-01 10:00  old               58.8
+`)
+	b.Reset()
+	if err := WriteSeries(&b, Fold(OfSuite(lines, "apps/web/unit")), "score"); err != nil {
+		t.Fatal(err)
+	}
+	// smoke: a view with only the kill rate answers to the old name too
+	if !strings.Contains(b.String(), "kill_rate") || !strings.Contains(b.String(), "83.3") {
+		t.Fatalf("--metric score on a suite view:\n%s", b.String())
+	}
 }

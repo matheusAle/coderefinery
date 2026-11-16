@@ -21,7 +21,7 @@ type column struct{ title, key string }
 // A column no row has a value for is left out.
 var columns = []column{
 	{"CRAP≥", store.TotalCrapOver}, {"Dups", store.TotalDupPairs}, {"JSX", store.TotalJSXPairs},
-	{"React", store.TotalReactViolations}, {"Score%", store.TotalScore}, {"Survived", store.TotalSurvived},
+	{"React", store.TotalReactViolations}, {"Mutation score%", store.TotalMutationScore}, {"Kill rate%", store.TotalKillRate}, {"Survived", store.TotalSurvived},
 	{"Zero-kill", store.TotalZeroKill}, {"Shadowed", store.TotalShadowed}, {"Dup tests", TotalDupTestPairs},
 	{"Tests", store.TotalTests}, {"Suite s", store.TotalSuiteSeconds}, {"Regressions", store.TotalRegressions},
 }
@@ -143,7 +143,15 @@ func delta(d float64) string {
 
 // WriteSeries prints one total per row (newest first) with its change
 // from the next older row that has it. It errors when no row has it.
+// The name "score" of lines written before schema 3 is the mutation score
+// (the kill rate when only that is there: a --suite view).
 func WriteSeries(w io.Writer, rows []Row, key string) error {
+	if key == store.LegacyScore {
+		key = store.TotalMutationScore
+		if !anyHas(rows, key) && anyHas(rows, store.TotalKillRate) {
+			key = store.TotalKillRate
+		}
+	}
 	var have []Row
 	for _, r := range rows {
 		if _, ok := r.Totals[key]; ok {
@@ -175,7 +183,7 @@ func WriteSeries(w io.Writer, rows []Row, key string) error {
 // shown; known is false for a name no line ever records.
 func notRecorded(key string) (why string, known bool) {
 	switch key {
-	case store.TotalScore, store.TotalMutants, store.TotalKilled, store.TotalSurvived, TotalUncovered:
+	case store.TotalMutationScore, store.TotalKillRate, store.TotalMutants, store.TotalKilled, store.TotalSurvived, TotalUncovered:
 		return "the mutants layer measures it; record a call with --mutants", true
 	case MetricCoverage:
 		return "the coverage layer measures it, per suite (--suite)", true

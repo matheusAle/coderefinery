@@ -201,7 +201,7 @@ func TestTextFilesAreTheTruth(t *testing.T) {
 	until := "2026-12-31"
 	must(t, s.AppendDecision(ctx, Decision{Key: key, Verdict: Accept, Who: "a@x", Why: "dispatch table", At: "2026-11-01T10:00:00Z", Expires: &until, Commit: "c1"}))
 	must(t, s.AppendHistory(ctx, HistoryLine{At: "2026-10-31T23:00:00Z", Commit: "c1", Tree: "t1", Branch: "main", Event: "measure",
-		Layers: []string{"results", "coverage"}, Totals: map[string]float64{TotalCrapOver: 290, TotalScore: 0.8, "future_total": 1}}))
+		Layers: []string{"results", "coverage"}, Totals: map[string]float64{TotalCrapOver: 290, TotalMutationScore: 0.8, "future_total": 1}}))
 	must(t, s.AppendHistory(ctx, HistoryLine{At: "2026-11-02T08:00:00Z", Commit: "c2", Tree: "t2", Event: "diff", Totals: map[string]float64{TotalCrapOver: 288}}))
 
 	decPath := filepath.Join(Dir(root), DecisionsDir, DecisionsFile)
@@ -215,7 +215,7 @@ func TestTextFilesAreTheTruth(t *testing.T) {
 	hist, err := s.History(ctx)
 	must(t, err)
 	eq(t, "history round trip", hist[0], HistoryLine{Schema: HistorySchema, At: "2026-10-31T23:00:00Z", Commit: "c1", Tree: "t1", Branch: "main", Event: "measure",
-		Layers: []string{"results", "coverage"}, Totals: map[string]float64{TotalCrapOver: 290, TotalScore: 0.8, "future_total": 1}, Src: "history/2026-10.jsonl", Line: 1})
+		Layers: []string{"results", "coverage"}, Totals: map[string]float64{TotalCrapOver: 290, TotalMutationScore: 0.8, "future_total": 1}, Src: "history/2026-10.jsonl", Line: 1})
 	var crapOver float64
 	must(t, s.r.QueryRow("SELECT json_extract(totals, '$.crap_over') FROM history WHERE commit_sha = 'c2'").Scan(&crapOver))
 	eq(t, "totals queryable in SQL", crapOver, 288.0)

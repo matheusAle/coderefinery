@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	gatepkg "github.com/matheusAle/coderefinery/internal/gate"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
@@ -73,6 +74,16 @@ func wantStableKills(t *testing.T, what, root, storePath string, n int) []string
 		eqCall(t, fmt.Sprintf("%s: refine %d judges as refine 1", what, i+1), again, first)
 	}
 	return first
+}
+
+// mutationScore is a call's Totals mutation score as "before → after".
+func mutationScore(g gated) string {
+	for _, tot := range g.v.Ratchet.Totals {
+		if tot.Name == "mutation_score" && tot.Before != nil && tot.After != nil {
+			return fmt.Sprintf("%.1f → %.1f", *tot.Before, *tot.After)
+		}
+	}
+	return "no mutation score"
 }
 
 // The documented example (skills/coderefinery SKILL.md "Example: a
@@ -142,6 +153,17 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	gc := gateRun(t, root, call(a, core, pr)...)
 	eqCall(t, "core's call: nothing gates", newOf(gc), []string(nil))
 	wantGateExit(t, gc, 0)
+	// core's call holds web unit's and web dom's runs carried from main (one
+	// of them on index.js before the change): its Totals mutation score is
+	// the sites of core's files (10) once each, as the union reads them, not
+	// the rows of the three runs added up (26.7 = (2+3+3)/(10+10+10)); the
+	// changed toCents has no verdict of web unit's carried run in the head
+	eqCall(t, "core's call: Totals mutation score over the sites of its files, each once", mutationScore(gc), "30.0 → 20.0")
+	for _, m := range gc.v.Metrics {
+		if m.Gate == "mutation" {
+			t.Errorf("core's call: a %q gate row: the kill rate's rules are rows of gate %q", m.Gate, gatepkg.KillRateGate)
+		}
+	}
 	gw := gateRun(t, root, call(b, webUnit, pr, "unit")...)
 	eqCall(t, "web unit's call: no new shadowed test, nothing gates", newOf(gw), []string(nil))
 	wantGateExit(t, gw, 0)
@@ -160,7 +182,7 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	wantStableKills(t, "the union's head", root, head, 3)
 	var score []string
 	for _, tot := range m.doc.Sections.Gates.Ratchet.Totals {
-		if tot.Name == "score" && tot.Before != nil && tot.After != nil {
+		if tot.Name == "mutation_score" && tot.Before != nil && tot.After != nil {
 			score = append(score, fmt.Sprintf("%.1f → %.1f", *tot.Before, *tot.After))
 		}
 	}
@@ -170,6 +192,6 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	// smoke: the text form of the union's verdict passes, and a second merge judges the same
 	code, stdout, _ := runCapture([]string{"store", "merge", "--root", root, a, b, "--into", jobStore(t, "text.db"), "--base", "main",
 		"--gate"}, "v0.0.0-test")
-	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ", "mutation score %     58.8 → 58.8\n")
+	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ", "mutation score % (killed / all sites)  58.8 → 58.8\n")
 	eqCall(t, "text exit", code, 0)
 }

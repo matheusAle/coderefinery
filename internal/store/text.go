@@ -29,7 +29,7 @@ const TextSchema = 1
 // HistorySchema is the schema history lines are written in (§11.4): one
 // line per (commit, project, suite). Lines of schema TextSchema (1) still
 // read and fold.
-const HistorySchema = 2
+const HistorySchema = 3
 
 // History totals keys (§4.1). Totals may carry others; these are indexed.
 const (
@@ -41,12 +41,19 @@ const (
 	TotalMutants         = "mutants"
 	TotalKilled          = "killed"
 	TotalSurvived        = "survived"
-	TotalScore           = "score"
-	TotalTests           = "tests"
-	TotalZeroKill        = "zero_kill"
-	TotalShadowed        = "shadowed"
-	TotalSuiteSeconds    = "suite_s"
-	TotalRegressions     = "regressions"
+	// TotalMutationScore is killed / every site (an uncovered site is not
+	// killed): the repository's totals. TotalKillRate is killed / (killed +
+	// survived): a suite's own, the number the gates' kill-rate rules judge.
+	// Lines written before schema 3 name both "score" (LegacyScore): a line's
+	// totals held the first, its metrics the second (History reads them so).
+	TotalMutationScore = "mutation_score"
+	TotalKillRate      = "kill_rate"
+	LegacyScore        = "score"
+	TotalTests         = "tests"
+	TotalZeroKill      = "zero_kill"
+	TotalShadowed      = "shadowed"
+	TotalSuiteSeconds  = "suite_s"
+	TotalRegressions   = "regressions"
 )
 
 // HistoryLine is one line of .coderefinery/history/<YYYY-MM>.jsonl (§4.1).
@@ -369,7 +376,7 @@ func (tx *Tx) insertHistory(raw []byte, src string, line int) error {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return fmt.Errorf("%w: %v", errBadLine, err)
 	}
-	if (h.Schema != TextSchema && h.Schema != HistorySchema) || h.Event == "" {
+	if (h.Schema < TextSchema || h.Schema > HistorySchema) || h.Event == "" {
 		return fmt.Errorf("%w: schema %d, event %q", errBadLine, h.Schema, h.Event)
 	}
 	if _, err := time.Parse(time.RFC3339, h.At); err != nil {
@@ -440,9 +447,27 @@ func (s *Store) History(ctx context.Context) ([]HistoryLine, error) {
 		if err := json.Unmarshal([]byte(totals), &h.Totals); err != nil {
 			return nil, err
 		}
+		h.renameLegacyScore()
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// renameLegacyScore reads a line written before schema 3 with the names of
+// schema 3: its totals' "score" is the mutation score and its metrics'
+// "score" the kill rate.
+func (h *HistoryLine) renameLegacyScore() {
+	if h.Schema >= 3 {
+		return
+	}
+	if v, ok := h.Totals[LegacyScore]; ok {
+		delete(h.Totals, LegacyScore)
+		h.Totals[TotalMutationScore] = v
+	}
+	if v, ok := h.Metrics[LegacyScore]; ok {
+		delete(h.Metrics, LegacyScore)
+		h.Metrics[TotalKillRate] = v
+	}
 }
 
 // Decisions is every indexed decision event, oldest first (at, file,

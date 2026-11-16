@@ -179,7 +179,7 @@ func TestClassifyTestsAndMutationScores(t *testing.T) {
 	}
 	var score *Total
 	for i := range o.Totals {
-		if o.Totals[i].Name == "score" {
+		if o.Totals[i].Name == store.TotalMutationScore {
 			score = &o.Totals[i]
 		}
 	}
