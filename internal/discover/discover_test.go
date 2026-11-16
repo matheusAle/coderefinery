@@ -54,7 +54,9 @@ func TestIsToolConfig(t *testing.T) {
 
 func TestIterSourceFilesSkipsTestAndBuildDirs(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
-	for _, rel := range []string{"src/app.py", "tests/hidden.py", "target/gen.py", "src/notes.md", "src/x_test.py"} {
+	// .coderefinery: a killed mutants run's copies of the sources
+	for _, rel := range []string{"src/app.py", "tests/hidden.py", "target/gen.py", "src/notes.md", "src/x_test.py",
+		".coderefinery/work/workers/0/src/app.py", "src/.coderefinery/work/mutants/r1-a/src/0/app.py"} {
 		p := filepath.Join(root, rel)
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, nil, 0o644)

@@ -29,8 +29,11 @@ var Extensions = map[string]string{
 var DependencyDirs = map[string]bool{"node_modules": true, ".venv": true, "venv": true}
 
 // SkipDirs and TestDirs are pruned during the walk (exact names).
+// .coderefinery holds the store and the work dirs: a mutants run killed
+// with -9 leaves copies of the sources there (worker mirrors, the
+// schemata engine's instrumented files) until the next run reaps them.
 var SkipDirs = []string{".git", ".hg", ".svn", ".idea", ".venv", "venv", "node_modules", "vendor", "target",
-	"dist", "build", "out", "coverage", ".metrics", "testdata", "__pycache__", ".clj-kondo"}
+	"dist", "build", "out", "coverage", ".metrics", "testdata", "__pycache__", ".clj-kondo", ".coderefinery"}
 
 // TestDirs mark test files when they appear as any path component.
 var TestDirs = []string{"test", "tests", "spec", "specs", "__tests__"}
