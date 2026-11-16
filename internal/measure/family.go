@@ -201,6 +201,10 @@ func callInvocation(root string, c *Call) runner.Invocation {
 var selects = map[string]bool{"vitest": true, "jest": true, "node --test": true, "pytest": true, "go test": true,
 	"kaocha": true, "mvn": true, "gradle": true, "cargo test": true, "cargo nextest": true}
 
+// schemataRunners are the runners the mutants schemata engine builds
+// (internal/mutate schemata.go): their mutate command carries the call.
+var schemataRunners = map[string]bool{"go test": true, "cargo test": true, "cargo nextest": true}
+
 // callMutate is how a mutation worker runs the call (design-monorepo
 // §5.5): the call's own command wrapped by its family at level 0 and
 // narrowed to the covering tests, from the worker's mirror of the project
@@ -213,11 +217,12 @@ func callMutate(inv runner.Invocation) *MutateCommand {
 		pyRoots = mutate.PythonImportRoots(inv.Root)
 	}
 	goJSON := len(real.Steps) > 0 && real.Steps[0].Stdout != ""
-	var goArgv, goEnv []string
-	if inv.Runner.Name == "go test" {
-		goEnv, goArgv = runner.SplitAssignments(inv.Argv)
+	var call *testplan.Call
+	if schemataRunners[inv.Runner.Name] {
+		env, argv := runner.SplitAssignments(inv.Argv)
+		call = &testplan.Call{Runner: inv.Runner.Name, Argv: argv, Env: env}
 	}
-	return &MutateCommand{Tool: real.Tool, GoJSON: goJSON, Selects: selects[inv.Runner.Name], GoArgv: goArgv, GoEnv: goEnv,
+	return &MutateCommand{Tool: real.Tool, GoJSON: goJSON, Selects: selects[inv.Runner.Name], Call: call,
 		Command: func(dir, results string, tests []string) testplan.Command {
 			w := inv
 			w.Dir, w.Root = dir, workerRoot(dir, rel)

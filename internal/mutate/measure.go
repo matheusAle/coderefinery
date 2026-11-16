@@ -27,6 +27,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testplan"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 	"github.com/matheusAle/coderefinery/internal/testrun"
 )
@@ -71,9 +72,9 @@ type TestCommand struct {
 	ReportFile string // the tool's JUnit file, relative to dir (nextest)
 	ReportDir  string // the tool's TEST-*.xml dir, relative to dir (Surefire)
 	Selects    bool   // Command honours tests
-	// GoArgv and GoEnv are a go test call's argv and leading assignments
-	// (measure.MutateCommand): what the schemata engine builds from.
-	GoArgv, GoEnv []string
+	// Call is the call's own command (measure.MutateCommand): what the
+	// schemata engine builds from; nil when its runner has no schemata.
+	Call *testplan.Call
 }
 
 // Request is one module's mutants run.
@@ -110,8 +111,10 @@ type Request struct {
 	Stderr                        io.Writer    // nil = io.Discard
 	Verbose                       bool         // print each command and mutant
 	// Engine is mutants.engine: EngineMirrors ("" too) or EngineSchemata
-	// (go test calls without coverage flags; any other call runs on
-	// mirrors). Not part of the run's key: both store the same verdicts.
+	// (go test calls without coverage flags, cargo test and cargo nextest
+	// calls without coverage instrumentation; any other call runs on
+	// mirrors, schemataFor). Not part of the run's key: both store the same
+	// verdicts.
 	Engine string
 	// Impact mode (measure --base; Changed is set): only functions the
 	// change touches are mutated (Changed reports whether head lines lo..hi
@@ -283,7 +286,7 @@ type engine struct {
 	groups    map[string]*groupPlan
 	run       *runDir // the run's own dir (rundir.go): its lock, its sessions
 	pool      pool
-	sch       *goSchemata // the schemata engine's state; nil = mirrors (workdir.go)
+	sch       schemataEngine // the schemata engine (schemata.go); nil = mirrors (workdir.go)
 	notes     []string
 	unstable  map[string]testresult.Case // worker-only failures
 	failing   map[string]bool
@@ -879,13 +882,13 @@ func (g *groupPlan) resultsPath(worker, dir string) string {
 }
 
 // newPool is the run's workers: the schemata engine's (schemata.go) when
-// Request.Engine asks for it and the call is go test without coverage
-// flags, else mirrors of the project (workdir.go), with a note saying why
-// when schemata was asked for.
+// Request.Engine asks for it and the call is one it builds (schemataFor),
+// else mirrors of the project (workdir.go), with a note saying why when
+// schemata was asked for.
 func (e *engine) newPool() (pool, error) {
 	ok, why := schemataFor(e.req.Engine, e.req.Command)
 	if ok {
-		s, err := newGoSchemata(e)
+		s, err := newSchemata(e)
 		if err != nil {
 			return nil, err
 		}
@@ -902,7 +905,7 @@ func (e *engine) newPool() (pool, error) {
 func (e *engine) once(g *groupPlan, worker string, tests []string, timeout time.Duration) (CommandResult, *testresult.Run, error) {
 	if e.sch != nil {
 		cmd, results, t := e.sch.command(g, worker, tests, timeout)
-		return e.execute(g, cmd, e.sch.cwd, results, t)
+		return e.execute(g, cmd, e.sch.dir(), results, t)
 	}
 	dir := mappedCwd(worker, e.root, g.cwd)
 	results := g.resultsPath(worker, dir)

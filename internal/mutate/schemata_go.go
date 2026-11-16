@@ -26,8 +26,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 
 	"github.com/matheusAle/coderefinery/internal/discover"
@@ -36,32 +34,19 @@ import (
 
 // goSchemata is one go test call's schemata run.
 type goSchemata struct {
-	run   *runDir
-	cwd   string   // the module dir: where go and the fallback runs start
+	schBase
 	env   []string // the call's leading K=V assignments
 	goTmp string   // GOTMPDIR of every go command: <run>/gotmp
 	call  goCall
 	// unsupported is why the call's flags keep every site on the fallback
 	// ("" = the binaries can stand in for go test).
 	unsupported string
-	factor      float64 // Request.TimeoutFactor
-	limit       int
 	t2j         string // test2json, as go tool -n names it
 
-	ids   map[siteRef]int // the switched sites' ids
-	idPkg map[int]string  // a switch id's package (import path)
-	bins  []goBinary      // the test binaries, by package
+	idPkg map[int]string // a switch id's package (import path)
+	bins  []goBinary     // the test binaries, by package
 
-	mu           sync.Mutex
-	workers      map[string]*schWorker
-	order        []string
-	fell         map[siteRef]string // the fallback sites, with why
-	next         int                // the last switch id given
-	builds       int                // go test -c invocations
-	buildSeconds float64            // their wall time
-	fallbackRuns int
-	skipped      int // binary runs left out: the binary does not link the mutant's package
-	prepared     bool
+	skipped int // binary runs left out: the binary does not link the mutant's package
 }
 
 // goBinary is one package's test binary.
@@ -76,14 +61,12 @@ type goBinary struct {
 
 // newGoSchemata reads the call; its scratch goes in the run's dir.
 func newGoSchemata(e *engine) (*goSchemata, error) {
-	run := e.run
-	s := &goSchemata{run: run, cwd: discover.Resolve(e.req.ModuleDir), env: e.req.Command.GoEnv,
-		goTmp: filepath.Join(run.path, "gotmp"), factor: e.req.TimeoutFactor, limit: workerCount(len(e.toRun), e.req.MaxWorkers),
-		ids: map[siteRef]int{}, idPkg: map[int]string{}, workers: map[string]*schWorker{}, fell: map[siteRef]string{}}
+	s := &goSchemata{schBase: newSchBase(e), env: e.req.Command.Call.Env, goTmp: filepath.Join(e.run.path, "gotmp"),
+		idPkg: map[int]string{}}
 	if err := os.MkdirAll(s.goTmp, 0o777); err != nil {
 		return nil, err
 	}
-	s.call, s.unsupported = parseGoCall(e.req.Command.GoArgv)
+	s.call, s.unsupported = parseGoCall(e.req.Command.Call.Argv)
 	return s, nil
 }
 
@@ -224,19 +207,6 @@ func (s *goSchemata) prepare(ctx context.Context, e *engine, g *groupPlan, refs 
 	return nil
 }
 
-// fallBack sends refs to the fallback (none of them switched); a site
-// keeps the first reason it fell back for.
-func (s *goSchemata) fallBack(refs []siteRef, why string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, ref := range refs {
-		delete(s.ids, ref)
-		if s.fell[ref] == "" {
-			s.fell[ref] = why
-		}
-	}
-}
-
 // instrumentAndBuild switches what it can and builds the test binaries.
 func (s *goSchemata) instrumentAndBuild(ctx context.Context, e *engine, refs []siteRef) error {
 	tested, err := s.list(ctx, append([]string{"-e", "-json=ImportPath,Dir,Name,TestGoFiles,XTestGoFiles,Error"}, s.call.patterns...))
@@ -317,25 +287,11 @@ func (s *goSchemata) list(ctx context.Context, args []string) ([]goPkg, error) {
 // goRun runs a go command from the module dir and returns its stdout; it
 // is its own session, killed with its tree when ctx ends.
 func (s *goSchemata) goRun(ctx context.Context, argv []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = s.cwd
-	cmd.Env = append(append(os.Environ(), s.env...), "GOTMPDIR="+s.goTmp)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		killTree(cmd.Process.Pid)
-		return nil
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Start()
-	if err == nil {
-		s.run.record(cmd.Process.Pid) // a kill -9 of measure leaves it to the next run's reaper
-		err = cmd.Wait()
-	}
+	stdout, stderr, err := s.session(ctx, argv, append(append([]string(nil), s.env...), "GOTMPDIR="+s.goTmp))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %v\n%s", strings.Join(argv[:min(len(argv), 3)], " "), err, lastLines(stderr.String(), 20))
+		return nil, fmt.Errorf("%s: %v\n%s", strings.Join(argv[:min(len(argv), 3)], " "), err, lastLines(string(stderr), 20))
 	}
-	return stdout.Bytes(), nil
+	return stdout, nil
 }
 
 // helperName is the file the overlay adds to each instrumented package.
