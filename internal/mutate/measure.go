@@ -109,6 +109,10 @@ type Request struct {
 	Runner                        Runner       // nil = CommandRunner
 	Stderr                        io.Writer    // nil = io.Discard
 	Verbose                       bool         // print each command and mutant
+	// Engine is mutants.engine: EngineMirrors ("" too) or EngineSchemata
+	// (go test calls without coverage flags; any other call runs on
+	// mirrors). Not part of the run's key: both store the same verdicts.
+	Engine string
 	// Impact mode (measure --base; Changed is set): only functions the
 	// change touches are mutated (Changed reports whether head lines lo..hi
 	// of a file changed since the base). Every other site carries its
@@ -176,7 +180,11 @@ func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	defer func() { // the pool exists once a site runs
+	if dirs, killed := reapRuns(e.root); dirs > 0 { // what runs that died left (rundir.go)
+		e.note("reaped %d mutants run dir(s) a run that died left, killing %d process(es) it left running", dirs, killed)
+	}
+	defer func() { _ = e.run.close() }() // the run dir exists once a site runs
+	defer func() {                       // so does the pool
 		if e.pool != nil {
 			_ = e.pool.close()
 		}
@@ -273,6 +281,7 @@ type engine struct {
 	out       map[siteRef]*siteOutcome
 	toRun     []siteRef
 	groups    map[string]*groupPlan
+	run       *runDir // the run's own dir (rundir.go): its lock, its sessions
 	pool      pool
 	sch       *goSchemata // the schemata engine's state; nil = mirrors (workdir.go)
 	notes     []string
@@ -785,6 +794,14 @@ func (e *engine) runAll(ctx context.Context) error {
 	if len(e.toRun) == 0 {
 		return nil
 	}
+	run, err := openRunDir(e.root)
+	if err != nil {
+		return err
+	}
+	e.run = run
+	if r, ok := e.runner.(*CommandRunner); ok {
+		r.Started = run.record // every test run's session, for the reaper of a run that dies
+	}
 	pool, err := e.newPool()
 	if err != nil {
 		return err
@@ -862,16 +879,21 @@ func (g *groupPlan) resultsPath(worker, dir string) string {
 }
 
 // newPool is the run's workers: the schemata engine's (schemata.go) when
-// CODEREFINERY_MUTANTS_ENGINE=schemata and the call is go test, else
-// mirrors of the project (workdir.go).
+// Request.Engine asks for it and the call is go test without coverage
+// flags, else mirrors of the project (workdir.go), with a note saying why
+// when schemata was asked for.
 func (e *engine) newPool() (pool, error) {
-	if schemataWanted(e.req.Command) {
+	ok, why := schemataFor(e.req.Engine, e.req.Command)
+	if ok {
 		s, err := newGoSchemata(e)
 		if err != nil {
 			return nil, err
 		}
 		e.sch = s
 		return s, nil
+	}
+	if why != "" {
+		e.note("mutants.engine schemata: %s; this call ran on mirrors", why)
 	}
 	return newWorkerPool(e.root, e.req.Lang, e.req.MaxWorkers, len(e.toRun), e.req.WorkMaxMB, e.stderr)
 }

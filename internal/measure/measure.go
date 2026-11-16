@@ -145,6 +145,10 @@ type MutantsRequest struct {
 	// part of the run's key ("" for complete).
 	Owners      []MutantsOwner
 	Attribution string
+	// Engine is the call's project's mutants.engine (config.EngineMirrors
+	// or config.EngineSchemata). It is not part of the run's key: both
+	// engines store the same verdicts; the run's note says which ran.
+	Engine string
 }
 
 // MutantsOwner is a project's own suite's mutants run in the baseline.
@@ -787,6 +791,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
+		req.Engine = opts.Config.MutantsEngine(j.call.call.Project)
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err

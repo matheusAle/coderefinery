@@ -13,10 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
-
-	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 // schemataSource has a site of every Go kind, and sites the switch must
@@ -285,18 +282,29 @@ func TestParseGoCallSplitsFlagsAsGoTestDoes(t *testing.T) {
 	}
 }
 
-func TestACallWithCoverageRunsOnMirrors(t *testing.T) {
-	t.Setenv(EngineEnv, EngineSchemata)
-	for argv, want := range map[string]bool{
-		"go test ./...": true, "go test -cover ./...": false, "go test -coverpkg=./... ./...": false,
-		"go test ./... -args -cover": true,
-	} {
-		if got := schemataWanted(&TestCommand{GoArgv: strings.Fields(argv)}); got != want {
-			t.Errorf("%s: schemata %v, want %v", argv, got, want)
-		}
+func TestACallWithCoverageOrNotGoTestRunsOnMirrors(t *testing.T) {
+	got := map[string]string{}
+	for _, argv := range []string{"go test ./...", "go test -cover ./...", "go test -coverpkg=./... ./...", "go test ./... -args -cover"} {
+		ok, why := schemataFor(EngineSchemata, &TestCommand{GoArgv: strings.Fields(argv)})
+		got[argv] = fmt.Sprint(ok, " ", why)
 	}
-	if schemataWanted(&TestCommand{}) {
-		t.Error("a call that is not go test runs on mirrors")
+	for _, c := range []struct {
+		name   string
+		engine string
+		tc     *TestCommand
+	}{{"npx vitest run", EngineSchemata, &TestCommand{}}, {"mirrors asked for", EngineMirrors, &TestCommand{GoArgv: []string{"go", "test"}}},
+		{"no engine", "", &TestCommand{GoArgv: []string{"go", "test"}}}, {"no command", EngineSchemata, nil}} {
+		ok, why := schemataFor(c.engine, c.tc)
+		got[c.name] = fmt.Sprint(ok, " ", why)
+	}
+	cover := "false the call has a coverage flag, which go test -overlay does not reach"
+	want := map[string]string{
+		"go test ./...": "true ", "go test -cover ./...": cover, "go test -coverpkg=./... ./...": cover,
+		"go test ./... -args -cover": "true ", "npx vitest run": "false the call is not go test",
+		"mirrors asked for": "false ", "no engine": "false ", "no command": "false the call is not go test",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("engines\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -316,7 +324,7 @@ func TestBinariesRunEachSelectedPackageThroughTest2json(t *testing.T) {
 			{importPath: "m/b", dir: "/r/b", path: "/b/b.test", tests: map[string]bool{"TestB": true}},
 			{importPath: "m/c", dir: "/r/c", path: "/b/c.test"}, // could not list: always runs
 		}}
-	got := s.binaries([]string{"m/b::TestB/sub"}).Argv[2]
+	got := s.binaries([]string{"m/b::TestB/sub"}, 0).Argv[2]
 	want := "rc=0\n" +
 		"cd /r/b && /t2j -p m/b /b/b.test -test.paniconexit0 -test.timeout=10m0s -test.v=test2json -test.short -test.count=1 '-test.run=^(TestB)$' -update || rc=1\n" +
 		"cd /r/c && /t2j -p m/c /b/c.test -test.paniconexit0 -test.timeout=10m0s -test.v=test2json -test.short -test.count=1 '-test.run=^(TestB)$' -update || rc=1\n" +
@@ -324,54 +332,50 @@ func TestBinariesRunEachSelectedPackageThroughTest2json(t *testing.T) {
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
-	if all := s.binaries(nil).Argv[2]; strings.Count(all, "|| rc=1") != 3 || strings.Contains(all, "-test.run") {
+	if all := s.binaries(nil, 0).Argv[2]; strings.Count(all, "|| rc=1") != 3 || strings.Contains(all, "-test.run") {
 		t.Fatalf("the full suite runs every binary unselected:\n%s", all)
 	}
 }
 
-func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {
-	root := tempRoot(t)
-	// a run that died: its lock is not held (kill -9 drops the flock)
-	dead := filepath.Join(mutantsHome(root), "r1-1")
-	writeFile(t, filepath.Join(dead, "lock"), "")
-	writeFile(t, filepath.Join(dead, "bin", "0", "x.test"), "binary")
-	deadTemp := schemataTemp(filepath.Join(dead, "w0"))
-	writeFile(t, filepath.Join(dead, "w0", "overlay.json"), "{}")
-	writeFile(t, filepath.Join(deadTemp, "leftover"), "x")
-	// a live run of another process in the same root: its lock is held
-	live := filepath.Join(mutantsHome(root), "r2-2")
-	writeFile(t, filepath.Join(live, "lock"), "")
-	held, err := os.OpenFile(filepath.Join(live, "lock"), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-	run, reaped, err := openRunDir(root)
-	if err != nil || reaped != 1 {
-		t.Fatalf("reaped %d: %v", reaped, err)
-	}
-	for path, exists := range map[string]bool{dead: false, deadTemp: false, live: true, run.path: true} {
-		if _, err := os.Stat(path); (err == nil) != exists {
-			t.Errorf("%s exists: %v, want %v", path, err == nil, exists)
+// ran is the packages a binaries run runs, in order.
+func ran(c Command) []string {
+	var out []string
+	for _, line := range strings.Split(c.Argv[2], "\n") {
+		if f := strings.Fields(line); len(f) > 5 && f[0] == "cd" {
+			out = append(out, f[5])
 		}
 	}
-	if !runName.MatchString(filepath.Base(run.path)) || filepath.Dir(run.path) != filepath.Join(root, store.DirName, "work", "mutants") {
-		t.Fatalf("run dir %s", run.path)
+	return out
+}
+
+// With a mutant active, a binary that does not link the mutant's package
+// cannot see it: the full suite leaves it out. The canary and the other
+// runs with no mutant (id 0) run every binary; a binary whose links are
+// unknown always runs.
+func TestAMutantsFullSuiteSkipsTheBinariesThatDoNotLinkItsPackage(t *testing.T) {
+	s := &goSchemata{t2j: "/t2j", idPkg: map[int]string{1: "m/core", 2: "m/app"},
+		bins: []goBinary{
+			{importPath: "m/app", dir: "/r/app", path: "/b/app.test", deps: map[string]bool{"m/app": true, "m/core": true}},
+			{importPath: "m/core", dir: "/r/core", path: "/b/core.test", deps: map[string]bool{"m/core": true}},
+			{importPath: "m/tool", dir: "/r/tool", path: "/b/tool.test", deps: map[string]bool{"m/tool": true, "fmt": true}},
+			{importPath: "m/odd", dir: "/r/odd", path: "/b/odd.test"}, // go list could not say
+		}}
+	got := map[int][]string{}
+	for _, id := range []int{0, 1, 2} {
+		got[id] = ran(s.binaries(nil, id))
 	}
-	if err := run.close(); err != nil {
-		t.Fatal(err)
+	want := map[int][]string{
+		0: {"m/app", "m/core", "m/tool", "m/odd"},
+		1: {"m/app", "m/core", "m/odd"},
+		2: {"m/app", "m/odd"},
 	}
-	if _, err := os.Stat(run.path); !os.IsNotExist(err) {
-		t.Fatalf("the run dir outlives its run: %v", err)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("binaries run per mutant\n got %v\nwant %v", got, want)
 	}
-	if _, err := os.Stat(mutantsHome(root)); err != nil {
-		t.Fatalf("the home holds the live run: %v", err)
+	if s.skipped != 3 || !strings.Contains(s.stats(), "3 binary run(s) skipped (no link to the mutant's package)") {
+		t.Fatalf("skipped %d: %s", s.skipped, s.stats())
 	}
-	_ = held.Close()
-	if n := reapRuns(root); n != 1 {
-		t.Fatalf("the released run is reaped: %d", n)
+	if narrowed := ran(s.binaries([]string{"m/tool::TestTool"}, 1)); !reflect.DeepEqual(narrowed, []string{"m/app", "m/core", "m/odd"}) {
+		t.Fatalf("a narrowed run of mutant 1 runs %v", narrowed)
 	}
 }

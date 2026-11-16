@@ -48,8 +48,9 @@ type goSchemata struct {
 	limit       int
 	t2j         string // test2json, as go tool -n names it
 
-	ids  map[siteRef]int // the switched sites' ids
-	bins []goBinary      // the test binaries, by package
+	ids   map[siteRef]int // the switched sites' ids
+	idPkg map[int]string  // a switch id's package (import path)
+	bins  []goBinary      // the test binaries, by package
 
 	mu           sync.Mutex
 	workers      map[string]*schWorker
@@ -59,6 +60,7 @@ type goSchemata struct {
 	builds       int                // go test -c invocations
 	buildSeconds float64            // their wall time
 	fallbackRuns int
+	skipped      int // binary runs left out: the binary does not link the mutant's package
 	prepared     bool
 }
 
@@ -66,23 +68,19 @@ type goSchemata struct {
 type goBinary struct {
 	importPath, dir, path string
 	tests                 map[string]bool // its top-level tests (-test.list); nil = unknown
+	// deps are the packages its test build links (go list -test: the test
+	// main's Deps, variants unwrapped, and its own package); nil = unknown.
+	// A binary without the mutant's package cannot see the mutant.
+	deps map[string]bool
 }
 
-// newGoSchemata opens the run dir (reaping dead runs' dirs) and reads the
-// call.
+// newGoSchemata reads the call; its scratch goes in the run's dir.
 func newGoSchemata(e *engine) (*goSchemata, error) {
-	run, reaped, err := openRunDir(e.root)
-	if err != nil {
-		return nil, err
-	}
-	if reaped > 0 {
-		e.note("reaped %d mutants run dir(s) a run that died left", reaped)
-	}
+	run := e.run
 	s := &goSchemata{run: run, cwd: discover.Resolve(e.req.ModuleDir), env: e.req.Command.GoEnv,
 		goTmp: filepath.Join(run.path, "gotmp"), factor: e.req.TimeoutFactor, limit: workerCount(len(e.toRun), e.req.MaxWorkers),
-		ids: map[siteRef]int{}, workers: map[string]*schWorker{}, fell: map[siteRef]string{}}
+		ids: map[siteRef]int{}, idPkg: map[int]string{}, workers: map[string]*schWorker{}, fell: map[siteRef]string{}}
 	if err := os.MkdirAll(s.goTmp, 0o777); err != nil {
-		_ = run.close()
 		return nil, err
 	}
 	s.call, s.unsupported = parseGoCall(e.req.Command.GoArgv)
@@ -195,6 +193,7 @@ type goPkg struct {
 	GoFiles, CgoFiles             []string
 	TestGoFiles, XTestGoFiles     []string
 	ImportMap                     map[string]string
+	Deps                          []string
 	DepOnly                       bool
 	Module                        *struct{ GoVersion string }
 	Error                         *struct{ Err string }
@@ -328,7 +327,12 @@ func (s *goSchemata) goRun(ctx context.Context, argv []string) ([]byte, error) {
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Start()
+	if err == nil {
+		s.run.record(cmd.Process.Pid) // a kill -9 of measure leaves it to the next run's reaper
+		err = cmd.Wait()
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%s: %v\n%s", strings.Join(argv[:min(len(argv), 3)], " "), err, lastLines(stderr.String(), 20))
 	}
 	return stdout.Bytes(), nil
@@ -406,6 +410,7 @@ func (s *goSchemata) instrumentPackage(e *engine, p goPkg, exports map[string]st
 		s.next++ // unique over the group, in its order
 		byFile[f.abs] = append(byFile[f.abs], goSwitch{ref: ref, id: s.next, site: f.sites[ref.site]})
 		s.ids[ref] = s.next
+		s.idPkg[s.next] = p.ImportPath
 	}
 	demoted := map[siteRef]string{}
 	for round := 0; ; round++ {
@@ -559,7 +564,40 @@ func (s *goSchemata) build(ctx context.Context, tested []goPkg, overlay string) 
 	for i := range s.bins {
 		s.bins[i].tests = s.listTests(ctx, s.bins[i])
 	}
+	s.linkDeps(ctx)
 	return nil
+}
+
+// linkDeps sets each binary's deps from go list -test, whose test main
+// (<importpath>.test) lists every package the binary links, test variants
+// as "p [x.test]". When go list fails every binary keeps nil deps and runs
+// for every mutant, as go test would.
+func (s *goSchemata) linkDeps(ctx context.Context) {
+	args := []string{"-e", "-test", "-json=ImportPath,Deps"}
+	for _, b := range s.bins {
+		args = append(args, b.importPath)
+	}
+	pkgs, err := s.list(ctx, args)
+	if err != nil {
+		return
+	}
+	mains := map[string][]string{}
+	for _, p := range pkgs {
+		if pkg, ok := strings.CutSuffix(p.ImportPath, ".test"); ok {
+			mains[pkg] = p.Deps
+		}
+	}
+	for i, b := range s.bins {
+		deps, ok := mains[b.importPath]
+		if !ok {
+			continue
+		}
+		s.bins[i].deps = map[string]bool{b.importPath: true}
+		for _, d := range deps {
+			d, _, _ = strings.Cut(d, " [")
+			s.bins[i].deps[d] = true
+		}
+	}
 }
 
 // testBinaryName is go test -c's name for a package's binary: the last
@@ -598,9 +636,11 @@ func (s *goSchemata) listTests(ctx context.Context, b goBinary) map[string]bool 
 // its package dir through test2json (-test.v=test2json), go test's own
 // flags, the call's test flags, then -test.count=1 and the selection. With
 // tests, only the binaries holding one of their top-level names run (go
-// test runs the others and they match nothing). One shell, so the
-// runner's timeout and process-tree kill cover the whole run.
-func (s *goSchemata) binaries(tests []string) Command {
+// test runs the others and they match nothing). With a mutant active
+// (its switch id), only the binaries linking its package run: the others
+// cannot see it, so their tests pass as they did in the canary. One
+// shell, so the runner's timeout and process-tree kill cover the whole run.
+func (s *goSchemata) binaries(tests []string, mutant int) Command {
 	var names map[string]bool
 	var run []string
 	if tests != nil {
@@ -615,10 +655,15 @@ func (s *goSchemata) binaries(tests []string) Command {
 			run = []string{"-test.run=" + r[1]}
 		}
 	}
+	pkg := s.idPkg[mutant]
 	var b strings.Builder
 	b.WriteString("rc=0\n")
 	for _, bin := range s.bins {
 		if names != nil && bin.tests != nil && !anyName(bin.tests, names) {
+			continue
+		}
+		if pkg != "" && bin.deps != nil && !bin.deps[pkg] {
+			s.countSkipped()
 			continue
 		}
 		argv := []string{s.t2j, "-p", bin.importPath, bin.path, "-test.paniconexit0", "-test.timeout=10m0s", "-test.v=test2json"}

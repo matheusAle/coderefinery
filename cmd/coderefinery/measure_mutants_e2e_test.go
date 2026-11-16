@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
 func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
@@ -176,5 +177,60 @@ func TestMeasureMutantsRunReactOperatorsOnTheReactFixture(t *testing.T) {
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, reactMutants) {
 		t.Fatalf("mutants:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(reactMutants, "\n"))
+	}
+}
+
+// layerNote is a project's layer note in measure's JSON.
+func layerNote(m measured, dir, layer string) string {
+	for _, mod := range m.doc.Sections.Modules {
+		for _, l := range mod.Layers {
+			if mod.Dir == dir && l.Layer == layer {
+				return l.Note
+			}
+		}
+	}
+	return ""
+}
+
+// mutants.engine picks the engine (docs/design-mutants-engine.md); a
+// project's projects.<dir>.mutants.engine beats it; an unknown value exits
+// 1. Both engines store the same verdicts, and the run's note says which
+// one ran.
+func TestMutantsEngineIsChosenByConfigPerProject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test and mutants")
+	}
+	needTools(t, "go")
+	root := copyFixture(t, "monorepo-go")
+	gitRoot(t, root)
+	lib := []string{"--project", "lib", "--suite", "unit", "--mutants=all", "--min-timeout", "120", "--", "go", "test", "./..."}
+	bad := measureRun(t, root, append([]string{"--set", "mutants.engine=warp"}, lib...)...)
+	if bad.code != 1 || !strings.Contains(bad.stderr, `config: mutants.engine must be "mirrors" or "schemata", got "warp"`) {
+		t.Fatalf("an unknown engine: exit %d %q", bad.code, bad.stderr)
+	}
+	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"),
+		`{"mutants": {"engine": "schemata"}, "projects": {"svc": {"mutants": {"engine": "mirrors"}}}}`)
+	got := map[string]string{}
+	for _, project := range []string{"lib", "svc"} {
+		m := callOK(t, root, append([]string{"--project", project}, lib[2:]...)...)
+		note := layerNote(m, project, "mutants")
+		counts, engine, _ := strings.Cut(note, "; ")
+		got[project] = counts + " | " + strings.SplitN(engine, ";", 2)[0]
+	}
+	want := map[string]string{
+		"lib": "1 killed, 2 survived, 5 uncovered (3 run, 0 carried) | schemata: 3 site(s) switched, 0 by fallback",
+		"svc": "7 killed, 2 survived, 4 uncovered (9 run, 0 carried) | ",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("mutants notes\n got %q\nwant %q", got, want)
+	}
+	m := callOK(t, root, append([]string{"--project", "svc", "--set", "projects.svc.mutants.engine=schemata"}, lib[2:]...)...)
+	if note := layerNote(m, "svc", "mutants"); !strings.HasPrefix(note, "7 killed, 2 survived, 4 uncovered (9 run, 0 carried); schemata: 9 site(s) switched") {
+		t.Fatalf("--set beats the file: %q", note)
+	}
+	for _, dir := range []string{"mutants", "workers"} {
+		if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", dir)); !os.IsNotExist(err) {
+			t.Errorf("work/%s is left: %v", dir, err)
+		}
 	}
 }

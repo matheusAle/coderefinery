@@ -122,6 +122,7 @@ func inSession(pid, leader int) bool {
 type proc struct {
 	pid, ppid int
 	zombie    bool
+	start     time.Time // when it started (zero = unknown); ps gives whole seconds
 }
 
 // processes is the process table: /proc on Linux, ps elsewhere (macOS). A
@@ -142,29 +143,62 @@ func listProcesses() []proc {
 	if runtime.GOOS == "linux" {
 		return procTable()
 	}
-	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=").Output()
+	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "etime=").Output()
 	if err != nil {
 		return nil
 	}
+	now := time.Now()
 	var out []proc
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 3 {
+		if len(f) != 4 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
 		if err1 == nil && err2 == nil {
-			out = append(out, proc{pid: pid, ppid: ppid, zombie: strings.HasPrefix(f[2], "Z")})
+			p := proc{pid: pid, ppid: ppid, zombie: strings.HasPrefix(f[2], "Z")}
+			if d, ok := parseEtime(f[3]); ok {
+				p.start = now.Add(-d)
+			}
+			out = append(out, p)
 		}
 	}
 	return out
 }
 
+// parseEtime reads ps's elapsed time, [[dd-]hh:]mm:ss.
+func parseEtime(s string) (time.Duration, bool) {
+	days := 0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return 0, false
+		}
+		days, s = n, rest
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, false
+	}
+	secs := 0
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return 0, false
+		}
+		secs = secs*60 + n
+	}
+	return time.Duration(days*86400+secs) * time.Second, true
+}
+
 // procTable reads /proc/<pid>/stat: "pid (comm) state ppid ...", where comm
-// may hold spaces and parentheses.
+// may hold spaces and parentheses; field 22 is the start time in clock
+// ticks since boot (/proc/stat's btime; USER_HZ is 100 on every Linux
+// architecture Go supports).
 func procTable() []proc {
 	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	boot := bootTime()
 	var out []proc
 	for _, path := range stats {
 		data, err := os.ReadFile(path)
@@ -181,8 +215,30 @@ func procTable() []proc {
 			continue
 		}
 		if ppid, err := strconv.Atoi(fields[1]); err == nil {
-			out = append(out, proc{pid: pid, ppid: ppid, zombie: fields[0] == "Z"})
+			p := proc{pid: pid, ppid: ppid, zombie: fields[0] == "Z"}
+			if len(fields) > 19 && !boot.IsZero() {
+				if ticks, err := strconv.ParseInt(fields[19], 10, 64); err == nil {
+					p.start = boot.Add(time.Duration(ticks) * 10 * time.Millisecond)
+				}
+			}
+			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// bootTime is /proc/stat's btime (zero when unknown).
+func bootTime() time.Time {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return time.Time{}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				return time.Unix(n, 0)
+			}
+		}
+	}
+	return time.Time{}
 }

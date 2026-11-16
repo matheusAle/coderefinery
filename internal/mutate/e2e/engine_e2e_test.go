@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -159,6 +160,13 @@ var fixtureCalls = map[string][]string{
 // give the engine: the call's own command, narrowed per mutant.
 func storeLayers(t *testing.T, root string, passed int) mutantsFixture {
 	t.Helper()
+	return storeCall(t, root, &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls[filepath.Base(root)]}, passed)
+}
+
+// storeCall is storeLayers for any call (a project and suite of a
+// monorepo).
+func storeCall(t *testing.T, root string, call *measure.Call, passed int) mutantsFixture {
+	t.Helper()
 	ctx := context.Background()
 	root = discover.Resolve(root)
 	var errb strings.Builder
@@ -167,7 +175,6 @@ func storeLayers(t *testing.T, root string, passed int) mutantsFixture {
 		got = &r
 		return measure.MutantsResult{Status: store.RunOK}, nil
 	}
-	call := &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls[filepath.Base(root)]}
 	rep, err := measure.Run(ctx, measure.Options{Root: root, Config: config.Default(), Call: call, PerTest: true, Repeat: 1,
 		Mutants: measure.MutantsAll, Mutator: capture, TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
 	if err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || rep.Modules[0].Tests.Pass != passed || got == nil {
@@ -306,64 +313,105 @@ func TestMutantsEngineNarrowsLikeTheFullSuiteOnGo(t *testing.T) {
 	})
 }
 
-// The schemata engine (CODEREFINERY_MUTANTS_ENGINE=schemata,
+// The schemata engine (mutants.engine "schemata",
 // docs/design-mutants-engine.md) stores what the mirrors store: every
 // site's outcome, sentinel, killers and narrowing, from one build of the
-// test binaries and no mirror; nothing is left in the project or the temp
-// dir.
+// test binaries and no mirror; a mutant's full-suite runs leave out the
+// binaries that do not link its package; nothing is left in the project
+// or the temp dir. On go-footprints and on each monorepo-go call (lib's
+// mutants run by svc's tests across the go.work modules too).
 func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
 	if testing.Short() {
-		t.Skip("runs go test and mutants twice")
+		t.Skip("runs go test and mutants twice per call")
 	}
-	root := copyFixture(t, "go-footprints")
-	f := storeLayers(t, root, 8)
-	ctx := context.Background()
-	req := f.req
-	req.Key.Options = `{"engine":"mirrors"}`
-	mirrors, err := mutate.Measure(ctx, f.s, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	t.Setenv(mutate.EngineEnv, mutate.EngineSchemata)
-	req.Key.Options = `{"engine":"schemata"}`
-	schemata, err := mutate.Measure(ctx, f.s, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mv, sv := verdicts(mirrors), verdicts(schemata)
-	if !reflect.DeepEqual(mv, sv) {
-		for k := range mv {
-			if mv[k] != sv[k] {
-				t.Errorf("%s: mirrors %q schemata %q", k, mv[k], sv[k])
-			}
-		}
-		t.Fatalf("the engines judge differently (%d vs %d sites)", len(mv), len(sv))
-	}
-	for k, want := range map[string]string{
-		"pricing/pricing.go:28 >= -> > @654":   "killed example.com/shop/quote::TestShippingIsFreeFrom100",
-		"quote/quote.go:31 + -> - @791":        "survived",
-		"quote/quote.go:21 false -> true @577": "uncovered",
+	for _, c := range []struct {
+		name, fixture string
+		call          *measure.Call
+		passed        int
+		named         map[string]string // site -> verdict, under both engines
+		switched      int
+		// skips: "none" (one binary: nothing to leave out), "some" (a
+		// survivor's full suite leaves a binary out), "any" (whether a
+		// mutant runs narrowed or full is the run's choice)
+		skips string
+	}{
+		{name: "go-footprints", fixture: "go-footprints", call: &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls["go-footprints"]},
+			passed: 8, switched: 12, skips: "some", named: map[string]string{
+				"pricing/pricing.go:28 >= -> > @654":   "killed example.com/shop/quote::TestShippingIsFreeFrom100",
+				"quote/quote.go:31 + -> - @791":        "survived",
+				"quote/quote.go:21 false -> true @577": "uncovered",
+			}},
+		{name: "monorepo-go lib unit", fixture: "monorepo-go", call: &measure.Call{Project: "lib", Suite: "unit", Command: []string{"go", "test", "./..."}},
+			passed: 3, switched: 3, skips: "none", named: map[string]string{"lib/lib.go:20 * -> / @260": "uncovered", "lib/lib.go:6 < -> <= @74": "survived"}},
+		{name: "monorepo-go svc unit", fixture: "monorepo-go", call: &measure.Call{Project: "svc", Suite: "unit", Command: []string{"go", "test", "./..."}},
+			passed: 3, switched: 9, skips: "none", named: map[string]string{"lib/lib.go:20 * -> / @260": "killed example.com/mono/svc::TestPriceInCentsConvertsThePrice"}},
+		{name: "monorepo-go svc integration", fixture: "monorepo-go", call: &measure.Call{Project: "svc", Suite: "integration", Kind: store.KindIntegration,
+			Command: []string{"go", "test", "-tags", "integration", "-run", "TestCheckout", "./..."}}, passed: 1, switched: 8, skips: "none",
+			named: map[string]string{"lib/lib.go:16 * -> / @190": "killed example.com/mono/svc::TestCheckoutAddsTheLines"}},
+		{name: "monorepo-go lib with svc's tests", fixture: "monorepo-go", call: &measure.Call{Project: "lib", Suite: "deps",
+			Command: []string{"go", "test", "./...", "../svc/..."}}, passed: 6, switched: 9, skips: "any",
+			named: map[string]string{"lib/lib.go:20 * -> / @260": "killed example.com/mono/svc::TestPriceInCentsConvertsThePrice"}},
 	} {
-		if sv[k] != want {
-			t.Errorf("%s: got %q want %q", k, sv[k], want)
-		}
-	}
-	if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
-		t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
-	}
-	if !strings.Contains(schemata.Note, "schemata: 12 site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s)") ||
-		schemata.Status != store.RunOK {
-		t.Errorf("status %s note %q", schemata.Status, schemata.Note)
-	}
-	for _, dir := range []string{filepath.Join(root, ".coderefinery", "work", "mutants"), filepath.Join(root, ".coderefinery", "work", "workers")} {
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Errorf("%s is left behind", dir)
-		}
-	}
-	if left, _ := os.ReadDir(tmp); len(left) != 0 {
-		t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+		t.Run(c.name, func(t *testing.T) { // one at a time: each owns TMPDIR
+			root := copyFixture(t, c.fixture)
+			f := storeCall(t, root, c.call, c.passed)
+			ctx := context.Background()
+			req := f.req
+			req.Key.Options = `{"engine":"mirrors"}`
+			mirrors, err := mutate.Measure(ctx, f.s, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			req.Engine, req.Key.Options = mutate.EngineSchemata, `{"engine":"schemata"}`
+			schemata, err := mutate.Measure(ctx, f.s, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mv, sv := verdicts(mirrors), verdicts(schemata)
+			if os.Getenv("CR_DUMP_VERDICTS") != "" {
+				for k, v := range sv {
+					t.Logf("%s => %s", k, v)
+				}
+				t.Logf("note %s", schemata.Note)
+			}
+			if !reflect.DeepEqual(mv, sv) {
+				for k := range mv {
+					if mv[k] != sv[k] {
+						t.Errorf("%s: mirrors %q schemata %q", k, mv[k], sv[k])
+					}
+				}
+				t.Fatalf("the engines judge differently (%d vs %d sites)", len(mv), len(sv))
+			}
+			if len(sv) == 0 || schemata.Killed == 0 || schemata.Killed != mirrors.Killed || schemata.Survived != mirrors.Survived {
+				t.Fatalf("killed %d/%d survived %d/%d of %d sites", schemata.Killed, mirrors.Killed, schemata.Survived, mirrors.Survived, len(sv))
+			}
+			for k, want := range c.named {
+				if sv[k] != want {
+					t.Errorf("%s: got %q want %q", k, sv[k], want)
+				}
+			}
+			if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
+				t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
+			}
+			engine := fmt.Sprintf("schemata: %d site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s), ", c.switched)
+			if !strings.Contains(schemata.Note, engine) || schemata.Status != store.RunOK || strings.Contains(mirrors.Note, "schemata") {
+				t.Errorf("status %s note %q, want %q", schemata.Status, schemata.Note, engine)
+			}
+			m := regexp.MustCompile(`, (\d+) binary run\(s\) skipped`).FindStringSubmatch(schemata.Note)
+			if m == nil || c.skips == "none" && m[1] != "0" || c.skips == "some" && m[1] == "0" {
+				t.Errorf("skips %s, note %q", c.skips, schemata.Note)
+			}
+			for _, dir := range []string{filepath.Join(root, ".coderefinery", "work", "mutants"), filepath.Join(root, ".coderefinery", "work", "workers")} {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Errorf("%s is left behind", dir)
+				}
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+			}
+		})
 	}
 }
 

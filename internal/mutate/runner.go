@@ -49,6 +49,10 @@ type Runner interface {
 type CommandRunner struct {
 	Verbose bool
 	Stderr  io.Writer
+	// Started is told each run's session leader as it starts (nil = no
+	// one): the engine records it in the run dir (runDir.record), so the
+	// next run kills what a run killed with -9 left running.
+	Started func(leader int)
 	mu      sync.Mutex
 	ended   []int // sessions (leader pids) of the runs that ended since the last Reap
 }
@@ -258,6 +262,9 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 		return CommandResult{Code: 127, Seconds: time.Since(started).Seconds(), Output: spawnError(err, argv0, cwd)}
 	}
 	leader := cmd.Process.Pid
+	if r.Started != nil {
+		r.Started(leader)
+	}
 	var killed atomic.Bool
 	stop := context.AfterFunc(ctx, func() {
 		killed.Store(true)
