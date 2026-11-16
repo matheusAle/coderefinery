@@ -20,6 +20,15 @@ type Command struct {
 	Prepare, Collect func() error
 }
 
+// Call is a measure call's own command as the mutants schemata engine
+// reads it (internal/mutate schemata.go): its runner (runner.Runner.Name:
+// "go test", "cargo test", "cargo nextest"), its argv from the program on
+// and its leading K=V assignments.
+type Call struct {
+	Runner    string
+	Argv, Env []string
+}
+
 // Display is runner.display_command.
 func (c Command) Display() string {
 	var prefix string

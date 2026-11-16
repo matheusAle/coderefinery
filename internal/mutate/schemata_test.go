@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/matheusAle/coderefinery/internal/testplan"
 )
 
 // schemataSource has a site of every Go kind, and sites the switch must
@@ -283,25 +285,31 @@ func TestParseGoCallSplitsFlagsAsGoTestDoes(t *testing.T) {
 }
 
 func TestACallWithCoverageOrNotGoTestRunsOnMirrors(t *testing.T) {
+	for _, k := range append(rustCoverageVars, "CARGO_LLVM_COV") {
+		t.Setenv(k, "")
+	}
 	got := map[string]string{}
 	for _, argv := range []string{"go test ./...", "go test -cover ./...", "go test -coverpkg=./... ./...", "go test ./... -args -cover"} {
-		ok, why := schemataFor(EngineSchemata, &TestCommand{GoArgv: strings.Fields(argv)})
+		ok, why := schemataFor(EngineSchemata, &TestCommand{Call: &testplan.Call{Runner: "go test", Argv: strings.Fields(argv)}})
 		got[argv] = fmt.Sprint(ok, " ", why)
 	}
+	goTest := &testplan.Call{Runner: "go test", Argv: []string{"go", "test"}}
 	for _, c := range []struct {
 		name   string
 		engine string
 		tc     *TestCommand
-	}{{"npx vitest run", EngineSchemata, &TestCommand{}}, {"mirrors asked for", EngineMirrors, &TestCommand{GoArgv: []string{"go", "test"}}},
-		{"no engine", "", &TestCommand{GoArgv: []string{"go", "test"}}}, {"no command", EngineSchemata, nil}} {
+	}{{"npx vitest run", EngineSchemata, &TestCommand{}}, {"mirrors asked for", EngineMirrors, &TestCommand{Call: goTest}},
+		{"no engine", "", &TestCommand{Call: goTest}}, {"no command", EngineSchemata, nil},
+		{"pytest", EngineSchemata, &TestCommand{Call: &testplan.Call{Runner: "pytest", Argv: []string{"pytest"}}}}} {
 		ok, why := schemataFor(c.engine, c.tc)
 		got[c.name] = fmt.Sprint(ok, " ", why)
 	}
 	cover := "false the call has a coverage flag, which go test -overlay does not reach"
+	other := "false the call is not go test, cargo test or cargo nextest"
 	want := map[string]string{
 		"go test ./...": "true ", "go test -cover ./...": cover, "go test -coverpkg=./... ./...": cover,
-		"go test ./... -args -cover": "true ", "npx vitest run": "false the call is not go test",
-		"mirrors asked for": "false ", "no engine": "false ", "no command": "false the call is not go test",
+		"go test ./... -args -cover": "true ", "npx vitest run": other, "pytest": other,
+		"mirrors asked for": "false ", "no engine": "false ", "no command": other,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("engines\n got %v\nwant %v", got, want)

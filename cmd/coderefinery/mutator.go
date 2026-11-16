@@ -85,7 +85,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 	}
 	if c := r.Command; c != nil {
 		req.Command = &mutate.TestCommand{Tool: c.Tool, Command: c.Command, GoJSON: c.GoJSON, ReportFile: c.ReportFile,
-			ReportDir: c.ReportDir, Selects: c.Selects, GoArgv: c.GoArgv, GoEnv: c.GoEnv}
+			ReportDir: c.ReportDir, Selects: c.Selects, Call: c.Call}
 	}
 	rep, err := mutate.Measure(ctx, s, req)
 	if err != nil {

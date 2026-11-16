@@ -178,10 +178,10 @@ type MutateCommand struct {
 	ReportFile string // the tool writes its JUnit file here, relative to dir (nextest)
 	ReportDir  string // the tool writes TEST-*.xml here, relative to dir (Surefire)
 	Selects    bool   // Command honours tests
-	// GoArgv and GoEnv are a go test call's own argv (from "go") and its
-	// leading K=V assignments: the schemata engine builds the test binaries
-	// from them (internal/mutate schemata.go; nil for other runners).
-	GoArgv, GoEnv []string
+	// Call is the call's own command for the schemata engine, which builds
+	// the instrumented tests from it (internal/mutate schemata.go): set for
+	// the runners it serves (schemataRunners), nil for the others.
+	Call *testplan.Call
 }
 
 // Coverage is one module's coverage as a plan reads it (the coverage layer).

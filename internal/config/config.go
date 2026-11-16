@@ -90,9 +90,9 @@ type Mutants struct {
 	Attribution string `json:"attribution"`
 	// Engine is how mutants run (docs/design-mutants-engine.md):
 	// EngineMirrors (a copy of the project per worker, every language) or
-	// EngineSchemata (go test calls: every mutant compiled into one build
-	// behind a switch, no copy; any other call, or one with a coverage
-	// flag, still runs on mirrors).
+	// EngineSchemata (go test, cargo test and cargo nextest calls: every
+	// mutant compiled into one build behind a switch, no copy; any other
+	// call, or one with coverage instrumentation, still runs on mirrors).
 	Engine string `json:"engine"`
 }
 

@@ -192,7 +192,7 @@ func storeCall(t *testing.T, root string, call *measure.Call, passed int) mutant
 		Results: r.Results, Coverage: r.Coverage, Footprints: r.Footprints,
 		Command: &mutate.TestCommand{Tool: r.Command.Tool, Command: r.Command.Command, GoJSON: r.Command.GoJSON,
 			ReportFile: r.Command.ReportFile, ReportDir: r.Command.ReportDir, Selects: r.Command.Selects,
-			GoArgv: r.Command.GoArgv, GoEnv: r.Command.GoEnv}}
+			Call: r.Command.Call}}
 	if req.Results == 0 || req.Coverage == 0 || req.Footprints == 0 {
 		t.Fatalf("layers %+v", rep.Modules[0].Layers)
 	}
@@ -412,6 +412,263 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
 				t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
 			}
 		})
+	}
+}
+
+// The schemata engine on cargo nextest calls stores what the mirrors
+// store: every site's outcome, sentinel, killers and narrowing, from one
+// instrumented build in one target dir and no mirror; nothing is left in
+// the project or the temp dir. On rust-footprints and on each
+// monorepo-rust README call (app's unit suite kills core_lib's to_cents
+// mutant, which core_lib's own suite does not cover).
+func TestSchemataEngineJudgesLikeTheMirrorsOnRust(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the fixture crates and runs mutants twice per call")
+	}
+	if missing := rustToolchainMissing(); missing != "" {
+		t.Skip("the Rust footprint collector needs " + missing)
+	}
+	if shared, ok := os.LookupEnv("CARGO_TARGET_DIR"); ok {
+		_ = os.Unsetenv("CARGO_TARGET_DIR")
+		t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
+	}
+	nextest := func(args ...string) []string { return append([]string{"cargo", "nextest", "run"}, args...) }
+	for _, c := range []struct {
+		name, fixture string
+		call          *measure.Call
+		passed        int
+		named         map[string]string // site -> verdict, under both engines
+		switched      int
+	}{
+		{name: "rust-footprints", fixture: "rust-footprints", call: &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls["rust-footprints"]},
+			passed: 8, switched: 6, named: map[string]string{
+				"src/pricing.rs:23 >= -> > @544": "killed tests/quote.rs::shipping_is_free_from_100",
+				"src/pricing.rs:13 < -> <= @297": "killed shop::pricing::tests::price_of_nothing_is_zero",
+				"src/quote.rs:25 + -> - @621":    "survived",
+			}},
+		{name: "monorepo-rust core_lib unit", fixture: "monorepo-rust", call: &measure.Call{Project: "core_lib", Suite: "unit",
+			Command: nextest("-p", "core_lib")}, passed: 3, switched: 4, named: map[string]string{
+			"core_lib/src/lib.rs:12 * -> / @177": "killed core_lib/tests/core.rs::round2_keeps_two_decimals",
+			"core_lib/src/lib.rs:16 * -> / @245": "uncovered", // to_cents: no core_lib test runs it
+		}},
+		{name: "monorepo-rust app unit", fixture: "monorepo-rust", call: &measure.Call{Project: "app", Suite: "unit",
+			Command: nextest("-p", "app", "-E", "binary(price)")}, passed: 3, switched: 9, named: map[string]string{
+			"core_lib/src/lib.rs:16 * -> / @245": "killed app/tests/price.rs::price_in_cents_converts_the_price",
+			"core_lib/src/lib.rs:5 > -> >= @98":  "survived",
+		}},
+		{name: "monorepo-rust app integration", fixture: "monorepo-rust", call: &measure.Call{Project: "app", Suite: "integration",
+			Kind: store.KindIntegration, Command: nextest("-p", "app", "-E", "binary(checkout)")}, passed: 1, switched: 8,
+			named: map[string]string{
+				"app/src/lib.rs:5 - -> + @179":       "killed app/tests/checkout.rs::checkout_adds_the_lines",
+				"core_lib/src/lib.rs:16 * -> / @245": "uncovered",
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) { // one at a time: each owns TMPDIR
+			root := copyFixture(t, c.fixture)
+			f := storeCall(t, root, c.call, c.passed)
+			ctx := context.Background()
+			req := f.req
+			req.Key.Options = `{"engine":"mirrors"}`
+			mirrors, err := mutate.Measure(ctx, f.s, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			req.Engine, req.Key.Options = mutate.EngineSchemata, `{"engine":"schemata"}`
+			schemata, err := mutate.Measure(ctx, f.s, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mv, sv := verdicts(mirrors), verdicts(schemata)
+			if os.Getenv("CR_DUMP_VERDICTS") != "" {
+				for k, v := range sv {
+					t.Logf("%s => %s", k, v)
+				}
+				t.Logf("note %s", schemata.Note)
+				t.Logf("mirrors note %s", mirrors.Note)
+			}
+			if !reflect.DeepEqual(mv, sv) {
+				for k := range mv {
+					if mv[k] != sv[k] {
+						t.Errorf("%s: mirrors %q schemata %q", k, mv[k], sv[k])
+					}
+				}
+				t.Fatalf("the engines judge differently (%d vs %d sites)", len(mv), len(sv))
+			}
+			if len(sv) == 0 || schemata.Killed == 0 || schemata.Killed != mirrors.Killed || schemata.Survived != mirrors.Survived {
+				t.Fatalf("killed %d/%d survived %d/%d of %d sites", schemata.Killed, mirrors.Killed, schemata.Survived, mirrors.Survived, len(sv))
+			}
+			for k, want := range c.named {
+				if sv[k] != want {
+					t.Errorf("%s: got %q want %q", k, sv[k], want)
+				}
+			}
+			if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
+				t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
+			}
+			engine := fmt.Sprintf("schemata: %d site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s), 1 fallback slot(s)", c.switched)
+			if !strings.Contains(schemata.Note, engine) || schemata.Status != store.RunOK || strings.Contains(mirrors.Note, "schemata") {
+				t.Errorf("status %s note %q, want %q", schemata.Status, schemata.Note, engine)
+			}
+			for _, dir := range []string{filepath.Join(root, ".coderefinery", "work", "mutants"), filepath.Join(root, ".coderefinery", "work", "workers")} {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Errorf("%s is left behind", dir)
+				}
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+			}
+		})
+	}
+}
+
+// oddRust has sites the Rust switch leaves to the fallback (a const item,
+// a pattern, a tuple field, a macro's arguments) and switches rustc
+// rejects (k / 0: its unconditional_panic lint; String - &str), whose
+// textual mutants do not build either; and tests that the instrumented
+// crate still names its original file and lines (file!(),
+// #[track_caller]) and finds what it includes.
+const oddRust = `//! Sites the schemata engine cannot switch.
+
+pub fn odd(n: u32, pair: (u32, u32), s: String) -> (u32, String) {
+    const STEP: u32 = 1;
+    let k = match n {
+        0 => 10,
+        _ => pair.0 + STEP,
+    };
+    let per = k / 1;
+    let t = s + "!";
+    (per + n, t)
+}
+
+pub fn here() -> &'static str {
+    file!()
+}
+
+#[track_caller]
+pub fn line() -> u32 {
+    std::panic::Location::caller().line()
+}
+
+pub fn caller_line() -> u32 {
+    line() * 1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn odd_adds() {
+        assert_eq!(super::odd(0, (1, 2), "a".into()), (10, "a!".into()));
+        assert_eq!(super::odd(5, (1, 2), "b".into()), (7, "b!".into()));
+    }
+
+    #[test]
+    fn here_is_the_original_file() {
+        assert_eq!(super::here(), "src/odd.rs");
+        assert!(include_str!("../Cargo.toml").contains("shop"));
+    }
+
+    #[test]
+    fn the_caller_is_on_its_line() {
+        assert_eq!(super::caller_line(), 24);
+    }
+}
+`
+
+// The schemata engine's fallback on Rust: a site the switch cannot hold,
+// and a switch rustc rejects (demoted after the build's diagnostics), runs
+// as its textual mutant in a fallback slot (its own sparse copy and target
+// dir, no mirror), and every verdict is the mirrors' (the switches rustc
+// rejects are <build> kills under both).
+func TestSchemataEngineFallsBackLikeTheMirrorsOnRust(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a crate and runs mutants twice")
+	}
+	if missing := rustToolchainMissing(); missing != "" {
+		t.Skip("the Rust footprint collector needs " + missing)
+	}
+	if shared, ok := os.LookupEnv("CARGO_TARGET_DIR"); ok {
+		_ = os.Unsetenv("CARGO_TARGET_DIR")
+		t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
+	}
+	root := copyFixture(t, "rust-footprints")
+	writeTestFile(t, filepath.Join(root, "src", "lib.rs"), "//! A shop.\n\npub mod odd;\npub mod pricing;\npub mod quote;\n")
+	writeTestFile(t, filepath.Join(root, "src", "odd.rs"), oddRust)
+	f := storeCall(t, root, &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls["rust-footprints"]}, 11)
+	f.req.Lines = nil
+	var files []mutate.File
+	for _, file := range f.req.Files {
+		if file.Path == "src/odd.rs" {
+			files = append(files, file)
+		}
+	}
+	f.req.Files = files
+	ctx := context.Background()
+	req := f.req
+	req.Key.Options = `{"engine":"mirrors"}`
+	mirrors, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	req.Engine, req.Key.Options = mutate.EngineSchemata, `{"engine":"schemata"}`
+	schemata, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mv, sv := verdicts(mirrors), verdicts(schemata)
+	if os.Getenv("CR_DUMP_VERDICTS") != "" {
+		for k, v := range sv {
+			t.Logf("%s => %s", k, v)
+		}
+		t.Logf("note %s", schemata.Note)
+	}
+	if !reflect.DeepEqual(mv, sv) {
+		for k := range mv {
+			if mv[k] != sv[k] {
+				t.Errorf("%s: mirrors %q schemata %q", k, mv[k], sv[k])
+			}
+		}
+		t.Fatalf("the engines judge differently (%d vs %d sites)", len(mv), len(sv))
+	}
+	for k, want := range map[string]string{
+		"src/odd.rs:4 1 -> 0 @135":  "uncovered",                         // a const item: never run
+		"src/odd.rs:6 0 -> 1 @168":  "killed shop::odd::tests::odd_adds", // a pattern
+		"src/odd.rs:7 0 -> 1 @195":  "killed shop::odd::tests::odd_adds", // a tuple field
+		"src/odd.rs:9 1 -> 0 @230":  "killed <build>",                    // k / 0
+		"src/odd.rs:10 + -> - @247": "killed <build>",                    // String - &str
+		"src/odd.rs:11 + -> - @263": "killed shop::odd::tests::odd_adds", // switched
+		"src/odd.rs:24 * -> / @446": "survived",                          // the caller's line is kept
+		"src/odd.rs:24 1 -> 0 @448": "killed shop::odd::tests::the_caller_is_on_its_line",
+	} {
+		if sv[k] != want {
+			t.Errorf("%s: got %q want %q", k, sv[k], want)
+		}
+	}
+	// two compile rounds demote a switch each (rustc's type errors stop it
+	// before its lints), the third builds
+	for _, part := range []string{"; schemata: 5 site(s) switched, 4 by fallback; 3 build(s) of test binaries, ", " 1 fallback slot(s)",
+		"(fallback: 1 pattern, 1 tuple field index, 2 the switch does not compile)"} {
+		if !strings.Contains(schemata.Note, part) {
+			t.Errorf("note %q lacks %q", schemata.Note, part)
+		}
+	}
+	if m := regexp.MustCompile(`(\d+) fallback run\(s\)`).FindStringSubmatch(schemata.Note); m == nil || m[1] == "0" {
+		t.Errorf("no fallback run: %q", schemata.Note)
+	}
+	if schemata.Status != store.RunOK || len(schemata.Unstable) != 0 {
+		t.Errorf("status %s unstable %v: the instrumented crate's own tests fail", schemata.Status, schemata.Unstable)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", "mutants")); !os.IsNotExist(err) {
+		t.Error("the run dir is left behind")
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+	}
+	if src, _ := os.ReadFile(filepath.Join(root, "src", "odd.rs")); string(src) != oddRust {
+		t.Error("the project's file changed")
 	}
 }
 
