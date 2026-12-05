@@ -11,7 +11,7 @@ Inputs ($TESTS_RUN = the run directory, default .local/bench-tests/runs-final; t
                       vs_2026_11_09, vs_final}]}; verdict "fixed" = an earlier false positive no longer reported, "not-judged" = the
                       test is now left out of the math (the detail is the example's "gone" reason)
   S/extra.json        per repo: runner, status, caveats, false_positive_classes; optionally run_dir and pairs_run_dir
-                      (a repo's outputs, or its overhead pairs, from another run directory; ROOT-relative or absolute);
+                      (a repo's outputs, or its overhead pairs, from another run directory, relative to the folder holding .local);
                       _headline_note
   S/definitions.json  the definitions block
   bench/results/tests-elimination-2026-11-07.json, -2026-11-09.json, -2026-11-09-final.json   the earlier runs (compared_to)
