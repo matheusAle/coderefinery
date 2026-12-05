@@ -235,17 +235,23 @@ run directory, `.local/bench-tests/runs-final/` by default, `TESTS_RUN`):
 ```bash
 cd /Users/matheusale/workspaces/ub-mode
 bench/run.sh build                                              # .local/bench/bin/coderefinery from HEAD
-bench/scripts/tests-elimination/lane.sh flask commons-cli ts-pattern bytes fzf ripgrep
+export TESTS_RUN=$PWD/.local/bench-tests/runs-$(date +%F)
+bench/scripts/tests-elimination/lane.sh flask commons-cli ts-pattern bytes fzf
+NEXTEST_TEST_THREADS=1 bench/scripts/tests-elimination/lane.sh ripgrep   # its ignore tests race in parallel
+NEXTEST_TEST_THREADS=1 bench/scripts/tests-elimination/engine.sh ripgrep # mirrors vs schemata, same scope
+TESTS_SAMPLE=src/util/chars.go,src/tokenizer.go,src/merger.go,src/history.go bench/scripts/tests-elimination/engine.sh fzf
 source bench/scripts/tests-elimination/env.sh
+python3 -I bench/scripts/tests-elimination/engine_compare.py fzf ripgrep   # verdict parity and cost per engine
 python3 -I bench/scripts/tests-elimination/check_examples.py    # each hand-checked example: present / left out / GONE
-python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "2026-11-09 (final)"
+python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "2026-12-05: v0.2.0 release candidate"
 ```
 
 * `env.sh`: toolchains inside the repo folder (Python 3.12.3, Temurin 21 +
   `.local/tools/maven`, Rust 1.99.1 with `CARGO_HOME=.local/cargo-home`),
   `CR` (the bench-built binary), `BT`, `TESTS_RUN`.
 * `lane.sh <repo>...`, serially, per repo in its clone: `bench/run.sh tests`
-  (`RUNS=1 WARMUP=0` by default, `TESTS_MUTANTS_TIMEOUT=45m`,
+  (`RUNS=1 WARMUP=0` by default, `TESTS_MUTANTS_TIMEOUT=120m` (45m before v0.2.0, whose
+  kill confirmation doubles the mutation wall: fzf took 60 min),
   `TESTS_MUTANT_ARGS="--min-timeout 300 --max-workers 3"`, `MAX_LOAD=10`,
   `LOAD_WAIT=60s`), `--json assay --report-only` (timed), `export --json`, the
   **impact demo** (`impact_change.py` renames one local variable in one
@@ -259,6 +265,24 @@ python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "202
   `orphans.txt`). ripgrep is measured as `crates` (its root workspace): the
   separate `fuzz/` workspace has no tests, and cargo would rewrite upstream's
   stale `fuzz/Cargo.lock`, which dirties the snapshot impact mode needs.
+* `engine.sh <repo> [engine...]`: the same mutants scope under each engine
+  (`mirrors`, then `schemata`; docs/design-mutants-engine.md). From an empty
+  store, `measure --per-test <sample> <call>` once and a copy of that store;
+  per engine the copy is restored, a new `TMPDIR`/`GOTMPDIR` made under
+  `.local/bench-tests/engine-tmp/`, and `--set mutants.engine=<engine> measure
+  --per-test --mutants=all $TESTS_MUTANT_ARGS <sample> <call>` timed once by
+  `bench run` (it carries the stored layers and runs only the mutants); peak
+  disk = max over 1 s samples of `du` of `.coderefinery/work` plus the temp
+  dir; builds are counted by a logging `go` first on `PATH` (every `go test`,
+  `-c` builds apart) and a logging `RUSTC_WRAPPER` (rustc runs and the cargo
+  processes that ran them; under schemata the engine runs it below its own);
+  then `export --json`, and leftovers (work dir, temp dir, `git status`, PPID-1
+  test processes). `TESTS_SAMPLE` replaces the sample. Outputs:
+  `$TESTS_RUN/engine/<repo>/`.
+* `engine_compare.py <repo>...`: every mutation site of the mirrors run
+  against the schemata run (outcome, sentinel, narrowing, killers) and each
+  run's cost → `$TESTS_RUN/engine/<repo>/compare.json`, which `assemble.py`
+  adds as `engine_comparison`.
 * `pairs.py N <repo>...`: footprint overhead as back-to-back pairs
   (`measure`, then `measure --per-test`, each from an empty store; one warm-up
   pair), wall and rusage CPU → `$TESTS_RUN/pairs.jsonl`. It replaces the
@@ -273,8 +297,10 @@ python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "202
   headline note; optionally `run_dir`, a repo's outputs from another run
   directory, `scope_id_prefix`, the scope as a test-id prefix for Rust in-file
   unit tests, which carry no file, and `mutation_runs`) and `definitions.json`; `compared_to` (per repo and in the
-  summary) is read from `tests-elimination-2026-11-07.json` and
-  `tests-elimination-2026-11-09.json`. Each example's `detail` is the tool's
+  summary) is read from `tests-elimination-2026-11-07.json`,
+  `tests-elimination-2026-11-09.json` and `tests-elimination-2026-11-09-final.json`
+  (keys `2026-11-07`, `2026-11-09`, `2026-11-09-final`; examples carry
+  `status_vs_2026_11_09_final`, `vs_final` in examples.json). Each example's `detail` is the tool's
   own finding, looked up by short id; verdict `fixed` marks an earlier false
   positive the tool no longer reports.
 * `find.py refine.json SUBSTR [kind]`: the findings and kill-matrix row that

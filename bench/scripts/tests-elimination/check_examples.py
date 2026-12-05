@@ -9,6 +9,8 @@ S = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.environ['TESTS_RUN']
 examples = json.load(open(f'{S}/examples.json'))
 ROOT = os.environ.get('REPO_ROOT', os.path.dirname(os.path.dirname(os.path.dirname(S))))
+# run_dir is relative to the folder that holds .local (as assemble.py)
+ROOT = os.path.dirname(os.environ['REPO_LOCAL']) if os.environ.get('REPO_LOCAL') else ROOT
 extra = json.load(open(f'{S}/extra.json'))
 n = 0
 for repo, exs in examples.items():

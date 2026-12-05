@@ -16,7 +16,8 @@
 # Outputs: $TESTS_RUN/<repo>/ (results.jsonl, tests-summary.json, tests/<repo>/*.json, impact/, store/).
 # Nothing is deleted through a variable path; the clone reset is `git reset --hard <pinned sha>`.
 # usage: bench/scripts/tests-elimination/lane.sh repo...
-#   env: RUNS (1) WARMUP (0) PAIRS (3) TESTS_MUTANTS_TIMEOUT (45m) MAX_LOAD (10) LOAD_WAIT (60s)
+#   env: RUNS (1) WARMUP (0) PAIRS (3) TESTS_MUTANTS_TIMEOUT (120m: fzf's sample took 60 min on v0.2.0) MAX_LOAD (10)
+#        LOAD_WAIT (60s); ripgrep: NEXTEST_TEST_THREADS=1 (its ignore tests race in parallel)
 set -uo pipefail
 S=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
@@ -24,7 +25,7 @@ source "$S/env.sh"
 ROOT=$REPO_ROOT
 BIN=$REPO_LOCAL/bench/bin
 export MAX_LOAD=${MAX_LOAD:-10} LOAD_WAIT=${LOAD_WAIT:-60s} RUNS=${RUNS:-1} WARMUP=${WARMUP:-0}
-export TESTS_MUTANTS_TIMEOUT=${TESTS_MUTANTS_TIMEOUT:-45m} TESTS_MUTANT_ARGS="--min-timeout 300 --max-workers 3"
+export TESTS_MUTANTS_TIMEOUT=${TESTS_MUTANTS_TIMEOUT:-120m} TESTS_MUTANT_ARGS="--min-timeout 300 --max-workers 3"
 PAIRS=${PAIRS:-3}
 
 stamp() { echo "$(date -u +%FT%TZ) load $(sysctl -n vm.loadavg 2>/dev/null || cut -d' ' -f1-3 /proc/loadavg)"; }
