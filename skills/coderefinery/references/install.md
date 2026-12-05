@@ -55,7 +55,7 @@ launcher uses it, step 2):
 
 ```bash
 curl -fsSL https://coderefinery.dev/install.sh | sh                          # latest, into ~/.local/bin
-curl -fsSL https://coderefinery.dev/install.sh | CODEREFINERY_VERSION=v0.1.0 sh   # a pinned version
+curl -fsSL https://coderefinery.dev/install.sh | CODEREFINERY_VERSION=v0.2.0 sh   # a pinned version
 curl -fsSL https://coderefinery.dev/install.sh | CODEREFINERY_INSTALL_DIR=/usr/local/bin sh
 ```
 
