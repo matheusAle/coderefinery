@@ -141,7 +141,7 @@ three changes (a CRAP, an outcome, a deleted uncovered row) and
 `missing`/`extra` name a row only one side has; `(#n)` marks the n-th row of
 a repeated key. The summary line is
 `SUMMARY mode=<mode> adapter=<adapter> cases=N PASS=N DEVIATION=N FAIL=N ERROR=N | <per tool> | rows=N diffs=N flakes=N`.
-On 2026-11-08 the store adapter gives 92 cases: 82 PASS, 10 DEVIATION (the
+On 2026-11-12 the store adapter gives 92 cases: 81 PASS, 11 DEVIATION (the
 listed ones below), 0 FAIL.
 
 Exit 0 when every case passes or is a listed deviation, 1 on any FAIL or

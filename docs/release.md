@@ -70,19 +70,25 @@ stores/_dryrun/…         the same layout, written by manual runs off main and 
   (`--report-only`), `export --bundle`, size check, upload `stores/<sha>.bundle`
   and read it back, then `main/index`, then `main/latest`, then delete the
   bundles that fell out of the index.
-- **Pull request**: the bundle of the merge base, else that of `main/latest` when
-  it is an ancestor of HEAD (the diff's base becomes that commit), else none
-  (diff measures the base in a checkout at level 0); then
-  `coderefinery diff --base <commit> --base-bundle <file>`. The ratchet's text is
-  the job summary and its exit code the job's (3 new, 4 not judged; worsened
-  and newly judged findings are a warning annotation, `ratchet.worsened` `warn`). Pull requests
-  from forks get no secrets: no bundle, the base is measured.
-- **Manual** (`workflow_dispatch`, input `ratchet: publish|diff`): on main it is
+- **Pull request**: the bundle of the merge base, else that of `main/latest`
+  when it is an ancestor of HEAD, else none. A bundle is one snapshot's store, so
+  the job gunzips it into a store file (`--store`) and runs
+  `coderefinery measure --store <file> --base origin/<base> --affected --gate
+  --project . --suite test -- go test ./...`, adding `--mutants` only when a
+  baseline was restored (survivor confirmation is off). Only the tests the change
+  can affect run. The gate's text is the job summary and its exit code the job's
+  (3 new findings, 4 a layer `gates.require` lists was not measured; 2 the
+  measure itself failed); worsened, newly judged and deferred findings are a
+  warning annotation (`gates.findings.worsened` `warn`). Pull requests from forks
+  get no secrets: no baseline, the suite runs whole without mutants, and the
+  no-drop gates fall back to the committed history. A pull request never uploads.
+- **Manual** (`workflow_dispatch`, input `ratchet: publish|gate`): on main it is
   the real path; on any other branch every key is under `stores/_dryrun/`. The
   dry-run publish seeds its index with the parent commit's bundle and keeps 1,
   checks retention deleted it and that `/dl` answers 404 for its keys, then
-  deletes its keys (input `keep` leaves them for a later `diff` run, which reads
-  `stores/_dryrun/` too; delete them by exact key afterwards).
+  deletes its keys (input `keep`, publish off main only, leaves them for a later
+  `gate` run, which reads `stores/_dryrun/` too; `base` names that run's base,
+  default `origin/main`; delete the kept keys by exact key afterwards).
 
 **Retention**: the last `KEEP_BUNDLES` (30) main bundles. R2 has no wildcard
 delete and the job never lists the bucket: it deletes the exact keys that fell
@@ -99,18 +105,19 @@ fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
 100 MB of R2.
 
 **Levels**: `--per-test`, and `--mutants` when main's previous bundle exists:
-the step "Previous main bundle" fetches `stores/main/latest` and its bundle,
-and main is measured with `measure --per-test --mutants --base <latest>
---base-bundle <file> --set mutants.confirm-survivors=false` (impact mode): only
-the tests the push can affect run, only the functions it changed are mutated,
-every other outcome is carried, and a survivor of the tests covering it is kept
-without re-running the whole suite (a one-function change spent ~40 min on
-that locally; pull requests' diff sets the same; the weekly run confirms). A
-plain `--mutants` would run all 14,340 sites of the root module (~35 s each)
-with no previous outcomes, so the first publish (no previous bundle) measures
-without mutants; the mutants layer then grows with the functions each push
-changes. Pull requests follow, since diff measures the head at the levels of
-the base bundle (in impact mode too).
+the step "Previous main bundle" fetches `stores/main/latest` and its bundle (it
+must be an ancestor of HEAD), gunzips it into the store file, and main is
+measured with `measure --store <file> --per-test --mutants --set
+mutants.confirm-survivors=false --project . --suite test -- go test ./...`:
+the store already holds the previous run, so only the functions changed since
+its mutants run are mutated, every other outcome is carried, and a survivor of
+the tests covering it is kept without re-running the whole suite (a
+one-function change spent ~40 min on that locally; pull requests set the same;
+the weekly run confirms). Main runs the whole suite (no `--affected`): it builds
+the footprints pull requests select with. A plain `--mutants` would run all
+14,340 sites of the root module (~35 s each) with no previous outcomes, so the
+first publish (no previous bundle) measures without mutants; the mutants layer
+then grows with the functions each push changes.
 
 **What is measured**: `.coderefinery/config.json` limits the plan to the root Go
 module (`cmd/`, `internal/`, `tools/`, without the embedded Java, JS and Python
@@ -155,7 +162,7 @@ HTTPS). Say so in the release notes.
 
 | workflow | when | what |
 |---|---|---|
-| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; value oracle `harness/run.sh oracle` against `harness/values` (macOS); `ratchet`: coderefinery on itself, bundles in `stores/` (above) |
+| `ci.yml` | push to main, pull requests, manual | `make ci`, launcher and installer tests (Linux, macOS); signing-key check; value oracle `harness/run.sh oracle` against `harness/values` (macOS); `ratchet`: coderefinery on itself, main publishes bundles to `stores/` and pull requests run `measure --base --affected --gate` against one (above) |
 | `release.yml` | tag `v*` | see below |
 | `site.yml` | push to main touching `site/` or `tests/dl_test.mjs`, called by `release.yml`, manual; pull requests and branches only build | `node --test tests/dl_test.mjs` (the `/dl` guard), `npm ci && npm run build` in `site/`, then on main or a tag `wrangler pages deploy dist --project-name coderefinery --branch main` |
 
@@ -216,7 +223,7 @@ The R2 permission of a custom token covers every bucket of the account (the
 account also has `pdfxray-releases`); the form has no per-bucket choice.
 Without the secret, `site.yml` deploys and `release.yml` fail at their
 first step with `secret CLOUDFLARE_API_TOKEN is missing`, and so does the
-`ratchet` job on main (pull requests then measure their base).
+`ratchet` job on main and on manual publishes (pull requests then run the suite whole, as a fork's do).
 
 ### DNS for coderefinery.dev
 

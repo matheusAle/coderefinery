@@ -1,74 +1,113 @@
 # design-cli: measure → assay → refine over one store
 
-Status: Phases 1–3 built (store, `measure`, `assay`, `refine`, `export`, `history`, `decide`, `diff`); Phase 2 removed the old crap / dry / mutate / test / tests / react commands. Phase 4 (CI impact) is built: `internal/impact`, `measure --base`/`--base-bundle`, diff in impact mode (§4.4 step 3). Story and doc-cleanup schedule:
-`docs/product-direction.md`. Owner decisions (fixed): three layers over one store, greenfield (upstream is a
-**value oracle** only), SQLite store, text history and decisions, CI ratchet on the diff.
+Status: **built as of `261dea9`** (2026-11-15). Phases 1–4 built the store, `measure`, `assay`, `refine`,
+`export`, `history`, `decide` and impact selection; Phase 2 removed the old crap / dry / mutate / test /
+tests / react commands. The monorepo phases (`docs/design-monorepo.md` §14, all done) then replaced module
+discovery and the `diff` command with explicit calls and gates: `measure [--project DIR] --suite NAME
+[--kind K] [--base REF] [--affected] [--gate [KEY=VALUE]] [--record] -- <command>`, one suite per call,
+runner-aware wrapping, repo-wide coverage, a `gates` config section, `store merge` for parallel jobs, a
+configurable store path (`--store`), and history written only by `--record` and decisions. Story and
+doc-cleanup schedule: `docs/product-direction.md`. Owner decisions (fixed): three layers over one store,
+greenfield (upstream is a **value oracle** only), SQLite store, text history and decisions, CI gates on the
+change.
+
+Sections below that carried **(2026-11-10)** marks describe what is now built; where the design planned
+more than was built, the text says **not built**. Text marked **removed** describes the surface before
+the monorepo phases, kept for history. The command list, flags, config keys and exit codes in §2 match the
+binary's `--help` at `261dea9`.
 
 ## 1. Goals and non-goals
 
 Goals: (1) each suite runs **once** per input state and every analysis reads what `measure` stored
 (before Phase 2, up to six commands re-ran it); (2) one test plan per language, one coverage model, one finding
 model, one exit-code table, one machine format; (3) incremental: unchanged modules and functions are not
-re-measured, a diff runs only impacted tests and mutates only changed functions; (4) a ratchet gate with
-human-recorded decisions; (5) upstream-exact values (CRAP, similarity, mutant sites and outcomes).
+re-measured, a change runs only impacted tests and mutates only changed functions; (4) gates (metric
+thresholds and the finding ratchet) with human-recorded decisions; (5) upstream-exact values (CRAP, similarity, mutant sites and outcomes).
 Non-goals: byte parity with upstream's CLI, output or `.metrics/` files; uml-viewer output (dropped);
 Windows; installing runners (still a one-line hint); a server or hosted store (CI moves a file or URL).
 
 ## 2. Command surface
 
+Built surface (`coderefinery <command> --help` at `261dea9`; design-monorepo §4):
 ```
-coderefinery measure [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N]
-                     [--changed | --base REF [--base-bundle FILE|URL]] [--fresh] [--plan]
-                     [--test-command CMD] [--no-coverage] [--include-uncovered] [--lines N,...]
+coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
+                     [--base REF] [--affected] [--gate [KEY=VALUE]] [--record]
+                     [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N] [--fresh] [--plan]
+                     [--no-coverage] [--include-uncovered] [--lines N,...]
                      [--max-workers N] [--timeout-factor X] [--min-timeout S] [--keep-raw] [path|filter ...]
+                     -- <command> [args...]
 coderefinery assay   [--only crap,dry,jsx,react] [--changed | --base REF] [--top N] [--report-only] [path|filter ...]
 coderefinery refine  [--only gaps,kills,footprints,dups,levels] [--group] [--changed | --base REF] [--report-only] [path|filter ...]
-coderefinery diff    [--base REF] [--base-bundle FILE|URL] [--no-measure] [--report-only]
-coderefinery history [--limit N] [--metric NAME] [--since DATE]
-coderefinery decide  accept KEY... --why TEXT [--who NAME] [--expires DATE] | revoke KEY... --why TEXT | list [--stale] | prune
+coderefinery store   merge [STORE ...] --into STORE [--base REF --gate [KEY=VALUE]]
+coderefinery history [--limit N] [--metric NAME] [--since DATE] [--suite PROJECT/SUITE]
+coderefinery decide  accept KEY... --why TEXT [--who NAME] [--expires DATE] | revoke KEY... --why TEXT [--who NAME] | list [--stale] | prune [--who NAME]
 coderefinery export  --json [FILE|-] | --sqlite FILE | --bundle FILE|URL   [--snapshot ID]
 coderefinery update  [--check]
 coderefinery version
-global: --root PATH  --config FILE  --set KEY=VALUE (repeatable)  --json  --verbose  --quiet  -h/--help
+global: --root PATH  --config FILE  --store PATH  --set KEY=VALUE (repeatable)  --json  --verbose  --quiet  -h/--help
 ```
+Not built from the 2026-11-10 target: `assay --project DIR`, `refine --project DIR --suite NAME` (filters;
+design-monorepo §11.5). `store merge --record` was dropped by design (history is local, design-monorepo
+§13.3 G6). The top-level `coderefinery --help` still lists only `--root --config --set --json --verbose
+--quiet` as global flags and describes measure as running "each module's tests"; each command's help names
+`--store`.
+
+Removed: the `diff` command (`measure --base REF --gate` and `store merge --gate` replace it; `coderefinery
+diff` is an unknown command, exit 1), measure's `--test-command` (an unrecognised command after `--` gets
+the same env contract), `--changed` (`--base HEAD --affected`) and `--base-bundle` (`--store` at a store
+restored from the CI cache; a bundle gunzipped is a store). History is never written in CI; `--record` is a
+local action (design-monorepo §13.3, G6). The surface before (one `measure` per repo with module
+discovery, `diff [--base REF] [--base-bundle FILE|URL] [--no-measure] [--report-only]`): §5.1.
 
 ### 2.1 Global flags
 
 | flag | default | meaning |
 |---|---|---|
-| `--root` | cwd | project root; every output goes to `<root>/.coderefinery/` |
+| `--root` | cwd | repository root; every output goes to `<root>/.coderefinery/`; `--project` dirs are relative to it |
 | `--config` | `<root>/.coderefinery/config.json` | config file (§2.8); absent = defaults |
+| `--store` | `$CODEREFINERY_STORE`, else `store.path`, else `<root>/.coderefinery/coderefinery.db` | the store every command reads and writes; CI points it at a store restored from its cache (§3.2). `--store` and the environment are relative to the working directory, `store.path` to the root; history, decisions and work files stay under the root |
 | `--set k=v` | – | override one config key (`--set thresholds.crap=8`); the only way to tune a threshold on the CLI |
 | `--json` | off | stdout is one JSON document (§2.7) instead of text |
 | `--verbose` / `--quiet` | off | print each command and mutant / print only findings and errors |
 
-Positional `path|filter`: crapper's rule (a path, else a substring filter). `--changed` everywhere means
-`--base HEAD` against the working tree (added, modified, untracked); `--base REF` uses `git merge-base HEAD REF`.
+Positional `path|filter`: crapper's rule (a path, else a substring filter); on measure it narrows the
+mutation sites. `--changed` (assay, refine) lists only findings in files changed in the working tree (added,
+modified, untracked); their `--base REF` uses `git merge-base HEAD REF`. measure has no `--changed`; its
+`--base REF` names the baseline (§2.2).
 
 ### 2.2 measure (writes the store; the only command that runs tests)
 
+One call measures one (project, suite) with the command the caller gives; measure finds no modules and
+picks no command (design-monorepo §4–§6, §10, §11).
+
 | flag | default | meaning |
 |---|---|---|
-| (none) | – | level 0: per module, run the suite once with a JUnit reporter (`go test -json`) and line + branch coverage |
-| `--per-test` | off | level 1: per-test footprints (lines, units, direct targets) instead of the plain run (Python/pytest-cov, Go, Jest, Vitest, Maven, Rust; others: note, level 0 data) |
-| `--mutants[=MODE]` | off; MODE `changed` | level 2: kill matrix. `changed`: sites in functions whose digest differs from the last snapshot with mutants, plus carried outcomes whose killers changed (§3.5). `all`: every site |
+| `-- <command>` | required | the test command; measure recognises the runner (vitest, jest, mocha, node --test, pytest, go test, mvn/./mvnw, gradle/./gradlew, cargo test, cargo nextest, kaocha; behind npx, pnpm exec, yarn, bunx, uv run, poetry run, python -m and `K=V` assignments) and appends its reporter, repo-wide coverage, per-test hook and selection flags; anything else runs as given (no shell) with the env contract (`$CODEREFINERY_RESULTS`: JUnit or `go test -json`; `$CODEREFINERY_COVERAGE_DIR`: `coverage.json`, `coverage.out` or `lcov.info`; `$CODEREFINERY_TESTS` when narrowed), no footprints, no trimming. Never stored; the run key holds its sha256 |
+| `--suite NAME` | required | the suite's name, `[a-z0-9][a-z0-9_.-]*`; a call without it or without a command exits 1 with the call's form |
+| `--project DIR` | `.` | the project dir, relative to the root (its name) and the command's working directory; not a dir under the root: exit 1 |
+| `--kind K` | inferred per file | `unit`, `integration` or `e2e`; overrides refine's level inference; `e2e` coverage is stored apart, never lowers CRAP, never mutated (`--kind e2e --mutants`: exit 1) |
+| (none) | – | level 0: the command, wrapped, once: results (JUnit / `go test -json`) and line + branch coverage |
+| `--per-test` | off | level 1: per-test footprints (lines, units, direct targets) instead of the plain run (pytest-cov, go test, Jest, Vitest, Maven, cargo; others: a note, level 0 data) |
+| `--mutants[=MODE]` | off; MODE `changed` | level 2: kill matrix, each mutant run with the call's own command narrowed to its covering tests. `changed`: sites in functions whose digest differs from the suite's last snapshot with mutants, plus carried outcomes whose killers changed (§3.5). `all`: every site. Sites are in any project the suite's coverage executes |
 | `--lines N,...` | all | restrict mutants to these lines (implies `--mutants`) |
 | `--include-uncovered` | off | run sites on lines no test covers (old `mutate --no-coverage`) |
-| `--renders` | off | React render profile: one extra Vitest/Jest run without coverage (design-react §11) |
+| `--renders` | off | React render profile: one extra Vitest/Jest run without coverage when the project depends on react (design-react §11); it runs its own profiled command from the project dir, not the call's arguments |
 | `--repeat N` | 1 | run level 0 N times; status changes mark tests flaky |
-| `--base REF`, `--changed` | off | impact mode (§4.4): reuse the base snapshot, run only impacted tests, mutate only changed functions |
-| `--base-bundle F\|URL` | – | import the base snapshot from a bundle (CI cache / R2) before impact mode |
+| `--base REF` | off | the baseline: the store's snapshot of `merge-base(HEAD, REF)`, else its newest stored ancestor, else committed history; the head snapshot carries the other suites' runs from it. Alone it only carries |
+| `--affected` | off | with `--base`: run only the tests whose baseline footprints touch changed lines, new and changed tests and tests with no footprint (§4.4 step 3); a baseline with footprints raises the call to `--per-test`. Off = the full suite (how main builds a baseline). Without `--base`: exit 1 |
+| `--gate [KEY=VALUE]` | off | with `--base`: judge this (project, suite) against `gates` (§4.5); exit 3 / 4 as §2.7. Without `--base`: exit 1 |
+| `--record` | off | append this call's history line (§4.1); nothing else in measure writes history |
 | `--fresh` | off | ignore reusable runs (input-hash reuse, carried mutants) |
-| `--plan` | off | print modules, commands and reuse decisions; with `--mutants`, the mutation sites per file and function (counts; `--verbose` lists each site, `--json` every site with its byte span; `--lines` applies), before coverage picks which run; run nothing, write no store (old `mutate --scan`) |
-| `--test-command CMD` | – | `/bin/sh -c` in the root instead of the plan; must write JUnit or `go test -json` to `$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`; level 0 and `--mutants` only |
-| `--no-coverage` | off | results only (then `--mutants` needs `--include-uncovered`) |
+| `--plan` | off | print the recognised runner, the wrapped argv and the reuse decision; with `--mutants`, the mutation sites per file and function (counts; `--verbose` lists each site, `--json` every site with its byte span; `--lines` applies), before coverage picks which run; run nothing, write no store (old `mutate --scan`) |
+| `--no-coverage` | off | results only (then `--mutants` needs `--include-uncovered`; `--per-test` exits 1) |
 | `--max-workers N` | cores | parallel mutant workers per file |
 | `--timeout-factor X` / `--min-timeout S` | 10 / 2 | mutant timeout = max(S, X × baseline) |
 | `--keep-raw` | off | keep raw tool reports under `.coderefinery/work/raw/` |
+| `--test-command`, `--changed`, `--base-bundle` | – | **removed** (unknown flags, exit 1): `-- <command>` replaces `--test-command`, `--base HEAD --affected` replaces `--changed`, `--store` replaces the bundle |
 
 Levels are cumulative data, not modes: a snapshot holds whatever layers were measured; `--per-test`
 and `--mutants` may be combined (mutants then run only the tests whose footprint covers the site,
-survivors are confirmed with the full module suite, so killed/survived equals a full-suite run).
+survivors are confirmed with the whole suite, so killed/survived equals a full-suite run).
 Kills are confirmed too (`mutants.confirm-kills`): a test that also fails on unmutated code within the run is
 never credited; it is stored as a flaky row of the mutants run and `assay`/`refine` list it as "flaky"
 (Left out of the math), not as a killer. Cost: the credited killers run once per worker on unmutated code,
@@ -78,19 +117,17 @@ A `<timeout>` kill is confirmed (always): the timeout is a multiple of the canar
 under load a mutant whose tests end can outlast it. Each one runs again once after the parallel runs, with the timeout
 raised to `--timeout-factor` × the median mutant run of its test command (never below the first); only a mutant that
 times out again is a kill by timeout. A killers' run the timeout cuts short confirms nothing either way.
-A module whose per-test collector cannot be set up (a missing JDK, llvm-tools or Jest config the
-collector needs, or its setup failing) is measured with the plain run instead, with one note; its
-footprints run is stored as an error carrying that reason (`Plan.Missing`), refine prints the reason
-where it cannot judge, and the module does not fail (exit 0).
+A suite whose per-test collector cannot be set up (a missing llvm-tools, Vitest without
+`ast-v8-to-istanbul`) is measured with the plain run instead, with one note; its footprints run is stored as
+an error carrying that reason (`Plan.Missing`), refine prints the reason where it cannot judge, and the call
+does not fail (exit 0). A missing JDK `javac` for Maven's listener is a hint instead (exit 2).
 Attribution (`:killed-by`) is always on; `--fix-overlay`, `--fix-go-coverage`, `--react` behaviour
 is always on (React operators apply to files that import `react`).
-Incremental: a module whose **input hash** (§3.3) equals a stored run of the same layer and producer
-version is reused (`python .: reused 4f1c…`), not re-run.
-`--changed` still works per module (impact mode is `--base REF`; `--base HEAD` is its form for
-uncommitted changes): a module holding an added, modified or
-untracked file (git status; test and non-source files count, attributed to the deepest module dir)
-is measured; every other module carries its stored run when its input hash matches, and is
-otherwise skipped with a note (Phase 1, `internal/measure`).
+Incremental: a call whose **input hash** (§3.3) equals a stored run of the same (project, suite), layer and
+producer version is reused (`apps/web dom: reused 4f1c…`), not re-run; the hash holds the command's
+sha256 and the files the stored run covered (design-monorepo §6.3). The head snapshot carries the other
+suites' runs (`Carried into the snapshot: …`): with `--base`, the baseline's; without it, each suite's newest
+run whose files still match. A changed command unlinks the suite's old run from the head.
 
 ### 2.3 assay (code quality; static + coverage layer)
 
@@ -99,7 +136,7 @@ callback and handler entries, design-react §3), `dry` (function pairs), `jsx` (
 `react` (unit metrics + renders when measured). `--top N` (0 = all) limits table rows; findings
 are never truncated. `--report-only` exits 0 even with findings. `--changed/--base` lists only
 findings in changed files (math still uses the whole tree). A section named with `--only` requires
-its layers: missing, it exits 4 like `gate.require` (as refine). JS/TS coverage is measure's own
+its layers: missing, it exits 4 like `gates.require` (as refine). JS/TS coverage is measure's own
 instrumentation, not crapper's runner, so those CRAP values are oracle deviations ("coverage
 collection differs by design"); the formula is proven on crapper's own report (§7).
 
@@ -116,7 +153,7 @@ parametrized test. Covering set, unique and shadowing are always computed over t
 | missing layer | assay | refine |
 |---|---|---|
 | no store at all | CRAP N/A; a function offends at CC ≥ `thresholds.crap` (CC is CRAP's floor); dry, jsx, react static metrics complete | `dups` only; every other section prints `not judged: run coderefinery measure[ --per-test\| --mutants]` |
-| coverage (`--no-coverage`, or a module failed) | as "no store" for that module's files | no untested arms; no uncovered mutants |
+| coverage (`--no-coverage`, a failed suite, or a file no suite covers: `not measured (no suite covers it)`) | as "no store" for those files | no untested arms; no uncovered mutants |
 | coverage stale for a file (blob hash differs from the measured one) | CRAP N/A for that file, reason `changed since measure` | that file's arms and footprints left out |
 | footprints | – | no `footprints` section; mutants were not narrowed (slower, same values) |
 | mutants | – | no survivors, zero-kill, shadowed, unique, levels |
@@ -125,23 +162,41 @@ parametrized test. Covering set, unique and shadowing are always computed over t
 When measure stored why a layer is missing (an error run's note: a collector that could not be set
 up, coverage.py too old for `coverage json`), the reason names it instead of a measure command:
 `missing footprints: java .: per-test footprints need javac (a JDK): … (level 0 data only)`.
-A section that is not judged is printed with its reason and never counts as clean in `diff`
-(§4.3). `gate.require` (config) turns "not judged" into exit 4; so does naming the section in
-`--only` (its layers join `gate.require`: `refine --only kills` on a store without mutants exits
-4, plain `refine` prints the reason and exits 0 or 3).
+A section that is not judged is printed with its reason and never counts as clean in the gates (§4.5).
+`gates.require` (config) turns "not judged" into exit 4; so does naming the section in `--only` (its
+layers join `gates.require`: `refine --only kills` on a store without mutants exits 4, plain `refine`
+prints the reason and exits 0 or 3). The hints name the flag to add (`run coderefinery measure
+--mutants`), not the call: the suite and its command are the caller's. assay, refine and `store merge`
+also list the test files no stored suite ran (`Not run by any suite`, advice; design-monorepo §13.3 G1).
 
-### 2.6 diff, history, decide, export, update, version
+### 2.6 store merge, history, decide, export, update, version (diff removed)
 
-- `diff`: §4. `--base` default `config.diff.base` (`origin/main`, falling back to `main`).
-  Without `--no-measure` it runs `measure --base` at the levels the base snapshot holds, then assay and refine.
+- `diff`: **removed** (design-monorepo R3, §13.11). It measured the head in impact mode against a base
+  snapshot from the store, a bundle, a cache or a temporary checkout, then classified findings (§4.4).
+  `measure --base REF --gate` per (project, suite) and `store merge --gate` for the union replace it;
+  `coderefinery diff` is an unknown command (exit 1).
+- `store merge [STORE ...] --into STORE [--base REF --gate [KEY=VALUE]]`: unions the head runs of
+  parallel jobs' stores of one commit (each restored from the same baseline) into one store and one
+  snapshot. Each (project, suite) comes from the store that measured it; two stores that measured it: the
+  newest run wins, with a note; stores of different commits, or of a commit the checkout is not at, are
+  refused. An absent `--into` starts as a copy of the first input; an input may be a gzipped bundle (path
+  or URL). With `--gate`, it judges the union: each project's metrics over every suite, repo-wide totals,
+  the finding ratchet over the union (cross-suite kills) and every item a per-call gate deferred (§4.5).
+  Without `--gate`, it is how main's parallel jobs build one baseline store. With no input stores it judges
+  `--into` as it is. It writes no history and lists the test files no merged suite ran.
 - `history`: one row per snapshot, newest first: commit, date, functions ≥ CRAP, dup pairs, mutation
-  score, survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines.
-- `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key or its
-  8-char short id printed next to every finding. `--why` is required; `--who` defaults to
-  `git config user.email`. `list --stale` shows decisions whose key matches no current finding; `prune` revokes them.
-- `export`: `--json` the snapshot (manifest, layers, findings) as one document; `--sqlite` a compacted copy
-  (`VACUUM INTO`) for ad-hoc SQL; `--bundle` a single-snapshot SQLite file, gzip, to a path or an HTTP
-  `PUT` URL (the users' contract: any file or URL their CI moves). Default snapshot: the working tree's.
+  score, survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines;
+  `--suite PROJECT/SUITE` prints one suite's own metrics (history schema 2, §4.1; a root project's suite is
+  just its name).
+- `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key, its
+  8-char short id printed next to every finding (or 4+ leading digits), or a `*` pattern over the working
+  tree's gate findings. `--why` is required; `--who` defaults to `git config user.email`. `list --stale`
+  shows decisions whose key matches no current finding; `prune` revokes them (only kinds assay or refine
+  judged on the working tree count).
+- `export`: `--json` the snapshot (runs with their project, suite, runner and kind; layers; findings) as one
+  document; `--sqlite` a compacted copy (`VACUUM INTO`) for ad-hoc SQL; `--bundle` a single-snapshot SQLite
+  file, gzip, to a path or an HTTP `PUT` URL (the users' contract: any file or URL their CI moves;
+  gunzipped, it is a store for `--store`). Default snapshot: the working tree's.
 - `update [--check]`: unchanged (selfupdate). `version`/`--version`: tool, Go, SQLite and schema versions.
 
 ### 2.7 Exit codes and output
@@ -150,9 +205,14 @@ A section that is not judged is printed with its reason and never counts as clea
 |---|---|
 | 0 | ok; no unaccepted finding at or over a threshold |
 | 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
-| 2 | cannot measure: a test or build failed, the runner wrote no results, or a required tool/plugin is missing (one line names what to install). Other modules are still stored. Also `measure` when every selected source file is unmeasured (no module: the files and reasons are listed, `cannot` in `--json`); some measured modules beside unmeasured files are a partial success (0, with notes) |
-| 3 | gate failed: an unaccepted finding at/over threshold (`diff`: a regression) |
-| 4 | not judged: a layer listed in `gate.require` is missing or stale |
+| 2 | cannot measure: a test or build failed, the runner wrote no results, or a required tool/plugin is missing (one line names what to install). The call's data is still stored. `store merge --gate`: a merged suite failed |
+| 3 | gate failed: an unaccepted finding at/over threshold; `measure --gate` / `store merge --gate`: a metric gate or the finding ratchet failed |
+| 4 | not judged: a layer listed in `gates.require` is missing or stale, or a section named in `--only` |
+
+The codes do not change with gates. Precedence when several apply: 2 over 3 (a failing suite is fixed
+first; its data is still stored and judged), 3 over 4. A deferred item (§4.5) never changes the code of
+the call that deferred it. The help of each command still says "other modules are still stored" on exit
+2; the call's runs are what is stored.
 
 Text on stdout (tables, worst first, each finding with its short id); progress and test output on stderr.
 Machine format **JSON** (`--json`: `{"schema":1,"command","snapshot","sections","findings","not_judged"}`), not
@@ -172,11 +232,32 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `react.<metric>` | design-react §5 (props 7 … nested 0; elements, inline-* off) | `refine.own-coverage` / `own-score` / `same-path` | 0.8 / 0.8 / 0.9 |
 | `mutants.confirm-survivors` / `mutants.confirm-kills` | true / true | `mutants.react` | true |
 | `react.split` | true (callbacks own CRAP rows) | | |
-| `measure.inputs` | root lock/build files (§3.3) | `measure.test-command` | `{}` (per module dir) |
-| `impact.ignore` | `["**/*.md","docs/**"]` | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs |
-| `paths.include` / `exclude` | `[]` / crapper's skip list | `diff.base` | `origin/main` |
-| `ratchet.worsened` | `"warn"` (or `"fail"`; §4.4) | `gate.require` | `[]` (e.g. `["coverage","mutants"]`) |
+| `measure.inputs` | root lock/build files (§3.3) | `impact.ignore` | `["**/*.md","docs/**"]` |
+| `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs | `paths.include` / `exclude` | `[]` / crapper's skip list |
 | `store.keep` | 20 snapshots | `store.max-mb` / `work.max-mb` | 1024 / 4096 |
+| `store.path` | `.coderefinery/coderefinery.db` (§3.2; relative to the root) | `mutants.attribution` | `"complete"` (or `"own-project-first"`; design-monorepo §9.2). Top level only: the per-project form is not built |
+| `mutants.engine` | `"mirrors"` (or `"schemata"`: Go `go test` calls only, one build with every mutant behind a switch and `-overlay`, no mirrors; other runners and calls with coverage flags stay on mirrors; docs/design-mutants-engine.md) | `projects.<dir>.mutants.engine` | the same, for one project's calls (e.g. a project whose tests write into the tree keeps `mirrors`) |
+| `gates.*` | see below | | |
+
+**Removed keys** exit 1 and name their replacement: `measure.test-command` (pass the test command after
+`--`), `ratchet.worsened` (`gates.findings.worsened`), `gate.require` (`gates.require`), `diff` and
+`diff.base` (`coderefinery measure --base REF --gate`).
+
+**`gates`**, one section for every gate (design-monorepo §11.3).
+
+| key | default | meaning |
+|---|---|---|
+| `gates.coverage.no-drop` / `.tolerance` / `.min` / `.changed-lines` | off / `0` / off / off | line coverage %: not below the baseline by more than `tolerance` points; at least `min`; at least `changed-lines` % of the executable lines the change adds or edits |
+| `gates.mutation.no-drop` / `.tolerance` / `.min` / `.changed-lines` | off / `0` / off / off | mutation score %, same rules; `changed-lines` = score of mutants on added or edited lines |
+| `gates.crap.no-drop` / `.tolerance` / `.max` | off / `0` / off | count of functions at or over `thresholds.crap` |
+| `gates.duplication.no-drop` / `.tolerance` / `.max` | off / `0` / off | count of duplicate pairs at or over `thresholds.dry` |
+| `gates.findings.new` / `.worsened` / `.newly-judged` | `"fail"` / `"warn"` / `"warn"` | the finding ratchet (§4.4 step 5); a first-judged finding fails only on a changed line |
+| `gates.findings.coverage-ignore` | `"warn"` | an ignore pragma added on a changed line (design-monorepo §13.4) |
+| `gates.require` | `[]` | layers that must be judged (exit 4): `results`, `coverage`, `footprints`, `mutants`, `renders` |
+| `gates.projects.<dir>` / `gates.projects.<dir>.suites.<name>` | – | overrides of any key above; suite beats project beats top level; `--gate KEY=VALUE` beats all |
+
+`thresholds.*` still decide what a finding is; `gates.*` decide what fails. The defaults keep today's
+behaviour: only new findings fail, and no metric gate is on until the config (or `--gate KEY=VALUE`) sets one.
 
 Gates per kind: CRAP ≥ threshold; dup/jsx score ≥ threshold; react metric > limit; every survivor;
 every zero-kill or shadowed test; every dup-test pair ≥ `thresholds.dry`. Footprint findings, levels and
@@ -213,10 +294,17 @@ Every CLI output lives in `.coderefinery/` (upstream's `.metrics/` name is gone)
 .coderefinery/history/<YYYY-MM>.jsonl           append-only history (§4.1), source of truth, may be versioned
 .coderefinery/decisions/decisions.jsonl         append-only decision events (§4.2), source of truth, may be versioned
 .coderefinery/work/                             collector files, raw reports (--keep-raw); cleared per run
-.coderefinery/work/base/                        diff's checkout of the base commit (git worktree), removed when diff ends
-.coderefinery/work/basestore/                   the base snapshot diff compared with (bundle or checkout), kept for the next diff
+.coderefinery/work/raw/<lang>/<project>/<suite>/ one call's raw reports and generated files
 .coderefinery/work/workers/<n>/                 mutation workers (§3.7), removed when the run ends
 ```
+The store's path is configurable: `--store PATH` > `$CODEREFINERY_STORE` > `store.path` >
+`.coderefinery/coderefinery.db` (the first two relative to the working directory, `store.path` to the root;
+history, decisions and work files always stay under the root). Locally the default stays gitignored. CI restores a store from its cache
+and points `--store` at it; only CI runs on the baseline branch save the store that becomes the next
+baseline; pull-request jobs never save it. The baseline of `--base REF` is the store's snapshot of the
+merge base (else the newest stored ancestor of HEAD), never a checkout measured on the fly. SQLite stays:
+DuckDB was considered and rejected, because its Go driver needs cgo and the release cross-compiles every
+target from one machine with `CGO_ENABLED=0`.
 `.gitignore` (the skill prescribes exactly this; verified in a scratch repo: a plain `.coderefinery/`
 line cannot be re-included, git never descends into an excluded directory):
 ```
@@ -234,12 +322,17 @@ everything coderefinery owns; the only cost, a root file being easier to spot, d
 
 - **snapshot** = (commit, tree hash): sha256 over sorted `(path, blob sha)` of tracked and untracked-not-ignored
   files (`git ls-files`, `git hash-object` for modified ones; outside git a sha256 walk); deterministic per clean commit.
-- **run** = one layer measured for one module: (module, layer, input hash, producer version, options hash).
+- **run** = one layer measured for one module (since schema 5: for one (project, suite), below): (module, layer, input hash, producer version, options hash).
   Input hash = sha256 over the module dir's files, `measure.inputs` (root `go.work`, lockfiles,
   `package.json` of a workspace root, parent `pom.xml`), and local path dependencies the manifest
   names (`go.mod replace ../x`, `file:`/`workspace:` deps, Cargo `path =`), plus the toolchain line
   (`go version`, python + coverage + pytest-cov versions, node + runner version, JDK, rustc).
 - Producer version: a per-layer integer bumped when a collector's semantics change; the tool version is recorded, not a key.
+- A run belongs to (project, suite): schema 5 adds `suite(id, module_id, name, runner, kind)`
+  and `run.suite_id` (design-monorepo §11.1). The suite name and the **sha256 of the command** go into the
+  canonical options (the command text is never stored). The input hash folds the project dir's files, every
+  repo file the stored run's results or coverage name (coverage is repo-wide), `measure.inputs` and the
+  runner's toolchain line; the manifest-named local path dependencies above are no longer needed.
 
 ### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version 1)
 
@@ -363,18 +456,30 @@ next open. Deleting the DB loses only measured data.
   is stopped, walked by parent pid and killed group by group, since a runner such as nextest gives each test
   its own process group (bug 1).
 
-## 4. History, decisions, ratchet, diff
+## 4. History, decisions, gates
 
-### 4.1 History line (schema 1)
-`{"schema":1,"at":"…","commit":"…","tree":"…","branch":"main","event":"measure|assay|refine|diff","tool":"v0.3.0",
-"layers":["results","coverage","footprints","mutants"],"totals":{"functions":…,"crap_over":…,"dup_pairs":…,
-"jsx_pairs":…,"react_violations":…,"mutants":…,"killed":…,"survived":…,"score":…,"tests":…,"zero_kill":…,
-"shadowed":…,"suite_s":…,"regressions":…}}`, appended by each command to `<YYYY-MM>.jsonl`.
-`history` folds to the latest line per (commit, tree). `tool` (schema 3, `003_history_tool.sql`) is the version
-that wrote the line. assay and refine write a finding-kind total only for the kinds they judged (0 = judged,
-clean; `uncovered`, `untested_arms`, `dup_test_pairs` and the advice kinds beside the keys above), so the latest
-assay and refine line of a snapshot say what was judged: `decide prune` and the diff read that
-(`history.Judged`).
+### 4.1 History line (schema 2; schema 1 still read)
+
+**Who writes history.** Only explicit actions: `measure … --record` (one line per call) and the decision
+commands (`decide accept` etc., which write `.coderefinery/decisions/`). measure without `--record`,
+assay, refine and `store merge` write none, and CI never records (design-monorepo §13.3 G6): the user
+records locally and commits the lines. The readers that used history lines moved to the store: `decide
+list --stale` / `prune` read the store's findings and `not_judged` rows. History serves the trend and the
+no-cache fallback of the `no-drop` gates (§4.5).
+
+A schema 2 line (design-monorepo §11.4), appended to `<YYYY-MM>.jsonl`:
+`{"schema":2,"at":"…","commit":"…","tree":"…","branch":"main","event":"record","tool":"…","project":"apps/web",
+"suite":"dom","layers":["coverage","footprints","mutants","results"],"metrics":{"coverage":…,"crap_over":…,
+"dup_pairs":…,"failed":…,"killed":…,"mutants":…,"score":…,"seconds":…,"survived":…,"tests":…,"uncovered":…},
+"totals":{"failed":…,"killed":…,"mutants":…,"score":…,"suite_s":…,"survived":…,"tests":…,"uncovered":…}}` (`kind` is
+present when the suite declared one). `metrics` are the suite's own
+numbers (coverage of the project's files, score = killed / (killed + survived)); `crap_over` and
+`dup_pairs` are present only when assay ran before the call. `totals` are the repository's.
+
+Schema 1 lines (`"event":"measure|assay|refine|diff"`, `totals` only), which every measure, assay, refine
+and diff appended before R2, stay readable: `history` folds them with schema 2 lines to the latest line
+per (commit, tree); they cannot serve a per-suite `no-drop`. `tool` (schema 3 of the store,
+`003_history_tool.sql`) is the version that wrote the line.
 
 ### 4.2 Decisions
 Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict":"accept|revoke","who":"…","why":"…",
@@ -394,7 +499,17 @@ Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict
 
 Renames: `git diff -M` maps base paths to head paths before keys are compared.
 
-### 4.4 diff algorithm
+### 4.4 The gates' algorithm (built as `diff`, now `internal/gate`)
+
+`diff` is removed (design-monorepo R3); its algorithm lives in the gates (§4.5), as built: step 1's base
+snapshot comes only from the store at `--store` (the merge base's snapshot, else the newest stored
+ancestor of the merge base, else committed history for the `no-drop` gates); `--base-bundle`,
+`work/basestore` and the temporary checkout are deleted. Step 3 runs per (project, suite) and only with
+`--affected` (design-monorepo §10). Steps 2, 4 and 5 stay: the change set (`internal/change`), assay +
+refine on the head, and the classification (`internal/gate`). Step 6's exit codes stay. The steps below
+are diff's as built in Phase 3–4, kept for the algorithm; their base-resolution and module wording is
+history, `ratchet.worsened` reads `gates.findings.worsened` and `gate.require` reads `gates.require`.
+
 1. B = merge-base(HEAD, base). Base snapshot S_B: a clean snapshot of B in the local store that assay
    and refine judged (their history lines, or stored rows), else `--base-bundle`, else the last diff's
    `work/basestore` for the same B, tool and config, else measure B in a `git worktree` under
@@ -446,18 +561,49 @@ Renames: `git diff -M` maps base paths to head paths before keys are compared.
 6. Exit 3 on any regression, else 4 on a section not judged as above. No separate baseline file: the base snapshot **is** the baseline, so main's
    published snapshot tightens it as improvements merge.
 
-CI (coderefinery's own, built: `ci.yml` job `ratchet`, docs/release.md "Store bundles"): main runs
-`measure --per-test` (with main's previous bundle: `--base <latest> --base-bundle <file> --mutants`,
-impact mode) + assay + refine and `export --bundle`; wrangler (API token) uploads it to
-`coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`, `stores/main/index`, last 30
-kept); PRs download the merge-base bundle the same way and run `diff --base-bundle <file>`. Mutants run only in
-functions a push or pull request changed (a first publish without a previous bundle has none: all 14k
-sites would run), with `mutants.confirm-survivors=false`; a weekly schedule re-measures against last
-week's bundle (`main/weekly`) with survivors confirmed. The planned weekly `--fresh --mutants=all` does
-not fit GitHub's 6 h job limit (14,340 sites × ~35 s on 4 workers ≈ 35 h).
+CI (coderefinery's own, built: `ci.yml` job `ratchet`, docs/release.md "Store bundles"; since R3,
+design-monorepo §13.11): main runs its one suite, `measure --store $STORE --per-test --project . --suite test
+-- go test ./...` (with main's previous bundle gunzipped into `$STORE` first, and `--mutants`: only changed
+functions are mutated), then `assay` and `refine` with `--report-only`, and `export --bundle`; wrangler (API
+token) uploads it to `coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`,
+`stores/main/index`, last 30 kept). A pull request gunzips the bundle of its merge base (else
+`main/latest` when it is an ancestor of HEAD) into its store and runs `measure --store $STORE --base
+origin/<base> --affected --gate` on the same call, adding `--mutants` when a baseline was restored; its
+exit is the job's. Without a bundle the suite runs whole and `no-drop` falls back to committed history.
+Pull requests never upload. Mutants run only in functions a push or pull request changed (a first
+publish without a previous bundle has none: all 14k sites would run), with `mutants.confirm-survivors=false`;
+a weekly schedule re-measures against last week's bundle (`main/weekly`) with survivors confirmed. The
+planned weekly `--fresh --mutants=all` does not fit GitHub's 6 h job limit (14,340 sites × ~35 s on 4
+workers ≈ 35 h). The users' shape (a job per suite, a cache instead of R2, `store merge --gate`):
+product-direction §13.
 **Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; an explicit
 `stores/` check and its `KEY` allowlist (`latest.json`, `vX.Y.Z/<file>`) 404 `stores/…` without a bucket
 read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps the plain file/URL contract.
+
+### 4.5 Gates (built, P5 and P7)
+
+One concept replaces the ratchet config and `diff`: the `gates` section (§2.8) holds metric thresholds
+(coverage, CRAP, duplication, mutation score: `no-drop` with `tolerance`, `min`/`max`, `changed-lines`)
+and the finding ratchet of §4.4 step 5 (new fails; worsened warns or fails; newly judged warns;
+first-judged findings fail only on changed lines; accepted findings never gate). Full design:
+design-monorepo §11.3.
+
+- **Per call**: `measure --base REF --gate` judges its own (project, suite) in a view = the baseline
+  snapshot with this suite's runs replaced by the call's. Metric gates use the suite's own numbers
+  (coverage of the project's files by this suite, the score of the mutants it ran; CRAP and duplicate
+  counts of the project's files); the finding ratchet covers the project's files and the suite's tests.
+- **Deferred**: a survivor, or an uncovered changed line, in a function the baseline shows another suite
+  covering, is listed and never fails the call; `store merge --gate` judges it over the union of suites
+  (a core mutant core's unit suite misses and web's suite kills).
+- **Merged**: `store merge … --into head.db --base REF --gate` judges repo-wide totals, per-project union
+  metrics, cross-suite kills and the deferred items (each with its verdict: covered or killed by which
+  suite, or by none); the finding ratchet over the union defers nothing.
+- `--gate` needs `--base` (exit 1 without it); `--base` alone carries the baseline and judges nothing.
+- **No cache**: the suite runs whole; `no-drop` compares with the newest history line of the (project,
+  suite) on the base branch that is an ancestor of the merge base; absolute and `changed-lines` gates need
+  only git; every finding is first-judged, so only those on changed lines fail. The output says
+  `baseline: history (store cache missing)`.
+- Exit codes: §2.7, unchanged.
 
 ## 5. Mapping from the old surface (removed in Phase 2)
 
@@ -466,7 +612,7 @@ read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps th
 | `crap` | `measure` + `assay --only crap` |
 | `crap --no-coverage` | `assay` with no store (CC-only gate) |
 | `crap --use-existing-coverage`, `mutate --use-existing-coverage/--reuse-coverage`, `react --use-existing-coverage` | gone: every analysis reads the store |
-| `crap/mutate/react --coverage-command` | `measure --test-command` |
+| `crap/mutate/react --coverage-command` | `measure --test-command` (since the monorepo phases: an unrecognised command after `--`, the env contract) |
 | `crap --threshold N` (9.9999 idiom) | `thresholds.crap` (offends at ≥; default 10) |
 | `crap --branches`, `mutate --branches` | `refine --only gaps` (arm reasons always shown) |
 | `-s/--source-root` | `paths.include` or positional paths |
@@ -479,7 +625,7 @@ read; `tests/dl_test.mjs` checks `GET`/`HEAD /dl/stores/<x>`. Users' CI keeps th
 | `mutate --attribute`, `--fix-overlay`, `--fix-go-coverage`, `--react` | always on |
 | `mutate --test-command/--timeout-factor/--min-timeout/--max-workers/--verbose` | same flags on `measure` / global |
 | `mutate --mutation-warning` | dropped (`--plan` shows the count) |
-| `test`, `--repeat`, `--no-coverage`, `--test-command`, `--changed` | `measure` with the same flags |
+| `test`, `--repeat`, `--no-coverage`, `--test-command`, `--changed` | `measure` with the same flags (`--test-command` and `--changed` were removed later: §5.1) |
 | `test --footprints` / hidden `--go-exec` | `measure --per-test` / hidden `__go-exec` |
 | `tests`, `--group`, `--changed`, `--own-coverage/--own-score/--same-path` | `refine`, same flags, `refine.*` keys |
 | `react`, `--crap`, `--max-*`, `--profile` | `assay --only react`, `thresholds.crap`, `react.*`, `measure --renders` |
@@ -503,6 +649,23 @@ readers + `Complexity/Score/RoundMetric` + `branchpoints.go`, coverage parsers a
 `react_sites`, workers, runner, `functions.go` digests, attribute), `testplan`, `testresult`, testrun plans
 and reporters, all `footprint` collectors + `Analyze` + assertion finders, `testreport.Analyze/Matrix`
 (cover, levels), react analysis/props/types/profile hook, `selfupdate`, `treediff`, `tools/*oracle`.
+
+### 5.1 Mapping from the 2026-11-09 surface (removed by design-monorepo §14, done)
+
+| 2026-11-09 surface (removed) | now |
+|---|---|
+| `measure` (modules found by marker files, a default command per language) | `measure --project DIR --suite NAME -- <command>`, one call per suite |
+| `measure --test-command CMD`, config `measure.test-command` | `measure --suite NAME -- <command>`; an unrecognised command gets the same env contract |
+| `measure --changed` | `measure --base HEAD --affected` |
+| `measure --base REF` (always trims) | `measure --base REF --affected` (trims); `--base` alone names the baseline |
+| `measure --base-bundle F` | `--store PATH` at a store restored from the CI cache |
+| `diff`, `diff --base REF` | `measure --base REF --gate` per (project, suite), then `store merge … --gate` |
+| `diff --no-measure` | `store merge --into <store> --base REF --gate` with no inputs (judges the store as it is) |
+| `diff --report-only` | `measure --base REF` without `--gate` (carries the baseline, judges nothing, exit 0 unless 2) |
+| `ratchet.worsened`, `gate.require`, `diff.base` | `gates.findings.worsened`, `gates.require`, an explicit `--base` |
+| history appended by measure, assay, refine, diff | `measure … --record` and decision commands only |
+
+The delete list for this mapping is design-monorepo §14 (R1, R2, R3), all done.
 
 ## 6. The eight tool bugs of the 2026-11-07 benchmark
 
@@ -578,6 +741,13 @@ phase that ran the site).
   mutants is shadowed is compared by count only (the covering set breaks that tie by duration, which
   differs between any two runs).
 - Tests assert named values (fluent expectations on rows and keys), not counts alone, plus a smoke run of the binary.
+- Since design-monorepo P2, every measure step in the oracle, the e2e tests and bench names `--suite` and
+  the command after `--` (the oracle reads a per-fixture table, `harness/suites.txt`; the
+  `upstream-coverage` variant's command is an opaque `sh -c`). Values did not move: the commands are what
+  the deleted defaults ran (92 cases, 81 PASS, 11 DEVIATION). The diff cases above moved to
+  `gate_e2e_test.go` (P5) with `measure --base --gate`; the equivalence test runs `--affected` calls
+  (`affected_e2e_test.go`); `merge_e2e_test.go` and `ownfirst_e2e_test.go` cover `store merge`, deferral
+  and `own-project-first`.
 
 ## 8. Build plan (package ownership; freeze the interfaces first)
 
@@ -595,12 +765,24 @@ diff measuring the head in impact mode (its base checkout linking the head's dep
 and nextest mutant narrowing; the equivalence test passes on the python, go, ts, java and rust
 footprints fixtures with fewer tests run. Phases 1 and 2 are built and the cut is done: the old commands, their help texts,
 EDN writers and stdout formats, and the byte-parity harness are deleted (§5 delete list). The oracle
-(`harness/run.sh`) gives 92 cases: 82 PASS, 10 listed DEVIATION, 0 FAIL. Phase 3 is built: `export`
+(`harness/run.sh`) gives 92 cases: 81 PASS, 11 listed DEVIATION, 0 FAIL (2026-11-12; the eleventh is Go's repo-wide `-coverpkg`). Phase 3 is built: `export`
 (bundle write and read), `history`, `decide` and `diff` (its §7 cases are `cmd/coderefinery/diff_e2e_test.go`
 and `internal/diff`'s tests). v0.2.0 is not released yet.
+
+**Then (2026-11-10 to 2026-11-15):** the phases of design-monorepo §14, all built as of `261dea9`: Day 0,
+P1 runner wrapping, P2 the call model, R1 delete discovery and default commands, P3 repo-wide coverage, P4
+kinds, R2 history only on explicit actions, P5 gates, R3 remove `diff`, P6 `--affected` across projects, P7
+`store merge`, P8 docs and skill (the site copy is separate).
 
 ## 9. Owner answers (2026-11-08; no open questions)
 
 uml-viewer dropped; React split on, oracle with `react.split=false`; dup threshold 0.8; bundles in
 `coderefinery-releases/stores/` behind the `/dl` guard; workers inside `.coderefinery/`; `ratchet.worsened`
 defaults to `warn` (only new findings fail; projects may set `fail`); the new surface ships as v0.2.0.
+
+**2026-11-10** (the monorepo interview; full list in design-monorepo §13.1): explicit calls, one suite
+per call, with `--suite` and the command always required; no module or suite discovery and no default
+commands; runner-aware wrapping; repo-wide coverage; `--affected`; `--kind`; gates replace the ratchet
+config and `diff`; `store merge` for parallel jobs; SQLite stays (DuckDB rejected: cgo); a configurable
+store path; history only on `--record` and decisions. `ratchet.worsened`'s default (`warn`) carries over
+as `gates.findings.worsened`.

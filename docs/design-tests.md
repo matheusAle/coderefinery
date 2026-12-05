@@ -1,12 +1,14 @@
 # design-tests: test results, per-test kills, untested branches
 
-Status: built. `coderefinery measure` runs each module's tests once and stores the results, coverage
-and, with `--mutants`, the kill matrix; `coderefinery refine` judges the tests from what it stored
+Status: built. Each `coderefinery measure [--project DIR] --suite NAME [--kind K] -- <command>` call runs
+one suite's tests once and stores the results, coverage and, with `--mutants`, the kill matrix of that
+(project, suite) (`docs/design-monorepo.md` §4); `coderefinery refine` judges the tests from what the
+snapshot holds over every suite
 (`docs/design-cli.md` §2.2, §2.4). This doc holds the parts they share: the test-result model and its
 canonical ids (§1), the per-language plans (§2), how a kill is credited to tests (§3), the kill-matrix
 analysis (§4), where it all lives in the store (§5), untested branch arms (§6) and duplicated tests
 (§7). Per-test footprints: `docs/design-footprints.md`. `coderefinery` never installs anything; when
-something is missing it prints one line naming what to install (exit 2, other modules still measured).
+something is missing it prints one line naming what to install (exit 2).
 
 ## 1. Data model: `internal/testresult`
 
@@ -67,22 +69,32 @@ modules never collide.
 
 ## 2. measure's per-language plans
 
-`coderefinery measure` runs each module once with a JUnit reporter (Go: `-json`) and branch coverage
+**Since the monorepo phases** (design-monorepo §4–§5, R1) measure picks no module and no command: each
+call names its project and passes its test command after `--`, and measure recognises the runner and
+appends what the table below lists (reporter, coverage, footprint hook, selection) to the caller's
+arguments (`internal/measure/wrap_*.go`). Coverage is repo-wide (every source file the suite executes).
+The "command" column below is the default command each language ran before (a call that passes it gets
+the same flags); the missing-tool behaviour holds, but the hints are Phase 1's texts: the current ones never
+say `pass --test-command` (the skill's language references quote them). An unrecognised command gets the env
+contract instead (`$CODEREFINERY_RESULTS`, `$CODEREFINERY_COVERAGE_DIR`). The rest of this section is as
+built in Phase 1.
+
+`coderefinery measure` ran each module once with a JUnit reporter (Go: `-json`) and branch coverage
 (`internal/measure`, one `plan_<lang>.go` per language; Go, JS/TS, Java and Rust build their commands
-in `internal/testrun`). The module of a source file is the nearest dir holding the language's marker
+in `internal/testrun`). The module of a source file was the nearest dir holding the language's marker
 (JS/TS: the nearest `package.json`, a file with none is listed as not measured; Rust: the cargo
-workspace). Every output goes under `.coderefinery/work/raw/<lang>[/<slug>]/` (R, D, C, CD below),
+workspace). Every output goes under `.coderefinery/work/raw/<lang>/<project slug>/<suite>/` (R, D, C, CD below),
 cleared at the start of each measure and, unless `--keep-raw`, at its end. Reports a tool insists on
 writing elsewhere (`target/surefire-reports`, nextest's `junit.xml`, JaCoCo's report) are copied in
 after the run; stale copies of them are removed before it, so a deleted test never comes back.
 
 Flags that change the run: `--no-coverage` (results only), `--repeat N` (run N times; a test whose
-status differs between runs is stored as flaky), `--test-command CMD` (`/bin/sh -c` in the root instead of
-the plans: it must write JUnit XML or `go test -json` to `$CODEREFINERY_RESULTS` and may write
-`coverage.json`, `coverage.out` or `lcov.info` to `$CODEREFINERY_COVERAGE_DIR`; config
-`measure.test-command` does the same per module dir), `--per-test` (the footprint collectors,
-`docs/design-footprints.md`), `--mutants` (§3). A failing test, a build failure or a runner that wrote
-no results exits 2; the module's data is still stored.
+status differs between runs is stored as flaky), `--per-test` (the footprint collectors,
+`docs/design-footprints.md`), `--mutants` (§3), `--kind unit|integration|e2e` (§4). An unrecognised
+command after `--` (no shell) must write JUnit XML or `go test -json` to `$CODEREFINERY_RESULTS` and may
+write `coverage.json`, `coverage.out` or `lcov.info` to `$CODEREFINERY_COVERAGE_DIR` (the removed
+`--test-command` and `measure.test-command` had this contract). A failing test, a build failure or a
+runner that wrote no results exits 2; the call's data is still stored.
 
 ### 2.1 Per language
 
@@ -102,12 +114,11 @@ R = results path, D = coverage data file, C/CD = coverage outputs.
 
 ## 3. Attribution: who kills each mutant (`measure --mutants`)
 
-- Each mutant runs in a worker under `.coderefinery/work/workers/<n>/` (design-cli §3.7) with the
-  plan's mutant command (the column above; `--test-command` runs the command with
-  `CODEREFINERY_RESULTS` pointing at the worker's report). Without a plan command, the language's
-  built-in plan (`internal/testplan`) gets the same reporter (`internal/mutate/attribute.go`; for Java
-  only a Maven plan: `only Maven projects have a built-in mutant command: pass --test-command`). The
-  fail-fast overrides are in the commands (`--maxfail=0`, `skipAfterFailureCount=0`, nextest
+- Each mutant runs in a worker under `.coderefinery/work/workers/<n>/` (design-cli §3.7), a copy of the
+  repository root, with the call's own wrapped command run from the project dir inside it, narrowed by
+  the runner's selection flags (an unrecognised command runs whole, with `CODEREFINERY_RESULTS` pointing at
+  the worker's report). The mutant-command column above is what the per-language plans ran before the
+  calls. The fail-fast overrides are in the commands (`--maxfail=0`, `skipAfterFailureCount=0`, nextest
   `fail-fast=false`).
 - A **canary** runs first in an unmutated worker. Its failures are never credited with a kill; a test
   that passes in the real tree but fails in the worker is stored as worker-unstable and refine lists it
@@ -117,7 +128,7 @@ R = results path, D = coverage data file, C/CD = coverage outputs.
   to `<build>`. Timeout = `max(--min-timeout, --timeout-factor × baseline)` (defaults 2 s, 10).
 - **Narrowing**: with footprints (`--per-test`, or a stored footprints layer) and a runner that can
   select tests, a mutant runs only the tests whose footprint covers its line (more than 200, or none:
-  the full suite). A survivor of a narrowed run is re-run with the full module suite, so killed and
+  the full suite). A survivor of a narrowed run is re-run with the whole suite, so killed and
   survived equal a full-suite run; only the kill set can be a subset. Config
   `mutants.confirm-survivors: false` keeps a narrowed survivor without that re-run (faster, may
   report a survivor the full suite kills); it is part of the mutants run key. Cost ≈ Σ T(covering tests) +
@@ -128,8 +139,13 @@ R = results path, D = coverage data file, C/CD = coverage outputs.
 
 ## 4. The kill matrix: `refine` kills and levels (`internal/testreport`)
 
-refine reads the snapshot's results and mutants layers (`refine --only kills,levels`). Exit **3** when
-a test kills nothing or is shadowed; **4** when a section named in `--only` lacks its layer.
+refine reads the snapshot's results and mutants layers (`refine --only kills,levels`), the union over
+every suite of the snapshot. Exit **3** when a test kills nothing or is shadowed; **4** when a section
+named in `--only` lacks its layer. Only the tests of suites that ran mutants are judged: the tests of a
+suite with no mutants run in the snapshot are listed apart (`Tests of suites without mutants`, with the
+call that adds them) and the tests of e2e suites under `E2E tests`; neither is ever zero-kill or shadowed
+(design-monorepo §13.9). Under `mutants.attribution: own-project-first` a test is credited only with its
+own project's mutants (design-monorepo §9.2, §13.11).
 
 ```go
 package testreport
@@ -181,7 +197,9 @@ runtime `expect`/`assert`/`should`) are left out too and listed in their own sec
 checker judges them, runtime mutants cannot (ts-pattern 2026-11-09: 168 of 177 zero-kill cases). Sentinel kills are counted only in a note. A killer id missing from
 the results gets a note `refine: stale test id <id> …` and is dropped.
 
-**Level**, first match on the test file's lowercased path segments, then its name:
+**Level.** A suite declared with `measure --kind unit|integration|e2e` gives that level to every test of
+the suite (shown without `~`; there is no `api` kind, so a mixed suite should not declare one). Without
+`--kind`, first match on the test file's lowercased path segments, then its name:
 e2e `e2e end2end end-to-end cypress playwright acceptance`, `*.e2e.*`, `*_e2e*` · api `api contract
 contracts http rest graphql` (dirs only), `*.api.*`, `test_api_*`, `*_api_test.*` · integration
 `integration integration_tests integration-tests it functional`, `*IT.java`, `*ITCase.java`, `*.int.*`,

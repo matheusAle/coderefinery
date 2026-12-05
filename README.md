@@ -13,9 +13,9 @@ This repo has two parts:
   and judges its code and its tests from what it stored:
 
   ```
-  coderefinery measure   # run each module's tests once: results, coverage, per-test footprints, mutants
-  coderefinery assay     # judge the code: CRAP, duplicates, duplicate JSX, React metrics
-  coderefinery refine    # judge the tests: gaps, kills, footprints, duplicated tests, levels
+  coderefinery measure --suite NAME -- <command>  # run one suite once: results, coverage, per-test footprints, mutants
+  coderefinery assay                              # judge the code: CRAP, duplicates, duplicate JSX, React metrics
+  coderefinery refine                             # judge the tests: gaps, kills, footprints, duplicated tests, levels
   ```
 
   CRAP, duplicate scores and mutant outcomes are the values of Uncle Bob's
@@ -104,55 +104,63 @@ Other ways:
 
 ## Usage
 
-Run from the project root (or pass `--root`). Each command takes `--help`.
+Run every command from the repository root (or pass `--root`). Each command
+takes `--help`.
 
 ```bash
-coderefinery measure --per-test --mutants   # once per change: results, coverage, footprints, kill matrix
+coderefinery measure --suite unit --per-test --mutants -- npx vitest run   # one call per suite: results, coverage, footprints, kill matrix
 coderefinery assay                          # code quality; exit 3 when a finding is over its threshold
 coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test
-coderefinery diff                           # the ratchet: fail only on what this change made worse than its base
+coderefinery measure --suite unit --base origin/main --affected --gate -- npx vitest run   # the gates: fail only on what this change made worse
 coderefinery history                        # how the totals evolved, one row per snapshot
 coderefinery decide accept <id> --why "..." # accept a finding on the record: it no longer gates
 ```
 
-`measure` is the only command that runs tests. `assay` and `refine` read the
-store and never run anything; a section whose data was not measured says so
-(`not judged: ... run coderefinery measure --mutants`) instead of guessing.
+`measure` is the only command that runs tests, and it runs exactly the calls
+you give it: one per suite, each with the suite's own test command after
+`--`. `assay` and `refine` read the store and never run anything; a section
+whose data was not measured says so (`not judged: ... run coderefinery
+measure --mutants`) instead of guessing.
 
 | command | does | writes |
 |---|---|---|
-| `measure` | runs each module's tests once (plus per-test, mutants, React renders on request) | the store's layers |
+| `measure` | runs one suite of one project once (`[--project DIR] --suite NAME [--kind unit\|integration\|e2e] -- <command>`), plus per-test footprints, mutants and React renders on request; with `--base REF --gate`, judges the suite against its baseline | the store's layers; a history line with `--record` |
 | `assay` | CRAP per function, duplicate functions, duplicate JSX, React component and hook metrics | findings |
 | `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels | findings |
-| `diff` | the ratchet: compares the working tree's findings with the base snapshot's, finding by finding (`--base REF`, `--base-bundle FILE\|URL`, `--no-measure`) | a history line |
-| `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`) | – |
+| `store merge` | unions the stores of parallel jobs that measured one commit (`STORE... --into STORE`); `--base REF --gate` judges the union | the merged store |
+| `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`, `--suite PROJECT/SUITE`) | – |
 | `decide` | `accept` / `revoke` a finding with who and why (and `--expires`), `list [--stale]`, `prune` | `.coderefinery/decisions/decisions.jsonl` |
 | `export` | the snapshot as JSON (`--json [FILE\|-]`), a SQLite copy (`--sqlite FILE`), a single-snapshot bundle (`--bundle FILE\|URL`) | the export |
 | `update` | replaces this binary with the latest release (`--check`: only say whether there is one) | the binary |
 | `version` | prints the version (also `--version`) | – |
 
-Global flags: `--root PATH`, `--config FILE`, `--set key=value` (repeatable),
-`--json` (stdout is one JSON document, `{"schema":1,"command","snapshot","sections","findings","not_judged"}`),
-`--verbose`, `--quiet`. Text goes to stdout, test output and progress to stderr.
+Global flags: `--root PATH`, `--config FILE`, `--store PATH`, `--set
+key=value` (repeatable), `--json` (stdout is one JSON document,
+`{"schema":1,"command","snapshot","sections","findings","not_judged"}`),
+`--verbose`, `--quiet`. Text goes to stdout, test output and progress to
+stderr.
 
 | exit | meaning (every command) |
 |---|---|
 | 0 | ok; no unaccepted finding at or over a threshold |
 | 1 | usage, config, git or internal error (one line `coderefinery: <msg>`) |
-| 2 | cannot measure: a test or build failed, the runner wrote no results, or a tool is missing (one line names what to install); other modules are still stored |
-| 3 | gate failed: an unaccepted finding at or over its threshold (`diff`: a regression against the base) |
-| 4 | not judged: a section named in `--only`, or a layer `gate.require` lists, is missing (`diff`: a section judged on one side only) |
+| 2 | cannot measure: a test or build failed, the runner wrote no results, or a tool is missing (one line names what to install) |
+| 3 | gate failed: an unaccepted finding at or over its threshold; with `--gate`, a metric gate or the finding ratchet |
+| 4 | not judged: a section named in `--only`, or a layer `gates.require` lists, is missing |
 
-`--report-only` (assay, refine, diff) exits 0 even with findings.
+2 wins over 3, 3 over 4. `--report-only` (assay, refine) exits 0 even with
+findings.
 
-Everything coderefinery writes lives in `.coderefinery/` at the root:
-`coderefinery.db` (the store: SQLite, a rebuildable cache, never committed),
+Everything coderefinery writes lives in `.coderefinery/` at the root: the
+store `coderefinery.db` (SQLite, a rebuildable cache, never committed; `--store
+PATH`, then `$CODEREFINERY_STORE`, then config `store.path` put it elsewhere),
 `work/` (raw reports, generated collector files, mutation workers, cleared per
-run; diff's base checkout and the base snapshot it keeps), the optional, committed `config.json`, and the committed text record:
+run), the optional, committed `config.json`, and the committed text record:
 `history/<YYYY-MM>.jsonl` and `decisions/decisions.jsonl` (one JSON line per
 event; the store indexes them and re-imports a file whenever it changed, after
 a checkout, a merge or a hand edit). Ignore the store in git with exactly this
-block (a plain `.coderefinery/` line could not re-include the config):
+block (a plain `.coderefinery/` line could not re-include the config; a
+`store.path` outside `.coderefinery/` needs its own line):
 
 ```
 /.coderefinery/*
@@ -169,103 +177,159 @@ and add to `.gitattributes`:
 ```
 
 Config is `.coderefinery/config.json` (optional, committed; JSON; an unknown
-key is an error), for example `{"thresholds": {"crap": 8}, "measure":
-{"test-command": {"svc": "make test-ci"}}}`. `--set` addresses the same dotted
-keys (`--set thresholds.crap=8`, `--set react.props=null`). Defaults:
-`thresholds.crap` 10 (a function offends at ≥), `thresholds.dry` and
-`thresholds.jsx` 0.8, `dry.min-lines`/`min-nodes` 4/20, `jsx.min-elements`/`min-nodes`
-4/40, `react.<metric>` (below), `refine.own-coverage`/`own-score`/`same-path`
-0.8/0.8/0.9, `gate.require` `[]` (e.g. `["coverage","mutants"]` turns "not
-judged" into exit 4), `diff.base` `origin/main`, `ratchet.worsened` `"warn"`
-(or `"fail"`). Every key: `docs/design-cli.md` §2.8.
+key is an error, and a removed key names its replacement), for example
+`{"thresholds": {"crap": 8}, "gates": {"coverage": {"no-drop": true}}}`.
+`--set` addresses the same dotted keys (`--set thresholds.crap=8`, `--set
+react.props=null`). Defaults: `thresholds.crap` 10 (a function offends at ≥),
+`thresholds.dry` and `thresholds.jsx` 0.8, `dry.min-lines`/`min-nodes` 4/20,
+`jsx.min-elements`/`min-nodes` 4/40, `react.<metric>` (below),
+`refine.own-coverage`/`own-score`/`same-path` 0.8/0.8/0.9,
+`mutants.attribution` `"complete"` (or `"own-project-first"`),
+`gates.findings.new`/`worsened`/`newly-judged` `"fail"`/`"warn"`/`"warn"`,
+`gates.require` `[]` (e.g. `["coverage","mutants"]` turns "not judged" into
+exit 4), metric gates off ([Gates](#gates)). Every key:
+`docs/design-cli.md` §2.8.
 
 Supported languages: Python, TypeScript/TSX/JavaScript, Go, Java, Rust and
-Clojure (measure runs Kaocha with kaocha-junit-xml and kaocha-cloverage; that
-plan is tested with a stand-in, not yet against a live Clojure toolchain). How the skill acts on each
-result: [skills/coderefinery/SKILL.md](skills/coderefinery/SKILL.md).
+Clojure (measure wraps Kaocha with kaocha-junit-xml and kaocha-cloverage; that
+wrapping is checked by its command line, not yet against a live Clojure
+toolchain). How the skill acts on each result:
+[skills/coderefinery/SKILL.md](skills/coderefinery/SKILL.md).
 
 ## Measure
 
-`coderefinery measure` runs each module's tests once and stores what they do
-in `.coderefinery/coderefinery.db`:
+`coderefinery measure` runs one suite of one project once and stores what its
+tests do in the store. Every call names the suite and its test command; one
+call per suite, run from the repository root:
 
 ```bash
-coderefinery measure                 # results (JUnit / go test -json) + line and branch coverage
-coderefinery measure --per-test      # + per-test footprints: lines, arms and direct targets of each test
-coderefinery measure --mutants       # + the kill matrix (=changed, the default, or =all)
-coderefinery measure --renders       # + React render counts (Vitest/Jest modules that depend on react)
-coderefinery measure --plan          # print modules, commands and reuse decisions; run nothing
-coderefinery measure --changed       # only modules with added, modified or untracked files
-coderefinery measure --base main     # impact mode: only the tests the change can affect; the rest carried
+coderefinery measure --suite unit -- npx vitest run                     # results (JUnit / go test -json) + line and branch coverage
+coderefinery measure --suite unit --per-test -- npx vitest run          # + per-test footprints: lines, arms and direct targets of each test
+coderefinery measure --suite unit --mutants -- npx vitest run           # + the kill matrix (=changed, the default, or =all)
+coderefinery measure --suite unit --renders -- npx vitest run           # + React render counts (Vitest/Jest projects that depend on react)
+coderefinery measure --suite unit --plan -- npx vitest run              # print the recognised runner, the full command and the reuse decision; run nothing
+coderefinery measure --project apps/web --suite dom --kind unit -- npx vitest run --project dom   # a project dir, and the suite's kind
 ```
 
-A module is the nearest project marker above its files (`pyproject.toml`,
-`go.mod`, `package.json`, `pom.xml`/`build.gradle`, the cargo workspace). A
-module whose inputs are unchanged (its files, root lockfiles, the toolchain
-versions) reuses its stored runs instead of re-running (`python .: reused
-4f1c…`); `--fresh` re-runs. Other flags: `--repeat N` (status changes mark
-tests flaky), `--test-command CMD` (writes JUnit or `go test -json` to
-`$CODEREFINERY_RESULTS`, coverage to `$CODEREFINERY_COVERAGE_DIR`; also per
-module dir with the config key `measure.test-command`), `--no-coverage`,
-`--keep-raw` (raw reports, generated files and the per-test
+`--project DIR` (default `.`) is the project's dir, relative to the root: its
+name and the dir its command runs from. `--suite NAME` names the suite
+(`[a-z0-9][a-z0-9_.-]*`). The command after `--` is required and never stored
+(the run key holds its sha256); a call without `--suite` or a command exits 1
+with the form. `--kind unit|integration|e2e` declares what the suite's tests
+are, for refine's levels (without it the level is inferred per test file); an
+e2e suite's coverage is shown apart, never lowers CRAP, and is never mutated.
+Nothing discovers suites: the skill teaches an agent to read the repository's
+setup and pick the calls ([Monorepos](#monorepos)).
+
+measure recognises the runner in the command, also behind `npx`, `pnpm exec`,
+`yarn`, `bunx`, `uv run`, `poetry run`, `python -m` and leading `K=V`
+assignments, keeps your arguments and adds its own:
+
+| runner | what measure adds | per-test footprints | coverage granularity |
+|---|---|---|---|
+| `vitest` | JUnit reporter; v8 or istanbul coverage with `allowExternal` and an include of every JS/TS source of the repo; `--exclude=.coderefinery/**` | yes (the hook in every Vitest project) | branch (Istanbul arms) |
+| `jest` | jest-junit; `--coverage` with repo-wide `collectCoverageFrom` through a generated config wrapping yours | yes | branch |
+| `mocha`, `node --test` | mocha-junit-reporter under c8; node's junit and lcov reporters | – | branch / line |
+| `pytest` | `--junitxml` (xunit1), a fail-fast `-x` cancelled, one `--cov` per source root of the repo with contexts (or `coverage run`) | pytest-cov 2.8+ with coverage.py 5+ (branch arms from 6.5) | branch (coverage.py arcs) |
+| `go test` | `-json -count=1`, `-coverprofile` with `-coverpkg` over every module the build takes from the working tree | each test in its own process through `go test -exec` | block |
+| `mvn`, `./mvnw` | JaCoCo `prepare-agent` (+ `-integration` at `verify`; the project's own agent reused), Surefire and Failsafe reports, a report over every module of the reactor | Maven + JUnit Platform | branch-count (JaCoCo) |
+| `gradle`, `./gradlew` | a JaCoCo init script for each test task the command names, their `build/test-results/<task>` | – | branch-count |
+| `cargo test`, `cargo nextest run` | run as `cargo llvm-cov nextest` with a generated nextest profile (fail-fast off, JUnit) | a profile per test through a generated target runner | region |
+| `kaocha`, `bin/kaocha` | the kaocha-junit-xml and Cloverage plugins | – | line |
+
+Any other command (`npm test`, `make test`, a script) runs as given, without
+a shell, and must write JUnit XML or `go test -json` to
+`$CODEREFINERY_RESULTS`; it may write `coverage.json` (coverage.py),
+`coverage.out` (a Go coverprofile) or `lcov.info` to
+`$CODEREFINERY_COVERAGE_DIR`. It gets no footprints and each mutant runs it
+whole. `$CODEREFINERY_TESTS` holds the selected test ids when the call
+narrows; a command may ignore it.
+
+Coverage is repository-wide: a suite's coverage and footprints name every
+source file it executes, whichever project holds it, so a package's
+dependents' tests count for it. A source file the runner never loaded counts
+at 0 %, with executable lines from coderefinery's parser; runner config files
+(`vitest.config.*`, `jest.config.*`, ...) are not source. One call stores
+runs for its (project, suite) and its snapshot carries every other suite's
+stored runs (`Carried into the snapshot: ...`), so assay and refine see the
+whole repository after any call. A call whose command and inputs (its
+project's files, the files its last run covered, lockfiles, toolchain
+versions) are unchanged reuses its stored runs (Action `reused`); `--fresh`
+re-runs. Other flags: `--repeat N` (status changes mark tests flaky),
+`--no-coverage`, `--keep-raw` (raw reports, generated files and the per-test
 `footprints.json` under `.coderefinery/work/raw/`).
 
-`--mutants[=changed|all]` stores the kill matrix. Every mutant runs in a copy
-of the project under `.coderefinery/work/workers/` (sources and tests copied,
-dependency dirs linked; removed when measure ends), after a canary run of the
-unmutated copy whose failing tests are reported and never credited with a
-kill. Every kill is credited to the tests that failed (`<timeout>` and
+`--mutants[=changed|all]` stores the kill matrix: sites in every function of
+any project the suite's coverage executes. Every mutant runs in a copy of the
+repository under `.coderefinery/work/workers/` (sources and tests copied,
+dependency dirs linked, workspace links pointed at the copy; removed when
+measure ends), after a canary run of the unmutated copy whose failing tests
+are reported and never credited with a kill. A mutant runs the call's own
+command; every kill is credited to the tests that failed (`<timeout>` and
 `<build>` when none did). With `--per-test` each mutant runs only the tests
-that execute it, and survivors are confirmed with the full suite, so the
-outcomes equal a full-suite run. `changed` keeps the outcomes of functions
-unchanged since the last mutants run (a kill is kept only while its killer
-test still exists); `all` re-runs every site. `--lines N,...` limits the
-sites, `--include-uncovered` also runs sites no test covers, `--max-workers`,
+that execute it, and survivors are confirmed with the whole suite, so the
+outcomes equal a full-suite run. A test that fails at random is credited with
+no kill (`mutants.confirm-kills`), and a `<timeout>` kill is confirmed with a
+longer timeout. `changed` keeps the outcomes of functions unchanged since the
+suite's last mutants run (a kill is kept only while its killer test still
+exists); `all` re-runs every site. `--lines N,...` and paths limit the sites,
+`--include-uncovered` also runs sites no test covers, `--max-workers`,
 `--timeout-factor` and `--min-timeout` tune the runs. Files that import
 `react` also get the React operators ([below](#react-mutation-operators)).
 Tools that watch the tree (tsc, eslint, IDE indexers) should exclude
 `.coderefinery/`.
 
-| language | what measure runs | per-test footprints | coverage granularity |
-|---|---|---|---|
-| Python | pytest (one `--cov` per top-level package, pytest-cov contexts), or `coverage run -m pytest` | pytest-cov 2.8+ with coverage.py 5+ (branch arms from 6.5) | branch (coverage.py arcs) |
-| Go | `go test -json` per module, import paths mapped to files through `go.mod` | each test in its own process through `go test -exec` | block |
-| TypeScript/JavaScript | `npm test` with Vitest, Jest (jest-junit) or Mocha (mocha-junit-reporter + c8); node:test with its junit and lcov reporters | Vitest and Jest | branch (Istanbul arms) |
-| Java | Maven Surefire + JaCoCo (the project's own `prepare-agent` reused); Gradle `test jacocoTestReport` | Maven + JUnit Platform | branch-count (JaCoCo) |
-| Rust | cargo nextest under cargo llvm-cov, one module per cargo workspace | a profile per test through a generated target runner | region |
+coderefinery never installs a runner or plugin: when one is missing the call
+exits 2 with one line naming what to install. coverage.py before 5.0 has no
+`coverage json`: the results are stored without coverage.
 
-### Impact mode (`--base`)
+## Monorepos
 
-`measure --base REF` measures the working tree against the snapshot of
-`git merge-base HEAD REF` (the store's, or `--base-bundle FILE|URL`, a bundle
-of that commit or of an older ancestor). A module with unchanged inputs is
-reused; in a changed one only these tests run, and `--plan` lists each with
-why:
+A monorepo is measured as projects and suites: one call per suite, each from
+the repository root with the project's dir. measure reads no workspace
+manifest; you (or the agent, taught by the skill) pick the calls from the
+repository's setup: workspace members, `package.json` scripts, Vitest
+`test.projects` and Jest `projects`, pytest `testpaths`, markers and extra
+ini files, Go build tags, Maven Failsafe, Gradle test tasks, Cargo
+`#[ignore]` and features. The language references in `skills/coderefinery/references/`
+list where suites hide per ecosystem.
 
-- every test of a new or changed test file;
-- tests whose stored footprint runs a function the change edits (an inserted
-  line counts for its enclosing function);
-- tests with no footprint, and tests using a deleted file;
-- when only a source file's coverage is needed (a new file no test runs, a
-  rename), the cheapest test.
+An npm workspace with an internal package `packages/core` and an app
+`apps/web` that imports it, whose `vitest.config.js` has two projects (`unit`
+in node, `dom` in jsdom), has three suites:
 
-Every other test's result, footprint, targets and coverage is carried from the
-base onto the head (renamed paths, lines shifted through the diff, arms
-matched by their place), so assay and refine see a complete snapshot: on the
-footprints fixtures it equals a full run, layer by layer and finding by
-finding. With `--mutants`, only the functions the change edits are mutated;
-other sites keep the base's outcome unless a new or changed test covers them.
-The whole module runs when a build or test-config file changed
-(`impact.full-run-on`), a non-source file changed (a test may read it), a test
-helper without tests changed, the base has no per-test footprints for it, or a
-carried row cannot be mapped exactly (the note says which). Files matching
-`impact.ignore` (`**/*.md`, `docs/**`) never count. `diff` measures the head
-this way.
+```bash
+coderefinery measure --project packages/core --suite unit --per-test --mutants -- npx vitest run
+coderefinery measure --project apps/web --suite unit --per-test --mutants -- npx vitest run --project unit
+coderefinery measure --project apps/web --suite dom --per-test --mutants -- npx vitest run --project dom
+coderefinery assay
+coderefinery refine
+```
 
-coderefinery never installs a runner or plugin: when one is missing the
-module is listed as `cannot measure` with one line naming what to install,
-and measure exits 2 (other modules are still stored). coverage.py before 5.0
-has no `coverage json`: the results are stored without coverage.
+- Coverage crosses projects: web's tests count for core's files (assay prints
+  `coverage: apps/web dom, apps/web unit, packages/core unit`), and web's call
+  mutates the core functions its tests run. A file's coverage is the union of
+  every non-e2e suite; a mutant is killed when any suite killed it.
+- refine names the package a dependent covers: `tested by dependents only:
+  packages/core toCents ← apps/web dom, apps/web unit: push a test down into
+  packages/core`, and `only guard: packages/core toCents ← apps/web
+  test/price.test.js`.
+- `apps/web/test/price.test.js` runs in both web suites, so its ids get the
+  suite: `apps/web/test/price.test.js::price applies a discount @dom`.
+- Only suites that ran mutants are judged in the kills table; the tests of a
+  suite without them are listed apart with the call that adds them.
+- assay, refine and `store merge` list `Not run by any suite`: test files no
+  stored suite ran. It is advice and never gates.
+- Jest instruments only files under the dir it runs from: a Jest suite that
+  tests other packages runs from the workspace root with `--selectProjects`
+  (`measure --suite web-unit -- npx jest --selectProjects web`); a call from a
+  package dir prints a note saying so.
+- `mutants.attribution: "own-project-first"` (opt-in, with `--base`) skips a
+  dependent's mutants of another project's unchanged functions that project's
+  own suites already kill in the baseline.
+
+The fixtures `fixtures/monorepo-*` hold one small workspace per ecosystem
+(JS with Vitest, Jest, Python, Go, Java, Rust).
 
 ## Assay
 
@@ -273,7 +337,7 @@ has no `coverage json`: the results are stored without coverage.
 stored; it never runs tests:
 
 ```bash
-coderefinery measure && coderefinery assay   # CRAP, duplicates, duplicate JSX, React metrics
+coderefinery assay                           # CRAP, duplicates, duplicate JSX, React metrics
 coderefinery assay --only crap,dry           # some sections: crap, dry, jsx, react
 coderefinery assay --changed                 # list only findings in changed files (--base REF: since the merge base)
 coderefinery assay --set thresholds.crap=8 --top 20
@@ -287,11 +351,14 @@ coderefinery assay --set thresholds.crap=8 --top 20
 | `react` | a component or hook metric over its `react.<metric>` limit (`null` = off) | > the limit | `react:<file>#<unit>#<metric>` |
 
 Coverage comes from the store's coverage layer of the working tree's
-snapshot (else the newest measured one) and is read the way crapper reads
-its reports, so CRAP values are upstream's for the same coverage. Without
-coverage (no `measure`, `--no-coverage`, an unmeasured module) CRAP is N/A
-and a function offends at CC ≥ `thresholds.crap`; a file changed since
-measure is N/A until it is measured again. Findings carry an 8-character id
+snapshot (else the newest measured one): per file, the union of every stored
+suite that is not `e2e` (the `coverage:` line under the CRAP summary names
+them), read the way crapper reads its reports, so CRAP values are upstream's
+for the same coverage. Without coverage (no call, `--no-coverage`, a file no
+suite covers: `not measured (no suite covers it)`) CRAP is N/A and a function
+offends at CC ≥ `thresholds.crap`; a file changed since measure is N/A until
+it is measured again. Test files no stored suite ran are listed under `Not
+run by any suite` (advice). Findings carry an 8-character id
 and a line-free key (they survive edits) and are written to the store;
 `--changed`/`--base` only narrow what is listed (the math uses the whole
 tree).
@@ -312,7 +379,7 @@ a94c361d   2.0   2   83.3  quote     src/shop/quote.py:8
 test:
 
 ```bash
-coderefinery measure --per-test --mutants   # once: results, coverage, footprints, kill matrix
+coderefinery measure --suite unit --per-test --mutants -- npx vitest run   # once per suite: results, coverage, footprints, kill matrix
 coderefinery refine                         # every section
 coderefinery refine --only kills,dups       # some sections; a named one whose layer is missing exits 4
 coderefinery refine --group                 # one row per parametrized test
@@ -328,10 +395,13 @@ coderefinery refine --changed               # list findings in changed files onl
 | `levels` | the same function killed at several test levels: keep the lower one, or push a test down | results, mutants | advice |
 
 Go fuzz seeds fold onto their fuzz target (one row per target); tests the
-mutation canary found worker-unstable, failing or skipped tests are listed
-apart and left out of the math. Code a test's pytest fixtures ran in setup
+mutation canary found worker-unstable, tests that failed at random while
+mutants ran, failing or skipped tests are listed apart and left out of the
+math. Only suites that ran mutants are judged in `kills`: the tests of a
+suite without them, and of e2e suites, are listed apart. A test's level is
+its suite's `--kind`, else inferred from its file. Code a test's pytest fixtures ran in setup
 is not a dependency the test re-tests. On `fixtures/python-footprints` after
-`measure --per-test --mutants`:
+`measure --suite test --per-test --mutants -- .venv/bin/python -m pytest`:
 
 ```
 Kills: 8 tests, 6 killed mutants (6 attributed) · 1 kills nothing, 4 shadowed
@@ -372,7 +442,7 @@ Limits (`react.<metric>`, `null` = off): `props` 7, `bool-props` 2,
 `pass-through` 3, `state` 5, `effects` 3, `deps` 6, `setter-effects` 0,
 `jsx-depth` 6, `nested` 0; `elements`, `inline-functions` and
 `inline-objects` are reported but not gated by default. On `fixtures/react`
-after `measure --no-coverage --renders`:
+after `measure --suite test --no-coverage --renders -- npx vitest run`:
 
 ```
 React: 7 over a limit in 14 components and 1 hooks
@@ -392,8 +462,10 @@ Label                   4       1        3        3.0      3.1    3.0
 ...
 ```
 
-`measure --renders` runs the Vitest or Jest tests once more, without
-coverage, with a React DevTools-hook profiler as the first setup file; the
+`measure --renders` runs the project's Vitest or Jest tests once more (the
+runner's own profiled command from the project dir, not the call's
+arguments), without coverage, with a React DevTools-hook profiler as the
+first setup file; the
 generated setup and config live under `.coderefinery/work/raw/` and the
 project is not edited. assay then adds `Runtime renders`: per component the
 renders in the test run, mounts, updates (re-renders), updates per mount and
@@ -422,11 +494,11 @@ hooks). They run in the same workers, with the same attribution, as every
 other site. Details:
 [docs/design-react.md §13](docs/design-react.md).
 
-## Diff and the ratchet
+## Gates
 
-A ratchet turns one way. `coderefinery diff` does not ask "is this codebase
-good enough?", an absolute target a legacy codebase fails on day one. It asks
-"does this change make it worse than its base branch?":
+A gate turns one way. It does not ask "is this codebase good enough?", an
+absolute target a legacy codebase fails on day one. It asks "does this change
+make it worse than its base branch?":
 
 - existing debt never blocks adoption: turn the gate on today, on any codebase;
 - new debt fails: a change cannot add a risky function, a copy, an unnoticed
@@ -440,159 +512,247 @@ good enough?", an absolute target a legacy codebase fails on day one. It asks
 | splits two offenders and tests a third | 290 → 288 | **pass**, and 288 is the floor once it merges |
 | touches nothing risky | 290 → 290 | **pass**: old debt is not this change's fault |
 
-The same holds for every gate kind: a new duplicate pair, a new surviving
-mutant, a new test that kills nothing or is shadowed. A change that makes an
-existing finding worse without adding one (`parse()` from CRAP 12 to 30, a
-function's mutation score from 90% to 60%, a test the base had now shadowed by
-a new one) is **worsened**: reported and passing by default
-(`ratchet.worsened` `"warn"`). With `--set ratchet.worsened=fail` (or in the
-config) it fails like a new offender. Accepted findings (`decide accept`) never
-fail and are listed with who and why.
+(An illustration; the counts are not from a run.)
 
-A function the base never mutation-tested (CI mutates only the functions a
-change edits) is mutated in full the first time a change edits it, and the
-base has no verdict on its survivors. A survivor on a line the change added or
-modified is **new** and fails; one on a line it did not touch is **newly
-judged**: listed (`ratchet: PASS · 2 newly judged · 1 fixed`, then a `Newly
-judged` table) and never failing, whatever `ratchet.worsened` says. Once the
-base has mutated that function the usual rules apply: the same survivor is
-unchanged, a new one fails wherever it is.
+Each suite's call judges itself with `--base REF --gate`; `--affected` runs
+only the tests the change can affect:
+
+```bash
+coderefinery measure --project packages/core --suite unit --base origin/main --affected --gate --mutants -- npx vitest run
+```
+
+- **The baseline** is the store's snapshot of `git merge-base HEAD REF`, else
+  the newest stored ancestor of it. Build it by running the same calls on the
+  base commit into the same store. `--gate` needs `--base`; `--base` alone
+  carries the baseline's other suites and judges nothing.
+- **`--affected`** runs the tests whose baseline footprint touches a changed
+  line, in any project, plus new and changed tests and tests with no
+  footprint, and carries the others (results, footprints and coverage remapped
+  through the diff). With `--mutants` only the functions the change edits are
+  mutated. The suite runs whole when the baseline has no footprints for it, a
+  root `measure.inputs` or `impact.full-run-on` file changed (lockfiles,
+  build and test config), a runner config changed, or the command changed.
+  Files matching `impact.ignore` (`**/*.md`, `docs/**`) never count.
+- **Metric gates** (`gates.coverage`, `gates.mutation`, `gates.crap`,
+  `gates.duplication`: `no-drop` with `tolerance`, `min` / `max`,
+  `changed-lines`) are off until configured. A call judges the suite's own
+  numbers: coverage of its project's files, the score of the mutants it ran,
+  the CRAP and duplicate counts of its project's files.
+- **The finding ratchet** (`gates.findings`) compares findings by key. A
+  **new** finding (over a threshold here, absent or under on the base) fails;
+  **worsened** (over on both, worse here: CRAP up, a function's mutation score
+  down, a test the base had now shadowed) warns unless `worsened: fail`; a
+  survivor in a function the base never mutation-tested is **newly judged**
+  (warns) on a line the change did not touch and new on one it did;
+  fixed, improved and unchanged findings pass, and accepted findings never
+  gate. Renamed files and moved functions keep their findings.
+- **Deferred**: a survivor, or an uncovered changed line, in a function the
+  baseline shows another suite covering is listed and never fails the call;
+  `store merge --gate` judges it over the union of the suites.
+- Overrides per project and per suite: `gates.projects.<dir>` and
+  `gates.projects.<dir>.suites.<name>`; `--gate KEY=VALUE` beats every level
+  (`--gate coverage.min=80`).
+
+```json
+{
+  "gates": {
+    "coverage": { "no-drop": true, "tolerance": 0.5, "changed-lines": 80 },
+    "mutation": { "no-drop": true, "tolerance": 1.0 },
+    "findings": { "new": "fail", "worsened": "warn", "newly-judged": "warn" },
+    "projects": { "packages/core": { "coverage": { "no-drop": false } } }
+  }
+}
+```
+
+A call on a branch that changed core's `toCents`, with that config, on
+a git copy of `fixtures/monorepo-js`:
 
 ```
-$ coderefinery diff --base main
-diff · base main (merge base 19725ec8ed, from store) → head tree b16a131c574f (dirty)
-ratchet: FAIL · 1 new · 1 worsened · 2 fixed · 1 unchanged
+gates: PASS · packages/core unit · baseline: store (main 6bfa39f41a26)
+  coverage  -                                             changed-lines 80 %                         pass (every uncovered changed line deferred)
+  mutation  50.0 % → 50.0 %                               no-drop (tolerance 1)                      pass
+  findings  5 unchanged                                                                              pass
+  deferred  uncovered line packages/core/src/index.js:16  (covered by apps/web dom in the baseline)  judged by store merge
 
 Totals (base → head)
-  CRAP ≥ 10 functions     3 → 3
-  duplicate pairs ≥ 0.80  1 → 0  (-1)
+  CRAP ≥ 10 functions        0 → 0
+  surviving mutants          2 → 2
+  zero-kill tests            2 → 2
+  shadowed tests             1 → 1
+  mutation score %     26.7 → 26.7
 
-New: fails the ratchet (1)
-ID        Where       Finding                               Before  After  Note
-58068d81  calc.go:66  crap:calc.go#example.com/proj/Parse2       -  182.0
-
-Worsened: reported, passes (ratchet.worsened=warn) (1)
-ID        Where      Finding                              Before  After  Note
-4751cf80  calc.go:6  crap:calc.go#example.com/proj/Parse   110.0  156.0
-
-Fixed: the floor moves when this merges (2)
-…
-Unchanged: old debt, not this change's (1)
+Unchanged: old debt, not this change's (5)
   --verbose lists them
 ```
 
-How it compares: the base is `git merge-base HEAD <ref>` (`--base REF`, default
-`diff.base`, `origin/main`, falling back to `main`). Finding keys hold no line
-numbers, so edits around a finding keep it. Renamed files keep their findings
-(`git diff -M` maps base paths onto head paths), and so does a function moved to
-another file when it is the only candidate. The working tree is measured at the
-levels the base holds (`--no-measure` runs no test), then assayed and refined.
-
-The base snapshot is the baseline: there is no baseline file. It comes from
-the first of these:
-1. the store, when it holds a judged snapshot of the base commit;
-2. `--base-bundle FILE|URL`, a snapshot CI exported with `export --bundle`;
-3. the last diff's measurement of the same base;
-4. a temporary `git worktree` of the base commit under
-   `.coderefinery/work/base`, measured there and removed afterwards (slow).
-
-A gate section judged on one side only (e.g. the base has mutants, the working
-tree was not measured with `--mutants`) cannot be compared: exit 4 with the
-command that adds the layer. When it is the base that lacks the section,
-findings in the lines the change wrote still count as new. `--json` gives the
-envelope with every entry, the totals and the not-judged sections under
-`sections.ratchet`. Each run appends a `diff` line to the history (totals,
-`regressions`, and the count of each class).
-
-### The ratchet in CI
-
-coderefinery talks to no server: the contract is a file or a URL. Your base
-branch exports its snapshot as a bundle, your CI's own storage (an artifact, a
-cache, a bucket) keeps it under the commit, and a pull request diffs against
-the bundle of its merge base.
-
-On every push to the base branch:
+`store merge` judges what one suite cannot see alone: each project's metrics
+over all its suites, the repository's totals, mutants killed by any suite,
+and every deferred item.
 
 ```bash
-coderefinery measure --per-test           # the levels pull requests are judged at
-coderefinery assay --report-only          # the base's debt is the floor, not a failure
-coderefinery refine --report-only
-coderefinery export --bundle store.bundle # or an HTTP PUT URL (e.g. presigned)
-# keep store.bundle under $(git rev-parse HEAD)
+coderefinery store merge core.db web-unit.db web-dom.db --into head.db --base origin/main --gate   # parallel jobs' stores
+coderefinery store merge --into .coderefinery/coderefinery.db --base origin/main --gate          # one store every call wrote
 ```
 
-On every pull request (checked out with full history):
+Each (project, suite) is taken from the store that measured it; stores of
+different commits are refused, and the checkout must be at the commit they
+measured; an input may be a gzipped bundle (`export --bundle`), by path or
+URL. Without `--gate` it only merges: a base branch's parallel jobs build one
+baseline that way. It writes no history.
 
-```bash
-base=$(git merge-base HEAD origin/main)
-# fetch the bundle kept under $base into store.bundle (or pass a GET URL)
-code=0
-coderefinery diff --base "$base" --base-bundle store.bundle > ratchet.txt || code=$?
-cat ratchet.txt >> "$GITHUB_STEP_SUMMARY"
-exit $code                                # 3 new (fails), 4 not judged, 0 pass (worsened is reported)
+**No baseline in the store** (a fresh clone, an evicted cache): the suite
+runs whole, `no-drop` gates compare with the newest committed history line of
+the base branch for that suite (`baseline: history (store cache missing)`),
+`min`, `max` and `changed-lines` gates work as usual, and every finding is
+judged for the first time, so only findings on lines the change wrote fail.
+
+Exit codes of `--gate`: 0 pass (worsened, newly judged and deferred items are
+listed), 2 a test or the build failed (it wins), 3 a gate failed, 4 a layer
+`gates.require` lists was not measured. `--json` gives every entry under
+`sections`. The gates replaced the `diff` command and the `ratchet.*`,
+`gate.require` and `diff.base` keys, which now exit 1 naming their
+replacement. Reading a gates block, per class:
+[skills/coderefinery/references/gates.md](skills/coderefinery/references/gates.md).
+
+## CI
+
+coderefinery talks to no server: CI keeps one file, the store, in its own
+cache, and the exit code is the gate.
+
+- **Base branch**, on every push: each suite's call (full suite, at the levels
+  pull requests are judged at, with `--mutants` once a previous store exists
+  so only changed functions are mutated) into the store restored from the
+  cache; parallel jobs then `store merge` without `--gate`; save the store
+  under the commit.
+- **Pull request**: restore the base branch's store, run each call with
+  `--base origin/<base> --affected --gate`, then `store merge ... --base
+  origin/<base> --gate` over the jobs' stores. Pull requests never save the
+  store. Check out with full history: the merge base needs it.
+- With no store to restore, leave `--mutants` out: every site would run.
+- `--set mutants.confirm-survivors=false` keeps a narrowed run's survivor
+  without re-running the whole suite: faster, at the cost of a kill only a
+  test outside the footprint makes. A scheduled run with it on catches those.
+- CI never records history and never pushes; `--record` is a local action.
+- The store holds your measurements: keep the cache private.
+
+GitHub Actions for the workspace above (three suites, one job each):
+
+```yaml
+name: gates
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: packages/core, suite: unit, command: "npx vitest run" }
+          - { project: apps/web,      suite: unit, command: "npx vitest run --project unit" }
+          - { project: apps/web,      suite: dom,  command: "npx vitest run --project dom" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: curl -fsSL https://coderefinery.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4            # the base branch's store
+        with:
+          path: ${{ runner.temp }}/store.db
+          key: crstore-${{ github.sha }}
+          restore-keys: crstore-
+      - name: Measure ${{ matrix.project }} ${{ matrix.suite }}
+        run: |
+          flags=(--per-test --set mutants.confirm-survivors=false)
+          if [ -f "$RUNNER_TEMP/store.db" ]; then flags+=(--mutants); fi
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            flags+=(--base "origin/${{ github.base_ref }}" --affected --gate)
+          fi
+          coderefinery measure --store "$RUNNER_TEMP/store.db" \
+            --project "${{ matrix.project }}" --suite "${{ matrix.suite }}" "${flags[@]}" \
+            -- ${{ matrix.command }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "store-${{ strategy.job-index }}", path: "${{ runner.temp }}/store.db" }
+
+  gates:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: curl -fsSL https://coderefinery.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with: { pattern: "store-*", path: "${{ runner.temp }}/stores" }
+      - name: Judge the union
+        if: github.event_name == 'pull_request'
+        run: |
+          coderefinery store merge "$RUNNER_TEMP"/stores/*/store.db --into "$RUNNER_TEMP/head.db" \
+            --base "origin/${{ github.base_ref }}" --gate
+      - name: Build the baseline
+        if: github.event_name == 'push' && needs.suite.result == 'success'
+        run: coderefinery store merge "$RUNNER_TEMP"/stores/*/store.db --into "$RUNNER_TEMP/store.db"
+      - if: github.event_name == 'push' && needs.suite.result == 'success'
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/store.db", key: "crstore-${{ github.sha }}" }
 ```
 
-How `--base` saves time: diff measures the pull request at the base's
-levels in impact mode, so a change runs the tests whose footprint reaches
-what it edits, plus its new and changed tests, and (with `--mutants`) mutates
-only the functions it edits; everything else is carried from the bundle. On
-the footprints fixtures a one-function change runs 7 of 8 tests, a test-only
-change 4, a new uncovered file 1. To keep mutants cheap on the base branch
-too, measure each push against the previous push's bundle:
-
-```bash
-coderefinery measure --per-test --mutants --base "$previous" --base-bundle previous.bundle
-```
-
-Without a previous bundle (the first push) leave `--mutants` out: with no
-outcomes to carry, every site would run.
-
-In GitHub Actions, `actions/cache` is enough: save `store.bundle` on the base
-branch with key `coderefinery-${{ github.sha }}`, restore it in the pull
-request with key `coderefinery-<merge base>` (a pull request can read its base
-branch's caches). The bundle must hold the merge-base commit, else diff stops
-with exit 1. With no bundle for it, drop `--base-bundle`: diff measures the
-base in a temporary checkout (slower, and only results and coverage on a fresh
-runner), or pass `--base` an older base-branch commit that has a bundle and is
-an ancestor of HEAD. A bundle is the gzipped single-snapshot store, ~3 MB for
-this repository at `--per-test`; it holds your measurements, so keep it private.
+A repository with one suite needs one job and no merge. Any storage that keeps
+a file by key works in place of `actions/cache`: `export --bundle FILE|URL`
+writes the snapshot as a gzipped single-snapshot store (an HTTP `PUT` URL
+works, e.g. presigned), and gunzipped it is a store for `--store`.
 
 coderefinery runs this on itself: the `ratchet` job of
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) publishes main's bundle
-to a private R2 prefix and gates every pull request with it
-([docs/release.md](docs/release.md#store-bundles-ci)).
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). Main measures its one
+suite (`--project . --suite test -- go test ./...`, `--per-test`, `--mutants`
+against the previous main store), assays and refines with `--report-only`,
+and publishes the store as a bundle to a private R2 prefix
+([docs/release.md](docs/release.md#store-bundles-ci)). Each pull request
+restores the bundle of its merge base (else main's latest, when it is an
+ancestor), gunzips it into the store, and runs `measure --base origin/<base>
+--affected --gate` with `--mutants` when a baseline was restored; the exit
+code is the job's.
 
 ## History
 
-Every `measure`, `assay` and `refine` run appends one line to
-`.coderefinery/history/<YYYY-MM>.jsonl`:
+History is written only on purpose: `measure ... --record` appends one line
+per call to `.coderefinery/history/<YYYY-MM>.jsonl` (commit, branch, project,
+suite, kind, layers, the suite's own numbers and the repository's totals),
+and nothing else does. Record locally, typically on the base branch after a
+full run of every suite, and commit the lines with a change of your own; CI
+never records or pushes. The `no-drop` gates read the committed lines when the
+store has no baseline. Run assay before `--record` so a line carries the CRAP
+and duplicate counts.
 
 ```
-{"schema":1,"at":"2026-11-08T21:57:37Z","commit":"7b0fc6c9…","tree":"b12fb348…","branch":"main","event":"assay","tool":"v0.3.0","layers":["coverage","footprints","mutants","results"],"totals":{"crap_over":0,"dup_pairs":0,"functions":5,"jsx_pairs":0,"react_violations":0}}
+{"schema":2,"at":"2026-11-15T17:36:38Z","commit":"6bfa39f4…","tree":"7ae0375c…","branch":"main","event":"record","tool":"…","project":"apps/web","suite":"dom","layers":["coverage","footprints","mutants","results"],"metrics":{"coverage":100,"crap_over":0,"dup_pairs":0,"failed":0,…},"totals":{…}}
 ```
 
-measure totals `tests`, `suite_s`, `mutants`, `killed`, `survived`,
-`uncovered` and `score` (killed / mutants, %); assay and refine count the
-findings over threshold of every kind they judged (`crap_over`, `dup_pairs`,
-`jsx_pairs`, `react_violations`, `survived`, `uncovered`, `untested_arms`,
-`zero_kill`, `shadowed`, `dup_test_pairs`, advice kinds), so a line also says
-what was judged. `coderefinery history` folds the lines into one row per
-snapshot (commit and tree), newest first, and prints the trend from the
-oldest row shown to the newest:
+`coderefinery history` folds the lines into one row per snapshot (commit and
+tree), newest first, and prints the trend from the oldest row shown to the
+newest:
 
 ```
-When              Commit        Branch  CRAP≥  Dups  JSX  React  Score%  Survived  Zero-kill  Shadowed  Dup tests  Tests  Suite s  Layers
-2026-11-08 21:57  7b0fc6c95a0a  main        0     0    0      0     100         0          1         4          0      9     0.43  coverage,footprints,mutants,results
-2026-11-08 21:57  94d8f04118ee  main        0     0    0      0    85.7         1          1         4          0      8     7.39  coverage,footprints,mutants,results
+history: 1 snapshot, newest first
 
-trend 94d8f04118ee → 7b0fc6c95a0a: Score% 85.7 → 100 (+14.3) · Survived 1 → 0 (-1) · Tests 8 → 9 (+1) · Suite s 7.39 → 0.43 (-6.96)
+When              Commit        Branch  Score%  Survived  Tests  Suite s  Layers
+2026-11-15 17:36  6bfa39f41a26  main      47.7         6     10     4.73  coverage,footprints,mutants,results
 ```
 
-(fixtures/python-footprints, then a test that kills its survivor.)
-
-`--metric NAME` prints one total per snapshot with its change, `--since
-YYYY-MM-DD` and `--limit N` (default 20) narrow, `--json` gives the rows and
-the lines.
+`--suite apps/web/dom` (project dir, slash, suite name; a root project's suite
+is just its name) prints one suite's own numbers; `--metric NAME` one value per
+snapshot with its change: a total the lines recorded (`score`, `survived`,
+`tests`, `suite_s`, ...), or with `--suite` one of the suite's numbers
+(`coverage`, `crap_over`, `dup_pairs`, ...); an unknown name exits 1 listing
+the recorded ones; `--since YYYY-MM-DD` and `--limit N`
+(default 20) narrow; `--json` gives the rows and the lines. Schema 1 lines,
+written by every measure, assay and refine before, stay readable (totals
+only).
 
 ## Decisions
 
@@ -610,7 +770,7 @@ findings (`dup:src/legacy/*`). `--why` is required; `--who` defaults to
 `.coderefinery/decisions/decisions.jsonl` (committed, reviewed in the pull
 request like code, `merge=union`); the last event per key wins. An accepted
 finding is still reported, its row ending `accepted (who: why)` and its JSON
-`"status": "accepted"`, and never fails assay, refine or diff; from the day
+`"status": "accepted"`, and never fails assay, refine or a gate; from the day
 after `--expires` it gates again. `decide revoke <id> --why "..."` ends an
 acceptance; `decide list [--stale]` shows every decided key (accepted,
 expired, revoked) or only those no current finding matches; `decide prune`
@@ -623,24 +783,27 @@ the user's say-so.
 `coderefinery export --json` prints the working tree's snapshot (runs,
 layers, findings, not-judged sections) as one JSON document; `--sqlite FILE`
 writes a compacted copy of the whole store for ad-hoc SQL; `--bundle FILE|URL`
-writes the snapshot alone as a gzipped SQLite file or HTTP PUT (a CI cache).
-`--snapshot ID` picks another snapshot.
+writes the snapshot alone as a gzipped SQLite file or HTTP PUT (a CI cache;
+gunzipped, it is a store for `--store`, and `store merge` takes it as an
+input). `--snapshot ID` picks another snapshot.
 
 ## Value oracle
 
 coderefinery does not reproduce upstream's CLI, output or `.metrics/` files;
 it reproduces its values. `harness/` runs the value oracle
-([harness/README.md](harness/README.md)): on the fixture projects, `measure`,
-`assay` and `export --json` against values recorded from the pinned upstream
+([harness/README.md](harness/README.md)): on the fixture projects, one
+`measure` call per fixture (`harness/suites.txt`), `assay` and `export --json`
+against values recorded from the pinned upstream
 crapper, dryer and mutator: per function CC, coverage and CRAP; per duplicate
-pair the score; per mutation site the outcome. Today: 92 cases, 82 identical
-and 10 listed deviations, each with its reason
+pair the score; per mutation site the outcome. Today: 92 cases, 81 identical
+and 11 listed deviations, each with its reason
 ([docs/DEVIATIONS.md](docs/DEVIATIONS.md)): upstream bugs (mutator finds no Go
 coverage when the module path does not mirror the directories), measure
-running a module's whole suite where mutator runs one package, JS/TS
+running a suite's whole command where mutator runs one package, JS/TS
 coverage collected by measure's own instrumentation (the CRAP formula is
 proven on crapper's own coverage report), and a fixture with no
-`package.json`, which measure leaves unmeasured where crapper scores 0 %.
+`package.json` (no test runner to call), which no call measures where crapper
+scores 0 %.
 
 coderefinery parses source with hand-written parsers that emit
 tree-sitter-shaped trees. `treediff` compares them with the pinned
@@ -664,14 +827,17 @@ skills/coderefinery/ the skill: SKILL.md, LICENSE (upstream MIT), references/ (p
 go.mod, Makefile    Go module github.com/matheusAle/coderefinery
 cmd/coderefinery    the binary: dispatch, the hidden __go-exec route, end-to-end tests
 internal/cli        the command surface: global flags, flag parser, exit codes, commands
-internal/measure    measure: modules, language plans, input hashing, reuse, the run loop
+internal/runner     runner recognition, the env contract, the command hash
+internal/measure    measure: the call, runner families (wrap_*.go), input hashing, reuse, --affected
 internal/store      the SQLite store (schema, layers, bitsets, history/decision text, GC)
 internal/history    history lines (totals per run) and their fold; internal/decisions the
                     decision state (accept, revoke, expiry, stale) every gate reads
 internal/assay      assay; internal/refine refine; internal/report text tables and JSON;
                     internal/findings finding kinds and keys; internal/export export
-internal/diff       diff: the change set from git (hunks, line map, renames), the base
-                    snapshot (store, bundle, checkout) and the ratchet's classification
+internal/change     the change set from git (hunks, line map, renames)
+internal/impact     --affected: test selection and carry from the baseline
+internal/gate       the gates: metric gates, the finding ratchet, deferral, the union's judgement
+internal/merge      store merge
 internal/...        crap (complexity, CRAP), dry (duplicates), mutate (sites, workers,
                     attribution), footprint (per-test collectors), react, lang/* (parsers)
 tools/, testdata/   parser-parity tools (treediff, oracles) and their corpus
@@ -679,17 +845,18 @@ harness/            value oracle: run.sh, oracle.txt, values/, cmd/oracle, fetch
 fixtures/           the fixture projects the oracle and the end-to-end tests run on,
                     plus setup.sh and setup-tests.sh
 bench/              coderefinery vs upstream timings (bench/RESULTS.md)
-docs/               design-cli (the CLI and the store), ARCHITECTURE, DEVIATIONS (oracle
-                    deviations), PARSERS, PARSER-BUGS, design-tests, design-footprints,
-                    design-react, benchmarks, product-direction; spec-* (upstream reference)
+docs/               design-cli (the CLI and the store), design-monorepo (projects, suites,
+                    gates), ARCHITECTURE, DEVIATIONS (oracle deviations), PARSERS, PARSER-BUGS,
+                    design-tests, design-footprints, design-react, benchmarks,
+                    product-direction; spec-* (upstream reference)
 site/               coderefinery.dev (Vite, Cloudflare Pages): public/install.sh, functions/dl (R2 downloads)
 tests/              launcher_test.sh (the skill's launcher), install_test.sh (site/public/install.sh),
                     dl_test.mjs (functions/dl never serves stores/)
 tools/release/      signs SHA256SUMS, writes latest.json, generates the signing key
 .github/workflows/  ci.yml (tests, signing key, Python footprints matrix, value oracle, ratchet:
-                    coderefinery on itself with store bundles in R2, via .github/stores.sh),
+                    coderefinery's gates on itself with store bundles in R2, via .github/stores.sh),
                     release.yml (tag vX.Y.Z → R2 + GitHub release), site.yml (site/ → Cloudflare Pages)
-.coderefinery/      config.json: what the ratchet job measures (the root Go module)
+.coderefinery/      config.json: the paths the ratchet job judges (the root Go module)
 upstream/           gitignored: upstream checkouts made by harness/fetch-upstream.sh
 ```
 

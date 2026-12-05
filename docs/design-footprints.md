@@ -2,9 +2,14 @@
 
 Status: core (`internal/footprint`), the Python collector (§6), the Go collector (§6b), the
 JS/TS collector for Jest and Vitest (§6c), the Java collector for Maven (§6d) and the Rust collector (§6e) are built; Gradle, Mocha and node:test collectors are later waves (§8).
-`coderefinery measure --per-test` collects them into the store's footprints layer (level 1,
-`docs/design-cli.md` §2.2); `coderefinery refine --only footprints` reports the findings (§2) and
-`measure --mutants` narrows each mutant to the tests whose footprint covers it. Test results and
+Each `coderefinery measure --suite NAME --per-test -- <command>` call collects them into the store's
+footprints layer of its (project, suite) (level 1, `docs/design-cli.md` §2.2; `docs/design-monorepo.md`
+§4); `coderefinery refine --only footprints` reports the findings (§2) and `measure --mutants` narrows
+each mutant to the tests whose footprint covers it. Since the monorepo phases footprints are repo-wide:
+a test's footprint names every source file it executes, whichever project holds it, and targets resolve
+through workspace imports (design-monorepo §8.3), so the findings cross projects (`only guard:
+packages/core toCents ← apps/web test/price.test.js`). Where this doc says "module", read the call's
+(project, suite): the collectors run once per call. Test results and
 the kill matrix: `docs/design-tests.md`. Research and measurements:
 `docs/research/coverage-{python,go,js,java,rust}.md`.
 
@@ -152,16 +157,17 @@ collector degraded; the run's exit status never changes for it:
   copy of the crate?)`;
 - degraded Python footprints: one `line footprints only, no branch arms: …` note (§6, tiers).
 
-A collector that cannot be set up makes the module "cannot measure" (exit 2, one line, other
-modules still measured): JS/TS `cannot set up per-test footprints: Vitest <v> has no
-ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@<v>` (Vitest < 3.2 with coverage-v8 only),
-`… Jest projects (<n> configs) are not supported`, `… jest --showConfig failed in <dir>: …`; Java
-`per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH`, `cannot set up per-test
-footprints: <javac error>`; Rust `cannot set up per-test footprints: cargo llvm-cov show-env: <error>`
-and `… no llvm-cov in <sysroot bin>: rustup component add llvm-tools-preview`.
+A collector that cannot be set up keeps the call at level 0 with a note and the footprints layer
+`error` (exit 0): JS/TS `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D
+@vitest/coverage-istanbul@<v> (level 0 data only)` (Vitest < 3.2 with coverage-v8 only); Rust `cannot set up
+per-test footprints: cargo llvm-cov show-env: <error>` and `… no llvm-cov in <sysroot bin>: rustup component
+add llvm-tools-preview`. Java without a JDK is "cannot measure" (exit 2, one line): `per-test footprints need
+javac (a JDK): set JAVA_HOME or put javac on PATH`; a Jest setup that cannot be read fails the same way
+(`cannot set up per-test footprints: …`). An opaque command (one measure does not recognise) has no
+collector: `an opaque command has no per-test footprints: level 0 data only`.
 
-Usage errors (exit 1): `--per-test needs coverage: drop --no-coverage`, `--test-command runs level 0
-and --mutants only: drop --per-test`.
+Usage error (exit 1): `--per-test needs coverage: drop --no-coverage`. (`--test-command`, which ran level
+0 and `--mutants` only, is removed.)
 
 ## 5. What reads them
 
@@ -442,8 +448,9 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
   classes (receivers are not typed). Constructors are not crap functions, so `new T()` names none.
 - **Mutation data**: `measure --mutants` runs `mvn -q test -Dsurefire.skipAfterFailureCount=0
   -Djacoco.skip=true` per mutant (the whole module suite; Maven is never narrowed), Surefire reports
-  per mutant: kills are credited per test case, across packages of the module, so every finding
-  works without a `--test-command`.
+  per mutant: kills are credited per test case, across packages and reactor modules, so every finding
+  works with a plain `mvn` call. (Since the monorepo phases the mutant runs the call's own Maven command,
+  narrowed with `-Dtest=` / `-Dit.test=` when the suite has footprints; workers run `-pl <owner> -am`.)
 - **Limits**: Maven with the JUnit Platform provider (JUnit 5; JUnit 4 through Vintage). JUnit 4
   on the classic provider, TestNG, a pom `<argLine>` without `@{argLine}` or a pom
   `additionalClasspathElements` leave no session: `no footprints: no per-test sessions …` (the
