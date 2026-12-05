@@ -9,31 +9,68 @@ assay's `Duplicates` compares TypeScript and TSX only; plain JavaScript
 are split into their hook callbacks and handlers in the CRAP table (see
 `react.md`).
 
-## measure
+## Picking the calls
 
-- Module: the nearest `package.json`. A source file with none above it is
-  `not measured: <file>: no package.json above it`.
-- The runner is the first word of `scripts.test`: `vitest`, `jest` or `mocha`,
-  run as `npm test -- <reporter flags>` with `CI=true`. A script
-  `node ... --test ...` runs node:test with its junit and lcov reporters.
-  Anything else: `cannot add a JUnit reporter to npm test ("<script>"): pass --test-command`
-  (exit 2).
-- Vitest: `--reporter=junit` and coverage (`--coverage --coverage.reporter=json
-  --coverage.reporter=lcov`, plus `--coverage.experimentalAstAwareRemapping=true`
-  on Vitest 3.2+), `--exclude=.coderefinery/**`. Needs `@vitest/coverage-v8`
-  or `-istanbul`: `install the Vitest coverage provider: npm i -D @vitest/coverage-v8@<vitest version>`.
-- Jest: jest-junit (`install jest-junit: npm i -D jest-junit`), `--coverage`
-  with json and lcov reporters, and the project's `testPathIgnorePatterns` plus
-  `.coderefinery/`.
+- Projects: the workspace members (`package.json` `workspaces`,
+  `pnpm-workspace.yaml`). A member with its own test config is a project
+  (`--project packages/core`); a root config that runs every member
+  (Vitest `test.projects: ["packages/*"]`, Jest `projects`) runs from the
+  root (`--project .`, the default).
+- Suites: read `package.json` scripts (`test`, `test:unit`, `test:e2e`, ...)
+  for the runner and its arguments, and pass the runner itself with them:
+  script `vitest run --config vitest.unit.config.ts` becomes
+  `-- npx vitest run --config vitest.unit.config.ts`. `npm test` and
+  `npm run <script>` are not recognised: they run as opaque commands (no
+  reporter added, no footprints).
+- Vitest `test.projects` (or a `vitest.workspace` file): one call per project,
+  `npx vitest run --project dom`. A file two projects include gets one test id
+  per suite (`@unit`, `@dom`).
+- Jest `projects`: one call per project, `npx jest --selectProjects unit`.
+  Jest instruments only files under the dir it runs from, so a Jest suite
+  whose tests run other packages' code runs from the workspace root:
+  `measure --suite web-unit -- npx jest --selectProjects web`. A call from a
+  package dir prints `jest covers only files under <dir>: run it from the
+  workspace root with --selectProjects to cover other projects`.
+- Playwright and Cypress suites are e2e: `--kind e2e` with a command that
+  writes JUnit to `$CODEREFINERY_RESULTS` (Playwright `--reporter=junit` with
+  `PLAYWRIGHT_JUNIT_OUTPUT_NAME`, Cypress `mocha-junit-reporter`), through
+  `sh -c '...'`. Their coverage, if the command writes any to
+  `$CODEREFINERY_COVERAGE_DIR` (as `lcov.info`), is shown apart.
+
+## The command you pass and what measure adds
+
+Your arguments stay; measure appends its own after them, or wraps your config
+in a generated one.
+
+- Vitest (`vitest`, `vitest run`, behind `npx`, `pnpm exec`, `yarn`, `bunx`):
+  `--reporter=default --reporter=junit --outputFile.junit=<results>`,
+  `--exclude=.coderefinery/**` and, with coverage, `--coverage
+  --coverage.reporter=json --coverage.reporter=lcov
+  --coverage.allowExternal=true`, an include of every JS/TS source of the
+  repository and an explicit exclude (tests, `node_modules`, dot dirs, runner
+  configs), plus `--coverage.experimentalAstAwareRemapping=true` on Vitest
+  3.2+. Env `CI=true`. Needs `@vitest/coverage-v8` or `-istanbul`:
+  `install the Vitest coverage provider: npm i -D @vitest/coverage-v8@<vitest version>`.
+- Jest: jest-junit through a generated reporter (`install jest-junit: npm i -D jest-junit`),
+  `--ci`, `--coverage --coverageReporters=json --coverageReporters=lcov` and
+  `--config <generated>`, a config that imports yours (a `--config` you pass
+  is replaced by it) and adds repo-wide `collectCoverageFrom` and the
+  `.coderefinery/` ignore. Env `CI=true`.
 - Mocha: mocha-junit-reporter (`install mocha-junit-reporter: npm i -D mocha-junit-reporter`)
-  under c8 (`install c8: npm i -D c8`).
-- node:test: V8 line coverage with branch counts per line, no named arms.
-- coderefinery never installs these; the line says what to install.
+  under c8 (`install c8: npm i -D c8`) with repo-wide coverage.
+- node --test: its junit and lcov reporters; V8 line coverage with branch
+  counts per line, no named arms. Node's options go right after `node`.
+- coderefinery never installs these; the line says what to install (exit 2).
+- `--plan` prints the full command. Generated files and raw reports live
+  under `.coderefinery/work/raw/typescript/<project>/<suite>/`; your config is
+  not edited.
 - Coverage is the runner's Istanbul report (`coverage-final.json`), so CRAP for
   JS/TS can differ from crapper's own coverage run by design. Per function: the
-  branch percent where the function has arms, else the line percent.
-- Lockfiles and workspace manifests between the module and the root are part
-  of the module's inputs.
+  branch percent where the function has arms, else the line percent. A source
+  file the runner never loaded counts at 0%, with executable lines from
+  coderefinery's parser. Runner configs (`vitest.config.*`, `jest.config.*`,
+  `playwright.config.*`, `vite.config.*`, ...) are not source: never scored,
+  filled or mutated.
 - Status: Vitest and Jest live-tested; Mocha parser-only.
 
 ## measure --per-test
@@ -45,8 +82,9 @@ are split into their hook callbacks and handlers in the CRAP table (see
   extends yours, the hook first in `setupFiles`.
 - Vitest with only `@vitest/coverage-v8` (Vitest >= 3.2): the normal run, then
   a second run taking V8 coverage per test, converted by the
-  `ast-v8-to-istanbul` your coverage-v8 ships. Older Vitest is exit 2:
-  `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@<v>`.
+  `ast-v8-to-istanbul` your coverage-v8 ships. Older Vitest keeps level 0
+  data (exit 0) with
+  `cannot set up per-test footprints: Vitest <v> has no ast-v8-to-istanbul: npm i -D @vitest/coverage-istanbul@<v> (level 0 data only)`.
 - Mocha and node:test: the tests run, no footprints
   (`footprints: no footprints: mocha has no per-test collector yet (Jest and Vitest have one)`,
   `node:test has no per-test collector: level 0 data only`). The exit status
@@ -64,12 +102,15 @@ are split into their hook callbacks and handlers in the CRAP table (see
 
 ## measure --mutants
 
-- Each mutant runs `npm test -- <test files> <reporter flags>` in a worker
-  copy of the project: source and test files are real copies (Vite's file
-  checks under jsdom and Jest's crawler, which skips symlinks, both see them),
-  `node_modules` is linked. With footprints it is narrowed to the test files of
-  the tests that execute the mutated line; a survivor is re-run with the full
-  suite. node:test always runs the full suite.
+- Each mutant runs the call's own command (Vitest and Jest narrowed to the
+  test files of the tests that execute the mutated line, when the suite has
+  footprints) in a worker copy of the repository: source and test files are
+  real copies (Vite's file checks under jsdom and Jest's crawler, which skips
+  symlinks, both see them), `node_modules` is linked, and workspace links
+  (`node_modules/@m/core`) point at the copy, so a dependent's tests run the
+  mutated package. A survivor is re-run with the whole suite. Mocha and
+  node:test always run the whole suite. JS selection is by whole files, never
+  by test name.
 - Files that import `react` also get the React operators (see `react.md`).
 
 ## Untested arms
@@ -78,8 +119,8 @@ are split into their hook callbacks and handlers in the CRAP table (see
   `&&`/`||`/`??` operands, `switch` cases and default arguments
   (`if (total > 0) · false arm never taken`,
   `subtitle && <p>{subtitle}</p> · operand 2 never evaluated`).
-- node:test (V8) and an `lcov.info` from `--test-command` give lines and
-  branch counts only.
+- node:test (V8) and an `lcov.info` from an unrecognised command give lines
+  and branch counts only.
 
 ## Approximate or different
 

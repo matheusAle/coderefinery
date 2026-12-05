@@ -3,35 +3,60 @@
 Files: `.java`. Skipped: test directories (`test/`, `target/`, `build/`, ...).
 Namespace: `package.Class`, the function name is the method name.
 
-## measure
+## Picking the calls
 
-- Module: the nearest `pom.xml` (walked up to the root first), else the
-  nearest `build.gradle` or `build.gradle.kts`.
-- Maven:
-  `mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0`.
-  Maven resolves the plugin; nothing to install besides Maven
-  (`mvn is not installed: install Maven or pass --test-command`, exit 2).
-  Results come from `target/surefire-reports/TEST-*.xml`, coverage from
-  `target/site/jacoco/jacoco.xml`.
+- Projects: Maven `<modules>` of the reactor POM, Gradle `include(...)` in
+  `settings.gradle[.kts]`. A sibling module resolves only inside a reactor or
+  a Gradle build, so run a module's tests through the build root, either
+  from the root (`--project .`) or from the module dir with `-f ../pom.xml`.
+- Maven suites: Surefire unit tests (`test`), and Failsafe integration tests
+  (`*IT`, `IT*`, `*ITCase`) when the POM binds the failsafe plugin: they run
+  only at `verify`. Call them separately with `-Dtest=` / `-Dit.test=`
+  filters, or once with `verify` and no `--kind`.
+- Gradle suites: each test task (`test`, `integrationTest`, JVM Test Suites
+  in `testing { suites { ... } }`): one call per task, `./gradlew
+  :app:integrationTest`.
+- Example (a reactor with `core` and `app`; app depends on core):
+  ```
+  coderefinery measure --suite unit -- ./mvnw -q -pl core,app -am test
+  coderefinery measure --project app --suite integration --kind integration -- ./mvnw -q -f ../pom.xml -pl app -am verify -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false
+  coderefinery measure --suite integration --kind integration -- ./gradlew :app:integrationTest
+  ```
+
+## The command you pass and what measure adds
+
+- Maven (`mvn`, `./mvnw`): JaCoCo's `prepare-agent` (and
+  `prepare-agent-integration` when the goals reach `verify`) before your
+  first goal, `-Dmaven.test.failure.ignore=true
+  -Dsurefire.skipAfterFailureCount=0` after your arguments, then a
+  `jacoco:report` over every module of the reactor. Results come from every
+  `target/surefire-reports` and `target/failsafe-reports` under the project
+  dir. Nothing to install besides Maven.
 - When the effective POM already binds JaCoCo's `prepare-agent` (e.g. Apache
   Commons' `jacoco` profile), that agent is reused: no second agent, the report
   goal at the project's JaCoCo version (note: `the project binds JaCoCo's
   prepare-agent: its agent is reused`).
-- Gradle: `./gradlew test jacocoTestReport --continue` (or `gradle`), results
-  from `build/test-results/test/`. Without the jacoco plugin:
-  `apply the jacoco plugin to get coverage, or pass --no-coverage`; without
-  Gradle: `gradle is not installed: install Gradle or pass --test-command`.
+- A module run alone (`mvn test` inside `app`) resolves its siblings from
+  `~/.m2`, not the working tree: mutants of `core` then never reach app's
+  tests. Run the reactor (`-pl app -am`).
+- Gradle (`gradle`, `./gradlew`): a generated JaCoCo init script (`-I`) for
+  every test task the command names, `--continue`, and `--tests` filters when
+  the call narrows. Test tasks are `test`, names ending in `Test`, and
+  `check` / `build` (meaning `test`). Results come from
+  `build/test-results/<task>` of every project.
 - CRAP uses JaCoCo **instruction** coverage per method, matched by class and
   method name, then by the nearest line (JaCoCo's line is the first body line).
-- Parent POMs between the module and the root are part of the module's inputs.
+  Each module's report names its own classes, whichever module's tests ran
+  them, so a dependent's tests count for core.
 - Test ids: the test file path when it resolves
   (`src/test/java/<pkg>/<Outer>.java`), then `Outer::Inner::method`.
-- Status: Maven run end to end on `fixtures/java-footprints`; Gradle sample-only.
+- Status: Maven run end to end on `fixtures/java-footprints` and
+  `fixtures/monorepo-java`; Gradle is checked by its command line only.
 
 ## measure --per-test (Maven only)
 
 - Maven with the JUnit Platform (JUnit 5, JUnit 4 through Vintage). Needs a
-  JDK `javac` (`JAVA_HOME` or `PATH`); without it the module is not run:
+  JDK `javac` (`JAVA_HOME` or `PATH`); without it the suite is not run:
   `per-test footprints need javac (a JDK): set JAVA_HOME or put javac on PATH`
   (exit 2). The pom is not edited: a JUnit listener is compiled under
   `.coderefinery/work/raw/java/` and put on the test classpath; it cuts one
@@ -47,22 +72,20 @@ Namespace: `package.Class`, the function name is the method name.
   (`a && b`) lands on the `if`'s arms, never on an operand, and an arm without
   a probe of its own shows its tests on the next branch point.
 - Targets are the calls of the `@Test` method (lambdas, helper methods of the
-  test class); `x.foo()` names every `foo` of the module classes the test file
-  sees. Constructors are never targets.
+  test class); `x.foo()` names every `foo` of the repository's main classes
+  the test file sees. Constructors are never targets.
 - Cost: about the plain run; the first run adds ~2 s compiling the listener
   and the probe-map helper. Tests run serially (Jupiter parallelism is turned
   off).
 
 ## measure --mutants
 
-- Maven: each mutant runs
-  `mvn -q test -Dsurefire.skipAfterFailureCount=0 -Djacoco.skip=true` in a
-  worker copy: the full module suite, never narrowed. Kills come from the
-  Surefire reports of the whole module, so cross-package findings work.
-- Gradle: each mutant runs `./gradlew cleanTest test --continue` (or
-  `gradle`; `cleanTest` makes the test task run even when Gradle thinks it is
-  up to date) and reads `build/test-results/test/`: the full module suite,
-  never narrowed.
+- Each mutant runs the call's own command in a worker copy of the repository,
+  without `-Dmaven.test.failure.ignore` (the verdict reads the exit code).
+  Maven workers run the reactor with `-pl <owner> -am`, so a mutant of `core`
+  reaches app's tests. With footprints it is narrowed with `-Dtest=` (Surefire)
+  and `-Dit.test=` (Failsafe), Gradle with `--tests`; a survivor is re-run
+  with the whole suite.
 - A package directory named `build`, `coverage`, `out`, `dist` or `target`
   (`com.acme.build`) that holds `.java` files is copied into the workers like
   any other package. `target/` at the project root never is.

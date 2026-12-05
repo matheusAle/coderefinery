@@ -17,11 +17,13 @@ counterpart.
 ## Commands
 
 ```
-coderefinery measure --renders        # tests with coverage, then one profiled Vitest/Jest run
-coderefinery assay --only crap,react  # CRAP per entry, unit metrics, runtime renders
-coderefinery assay --only jsx         # repeated JSX subtrees
-coderefinery measure --mutants && coderefinery refine --only gaps   # React operators among the gaps
+coderefinery measure --suite unit --renders -- npx vitest run   # the suite with coverage, then one profiled run
+coderefinery assay --only crap,react                             # CRAP per entry, unit metrics, runtime renders
+coderefinery assay --only jsx                                    # repeated JSX subtrees
+coderefinery measure --suite unit --mutants -- npx vitest run && coderefinery refine --only gaps   # React operators among the gaps
 ```
+
+In a workspace, add `--project <dir>` to each call (see SKILL.md, Picking the calls).
 
 - Files: `.ts .tsx .mts .cts .js .jsx .mjs .cjs`, test files and skipped
   directories excluded (see `typescript-javascript.md`).
@@ -105,10 +107,13 @@ the project agreed on others.
 
 ## Runtime renders (`measure --renders`)
 
-`measure --renders` runs the Vitest (else Jest) tests of each module that
-depends on react once more, without coverage, with a render profiler (the React
-DevTools hook, installed by a generated setup file under
-`.coderefinery/work/raw/`; the project is not edited). assay then appends:
+`measure --renders` runs the call's project once more when its `package.json`
+depends on react and the call's runner is Vitest or Jest: without coverage,
+with a render profiler (the React DevTools hook, installed by a generated setup
+file under `.coderefinery/work/raw/`; the project is not edited). That run is
+the runner's own profiled command from the project dir, not the arguments of
+your call (a `--project dom` filter is not applied). The counts are stored
+under the call's suite. assay then appends:
 
 ```
 Runtime renders: 11 components rendered by the tests

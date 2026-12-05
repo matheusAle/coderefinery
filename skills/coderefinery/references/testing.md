@@ -6,8 +6,9 @@ refine output, and before you delete or merge a test.
 ## Contents
 
 - Layers and order
+- Suites and kinds
 - measure --per-test (footprints)
-- measure --mutants (workers, canary, attribution, narrowing, timeouts)
+- measure --mutants (workers, canary, sites, narrowing, flaky and timeout kills, attribution)
 - refine: sections and not judged
 - Gaps
 - Kills: columns and math
@@ -21,8 +22,10 @@ refine output, and before you delete or merge a test.
 
 ## Layers and order
 
-`coderefinery measure --per-test --mutants` stores, per module, four layers on
-the working tree's snapshot in `.coderefinery/coderefinery.db`: `results` (each
+Each call `coderefinery measure --suite NAME --per-test --mutants -- <command>`
+stores, for its (project, suite), four layers on the working tree's snapshot
+in the store (`.coderefinery/coderefinery.db` unless `--store` says
+otherwise): `results` (each
 test's status, from a JUnit reporter or `go test -json`), `coverage` (lines and
 branch units), `footprints` (what each test executed, `--per-test`) and
 `mutants` (each mutant's outcome and the tests that killed it, `--mutants`).
@@ -36,18 +39,52 @@ branch units), `footprints` (what each test executed, `--per-test`) and
 | `dups` | nothing (static) | pairs at score ≥ `thresholds.dry` |
 | `levels` | results, mutants | never (advice) |
 
-A section whose layers are missing prints its reason and the command that adds
+A section whose layers are missing prints its reason and the flag that adds
 them: `not judged: missing results+mutants: run coderefinery measure --mutants`.
-When both footprints and mutants are missing the line names only
-`measure --mutants`; run `measure --per-test --mutants`. A section with some
-layers is judged with what it has (gaps without mutants lists untested arms
-only).
+Add that flag to every suite's call (the hint leaves out `--suite` and the
+command, which are yours). A section with some layers is judged with what it
+has (gaps without mutants lists untested arms only).
 
 refine reads the working tree's snapshot; when the tree changed since measure
 it reads the last measured one and says so on stderr:
 `refine: reading snapshot 2 (tree fe06e75eb893): the working tree was not measured; files changed since are left out`
 and `refine: 1 file changed since measure: their arms and footprints are left out`.
-Re-run measure before you act.
+Re-run the suites' calls before you act.
+
+## Suites and kinds
+
+The snapshot holds every suite's runs: the calls made on this tree, plus the
+runs carried from earlier calls (`Carried into the snapshot: ...`). refine
+reads them as one repository:
+
+- Coverage and footprints name every source file a suite executes, whichever
+  project holds it, so a package's dependents' tests count for it. A file's
+  coverage is the union of the non-e2e suites; a mutant is killed when any
+  suite that ran it killed it.
+- Test ids are `<file>::<describe path>::<name>`. The same id in two suites of
+  one project (one file run by Vitest projects `unit` and `dom`) gets
+  ` @<suite>` appended: `apps/web/test/price.test.js::price applies a discount @dom`.
+  Each is its own row; they kill the same mutants, so one usually shadows the
+  other. Keep both when each environment is meant to be tested.
+- Level: a suite's `--kind` (`unit`, `integration`, `e2e`) is every test's
+  level, shown without `~`. Without `--kind` the level is inferred per test
+  file (below).
+- **Only suites that ran mutants are judged.** The tests of a suite with no
+  mutants run in the snapshot are listed under `Tests of suites without
+  mutants` with the call that adds them (`apps/web dom ran no mutants:
+  coderefinery measure --project apps/web --suite dom --mutants -- <command>`);
+  they are never zero-kill or shadowed. Tests of e2e suites (never mutated)
+  are listed under `E2E tests`.
+- `--kind e2e`: its coverage is stored and shown apart (assay's `e2e reported
+  apart: ...`), never lowers CRAP and never makes a gap. Gaps lists
+  `only covered by e2e (<suites>): add a unit or integration test` for a
+  function only an e2e suite runs.
+- `tested by dependents only: packages/core toCents ← apps/web dom, apps/web
+  unit: push a test down into packages/core`: a function only other projects'
+  suites run. Write the package's own test of it.
+- `Not run by any suite` (assay, refine, `store merge`): test files no stored
+  suite's results name. Advice, never gating: a suite with no call, or a file
+  no runner picks up. Add the call, or tell the user.
 
 ## measure --per-test (footprints)
 
@@ -55,51 +92,78 @@ Re-run measure before you act.
   its body calls directly (its targets). Python with pytest-cov, Go, Jest and
   Vitest, Java on Maven, and Rust with cargo-nextest and cargo-llvm-cov. The
   language reference says how each collector works and degrades.
-- No collector for a module (Mocha, node:test, Gradle, a `--test-command`): the
-  plain run is stored with a note such as
-  `node:test has no per-test collector: level 0 data only`; a collector that
+- No collector for the call (Mocha, node:test, Gradle, kaocha, an
+  unrecognised command): the plain run is stored with a note such as
+  `node:test has no per-test collector: level 0 data only` or `an opaque
+  command has no per-test footprints: level 0 data only`; a collector that
   ran but read nothing is `footprints:error` with a `no footprints: ...` note.
   Neither changes the exit status. A collector that cannot be set up (no
-  `javac`, no `llvm-cov`, Vitest without `ast-v8-to-istanbul`) is exit 2 with
-  `cannot set up per-test footprints: ...` or the tool's line.
-- `--per-test` with `--no-coverage` or `--test-command` is a usage error
-  (exit 1).
+  `llvm-cov`, Vitest without `ast-v8-to-istanbul`) stores level 0 data with
+  `cannot set up per-test footprints: ... (level 0 data only)`, exit 0; Maven
+  without a JDK `javac` is exit 2 with `per-test footprints need javac (a JDK):
+  set JAVA_HOME or put javac on PATH`.
+- `--per-test` with `--no-coverage` is a usage error (exit 1:
+  `--per-test needs coverage: drop --no-coverage`).
 
-## measure --mutants (workers, canary, attribution, narrowing, timeouts)
+## measure --mutants (workers, canary, sites, narrowing, flaky and timeout kills, attribution)
 
-- Workers: each mutant runs in a copy of the project under
-  `.coderefinery/work/workers/<n>/`: source and test files are real copies,
-  dependency directories (`node_modules`, `.venv`, `venv`) and dot-directories
-  are links; build output (`target`, `dist`, `build`, `out`, `coverage`, caches)
-  is left out unless it holds source files of the module's language. The
-  workers are removed when measure ends. `--max-workers <n>` (default: cores).
+- Workers: each mutant runs in a copy of the repository root under
+  `.coderefinery/work/workers/<n>/`, with the call's own command run from the
+  project dir inside it: source and test files are real copies, dependency
+  directories (`node_modules`, `.venv`, `venv`) and dot-directories are links;
+  build output (`target`, `dist`, `build`, `out`, `coverage`, caches) is left
+  out unless it holds source files. Workspace links inside `node_modules` are
+  recreated to point at the copy, and Python runs get the copy's source roots
+  on `PYTHONPATH`, so a dependent's tests run the mutated package. The workers
+  are removed when measure ends. `--max-workers <n>` (default: cores).
 - Canary: before the mutants, the suite runs once in an unmutated worker. Tests
   that fail there but pass in the real tree are worker-unstable: they are never
   credited with a kill, measure prints
   `coderefinery: <n> test(s) fail in an unmutated worker and are not credited with kills: <ids>`,
   and refine lists them under `Left out of the math`. A worker where every test
-  fails stops that module's mutants (`canary (...): every test fails in an
+  fails stops that call's mutants (`canary (...): every test fails in an
   unmutated worker`, exit 2).
 - Attribution is always on: a killed mutant records the tests that failed on
   it. A kill credited to no test is `<timeout>` (the mutant timed out) or
   `<build>` (compile or collection error, no report). Many `<build>` kills mean
   mutants that do not compile, not good tests.
-- Narrowing: with footprints, and a runner that can select tests (pytest node
-  ids, `go test -run` per package, Jest/Vitest test files), a mutant runs
-  only the tests whose footprint executes its line (at most 200; more runs the
-  full suite). A survivor is re-run with the full module suite, so killed and
-  survived equal a full-suite run (config `mutants.confirm-survivors: false`
-  skips that re-run: faster, but a kill only a test outside the footprint
-  makes is missed). Kills are confirmed too: the credited killers run on
-  unmutated code once per worker and each kill runs again with its killers
-  only, and a test that fails there (or passed when its kill re-ran) fails at random: it is credited with no kill, stored as flaky
-  and listed by refine as `flaky` under `Left out of the math`
-  (`mutants.confirm-kills: false` skips this: faster, but a random failure is
-  credited as a kill). Java (Surefire, Gradle), Rust (nextest), Mocha (it adds
-  file arguments to its configured spec instead of replacing it), node:test
-  and `--test-command` always run the full suite.
+- Sites: the functions of any project that this suite's coverage executes, so
+  web's call mutates core's functions its tests run. Paths after the flags
+  and `--lines <n,...>` narrow them.
+- Narrowing: with footprints, a mutant runs the call's command narrowed by the
+  runner's own selection (pytest node ids, `go test -run`, Jest and Vitest test
+  files, Maven `-Dtest=` / `-Dit.test=`, Gradle `--tests`, nextest filters,
+  kaocha `--focus`) to the tests whose footprint executes its line (at most
+  200; more runs the whole suite). Mocha, node:test and an unrecognised
+  command always run the whole suite. A survivor is re-run with the whole
+  suite, so killed and survived equal a full-suite run (config
+  `mutants.confirm-survivors: false` skips that re-run: faster, but a kill
+  only a test outside the footprint makes is missed).
+- Flaky tests are not credited (`mutants.confirm-kills`, on by default): the
+  credited killers run on unmutated code once per worker and each kill runs
+  again with its killers only; a test that fails there (or passed when its
+  kill re-ran) fails at random: it is credited with no kill, stored as flaky
+  and listed by refine as `flaky` under `Left out of the math`, and measure
+  notes `<n> flaky test(s) not credited: <ids>`. `mutants.confirm-kills:
+  false` skips this: faster, but a random failure is credited as a kill.
+- Timeout kills are confirmed (always): each `<timeout>` mutant runs once
+  more after the parallel runs, with a longer timeout; only one that times
+  out again is a kill by timeout.
+- Attribution across projects (config `mutants.attribution`): `complete`
+  (default) runs every site with every suite that covers it, so a dependent's
+  test that kills a package's mutant is credited, and unique, shadowed and
+  levels compare honestly across projects. `own-project-first` (opt-in, with
+  `--base`): a call skips the sites of another project's functions that the
+  baseline shows that project's own suites killing, when the function is
+  unchanged; they keep the baseline's outcome (`own-project-first: N site(s)
+  other projects' own suites kill in the baseline kept their outcome, not
+  re-run`). Sites in changed functions always run. Under it a test is credited
+  only with its own project's mutants: refine lists a test whose kills are all
+  other projects' under `Tests judged only across projects`, and says that
+  unique, shadowed and levels across projects are judged only under
+  `complete`.
 - Modes: `--mutants` (`changed`) mutates functions whose text changed since the
-  module's last mutants run, and re-runs a carried kill whose killing tests are
+  suite's last mutants run, and re-runs a carried kill whose killing tests are
   gone; everything else is carried (`(7 run, 0 carried)`). `--mutants=all`
   re-runs every site. `--lines <n,...>` limits the lines (implies `--mutants`).
   Sites on lines no test covers are `uncovered` and not run unless
@@ -110,8 +174,8 @@ Re-run measure before you act.
   tests: add `--min-timeout <seconds>` (for example 300). Raise
   `--timeout-factor` when a slow suite times out on mutants that should
   survive.
-- Exit 2: a module's tests fail before mutation, its canary could not run, or a
-  tool is missing. Fix the tests first.
+- Exit 2: the suite's tests fail before mutation, its canary could not run, or
+  a tool is missing. Fix the tests first.
 
 ## refine: sections and not judged
 
@@ -154,7 +218,7 @@ ID        Where                 Function                       Gap
 | `branch-count` | Java (JaCoCo) | `if (x) · 1 of 2 branches never taken` (one row per branch point) | read the line to find the arm |
 | `block` | Go (coverprofile) | `block 21-23 never executed` | unexecuted code inside an executed branch point; never called a branch |
 | `region` | Rust (llvm-cov) | `region 13:5-15:6 never executed` | as block |
-| `line` | node:test, LCOV from `--test-command` | counts per line | as branch-count |
+| `line` | node:test, Clojure (Cloverage), LCOV from an unrecognised command | counts per line | as branch-count |
 
 ## Kills: columns and math
 
@@ -175,7 +239,8 @@ b774b56d  tests/test_quote.py::test_three_items_are_counted                  1  
 - **Shadowed by**: for a test outside the covering set with kills, the cover
   tests that already kill all its mutants (up to 2 ids, then `+N`). Deleting
   every shadowed test keeps every killed mutant killed.
-- **Level**: from the test file's path segments, then its name. e2e: `e2e`,
+- **Level**: the suite's `--kind`, else from the test file's path segments,
+  then its name. e2e: `e2e`,
   `end2end`, `end-to-end`, `cypress`, `playwright`, `acceptance`, `*.e2e.*`,
   `*_e2e*`. api (directories only): `api`, `contract(s)`, `http`, `rest`,
   `graphql`, also `*.api.*`, `test_api_*`, `*_api_test.*`. integration:
@@ -261,13 +326,14 @@ ID        Function                                   Levels                     
 ## Proving a deletion
 
 Deleting every shadowed test keeps every killed mutant killed. Prove it after
-deleting: re-run `coderefinery measure --per-test --mutants=all` (path filters
-limit it to the files those tests covered), then `coderefinery refine`. No
-mutant that was killed may now survive.
+deleting: re-run each affected suite's call with `--per-test --mutants=all`
+(path filters limit it to the files those tests covered), then
+`coderefinery refine`. No mutant that was killed may now survive.
 
 ## Exit codes
 
 refine: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed
 test, or a duplicated test pair; 4 a section named with `--only`, or a layer in
-config `gate.require`, was not judged; 1 usage or store error. measure: 0 ok,
-2 a test, build or tool failed (other modules are still stored), 1 usage.
+config `gates.require`, was not judged; 1 usage or store error. measure: 0 ok,
+2 a test, build or tool failed (the call's data is still stored), 1 usage;
+with `--gate`, 3 and 4 as in `gates.md`.

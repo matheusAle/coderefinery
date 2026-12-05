@@ -86,7 +86,7 @@ A stale or broken cached binary: delete the cache directory of that version
 
 ## A command finds nothing or ignores paths
 
-measure and assay select files the way crapper does:
+assay and the source walk select files the way crapper does:
 
 - Test directories are detected on the absolute path. A project that sits
   under a directory named `test`, `tests`, `spec`, `testdata`, ... finds no
@@ -94,11 +94,16 @@ measure and assay select files the way crapper does:
 - Naming a test directory explicitly yields nothing. Naming a test file works.
 - A path argument that does not exist is used as a substring filter on the
   absolute path, not reported as an error.
-- `--changed` needs git. Outside a repository it exits 1 with git's message
-  (`coderefinery: fatal: not a git repository ...`).
-- A file measure has no plan for is listed as `not measured: <file>: <why>`
-  (every Clojure file; a JS/TS file with no `package.json` above it), and
-  measure exits 0 having run nothing for it.
+- `assay --changed` and `refine --changed` need git. Outside a repository they
+  exit 1 with git's message (`coderefinery: fatal: not a git repository ...`).
+  measure has no `--changed`.
+- measure runs only the calls you give it: a source file no stored suite
+  covers is listed by assay as `not measured (no suite covers it): <files>;
+  add a measure call for it: ...`. Add the call of the suite that runs it
+  (SKILL.md, Picking the calls).
+- `measure` without `--suite` and a command after `--` exits 1 with the call's
+  form. `--project` must be a dir under the root (`--root`, default the
+  working directory): run from the repository root.
 - `paths.include` and `paths.exclude` in `.coderefinery/config.json` narrow
   what measure and assay select (path prefixes or globs).
 - A file the parser cannot read (syntax errors, some rare constructs) contributes
