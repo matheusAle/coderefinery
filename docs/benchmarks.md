@@ -591,7 +591,18 @@ CODEREFINERY_SRC=worktree OUT=.local/bench/results/$(date +%Y%m%d)-wip bench/run
 
 # Test elimination on the #tests repos (clone + dependencies once, then the workflow):
 bench/run.sh build tests-fetch tests-deps
+(cd .local/bench-tests/repos/ripgrep && cargo fetch)                 # no tests-deps recipe for ripgrep
 OUT=.local/bench/results/$(date +%Y%m%d)-tests bench/run.sh tests
+# the full run behind bench/results/tests-elimination.json (bench/README.md, "Scripts"):
+export TESTS_RUN=$PWD/.local/bench-tests/runs-$(date +%F)
+bench/scripts/tests-elimination/lane.sh flask commons-cli ts-pattern bytes fzf
+NEXTEST_TEST_THREADS=1 bench/scripts/tests-elimination/lane.sh ripgrep
+NEXTEST_TEST_THREADS=1 bench/scripts/tests-elimination/engine.sh ripgrep          # mirrors vs schemata
+TESTS_SAMPLE=src/util/chars.go,src/tokenizer.go,src/merger.go,src/history.go bench/scripts/tests-elimination/engine.sh fzf
+source bench/scripts/tests-elimination/env.sh
+python3 -I bench/scripts/tests-elimination/engine_compare.py fzf ripgrep
+python3 -I bench/scripts/tests-elimination/check_examples.py
+python3 -I bench/scripts/tests-elimination/assemble.py "$(date -u +%FT%TZ)" "<run label>"
 # one repo, a small sample (scope: the test files counted for zero-kill / shadowed):
 TESTS_REPOS=flask TESTS_SAMPLE=src/flask/json/tag.py TESTS_SCOPE=json_tag RUNS=1 bench/run.sh tests
 
@@ -1446,3 +1457,210 @@ upstream `fuzz/` lockfile untouched.
   kills credited only to tests outside the mutated crate would have caught the 17 without it (bug 2).
 * Load stayed 3–26 throughout, so the walls are comparable with 2026-11-09's only where that run was
   not next to the orphans (flask, commons-cli, bytes).
+
+### 2026-12-05: v0.2.0 release candidate (coderefinery `767daac`)
+
+* **Change under test:** everything since the final run (`b93f2ed`, 134 commits), the release commit
+  with the skill launcher pinned to v0.2.0. For this workflow: every measure is a call (`--project`,
+  `--suite`, the command after `--`; `bench/calls.txt`), `diff` is gone and impact mode is `measure
+  --base REF --affected`; kills are confirmed (`confirmKills`: every credited killer runs again on
+  unmutated code in each worker, and each kill again with its killers only; a test that fails is
+  "flaky" or "worker-unstable", loses its kills and is left out), as are `<timeout>` kills; a Rust
+  change is a test change only inside `#[cfg(test)]` items (bug 1 of the final run); the impact note
+  counts no Go parent rows (bug 3); the opt-in schemata engine (`mutants.engine`, Go and Rust). The
+  bench scripts gained `engine.sh` and `engine_compare.py` (bench/README.md, "Scripts"), lane.sh's
+  mutation time box went from 45 to 120 min, and `assemble.py` reads the final run as
+  `compared_to["2026-11-09-final"]` (its file is kept as
+  `bench/results/tests-elimination-2026-11-09-final.json`) and adds `engine_comparison`.
+  Machine-readable results: [`bench/results/tests-elimination.json`](../bench/results/tests-elimination.json)
+  (same schema, additive keys only). Raw data: `.local/bench-tests/runs-v0.2.0/` (flask, ts-pattern,
+  fzf, ripgrep, `engine/`, `ab/`) and `.local/bench-tests/runs-v0.2.0-rerun/` (commons-cli, bytes,
+  and ts-pattern's overhead pairs).
+* **Run:** 2026-12-05 16:21–22:58 UTC on the shared M4 (10 cores, 32 GiB, macOS 26.6.1). Binary: `make
+  build` in a worktree of `bench/v0.2.0` = `main` `767daac` (`v0.1.1-0.20261205154356-767daac0c8c9+dirty`:
+  the stamp reads the enclosing checkout's VCS state; the worktree was clean and no code changed). The
+  six repos were deleted since the final run and re-cloned at the same pinned SHAs (`bench/run.sh
+  tests-fetch tests-deps`, `cargo fetch` for ripgrep), with the same samples, scopes, mutant flags
+  (`--min-timeout 300 --max-workers 3`) and the default engine (mirrors). bytes has no upstream
+  `Cargo.lock`: its dependencies were resolved again. One lane (`lane.sh`), repos in series; ripgrep
+  with `NEXTEST_TEST_THREADS=1` for every step (the final run's published figures were serialized too,
+  its overhead pairs were not).
+
+#### Load
+
+The 1-minute load average, sampled every 30 s over the whole run (746 samples): 3.1–262.7, median
+15.8. Two bursts: ~145 at 19:11 (`mediaanalysisd` at 160% CPU, another agent's browser tests,
+OrbStack and an Android emulator), and ~262 at 22:15, which was this run's own ts-pattern rerun
+(3 mutation workers, each a Jest with ~9 workers). Jest and Maven runs lift the load by themselves:
+commons-cli's mutation step burns 7137 s of CPU in 884 s of wall (load 4 at start, ~23 during it).
+Per published mutation step (start; median and max during the step): flask 3.0 (4.9, 7.0),
+commons-cli 4.1 (23.5, 26.7), fzf 5.7 (8.4, 21.5), bytes 9.1, ts-pattern 9.5 (46.6, 76.8, mostly
+its own), ripgrep 10.0 (14.3, 30.4).
+
+Reruns (§2.5): commons-cli and bytes ran again after the burst-hit first lane (first run: 17.8 min
+from load 7 and 26.5 min at load 5–57); the reruns are published. ts-pattern's rerun (26.7 min) is
+not: a Jest worker died with SIGSEGV in its baseline per-test run (`otherwise.test.ts` "failed to
+run"), measure exited 2, the results layer failed and the footprints layer was refused (per-test
+counters 1 off the coverage report), so its first run is published, with the rerun's overhead pairs
+(the first run's ran at load ~30: −16.7 … +53.7%). fzf's first attempt hit the 45-minute time box and
+stored no mutants (its impact demo then ran against no baseline mutants and was interrupted); it was
+run again with a 150-minute box. Every step was checked for leftover test processes: none.
+
+#### Results (final → v0.2.0)
+
+| repo | tests (rows) | in scope | mutants: killed / survived; uncovered | mutation wall (load at start) | zero-kill | shadowed | offenders | `--group` offenders | re-tested / only-guard / same path / same assertion | dup pairs | footprint overhead (wall; CPU) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| flask | 494 → 492 (+2 left out) | 494 → 492 | 231 / 72; 47 → **229 / 74**; 47 | 6.2 min (3.6) → **12.6 min** (3.0) | 1 → 1 | 418 → 418 (84.6 → 85.0%) | 84.8 → **85.2%** | 80.1 → 80.5% | 6 / 3422 / 43 / 21 → 4 / 3415 / 43 / 21 | 44 → 44 | +32.8 → +68.5%; +32.8 → +67.8% |
+| commons-cli | 941 (+61) → same | 227 → 227 | 174 / 19; 1 → same | 7.9 min (4.2) → **14.7 min** (4.1) | 2 → 2 | 204 → 204 | 90.7 → **90.7%** | 77.1 → 77.1% | 328 / 2510 / 115 / 175 → same | 102 → 102 | +32.7 → +29.2%; +20.0 → +25.9% |
+| fzf | 175 (+2) → same | 48 → 48 | 835 / 261; 245 → same | 28.1 min (7.7) → **59.6 min** (5.7) | 5 → 5 | 9 → 9 | 29.2 → **29.2%** | 29.2 → 29.2% | 4 / 241 / 0 / 3 → same | 0 → 0 | +42.3 → +47.2%; +60.7 → +55.3% |
+| bytes | 1057 → 1052 (+5 left out) | 1007 → 1003 | 89 / 18; 16 → same | 9.2 min (9.1) → **18.3 min** (9.1) | 733 → 733 (72.8 → 73.1%) | 250 → 246 (24.8 → 24.5%) | 97.6 → **97.6%** | 97.6 → 97.6% | 10 / 389 / 3 / 36 → 10 / 378 / 3 / 36 | 44 → 44 | +39.3 → +102.8%; +101.5 → +340.7% |
+| ts-pattern | 259 (+208 type-only) → same | 259 → 259 | 165 / 37; 15 → same | 8.6 min (9.3) → **22.6 min** (9.5) | 19 → 19 | 207 → 207 | 87.3 → **87.3%** | 86.9 → 86.9% | 11 / 1007 / 14 / 3 → same | 25 → 25 | +14.3 → +9.5%; +4.7 → +2.7% |
+| ripgrep | 1208 → 1208 | 272 → 272 | 99 / 18; 4 → same | 9.2 min (8.8) → **13.4 min** (10.0) | 4 → 4 | 238 → 238 | 89.0 → **89.0%** | 89.0 → 89.0% | 421 / 981 / 135 / 76 → 421 / 981 / 135 / 78 | 2 → 2 | +68.8 (parallel) → +98.6% (serialized); +126.1 → +531.7% |
+
+Killed counts include `<timeout>` / `<build>` (flask 2/4, commons-cli 0/4, fzf 7/10, bytes 2/0,
+ts-pattern 0/55, ripgrep 0/2). Unique-kill distribution in scope (0 / 1 / 2–5 / 6+): flask
+447/31/13/1, bytes 992/7/4/0, the others as in the final run. Suite / offender seconds: flask 2.05 /
+1.72, commons-cli 0.41 / 0.06, fzf 6.13 / 0.08, bytes 30.38 / 28.91, ts-pattern 0.90 / 0.87, ripgrep
+21.34 / 2.68. `assay --report-only` 0.1–0.3 s (ripgrep 1.7 s).
+
+**Cross-repo.** 2301 tests in scope (final 2307: flask and bytes' left-out tests), 33.2% zero-kill,
+57.5% shadowed, **90.7% offenders** (final 90.6%); per-repo **median offenders 88.15%** (final
+88.15%), median shadowed 82.45% (82.3%). Mutation: the same 2018 mutants in **141.2 min** (final
+69.2). Footprint overhead median +57.9% (final +36.1%). Dup test pairs 217 (217).
+
+**Why, per repo.** The kill matrices are the final run's in five repos. flask lost 2 kills:
+`tests/test_cli.py::test_help_echo_loading_error` and `test_no_command_echo_loading_error` fail in
+the confirmation's unmutated worker run, so they are "worker-unstable", left out, and the two
+`src/flask/cli.py` mutants only they killed (a `True → False` each) survive; both tests pass when run
+alone in the clone. bytes' 5 left-out tests are "flaky" by the same confirmation (below). The
+same-assertion and re-tested moves follow the left-out rows (flask re-tested 6 → 4, only-guard
+3422 → 3415; bytes only-guard 389 → 378); ripgrep's same assertion 76 → 78 is two more literal-erasing
+groups. Every repo's mutation wall about doubled at a comparable start load, and so did the impact
+walls (below), which is the kill confirmation, not the machine: a back-to-back A/B on flask, the
+final binary (`b93f2ed`, old surface) then v0.2.0, same clone, same sample, from an empty store:
+**366.3 s / 941 s CPU (load 7.1) vs 736.6 s / 1764 s CPU (load 3.9)**, 2.0× the wall and 1.9× the
+CPU; the final binary reproduces the final run's 370.3 s and its 231 / 72. The footprint-overhead
+percentages rose where the plain `measure` got cheaper, not the per-test one dearer: flask plain 9.0
+→ 3.2 s, per-test 11.7 → 5.4 s; bytes plain 15.4 → 11.8 s (CPU 58.5 → 26.6 s), per-test 22.8 → 24.0
+s. ripgrep's pairs are serialized now (plain 20.6 s, per-test 41.1 s; parallel in the final run: 12.1
+/ 21.1 s), so the two do not compare. ts-pattern's plain measure takes 4.6–5.2 s with 34–36 s of CPU
+(final 2.5 s, 17 s): the call `npx jest` at the root also compiles `benchmarks/` and `examples/`
+through ts-jest (7 TS2307 errors in the log), likely the extra cost, not investigated further.
+
+#### Impact demo (`measure --per-test --mutants --base HEAD~1 --affected <sample> <call>`)
+
+| repo | changed function | tests selected / base | tests run (carried) | mutants run (carried) | wall (load) | full mutants run | share | final run: wall / full, share |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| flask | `helpers.get_flashed_messages` | 3 / 494 | 3 (491) | 3 (300) | 5.4 s (4.8) | 756.3 s | **0.7%** | 2.7 / 370.3 s, 0.7% |
+| commons-cli | `CommandLine.getOptionValues(Option)` | 288 / 1002 | 401 (601) | 4 (189) | 39.4 s (8.3) | 884.1 s | **4.5%** | 20.7 / 473.8 s, 4.4% |
+| fzf | `(*History).append` | 1 / 286 | 1 (285) | 6 (1090) | 24.0 s (8.0) | 3576.1 s | **0.7%** | 12.3 / 1683.4 s, 0.7% |
+| bytes | `Bytes::slice` | 12 / 1057 | 12 (1045) | 2 (105) | 34.2 s (7.5) | 1095.0 s | **3.1%** | 25.2 / 553.4 s, 4.6% |
+| ts-pattern | `isMatching` | 185 / 467 | 366 (101) | 3 (199) | 40.2 s (10.9) | 1355.8 s | **3.0%** | 14.8 / 513.7 s, 2.9% |
+| ripgrep | `Glob::literal` | 587 / 1208 | 587 (621) | 0 (117) | 26.0 s (8.0) | 802.0 s | **3.2%** | 554.3 / 552.9 s, 100.2% |
+
+**All six repos now re-measure a one-function change in 0.7–4.5% of the full mutation run**, ripgrep
+included: the change in `Glob::literal` is no longer taken for a test change, so no glob.rs test is
+selected for being in the file; 262 tests are selected through `Glob::literal` and 323 more are
+ripgrep's `integration` tests (plus 2 `ignore::default_types`), which run the `rg` binary as a
+subprocess and so have no per-test footprint in the base: they are always selected. `Glob::literal`
+has no mutation site, so no mutant re-ran (final: 115 of 117). Every head kept its base's mutant
+counts. The absolute impact walls doubled with the full runs (the kill confirmation runs in both),
+so the shares hold. fzf's "carried 285" now adds up to its 286 tests (bug 3 fixed). ts-pattern ran 366
+tests for the same 185 selected (final: 207 reported): the Jest command narrows to the selected
+tests' files (`npx jest --ci <file patterns>`, no test-name filter), and 168 of the 185 are type-only
+tests with no footprint in the base.
+
+#### Engine comparison: mirrors vs schemata (new)
+
+Method (`engine.sh`, bench/README.md): from an empty store, the layers once (`measure --per-test
+<sample> <call>`) and a copy of the store; per engine, the copy restored and a new TMPDIR / GOTMPDIR,
+then `--set mutants.engine=<engine> measure --per-test --mutants=all --min-timeout 300 --max-workers
+3 <sample> <call>` timed once (it carries the layers and runs only the mutants), mirrors first. CPU is
+the rusage of the waited process tree; peak disk the max over 1 s samples of `du` of
+`.coderefinery/work` plus the run's temp dirs; builds from a logging `go` on `PATH` and a logging
+`RUSTC_WRAPPER` (cargo processes that compiled at least one crate, and rustc runs). Scopes: **ripgrep**
+the benchmark sample (glob.rs, 121 sites, 117 run) with the repo's whole-workspace call, serialized;
+**fzf** the design doc's sample A (`src/util/chars.go src/tokenizer.go src/merger.go src/history.go`,
+412 sites, 291 run), a sample because the full fzf scope takes an hour per engine under mirrors
+(59.6 min in the lane above).
+
+| repo (sites run / total) | engine | wall (load) | CPU | peak disk | builds | verdicts |
+|---|---|---:|---:|---:|---|---|
+| ripgrep glob.rs (117 / 121) | mirrors | 799.1 s (9.2) | 3962 s | 1315 MB | 215 cargo builds (3394 rustc runs) | 99 / 18; 4 |
+| | schemata | 661.1 s (12.9) | 2265 s | 869 MB | 208 cargo builds (1049 rustc runs): 2 instrumented + 26 fallback, 180 rebuilds (below) | 99 / 18; 4 |
+| fzf sample A (291 / 412) | mirrors | 608.5 s (7.4) | 3004 s | 108.5 MB | 600 `go test` runs | 195 / 96; 121 |
+| | schemata | 114.1 s (9.2) | 376 s | 111.1 MB | 1 `go test -c` build + 35 fallback runs | 216 / 75; 121 |
+
+Schemata notes: ripgrep "102 site(s) switched, 15 by fallback; 2 build(s) of test binaries, 26
+fallback run(s), 1 fallback slot(s) (1 the switch does not compile, 12 tuple field index, 2 macro
+argument)", fzf "269 site(s) switched, 22 by fallback; 1 build(s) of test binaries, 35 fallback
+run(s), 132 binary run(s) skipped (no link to the mutant's package)", the same switch / fallback
+split as the design doc's 2026-11-16 runs. After every run: no `work/mutants`, no `work/workers`, an
+empty temp dir, a clean `git status`, no process left.
+
+**Parity, every difference.** ripgrep: **0 outcome differences** over 121 sites; 3 killer-set
+differences, at glob.rs:617 (`>` → `>=`, `1` → `0`) and glob.rs:923 (`!=` → `==`): mirrors credits
+`ripgrep::integration::misc::sortr_accessed`, `vimgrep_no_line`, `regression::r199` (and at 923 four
+more integration tests), schemata does not, because its confirmation called 14 tests flaky (6 `rg`
+flag unit tests and 8 integration tests); schemata adds `flags::defs::test_multiline` at 617. Cause:
+under schemata every mutant's nextest run **rebuilds** the `rg` binary and the integration test binary
+in the one shared target dir (180 cargo processes compiling `rg`, its unit tests and `integration`),
+so one worker's tests exec a binary another worker's cargo is replacing. Why it rebuilds: ripgrep's
+`build.rs` prints no `rerun-if-changed` outside Windows, so cargo fingerprints the whole root package
+dir, which holds the untracked, unignored `.coderefinery/work` that every mutant run writes to
+(reproduced: with the build fresh, one new file under `.coderefinery/work` makes `cargo test --no-run
+--workspace` compile `ripgrep` again). The design doc's ripgrep measurement (`-p globset`, 70 s vs 175 s)
+never ran the root package; on the whole-workspace call the rebuilds eat most of the gain (−17% wall,
+−43% CPU). Both engines also called `ripgrep::integration::feature::f1414_no_require_git`
+worker-unstable. fzf: **21 outcome differences**, all in `src/merger.go` (lines 116–174: mirrors
+survived, schemata killed), plus a killer-set difference at merger.go:67: `merger_test.go` builds its
+data with unseeded `math/rand`, so `TestMergerSorted` / `TestMergerUnsorted` fail at random; this
+time mirrors' confirmation caught them and uncredited them (21 survivors), schemata's did not (in the
+lane's mirrors run on the full sample they were not caught either). The killer-set difference at
+`src/util/chars.go:180` (24 vs 26 killers) is the design doc's layout-dependent `unsafe` read. No
+difference has another cause.
+
+#### False positives, re-checked
+
+All 41 hand-checked examples were looked up again (`check_examples.py`): every one is reported as
+before or, for the 6 `fixed` / 1 `not-judged`, still not reported, and every verdict holds: **6 false
+positives of the 34 carried examples (17.6%) and 11 of all 41 (26.8%)**, as in the final run. Two
+findings moved to the other twin of a tie (the greedy cover breaks ties by level, then by the JUnit
+duration, which varies run to run): commons-cli `testBuilderGet` / `testBuilderBuild` (12; now
+`f5b89a2f`, testBuilderBuild shadowed) and bytes' allocator copies (26; now `7fc908ae`, the
+test_bytes.rs copy shadowed); same verdicts. New this run, and not examples (no finding carries
+them): tests the kill confirmation leaves out. flask's two CLI tests (above) pass alone. bytes left
+out 5 tests in each of its two runs, a different set each time (first: `freeze_after_advance`,
+`owned_buf_slicing`, `test_bytes_capacity_len`, `test_bytesmut_from_bytes_bytes_mut_vec`,
+`take_copy_to_bytes`; rerun: `freeze_after_advance`, `chain_u8_slice` / `cursor` / `vec_deque ::
+copy_to_bytes`, `take_chunks_vectored`): deterministic tests, which pass 20 of 20 nextest runs of all
+45 matching tests alone. **Suspected false flaky flags**; they moved no kill in bytes (each mutant had
+other killers) but cost flask 2.
+
+#### Bugs and findings (not fixed; this run changed no tool code)
+
+1. **The kill confirmation doubles the mutation wall** (A/B above: 2.0× wall, 1.9× CPU on flask; every
+   repo 1.5–2.6× at comparable load). Its design note counts one run per kill; on these suites that
+   is the same order as the mutant runs themselves.
+2. **Suspected false "flaky" / "worker-unstable" flags** (flask 2, bytes 5 per run; ripgrep none in the
+   lane, 1 under mirrors and 15 under schemata in the engine runs):
+   tests that pass alone, every time, fail in the confirmation's runs. Under schemata on ripgrep the
+   cause is bug 3; on bytes and flask (mirrors) it is not known. On flask it costs two real kills.
+3. **Schemata, Rust: a package whose build script has no `rerun-if-*` is rebuilt for every mutant**,
+   because `.coderefinery/work` sits inside the package dir and is neither tracked nor ignored by git
+   (cargo's file list). A `.coderefinery/.gitignore` holding `*` would likely keep it out of cargo's
+   fingerprint (not tried).
+4. **Impact on Jest narrows by file only**: 185 selected tests ran as 366 (ts-pattern).
+5. lane.sh's 45-minute mutation box no longer fit fzf (59.6 min); the default is now 120 min. A run
+   killed by the box stores no mutants, and the impact step then runs against none.
+
+#### Notes / next
+
+* Total runtime 16:21–22:58 UTC (6 h 37 min): the lane (with the lost fzf attempt), ripgrep, the two
+  engine comparisons, the A/B, the reruns, hand checks.
+* Numbers the site and docs/product-direction.md quote that changed: the mutation walls (§12.1
+  table) roughly doubled; the impact range is now 0.7–4.5% over **six** repos with ripgrep at 3.2%
+  (was 0.7–4.6% over five, ripgrep 100.2%); flask's impact run 5.4 s of 756.3 s (was 2.7 of 370.3 s);
+  flask 229 / 74 kills (was 231 / 72) and 85.2% offenders (84.8%); pooled offenders 90.7% (90.6%) over
+  2301 in scope (2307); 2018 mutants in 141.2 min (69.2). Unchanged: per-repo median offenders
+  88.15%, false positives 6 / 34 (17.6%) and 11 / 41 (26.8%).

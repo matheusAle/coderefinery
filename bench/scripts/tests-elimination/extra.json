@@ -1,13 +1,13 @@
 {
- "_headline_note": "Per-repo figures are the reliable ones: pooled percentages are dominated by bytes (1007 in-scope tests), whose 733 zero-kill cases come from a sparse sample (29 buf_impl.rs mutants against 876 macro-generated Buf tests). ts-pattern's 208 type-only tests are now left out of the math (11-09: they were 168 of its 177 zero-kill). ripgrep is measured as a workspace (1208 tests, globset's own unit tests included); its in-scope figures are the 272 unit tests in glob.rs, scoped by test id, from a run with nextest's NEXTEST_TEST_THREADS=1: the ignore crate's test temp-dir helper races under nextest's process-per-test (2-8 ignore tests fail in any parallel run).",
+ "_headline_note": "Per-repo figures are the reliable ones: pooled percentages are dominated by bytes (1003 in-scope tests), whose 733 zero-kill cases come from a sparse sample (29 buf_impl.rs mutants against 876 macro-generated Buf tests). ts-pattern's 208 type-only tests are left out of the math. ripgrep is measured as a workspace (1208 tests); its in-scope figures are the 272 unit tests in glob.rs, scoped by test id, and every ripgrep step ran with nextest's NEXTEST_TEST_THREADS=1 (the ignore crate's test temp-dir helper races under nextest's process-per-test). v0.2.0 confirms every kill (a credited killer must pass on unmutated code): kill matrices are those of the final run except flask (2 kills by CLI tests the confirmation calls worker-unstable), and the mutation walls are about twice the final run's.",
  "flask": {
   "runner": "pytest + pytest-cov",
-  "status": "complete: whole src/flask mutated (same sample as 2026-11-07 and 2026-11-09)",
+  "status": "complete: whole src/flask mutated (same sample as 2026-11-07, 2026-11-09 and 2026-11-09 (final))",
   "caveats": [
-   "Kill matrix identical to 2026-11-09 (303 mutants: 231 killed, 72 survived, 47 uncovered; 1 zero-kill, 418 shadowed of 494) and, after 11-07's hand correction, to 2026-11-07: the tool's own output, no adjustment.",
-   "Re-tested 109 -> 6 rows: get_debug_flag and Flask.__init__ run as setup code (fixture setup bitsets) and are no re-tested dependency or level any more; the 6 left are real re-tests (prepare_import through the CLI tests, make_response through test_view_decorators).",
-   "Levels 6 -> 5: the remaining keep-lower on _CollectErrors.__exit__ (443 integration kills) is app-context teardown, which no setup bitset records (a false positive, examples).",
-   "Mutation 6.2 min at load 3.6 (11-09: 7.4 min at 1.7-17.8; 11-07: 43.9 min)."
+   "Kill matrix: 303 mutants, 229 killed, 74 survived, 47 uncovered (final: 231 / 72). The new kill confirmation (confirmKills, since the final run) runs every credited killer on unmutated code in each worker: tests/test_cli.py::test_help_echo_loading_error and test_no_command_echo_loading_error fail there, so they are 'worker-unstable', credited with no kill and left out (492 judged rows of 494), and the 2 mutants only they killed now survive.",
+   "Mutation 12.6 min at load 3.0 (final: 6.2 min at 3.6): the kill confirmation re-runs each kill with its killers, which about doubles the wall on every repo of this run (docs/benchmarks.md, v0.2.0 entry: a back-to-back A/B with the final binary).",
+   "Re-tested 6 -> 4, only-guard 3422 -> 3415: the two CLI tests left out take their rows with them.",
+   "Footprint overhead +68.5% (final +32.8%): plain measure got 2.8x faster (9.0 s -> 3.2 s with the measure call), the per-test run 2.2 s slower than plain (final: 2.8 s)."
   ],
   "false_positive_classes": [
    "app-context teardown run by every test (_CollectErrors.__exit__): a keep-lower level and same-path pairs sharing only setup plus teardown",
@@ -16,27 +16,28 @@
  },
  "commons-cli": {
   "runner": "Maven Surefire + JUnit 5 + JaCoCo (the project's own prepare-agent reused)",
-  "status": "sampled: CommandLine.java + DefaultParser.java (same sample as 2026-11-07 and 2026-11-09)",
+  "status": "sampled: CommandLine.java + DefaultParser.java (same sample as all earlier runs); figures from the rerun (the first run started at load 7 and rose to 22-32)",
   "caveats": [
-   "Kill matrix identical to both earlier runs (193 mutants: 174 killed, 19 survived, 1 uncovered; 2 zero-kill, 204 shadowed of 227 in scope).",
-   "Same assertion 185 -> 175 and same path 117 -> 115: overloads narrowed to the one the test ran. Dup pairs 104 -> 102 (61 @Disabled stub tests skipped).",
-   "Impact demo now carries JaCoCo probes through the edited file: 288 of 1002 tests selected, 401 run, 601 carried, 4 mutants run; 11-09 fell back to the whole module.",
-   "The plain measure takes ~5 s, so the footprint overhead (+32.7%, pairs at load 8) is about 1.5 s and swings with load; the runner's own single pair gave +5.9%."
+   "Kill matrix identical to every earlier run (193 mutants: 174 killed, 19 survived, 1 uncovered; 2 zero-kill, 204 shadowed of 227 in scope), and every footprint finding the same as the final run (328 / 2510 / 115 / 175; 102 dup pairs).",
+   "Mutation 14.7 min starting at load 4.1 (first run of this release: 17.8 min from load 7; final: 7.9 min): the kill confirmation, plus Maven's own threads: the run's 7137 s of CPU over 884 s of wall lifts the load to ~23 by itself.",
+   "Impact demo: 288 of 1002 tests selected, 401 run, 601 carried, 4 mutants run / 189 carried, as in the final run; 39.4 s (load 8.3), 4.5% of the rerun's 884 s.",
+   "The plain measure takes ~5 s, so the footprint overhead (+29.2%) is about 1.5 s and swings with load."
   ],
   "false_positive_classes": [
    "only-guard on private helpers reachable only through parse() ('no test targets it' cannot be fixed by a direct unit test)",
    "same-assertion groups whose fingerprint erases literals: one call shape with different inputs and expected values",
    "structural dup pairs across implementations of one interface (Apt/Xhtml appendables): mergeable into an abstract test, not deletable"
-  ]
+  ],
+  "run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
  },
  "fzf": {
   "runner": "go test -json (per-test footprints through go test -exec)",
-  "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go (same sample as 2026-11-07 and 2026-11-09)",
+  "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go (same sample as all earlier runs)",
   "caveats": [
-   "Kill matrix identical to 2026-11-09 (1096 mutants: 835 killed, 261 survived, 245 uncovered; 5 zero-kill, 9 shadowed of 48 in scope, fuzz seeds folded onto their target).",
-   "Mutation 28.1 min at load ~8 (11-09: 55.8 min at 8-62 next to 20 orphaned processes; 11-07: 10.6 min at 4-26): each mutant builds a Go test binary, so this repo is the most load-sensitive.",
-   "Dup pairs 1 -> 0: the one 11-09 pair was between test helpers, which refine --only dups no longer pairs.",
-   "Impact: 'ran 1 test, carried 293' against 286 base tests: carried counts the 8 Go parent tests (subtest holders) that total leaves out (294 rows)."
+   "Kill matrix identical to 2026-11-09 and the final run (1096 mutants: 835 killed, 261 survived, 245 uncovered; 5 zero-kill, 9 shadowed of 48 in scope).",
+   "Mutation 59.6 min at load ~8 (final: 28.1 min at 7.7): the kill confirmation's extra runs, each a Go test build under the mirrors engine. A first attempt hit the lane's 45-minute time box and stored no mutants (lane.sh's default box is now 120 min).",
+   "Impact: ran 1 of 286 tests, carried 285 (final: 'carried 293', the Go parent rows; fixed).",
+   "Engine comparison (docs/benchmarks.md, v0.2.0 entry): on the design doc's sample A (412 sites) schemata took 114 s against mirrors' 609 s; every outcome difference is in merger.go, whose tests use unseeded math/rand."
   ],
   "false_positive_classes": [
    "zero-kill tests of unsampled files sharing a package with sampled ones (TestIndexByteTwo/*, TestNormalizedKeysAreFlagged)",
@@ -45,72 +46,66 @@
  },
  "bytes": {
   "runner": "cargo nextest under cargo llvm-cov (a profile per test through a generated target runner)",
-  "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (same sample as 2026-11-07 and 2026-11-09)",
+  "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (same sample as all earlier runs); figures from the rerun (the first run ran at load 5-57)",
   "caveats": [
-   "Kill matrix identical to both earlier runs (107 mutants: 89 killed, 18 survived, 16 uncovered; 733 zero-kill, 250 shadowed of 1007 in scope). 671 of the zero-kill cases are tests/test_buf.rs macro-generated cases against the 29 buf_impl.rs mutants: the sparse sample, not useless tests.",
-   "Same assertion 32 -> 36: the macro groups split by the method called inside the macro (assert!(a.is_empty()) no longer groups with assert!(b.is_unique())); the literal-erasing fingerprint still groups different expected values (examples).",
-   "No test process outlived the mutation run (the 20 orphans of 2026-11-09 did not recur; load ~9).",
-   "Mutation 9.2 min at load 9 (11-09: 13.6 min; 11-07: 85.4 min over two runs)."
+   "Kill matrix identical to every earlier run (107 mutants: 89 killed, 18 survived, 16 uncovered). 671 of the 733 zero-kill cases are tests/test_buf.rs macro-generated cases against the 29 buf_impl.rs mutants: the sparse sample, not useless tests.",
+   "The new kill confirmation flagged 5 tests 'flaky' and left them out (1052 judged rows of 1057; in scope 1003 of 1007): chain_u8_slice/cursor/vec_deque::copy_to_bytes, freeze_after_advance, take_chunks_vectored. The first run of this release flagged a different 5 (freeze_after_advance, owned_buf_slicing, test_bytes_capacity_len, test_bytesmut_from_bytes_bytes_mut_vec, take_copy_to_bytes). All 7 distinct tests are deterministic and pass 20 of 20 nextest runs alone: suspected false flaky flags (docs/benchmarks.md, v0.2.0 entry). No kill moved: each of those mutants has other killers.",
+   "Mutation 18.3 min from load 9.1 (first run of this release: 26.5 min at load 5-57; final: 9.2 min).",
+   "Impact: 12 of 1057 tests, 2 mutants run, 105 carried; 34.2 s, 3.1% of the full run.",
+   "No Cargo.lock upstream: dependencies were resolved again on 2026-12-05 (cargo fetch), so they are not the final run's versions."
   ],
   "false_positive_classes": [
    "deliberate duplicates across test binaries that install a different #[global_allocator]",
    "zero-kill #[should_panic] tests whose check is an assert! (never mutated) or out of sample",
    "same-assertion groups whose fingerprint erases literals (assert_eq!(x.capacity(), N) with different N)"
-  ]
+  ],
+  "run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
  },
  "ts-pattern": {
   "runner": "Jest 30 + ts-jest + jest-junit",
-  "status": "complete: whole src mutated (same sample as 2026-11-09; 11-07 had no kill data)",
+  "status": "complete: whole src mutated (same sample as 2026-11-09 and the final run); figures from the first run, overhead pairs from the rerun (the first run's pairs ran at load ~30)",
   "caveats": [
-   "208 type-only cases (type assertions, no runtime expect) are left out of the math and listed apart: 259 judged rows (11-09: 467). Zero-kill 177 -> 19, shadowed 257 -> 207.",
-   "Of the 19 zero-kill cases, 10 are tests/type-error-messages.test.ts: they type-check code strings through the TypeScript compiler API and assert the error text, so runtime mutants cannot reach them; the other 9 run a path with no mutation operator that changes their outcome (e.g. when(): its one site is a <build> kill).",
-   "Kill matrix unchanged: 202 mutants (165 killed, 55 of them <build>: the mutant does not type-check; 37 survived; 15 uncovered).",
-   "Dup pairs 0 -> 25: refine --only dups now pairs it()/test() cases; most are it() twins that differ in the pattern and the type assertion (it.each cannot carry per-case types).",
-   "measure and measure --per-test at the root exit 2: benchmarks/ and examples/* are packages whose npm test takes no JUnit reporter (one has no test script); the root package is measured."
+   "Kill matrix identical to the final run (202 mutants: 165 killed, 55 of them <build>, 37 survived, 15 uncovered; 19 zero-kill, 207 shadowed of 259 judged; 208 type-only cases left out).",
+   "Mutation 22.6 min from load 9.5 (final: 8.6 min at 9.3). The load during the step (median 46, up to 77) is mostly the run itself: each of the 3 mutation workers runs Jest, which forks ~9 workers. A rerun took 26.7 min and is not published: a Jest worker died with SIGSEGV in its baseline per-test run (otherwise.test.ts 'failed to run'), so measure exited 2, the results layer failed and the footprints layer was refused (per-test counters 1 off the coverage report).",
+   "Impact demo: the same 185 of 467 tests selected as the final run (168 type-only, with no footprint in the base); Jest runs the selected tests' files, so 366 tests ran (final: 207 reported) and 101 were carried; 3 mutants run; 40.2 s, 3.0% of the full run.",
+   "Dup pairs 25: it()/test() twins, as in the final run.",
+   "Plain measure ~4.6-5.2 s with 34-36 s of CPU (final: 2.5 s, 17 s). The run of the call `npx jest` at the root also compiles benchmarks/ and examples/ files through ts-jest (7 TS2307 errors for benny, react, lodash, ts-pattern in the log, 18 source files 'never loaded'): the likely extra cost, not investigated further."
   ],
   "false_positive_classes": [
    "type tests through the TypeScript compiler API (runtime expect on compiler output) counted as zero-kill",
    "zero-kill tests whose path has no mutation operator that changes their outcome"
-  ]
+  ],
+  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
  },
  "ripgrep": {
-  "runner": "cargo nextest under cargo llvm-cov (root workspace: crates/ and the rg package), NEXTEST_TEST_THREADS=1",
-  "status": "sampled: crates/globset/src/glob.rs (same sample as 2026-11-09); in scope: its 272 in-file unit tests, scoped by test id; kill figures from a run with nextest serialized (NEXTEST_TEST_THREADS=1)",
-  "run_dir": ".local/bench-tests/runs-final-rg-serial",
+  "runner": "cargo nextest under cargo llvm-cov (root workspace: crates/ and the rg package), NEXTEST_TEST_THREADS=1 for every step",
+  "status": "sampled: crates/globset/src/glob.rs (same sample as 2026-11-09 and the final run); in scope: its 272 in-file unit tests, scoped by test id; every step serialized (NEXTEST_TEST_THREADS=1)",
   "scope_id_prefix": "globset::glob::tests::",
   "kills_unreliable": false,
   "mutation_runs": [
    {
-    "run": "default (nextest in parallel), .local/bench-tests/runs-final",
-    "killed": 116,
-    "survived": 1,
-    "uncovered": 4,
-    "left_out": 4,
-    "minutes": 6.6,
-    "load1": 8.4,
-    "note": "exit 2: 2-3 ignore tests fail in every parallel run (a different set each time); 17 mutants credited only to ignore tests"
-   },
-   {
-    "run": "NEXTEST_TEST_THREADS=1, .local/bench-tests/runs-final-rg-serial (published)",
+    "run": "NEXTEST_TEST_THREADS=1, .local/bench-tests/runs-v0.2.0 (published)",
     "killed": 99,
     "survived": 18,
     "uncovered": 4,
     "left_out": 0,
-    "minutes": 9.2,
-    "load1": 8.8,
-    "note": "exit 0, 1208 tests pass; the 17 extra survivors are exactly the mutants the parallel run credited to ignore tests only"
+    "minutes": 13.4,
+    "load1": 10.0,
+    "note": "exit 0, 1208 tests pass; the same 99 / 18 / 4 as the final run's serialized run"
    }
   ],
   "caveats": [
-   "measure now runs the whole cargo workspace: 1208 tests (11-09: 437, the root package only), globset's own glob.rs unit tests included, which is why 99 of 117 mutants die (11-09: 70-75 of 97 without them; 117 sites now, 97 then).",
-   "ignore's test helper TempDir::new picks $TMPDIR/rust-ignore/<n> from a per-process counter with a check-then-create: under nextest's process-per-test every process starts at 0, so parallel walk/dir/incremental tests share and delete one directory. In the default run 2-8 ignore tests fail in every measure (a different set each time: measure and measure --per-test exit 2), the canary flags 1 worker-unstable test, 3 are left out as failing, and 17 glob.rs mutants are credited kills by ignore tests only. The published kill figures come from a second run with NEXTEST_TEST_THREADS=1 (nextest's documented variable; coderefinery's generated --config-file replaces the project's .config/nextest.toml, so the env var is the knob, for the whole workspace).",
-   "Scope: Rust in-file unit tests carry no file in refine's rows, so bench tests' file-stem rule (glob) matches nothing; the in-scope figures are the rows whose id starts with globset::glob::tests:: (assemble.py id_scope).",
-   "Impact demo: the change (a local renamed in Glob::literal) sits below glob.rs's first #[cfg(test)] (a test-only helper struct at line 162), so impact mode takes it for a test change: every glob.rs test runs and 115 of 117 mutants re-run (554 s against 553 s). A bug (docs/benchmarks.md).",
-   "Footprint overhead from the default (parallel) runs, where measure exits 2 on the racing ignore tests; serialized, plain measure takes 28 s instead of 12-17 s."
+   "Kill matrix identical to the final run's serialized run (117 mutants: 99 killed, 18 survived, 4 uncovered; 4 zero-kill, 238 shadowed of 272 in scope). This run serialized every step, footprint pairs included (the final run's pairs were parallel, where measure exits 2).",
+   "Impact demo fixed: the change in Glob::literal is no longer taken for a test change (#[cfg(test)] items only); 587 of 1208 tests ran (262 through Glob::literal, 325 with no footprint in the base), 0 mutants ran (Glob::literal has no mutation site) and 117 were carried: 26.0 s, 3.2% of the 802 s full run (final: 554 s, 100.2%).",
+   "Scope: Rust in-file unit tests carry no file in refine's rows, so the in-scope figures are the rows whose id starts with globset::glob::tests:: (assemble.py id_scope).",
+   "Footprint overhead +98.6% serialized (plain 20.6 s, per-test 41.1 s); the final run's +68.8% was parallel (12.1 s / 21.1 s), so the two do not compare."
   ],
   "false_positive_classes": [
-   "zero-kill tests of an outcome no mutation operator changes (which error kind a parse returns)",
-   "kills credited to tests that fail at random under a parallel runner (only seen without NEXTEST_TEST_THREADS=1)"
+   "zero-kill tests of an outcome no mutation operator changes (which error kind a parse returns)"
   ]
+ },
+ "_engine": {
+  "fzf": "sample A of docs/design-mutants-engine.md §12 (src/util/chars.go, src/tokenizer.go, src/merger.go, src/history.go: 412 sites, 291 covered and run), the repo's call (go test ./...), --min-timeout 300 --max-workers 3, layers stored first (measure --per-test), then one timed mutants run per engine from a copy of that store",
+  "ripgrep": "the benchmark's sample (crates/globset/src/glob.rs: 121 sites, 117 run), the repo's call (cargo nextest run --workspace) with NEXTEST_TEST_THREADS=1, --min-timeout 300 --max-workers 3, layers stored first, then one timed mutants run per engine from a copy of that store"
  }
 }

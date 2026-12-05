@@ -7,7 +7,8 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "Byte-for-byte copy of test_teardown_request_handler (lines 778-793): the 'debug mode' test never turns debug mode on. Still shadowed in the kill matrix (by test_after_request_processing).",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "5be9dbd9",
@@ -16,7 +17,8 @@
    "verdict": "real",
    "vs_2026_11_07": "new",
    "note": "Same body as test_static_url_path except static_url_path='/foo/' vs '/foo': one parametrized test.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "d6e84a3a",
@@ -25,7 +27,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "same",
    "note": "Structural twin of test_jsonify_dicts; shadowed by the same two tests as on 11-07 (test_json_key_sorting, test_jsonify_no_prettyprint[False]). A parametrize candidate; deleting it is a judgement call.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "0b12c22a",
@@ -34,7 +37,8 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "test_get_version only calls get_version(ctx, None, 'test'), so the early return `if not value or ...` (or -> and, cli.py:268) is caught only by the CLI route tests. A direct assertion belongs in test_get_version.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "d4b66acd",
@@ -43,7 +47,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "changed: its 11-07 false positive (re-tests get_debug_flag through the app fixture) is gone with the setup bitsets",
    "note": "Its 8 kills (app-context push/pop) are all made by one other test (11-09: test_limit_config; now test_helpers.py::TestHelpers::test_make_response, a tie of the greedy cover). It is the only test asserting current_app is the app and is falsy after exit, a property no mutation operator models.",
-   "vs_2026_11_09": "changed: shadowed by test_make_response now (a tie of the greedy cover), not test_limit_config"
+   "vs_2026_11_09": "changed: shadowed by test_make_response now (a tie of the greedy cover), not test_limit_config",
+   "vs_final": "same"
   },
   {
    "short": "7a234dba",
@@ -52,7 +57,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "same",
    "note": "Shares app setup with test_open_resource[r] (refcount vs open_resource), footprint 0.92, 7 shared kills: the setup-only rule does not drop it because one shared kill is _CollectErrors.__exit__, the app-context teardown that no fixture setup bitset records.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "5dd4fe40",
@@ -61,7 +67,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "same",
    "note": "Checks that url_for raises outside an app context; no mutation site lies on that path (runs 0 sampled functions), so 'no kills' says nothing about its value.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "ba098b01",
@@ -70,7 +77,8 @@
    "verdict": "real",
    "vs_2026_11_07": "new",
    "note": "test_options_on_multiple_rules is test_options_work plus one more route and asserts the same sorted(rv.allow); footprint 1.00, same 23 kills: the smaller test is subsumed.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "0ce394d9",
@@ -80,7 +88,8 @@
    "vs_2026_11_07": "new (the residual of the 11-07 setup class)",
    "note": "Builds app = Flask(__name__) in its body, so get_debug_flag runs in the run phase and the setup bitsets cannot leave it out. 103 of the 109 re-tested rows are get_debug_flag reached this way (tests that construct their own app).",
    "vs_2026_11_09": "fixed",
-   "gone": "no re-tested row: get_debug_flag runs as setup code (fixture setup bitsets), so it is no re-tested dependency; flask re-tested 109 -> 6 rows"
+   "gone": "no re-tested row: get_debug_flag runs as setup code (fixture setup bitsets), so it is no re-tested dependency; flask re-tested 109 -> 6 rows",
+   "vs_final": "same"
   },
   {
    "short": "39921d52",
@@ -90,7 +99,8 @@
    "vs_2026_11_07": "same class",
    "note": "'keep-lower' because 434 integration tests kill the get_debug_flag mutant: every app construction calls it. Levels count kills, and kills through fixtures/app construction still count (design-cli §6, still open).",
    "vs_2026_11_09": "fixed",
-   "gone": "no level finding for get_debug_flag: setup code is no level (flask levels 6 -> 5)"
+   "gone": "no level finding for get_debug_flag: setup code is no level (flask levels 6 -> 5)",
+   "vs_final": "same"
   },
   {
    "short": "c91da4dd",
@@ -99,18 +109,20 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "_CollectErrors.__exit__ runs in every app-context and request teardown (ctx.py:486, app.py:1496/1531), so any mutant of it breaks every test that pops a context: 443 'integration kills' are teardown noise, not tests targeting it, and keep-lower advice is meaningless. Same class as example 6: teardown is not in the fixture setup bitsets (the get_debug_flag level it replaces was setup and is fixed)."
+   "note": "_CollectErrors.__exit__ runs in every app-context and request teardown (ctx.py:486, app.py:1496/1531), so any mutant of it breaks every test that pops a context: 443 'integration kills' are teardown noise, not tests targeting it, and keep-lower advice is meaningless. Same class as example 6: teardown is not in the fixture setup bitsets (the get_debug_flag level it replaces was setup and is fixed).",
+   "vs_final": "same"
   }
  ],
  "commons-cli": [
   {
-   "short": "88cada28",
-   "test": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderGet",
+   "short": "f5b89a2f",
+   "test": "src/test/java/org/apache/commons/cli/CommandLineTest.java::CommandLineTest::testBuilderBuild (twin: testBuilderGet)",
    "finding": "shadowed",
    "verdict": "real",
    "vs_2026_11_07": "same",
-   "note": "testBuilderBuild with .get() instead of .build(): shadowed by it, and same path (0580399c).",
-   "vs_2026_11_09": "same"
+   "note": "testBuilderBuild and testBuilderGet differ only in .build() vs .get() and make the same 2 kills: one shadows the other, and they are a same-path pair (0580399c). Which twin the greedy cover keeps is a tie.",
+   "vs_2026_11_09": "same",
+   "vs_final": "moved: the cover's tie between the twins broke the other way; testBuilderBuild is now shadowed by testBuilderGet (final: the reverse, finding 88cada28)"
   },
   {
    "short": "0580399c",
@@ -119,7 +131,8 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "Same path as testBuilderGet with the same 2 kills; .get() is a deprecated alias of .build().",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "b6892f64",
@@ -128,7 +141,8 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "testAmbiguousPartialLongOption1/2 differ only in '--ver' vs '-ver' (score 1.00): one parametrized test.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "c0912f15",
@@ -137,7 +151,8 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "Sets three builder options and asserts only the parser's class: 0 kills of the sampled DefaultParser mutants.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "b5a4dd0d",
@@ -146,7 +161,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "same",
    "note": "handleLongOption is private and reachable only through parse(); 'no test targets it' cannot be fixed with a direct unit test.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "ea8ddf8c",
@@ -155,7 +171,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "new",
    "note": "Score 1.00 against AptHelpAppendableTest::testAppendHeaderTest: same structure, different class under test and expected markup. An abstract test with the expected strings per format would fold them; neither can be deleted.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "bb6acaa8",
@@ -164,7 +181,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "Groups assertEquals(<literal>, x.getOptionValue(<literal>)) across 12 tests (testGroovy, ValueTest's optional-arg tests, BugCLI13/265...) that parse different arguments and expect different values: the fingerprint erases literals, so the same call shape reads as the same check. Its targets (CommandLine/hasOption, Options/hasOption) do not even include getOptionValue."
+   "note": "Groups assertEquals(<literal>, x.getOptionValue(<literal>)) across 12 tests (testGroovy, ValueTest's optional-arg tests, BugCLI13/265...) that parse different arguments and expect different values: the fingerprint erases literals, so the same call shape reads as the same check. Its targets (CommandLine/hasOption, Options/hasOption) do not even include getOptionValue.",
+   "vs_final": "same"
   }
  ],
  "fzf": [
@@ -174,7 +192,8 @@
    "finding": "only-guard",
    "verdict": "real",
    "vs_2026_11_07": "same",
-   "note": "TestParseRange writes `r, _ := ParseRange(&i)` and never checks the ok result, so `true -> false` on it survives the function's own test."
+   "note": "TestParseRange writes `r, _ := ParseRange(&i)` and never checks the ok result, so `true -> false` on it survives the function's own test.",
+   "vs_final": "same"
   },
   {
    "short": "69e68025",
@@ -182,7 +201,8 @@
    "finding": "shadowed",
    "verdict": "plausible",
    "vs_2026_11_07": "same",
-   "note": "TestFuzzyMatch already loops V1/V2 x forward/backward; the backward test adds cases but no kill."
+   "note": "TestFuzzyMatch already loops V1/V2 x forward/backward; the backward test adds cases but no kill.",
+   "vs_final": "same"
   },
   {
    "short": "34479875",
@@ -190,7 +210,8 @@
    "finding": "retested",
    "verdict": "plausible",
    "vs_2026_11_07": "same",
-   "note": "Tokenize's 7 kills are all made by its own tokenizer tests; the placeholder test depends on Tokenize rather than checking it."
+   "note": "Tokenize's 7 kills are all made by its own tokenizer tests; the placeholder test depends on Tokenize rather than checking it.",
+   "vs_final": "same"
   },
   {
    "short": "5389e3eb",
@@ -198,7 +219,8 @@
    "finding": "same-assertion",
    "verdict": "real",
    "vs_2026_11_07": "same",
-   "note": "TestCacheKey and TestCacheable share `if pat.CacheKey() != expected`: one table."
+   "note": "TestCacheKey and TestCacheable share `if pat.CacheKey() != expected`: one table.",
+   "vs_final": "same"
   },
   {
    "short": "46811dc4",
@@ -206,7 +228,8 @@
    "finding": "shadowed",
    "verdict": "plausible",
    "vs_2026_11_07": "changed: 11-07 counted each corpus seed as a shadowed test (85 of 90 shadowed); refine now folds the seeds onto the fuzz target",
-   "note": "One row for the fuzz target; its seed corpus kills nothing TestFuzzyMatchV2SingleExhaustive does not. The target's value is in fuzzing (go test -fuzz), which the kill matrix does not run."
+   "note": "One row for the fuzz target; its seed corpus kills nothing TestFuzzyMatchV2SingleExhaustive does not. The target's value is in fuzzing (go test -fuzz), which the kill matrix does not run.",
+   "vs_final": "same"
   },
   {
    "short": "b1fc90f6",
@@ -214,7 +237,8 @@
    "finding": "kills-0",
    "verdict": "false-positive",
    "vs_2026_11_07": "same",
-   "note": "Checks normalize.go against util; neither is sampled (out-of-sample zero-kill)."
+   "note": "Checks normalize.go against util; neither is sampled (out-of-sample zero-kill).",
+   "vs_final": "same"
   }
  ],
  "bytes": [
@@ -225,16 +249,18 @@
    "verdict": "real",
    "vs_2026_11_07": "same",
    "note": "slice_oob_1, slice_oob_2, slice_start_greater_than_end are one #[should_panic] body with three ranges (score 1.00): a table test.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
-   "short": "e471fd12",
-   "test": "tests/test_bytes_vec_alloc.rs::test_bytes_into_vec",
+   "short": "7fc908ae",
+   "test": "tests/test_bytes.rs::test_bytes_into_vec_promotable_even (copy: tests/test_bytes_vec_alloc.rs::test_bytes_into_vec)",
    "finding": "shadowed",
    "verdict": "false-positive",
    "vs_2026_11_07": "changed: on 11-07 the test_bytes.rs copy was the shadowed one; the greedy cover now keeps it and shadows this one",
-   "note": "Deliberate copy of test_bytes.rs::test_bytes_into_vec run under another #[global_allocator] (the vec-alloc test binary); the kill matrix cannot tell the allocators apart, so the greedy cover shadows one copy (this run: the test_bytes_vec_alloc.rs one, as on 11-09).",
-   "vs_2026_11_09": "same"
+   "note": "Deliberate copy: tests/test_bytes_vec_alloc.rs::test_bytes_into_vec runs test_bytes.rs's test_bytes_into_vec_promotable_even body under another #[global_allocator]; the kill matrix cannot tell the allocators apart, so the greedy cover shadows one copy (which one flips between runs).",
+   "vs_2026_11_09": "same",
+   "vs_final": "moved: the greedy cover's tie between the two copies broke the other way; the test_bytes.rs copy (test_bytes_into_vec_promotable_even) is now shadowed by the test_bytes_vec_alloc.rs one (final: the reverse, finding e471fd12)"
   },
   {
    "short": "0226b83c",
@@ -243,7 +269,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "same class",
    "note": "Macro-generated per-type Buf tests shadow each other (here by cursor::get_u8): the sampled buf_impl.rs code is shared, the Buf impls differ.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "01b5abf8",
@@ -252,7 +279,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "same",
    "note": "Checks an assert! in crate::range (lib.rs, not sampled; assert! arguments are never mutated).",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "635182ae",
@@ -262,7 +290,8 @@
    "vs_2026_11_07": "new (footprint findings were null on 11-07)",
    "note": "Groups `assert!(a.is_empty())` (len, box_slice_empty) with `assert!(b.is_unique())` (vec/arc/shared_is_unique): the Rust fingerprint abstracts the method name inside the macro's token tree, and the targets are three different `impl From for Bytes` under one name.",
    "vs_2026_11_09": "fixed",
-   "gone": "Rust same-assertion fingerprints keep the method called inside the macro: assert!(a.is_empty()) is grouped only with other is_empty assertions (0d2df4dc), no longer with assert!(b.is_unique())"
+   "gone": "Rust same-assertion fingerprints keep the method called inside the macro: assert!(a.is_empty()) is grouped only with other is_empty assertions (0d2df4dc), no longer with assert!(b.is_unique())",
+   "vs_final": "same"
   },
   {
    "short": "9be39e90",
@@ -271,7 +300,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "new (targets now resolve through pub use)",
    "note": "copy_to_bytes calls Bytes::split_to; its 2 kills there are also made by split_to's own tests. Advice that the test leans on split_to, not a deletion.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "00c78ded",
@@ -280,7 +310,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "assert_eq!(bytes.capacity(), N) in reserve_growth (117), reserve_allocates_at_least_original_capacity (1024), reserve_vec_recycling (16) and reserve_shared_reuse (2009): four different reserve policies, grouped because the fingerprint erases the literal. Same class as commons-cli bb6acaa8."
+   "note": "assert_eq!(bytes.capacity(), N) in reserve_growth (117), reserve_allocates_at_least_original_capacity (1024), reserve_vec_recycling (16) and reserve_shared_reuse (2009): four different reserve policies, grouped because the fingerprint erases the literal. Same class as commons-cli bb6acaa8.",
+   "vs_final": "same"
   }
  ],
  "ts-pattern": [
@@ -292,7 +323,8 @@
    "vs_2026_11_07": "new (no kill data on 11-07)",
    "note": "A type-level test (type t = Expect<Equal<...>>): it runs no source function. 168 of the 177 zero-kill cases run none; they check the types, which runtime mutants cannot reach (tsc failures count as <build> kills, attributed to no test).",
    "vs_2026_11_09": "fixed",
-   "gone": "left out of the math: refine lists it under 'Type-only tests' (type assertions, no runtime expect), not judged by mutation"
+   "gone": "left out of the math: refine lists it under 'Type-only tests' (type assertions, no runtime expect), not judged by mutation",
+   "vs_final": "same"
   },
   {
    "short": "fa0a8acb",
@@ -301,7 +333,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "new",
    "note": "Its 20 runtime kills are made by the runtime [any, ...any, any] test; the test's purpose is the exhaustiveness type check.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "766c0c60",
@@ -311,7 +344,8 @@
    "vs_2026_11_07": "new",
    "note": "Footprint 0.97 and the same 11 kills as select's 'should work with objects'; 'real world example' has no runtime expect at all, it checks that the match is exhaustive at compile time.",
    "vs_2026_11_09": "changed: a type-only test now, left out of the math",
-   "gone": "left out of the math: a type-only test (refine's 'Type-only tests' section), so no same-path pair is judged"
+   "gone": "left out of the math: a type-only test (refine's 'Type-only tests' section), so no same-path pair is judged",
+   "vs_final": "same"
   },
   {
    "short": "c870c1d2",
@@ -321,7 +355,8 @@
    "vs_2026_11_07": "new",
    "note": "`expect(f({})).toBe(...)` in three tests where each f is a different local match; the text matches, the subject does not.",
    "vs_2026_11_09": "fixed",
-   "gone": "a TS assertion on a local function fingerprints its definition: the three f({}) assertions on different local matches no longer group"
+   "gone": "a TS assertion on a local function fingerprints its definition: the three f({}) assertions on different local matches no longer group",
+   "vs_final": "same"
   },
   {
    "short": "f1e9011f",
@@ -330,7 +365,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "Type-checks a code string with the TypeScript compiler API and asserts the error text; it runs no source function, so runtime mutants cannot reach it. Not caught by the type-only rule because its expect() calls are runtime assertions (on the compiler's output). 10 of the 19 zero-kill cases are these."
+   "note": "Type-checks a code string with the TypeScript compiler API and asserts the error text; it runs no source function, so runtime mutants cannot reach it. Not caught by the type-only rule because its expect() calls are runtime assertions (on the compiler's output). 10 of the 19 zero-kill cases are these.",
+   "vs_final": "same"
   },
   {
    "short": "e23a05d5",
@@ -339,7 +375,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "it() twins (lines 6-21 and 101-116) that differ only in P.string vs P.number and the expected outputs: an it.each candidate for the runtime part, but each twin also asserts a different inferred type (Expect<Equal<typeof value, ...>>), which a table cannot carry. New with dups pairing it()/test() cases (11-09: 0 ts-pattern pairs)."
+   "note": "it() twins (lines 6-21 and 101-116) that differ only in P.string vs P.number and the expected outputs: an it.each candidate for the runtime part, but each twin also asserts a different inferred type (Expect<Equal<typeof value, ...>>), which a table cannot carry. New with dups pairing it()/test() cases (11-09: 0 ts-pattern pairs).",
+   "vs_final": "same"
   }
  ],
  "ripgrep": [
@@ -351,7 +388,8 @@
    "vs_2026_11_07": "new",
    "note": "10 of ripgrep's 13 pairs are the unwrap_* enum accessors of a helper impl in tests/json.rs: helpers in a test file, not tests.",
    "vs_2026_11_09": "fixed",
-   "gone": "refine --only dups pairs only what the runner runs as a test: tests/json.rs's Message::unwrap_* accessors are helpers, so no pair (ripgrep dup pairs 13 -> 2)"
+   "gone": "refine --only dups pairs only what the runner runs as a test: tests/json.rs's Message::unwrap_* accessors are helpers, so no pair (ripgrep dup pairs 13 -> 2)",
+   "vs_final": "same"
   },
   {
    "short": "3904a3d5",
@@ -360,7 +398,8 @@
    "verdict": "plausible",
    "vs_2026_11_07": "new",
    "note": "test_files_in_root and test_files_in_deep are the same harness over different path tables: a table test candidate.",
-   "vs_2026_11_09": "same"
+   "vs_2026_11_09": "same",
+   "vs_final": "same"
   },
   {
    "short": "705445b8",
@@ -369,7 +408,8 @@
    "verdict": "false-positive",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "syntaxerr!(err_alt1, \"{a,b\", ErrorKind::UnclosedAlternates): with err_alt2-4 the only tests of which error kind an unbalanced alternate returns. No mutation operator changes an error kind, and the one site on its path (branches.len() > 1, glob.rs:616) is killed by hundreds of tests, so 'kills nothing' says nothing about its value (the operator-set limit; the 4 zero-kill cases in scope are these)."
+   "note": "syntaxerr!(err_alt1, \"{a,b\", ErrorKind::UnclosedAlternates): with err_alt2-4 the only tests of which error kind an unbalanced alternate returns. No mutation operator changes an error kind, and the one site on its path (branches.len() > 1, glob.rs:616) is killed by hundreds of tests, so 'kills nothing' says nothing about its value (the operator-set limit; the 4 zero-kill cases in scope are these).",
+   "vs_final": "same"
   },
   {
    "short": "0e4806c1",
@@ -378,7 +418,8 @@
    "verdict": "real",
    "vs_2026_11_07": "new",
    "vs_2026_11_09": "new",
-   "note": "matches!(matchrec4, \"some/**/needle.txt\", \"some/other/needle.txt\") is matchrec2 (\"some/one/needle.txt\") with another directory name; its 4 kills are all made by matchrec26. A redundant row of a macro table: deleting it loses no checked behaviour."
+   "note": "matches!(matchrec4, \"some/**/needle.txt\", \"some/other/needle.txt\") is matchrec2 (\"some/one/needle.txt\") with another directory name; its 4 kills are all made by matchrec26. A redundant row of a macro table: deleting it loses no checked behaviour.",
+   "vs_final": "same"
   }
  ]
 }
