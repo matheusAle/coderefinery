@@ -20,8 +20,14 @@ import (
 
 // PythonImportRoots are the import roots of the Python sources below root,
 // repo-relative and sorted: the directory above each top-level package (the
-// highest ancestor holding an __init__.py), or holding a module outside a
-// package ("." for a module at the root). Test files are left out.
+// highest ancestor holding an __init__.py, through dirs without one between:
+// a namespace subpackage of a regular package, as flask's src/flask/sansio,
+// is part of it), or holding a module outside a package ("." for a module at
+// the root). Test files are left out. A namespace subpackage's dir taken for
+// a root (benchmark v0.2.0, finding 2) put src/flask/sansio on the workers'
+// PYTHONPATH: its app.py was importable as a top-level "app", which flask's
+// CLI imports when it looks for an app, so two CLI tests failed in every
+// worker and lost their kills as worker-unstable.
 func PythonImportRoots(root string) []string {
 	root = discover.Resolve(root)
 	skip := filepath.Join(root, store.DirName)
@@ -31,8 +37,14 @@ func PythonImportRoots(root string) []string {
 	set := map[string]bool{}
 	for _, f := range files {
 		dir := filepath.Dir(f)
-		for dir != root && discover.IsFile(filepath.Join(dir, "__init__.py")) && discover.IsRelativeTo(filepath.Dir(dir), root) {
-			dir = filepath.Dir(dir)
+		top := "" // the highest package dir above the file
+		for d := dir; d != root && discover.IsRelativeTo(d, root); d = filepath.Dir(d) {
+			if discover.IsFile(filepath.Join(d, "__init__.py")) {
+				top = d
+			}
+		}
+		if top != "" {
+			dir = filepath.Dir(top)
 		}
 		if rel, ok := discover.RelativeTo(dir, root); ok {
 			set[rel] = true

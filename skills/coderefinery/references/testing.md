@@ -148,8 +148,10 @@ reads them as one repository:
   measure notes `<n> flaky test(s) not credited: <ids>`. A kill runs again
   with its killers only when it is doubtful (no killer's footprint runs the
   site, or its only killer was flaky before in the store or is unknown to the
-  results); a killer that passes then is flaky too. `mutants.confirm-kills:
-  false` skips all this: faster, but a random failure is credited as a kill.
+  results); a killer that passes then loses that kill only (`<n> kill(s) not
+  confirmed`), as a mutant with undefined behaviour fails its killers at
+  random. `mutants.confirm-kills: false` skips all this: faster, but a random
+  failure is credited as a kill.
 - Timeout kills are confirmed (always): each `<timeout>` mutant runs once
   more after the parallel runs, with a longer timeout; only one that times
   out again is a kill by timeout.

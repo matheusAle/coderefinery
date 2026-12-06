@@ -339,12 +339,12 @@ func TestWithoutTheCanaryAWorkerOnlyFailureKillsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.ClearWork(d.root, store.Workers)
-	if o := e.decide(g, worker, nil, time.Second); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
+	if o := e.decide(g, worker, nil, time.Second, nil); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
 		t.Fatalf("unmutated worker: %+v", o)
 	}
 	g.canary.excluded[demoID("test_path")] = true
 	g.canary.clean = false
-	if o := e.decide(g, worker, nil, time.Second); o.status != store.Survived {
+	if o := e.decide(g, worker, nil, time.Second, nil); o.status != store.Survived {
 		t.Fatalf("excluded: %+v", o)
 	}
 }
@@ -588,9 +588,11 @@ func flakyRows(t *testing.T, d *demoStore, run int64) map[string]string {
 // Final benchmark 2026-11-09, bug 2, the ripgrep shape: a test outside a
 // site's footprints fails at random in the full-suite confirmation of a
 // narrowed survivor. Without the check it is the mutant's only killer; with
-// it the kill is run again with its killers only, test_flaky passes, is
-// marked flaky and loses the kill, and the mutant, run again without it,
-// survives as it does in a deterministic suite.
+// it the kill (outside every footprint: doubted) is run again with its
+// killers only, test_flaky passes and loses that kill, and the mutant, run
+// again without it, survives as it does in a deterministic suite. It is not
+// flaky: it never failed on unmutated code (a kill that does not happen
+// twice may be the mutant's randomness as much as the test's).
 func TestAKillByATestThatFailsAtRandomIsNotCredited(t *testing.T) {
 	d := newDemoStore(t, true)
 	req := d.request(&demoSuite{flaky: failsOnceOn(2, "a >= 0")}, ModeAll)
@@ -612,15 +614,14 @@ func TestAKillByATestThatFailsAtRandomIsNotCredited(t *testing.T) {
 	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
 		t.Fatalf("outcomes %v, want %v", got, demoWant)
 	}
-	if !reflect.DeepEqual(rep.Flaky, []string{demoID("test_flaky")}) || rep.Killed != 2 || rep.Survived != 2 {
+	if rep.Flaky != nil || rep.Killed != 2 || rep.Survived != 2 {
 		t.Fatalf("flaky %v killed %d survived %d", rep.Flaky, rep.Killed, rep.Survived)
 	}
-	if !strings.Contains(rep.Note, "1 flaky test(s) not credited: "+demoID("test_flaky")) {
+	if !strings.Contains(rep.Note, "1 kill(s) not confirmed: the killer passed when its mutant ran again with its killers only") {
 		t.Fatalf("note %q", rep.Note)
 	}
-	want := map[string]string{demoID("test_flaky"): "flaky: failed on a mutant, passed when it ran again"}
-	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
-		t.Fatalf("stored flaky rows %v, want %v", got, want)
+	if got := flakyRows(t, d, rep.Run); len(got) != 0 {
+		t.Fatalf("stored flaky rows %v, want none", got)
 	}
 	reruns := 0
 	for _, sel := range suite.runs {
@@ -718,9 +719,9 @@ func TestATestThatVariesBetweenTheCanaryRunsIsNeverCredited(t *testing.T) {
 // A kill whose only killer has a flaky row in the store (an earlier run of
 // the suite caught it failing at random) is run again with its killer only:
 // test_flaky, which fails once in a full-suite run of line 2's >=, passes
-// there, is flaky and loses the kill. Without that history the kill is not
-// doubted (no footprints, a killer the results know, passing on unmutated
-// code) and is credited: the smoke run.
+// there and loses the kill; line 2's >= survives. Without that history the
+// kill is not doubted (no footprints, a killer the results know, passing on
+// unmutated code) and is credited: the smoke run.
 func TestAKillWhoseOnlyKillerHasAFlakyHistoryRunsAgain(t *testing.T) {
 	known := store.Test{Key: demoID("test_flaky"), Locator: demoFile, File: demoFile, Name: "test_flaky", Base: demoID("test_flaky"), Status: store.TestPass}
 	d := newDemoStore(t, false, known)
@@ -753,9 +754,8 @@ func TestAKillWhoseOnlyKillerHasAFlakyHistoryRunsAgain(t *testing.T) {
 	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
 		t.Fatalf("outcomes %v, want %v", got, demoWant)
 	}
-	want := map[string]string{demoID("test_flaky"): "flaky: failed on a mutant, passed when it ran again"}
-	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
-		t.Fatalf("flaky rows %v, want %v", got, want)
+	if !strings.Contains(rep.Note, "1 kill(s) not confirmed") || rep.Flaky != nil {
+		t.Fatalf("note %q flaky %v", rep.Note, rep.Flaky)
 	}
 	reruns := 0
 	for _, sel := range suite.runs {
@@ -765,6 +765,43 @@ func TestAKillWhoseOnlyKillerHasAFlakyHistoryRunsAgain(t *testing.T) {
 	}
 	if reruns != 1 {
 		t.Errorf("the doubted kill ran again %d times with its killer only, want once: %v", reruns, suite.runs)
+	}
+}
+
+// Benchmark v0.2.0, finding 2 (bytes): a mutant with undefined behaviour
+// (a pointer tag flipped in unsafe code) crashes a random subset of its
+// killers. Its kill runs again (here: its only killer has no row in the
+// measured results, a suspect), test_flaky passes this time: it loses that
+// kill only. It is a deterministic test (it never fails on unmutated code),
+// so it is not flaky and keeps its kill of line 4, which it makes every
+// time. Before the fix it was flaky and lost every kill of the run.
+func TestAKillThatDoesNotHappenTwiceCostsTheKillerThatKillOnly(t *testing.T) {
+	d := newDemoStore(t, false)
+	ub := 0
+	suite := &demoSuite{flaky: func(lines []string, _ bool) bool {
+		switch {
+		case strings.Contains(lines[1], "a >= 0"): // the undefined behaviour: fails the first time only
+			ub++
+			return ub == 1
+		case strings.Contains(lines[3], "a - b"): // a real kill, every time
+			return true
+		}
+		return false
+	}}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := maps.Clone(demoWant)
+	want["4 + -> -"] = "killed " + demoID("test_flaky") + "," + demoID("test_neg")
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, want) {
+		t.Fatalf("outcomes %v, want %v", got, want)
+	}
+	if rep.Flaky != nil || len(flakyRows(t, d, rep.Run)) != 0 || !strings.Contains(rep.Note, "1 kill(s) not confirmed") {
+		t.Fatalf("flaky %v note %q: a kill that does not happen twice is not a flaky test", rep.Flaky, rep.Note)
+	}
+	if ub != 3 {
+		t.Errorf("line 2's >= ran %d times, want 3: its run, its kill again, and once more without test_flaky", ub)
 	}
 }
 

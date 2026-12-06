@@ -23,6 +23,31 @@ func TestPythonImportRootsAreTheDirsAboveTheTopLevelPackages(t *testing.T) {
 	}
 }
 
+// Benchmark v0.2.0, finding 2 (flask): src/flask/sansio has no __init__.py
+// (a namespace subpackage of the flask package). It is part of the package,
+// not an import root: on the workers' PYTHONPATH its app.py was a top-level
+// "app", which flask's CLI imports when it looks for an app (two CLI tests
+// failed in every worker). A dir of modules outside any package is still
+// its own root.
+func TestANamespaceSubpackageIsPartOfItsPackageNotAnImportRoot(t *testing.T) {
+	root := discover.Resolve(t.TempDir())
+	for _, f := range []string{"src/flask/__init__.py", "src/flask/app.py", "src/flask/sansio/app.py", "src/flask/sansio/scaffold.py",
+		"src/flask/json/__init__.py", "src/flask/json/tag.py", "examples/tutorial/flaskr/__init__.py", "examples/tutorial/flaskr/db.py",
+		"docs/conf.py", "tests/test_cli.py", "tests/test_apps/cliapp/app.py"} {
+		testutil.WriteFile(t, filepath.Join(root, filepath.FromSlash(f)), "")
+	}
+	got := PythonImportRoots(root)
+	want := []string{"docs", "examples/tutorial", "src"} // tests/ holds test files only
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("roots = %v, want %v (never src/flask/sansio)", got, want)
+	}
+	// smoke: a namespace dir with no package above it stays a root of its own
+	testutil.WriteFile(t, filepath.Join(root, "scripts", "ns", "tool.py"), "")
+	if got := PythonImportRoots(root); !reflect.DeepEqual(got, []string{"docs", "examples/tutorial", "scripts/ns", "src"}) {
+		t.Fatalf("roots = %v", got)
+	}
+}
+
 func TestPythonWorkerEnvPutsTheWorkersRootsBeforeThePythonPathItHas(t *testing.T) {
 	sep := string(os.PathListSeparator)
 	roots := []string{"api/src", "core/src"}
