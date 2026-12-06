@@ -154,7 +154,8 @@ reads them as one repository:
   failure is credited as a kill.
 - Timeout kills are confirmed (always): each `<timeout>` mutant runs once
   more after the parallel runs, with a longer timeout; only one that times
-  out again is a kill by timeout.
+  out again is a kill by timeout. When the timeout cannot get longer (a
+  `--min-timeout` far above the mutants' runs) the kill stands as it is.
 - Attribution across projects (config `mutants.attribution`): `complete`
   (default) runs every site with every suite that covers it, so a dependent's
   test that kills a package's mutant is credited, and unique, shadowed and

@@ -118,11 +118,14 @@ suspect (a flaky row for the suite anywhere in the store, or a test the measured
 passes there loses that one kill ("not confirmed" in the run's note) and is not flaky: a mutant with undefined
 behaviour fails a random subset of its killers (benchmark v0.2.0: bytes' pointer-tag mutants). Cost: one more
 suite run beside the canary, the killers once per worker, one run per doubted kill (a few tests), one or two
-runs per mutant left with no killer; re-running every kill, as v0.2.0 did, doubled every mutation run.
+runs per mutant left with no killer (v0.2.0 re-ran every kill: one more run per kill).
 A `<timeout>` kill is confirmed (always): the timeout is a multiple of the canary (one unmutated run, alone), so
 under load a mutant whose tests end can outlast it. Each one runs again once after the parallel runs, with the timeout
 raised to `--timeout-factor` × the median mutant run of its test command (never below the first); only a mutant that
-times out again is a kill by timeout. A killers' run the timeout cuts short confirms nothing either way.
+times out again is a kill by timeout. When that raised timeout is no longer than the first (a `--min-timeout` far above
+the mutants' runs, as the benchmarks' 300 s), the kills stand as they are: a second run would wait for the same timeout,
+and a hanging mutant cost a whole second timeout round (v0.2.0: +300 s on flask and on bytes). A killers' run the
+timeout cuts short confirms nothing either way.
 A suite whose per-test collector cannot be set up (a missing llvm-tools, Vitest without
 `ast-v8-to-istanbul`) is measured with the plain run instead, with one note; its footprints run is stored as
 an error carrying that reason (`Plan.Missing`), refine prints the reason where it cannot judge, and the call

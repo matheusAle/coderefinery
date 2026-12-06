@@ -920,6 +920,38 @@ func TestAMutantThatTimesOutAgainIsKilledByTimeout(t *testing.T) {
 	}
 }
 
+// Benchmark v0.2.0 (flask, bytes): with --min-timeout far above the
+// mutants' runs (here 30 s against 0.5 s: 10 x the median is 5 s), the
+// confirmation could only wait for the same timeout again, so a mutant that
+// never ends runs once and is a kill by timeout. The smoke run: with the
+// 2 s minimum the timeout is raised to 5 s and the mutant runs twice.
+func TestATimeoutTheConfirmationCannotRaiseIsNotRunAgain(t *testing.T) {
+	d := newDemoStore(t, false)
+	var timeouts []time.Duration
+	req := d.request(&demoSuite{timing: slowMutants("a >= 0", true, &timeouts)}, ModeAll)
+	req.MinTimeout = 30
+	rep, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(timeouts, []time.Duration{30 * time.Second}) {
+		t.Fatalf("line 2's >= ran with timeouts %v, want once, 30s", timeouts)
+	}
+	want := maps.Clone(demoWant)
+	want["2 > -> >="] = "killed " + store.SentinelTimeout
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, want) {
+		t.Fatalf("outcomes %v, want %v", got, want)
+	}
+	timeouts = nil
+	d = newDemoStore(t, false)
+	if _, err := Measure(context.Background(), d.s, d.request(&demoSuite{timing: slowMutants("a >= 0", true, &timeouts)}, ModeAll)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(timeouts, []time.Duration{2 * time.Second, 5 * time.Second}) {
+		t.Fatalf("smoke: with a raisable timeout it runs again: %v", timeouts)
+	}
+}
+
 // The killers' run on unmutated code (confirmKills) is cut short by the
 // timeout under load, and its report fails the tests it was running: no
 // verdict, so neither killer is flaky and both keep their kills.

@@ -1135,13 +1135,25 @@ func (e *engine) runSites(ctx context.Context, g *groupPlan, refs []siteRef, tim
 // median run of the group that ended by itself (the mutants' own baseline
 // under this load; never below the first timeout). Only a mutant that times
 // out again is a kill by timeout; one that ends takes the outcome of that
-// run. It returns the raised timeout, which the confirmation runs after it
-// use too. Cost: one run per <timeout> kill, up to the raised timeout; none
-// for a group with no timeout.
+// run. A group whose timeout is already at least the raised one (the
+// minimum timeout dominates: --min-timeout 300 against mutant runs of a few
+// seconds) confirms its <timeout> kills as they are: running them again
+// would wait for the same timeout, so a mutant that hangs cost it twice
+// (benchmark v0.2.0: flask's and bytes' two hanging mutants added a second
+// 300 s round to each run, most of the doubling first put on
+// confirmKills). It returns the raised timeout, which the confirmation runs
+// after it use too. Cost: one run per <timeout> kill, up to the raised
+// timeout, when the timeout is raised; none otherwise, and none for a group
+// with no timeout.
 func (e *engine) confirmTimeouts(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) (time.Duration, error) {
+	raised := timeout
 	if s := median(g.ended); s > 0 {
-		timeout = max(timeout, time.Duration(s*e.req.TimeoutFactor*float64(time.Second)))
+		raised = max(timeout, time.Duration(s*e.req.TimeoutFactor*float64(time.Second)))
 	}
+	if raised == timeout {
+		return timeout, nil // the same timeout again would decide nothing new
+	}
+	timeout = raised
 	var again []siteRef
 	for _, ref := range refs {
 		if e.out[ref].sentinel == store.SentinelTimeout {
@@ -1261,9 +1273,9 @@ func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i i
 // per worker per test command, one run per doubted kill (the killers only:
 // a few tests; none on a suite whose kills all come from covering tests
 // and that has no flaky history), and one or two per mutant of step 3
-// (none on a suite whose tests do not fail at random). Re-running every
-// kill, as step 2 did before the v0.2.0 benchmark, doubled every mutation
-// run (flask: 366 -> 737 s).
+// (none on a suite whose tests do not fail at random). Before the v0.2.0
+// benchmark step 2 re-ran every kill: one more run per kill (ripgrep, whose
+// mutants never time out: 9.2 -> 13.4 min).
 func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) error {
 	killers := map[string]bool{}
 	for _, ref := range refs {
