@@ -3,10 +3,18 @@ package mutate
 // A mutants run's own dir (docs/design-mutants-engine.md §9), for every
 // engine: <root>/.coderefinery/work/mutants/<run>/, locked by its owner
 // (an exclusive flock on <run>/lock for the run's whole life) and removed
-// when the run ends. It holds the sessions file: every test run (and
-// every go command of the schemata engine) is its own session, and its
-// leader's pid and start time are appended there the moment it starts.
-// The schemata engine keeps all of its scratch there too (schemata.go).
+// when the run ends. It holds only the lock: everything else the run
+// writes goes in its scratch dir under the system temp, named from the run
+// dir's path (scratchPath), so the run dir alone says what to remove. The
+// scratch holds the sessions file (every test run, and every go command of
+// the schemata engine, is its own session, and its leader's pid and start
+// time are appended there the moment it starts) and the schemata engine's
+// files (schemata.go). Nothing is written inside the project while tests
+// run: cargo fingerprints a package whose build script prints no
+// rerun-if-changed by every file git lists in its dir, untracked ones
+// included, so a file the run wrote under .coderefinery/work rebuilt the
+// package for every mutant (benchmark v0.2.0, finding 3: ripgrep's rg, 208
+// cargo builds instead of 2).
 //
 // A run whose owner died (kill -9, a crash) runs nothing at exit: its test
 // sessions run on as orphans and its dir stays. The next run in the root
@@ -19,6 +27,8 @@ package mutate
 
 import (
 	"bufio"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -48,9 +58,11 @@ var (
 // sessionsName is the file of a run dir listing its sessions.
 const sessionsName = "sessions"
 
-// runDir is one mutants run's dir, locked for the run's life.
+// runDir is one mutants run's dir, locked for the run's life, and its
+// scratch dir.
 type runDir struct {
 	root, name, path string
+	scratch          string // scratchPath(path): the sessions file and the schemata engine's files
 	lock             *os.File
 	mu               sync.Mutex
 	sessions         *os.File // append-only: "<leader pid> <start, unix nanoseconds>" per line
@@ -81,17 +93,34 @@ func openRunDir(root string) (*runDir, error) {
 		err = os.Rename(pending, r.path)
 	}
 	if err == nil {
-		r.sessions, err = os.OpenFile(filepath.Join(r.path, sessionsName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		r.scratch = scratchPath(r.path)
+		if err = removeTemp(r.scratch); err == nil { // a run of the same path that died
+			err = os.MkdirAll(r.scratch, 0o700)
+		}
+	}
+	if err == nil {
+		r.sessions, err = os.OpenFile(filepath.Join(r.scratch, sessionsName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	}
 	if err != nil {
 		if r.lock != nil {
 			_ = r.lock.Close()
+		}
+		if r.scratch != "" {
+			_ = removeTemp(r.scratch)
 		}
 		_ = store.ClearWorkEntry(root, store.MutantRuns, "."+name)
 		_ = store.ClearWorkEntry(root, store.MutantRuns, name)
 		return nil, fmt.Errorf("opening the mutants run dir: %v", err)
 	}
 	return r, nil
+}
+
+// scratchPath is the scratch dir of the run dir at path: under the system
+// temp, named from the path (as the worker temps are), outside every
+// cargo package and workspace of the project.
+func scratchPath(path string) string {
+	sum := sha1.Sum([]byte(path))
+	return filepath.Join(os.TempDir(), "coderefinery-run-"+hex.EncodeToString(sum[:6]))
 }
 
 // record appends a session leader that just started, with the time it
@@ -141,7 +170,8 @@ func reapRuns(root string) (dirs, killed int) {
 		case !runName.MatchString(e.Name()) || !ownerGone(dir):
 			continue
 		}
-		killed += killSessions(readSessions(dir))
+		// the sessions are in its scratch (in the run dir itself in earlier versions)
+		killed += killSessions(append(readSessions(scratchPath(dir)), readSessions(dir)...))
 		if removeRun(root, e.Name()) == nil {
 			dirs++
 		}
@@ -252,17 +282,25 @@ func sameStart(listed, recorded time.Time) bool {
 }
 
 // removeRun removes run dir name (store.ClearWorkEntry: a listed name
-// below the constant mutants home, no symlink on the way) after the temp
-// dirs of its schemata workers (w<i>, each named from the worker's path).
+// below the constant mutants home, no symlink on the way) after its
+// scratch (removeTemp: emptied through an os.Root on it) and the temp dirs
+// of its schemata workers (w<i>, each named from the worker's path; in the
+// run dir itself in earlier versions).
 func removeRun(root, name string) error {
 	dir := filepath.Join(mutantsHome(root), name)
+	scratch := scratchPath(dir)
 	var errs []error
-	if entries, err := os.ReadDir(dir); err == nil {
+	for _, d := range []string{scratch, dir} {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
 			if e.IsDir() && workerName.MatchString(e.Name()) {
-				errs = append(errs, removeTemp(schemataTemp(filepath.Join(dir, e.Name()))))
+				errs = append(errs, removeTemp(schemataTemp(filepath.Join(d, e.Name()))))
 			}
 		}
 	}
+	errs = append(errs, removeTemp(scratch))
 	return errors.Join(append(errs, store.ClearWorkEntry(root, store.MutantRuns, name))...)
 }

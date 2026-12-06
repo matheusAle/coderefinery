@@ -61,7 +61,7 @@ type goBinary struct {
 
 // newGoSchemata reads the call; its scratch goes in the run's dir.
 func newGoSchemata(e *engine) (*goSchemata, error) {
-	s := &goSchemata{schBase: newSchBase(e), env: e.req.Command.Call.Env, goTmp: filepath.Join(e.run.path, "gotmp"),
+	s := &goSchemata{schBase: newSchBase(e), env: e.req.Command.Call.Env, goTmp: filepath.Join(e.run.scratch, "gotmp"),
 		idPkg: map[int]string{}}
 	if err := os.MkdirAll(s.goTmp, 0o777); err != nil {
 		return nil, err
@@ -258,7 +258,7 @@ func (s *goSchemata) instrumentAndBuild(ctx context.Context, e *engine, refs []s
 	if len(s.ids) == 0 {
 		return nil // nothing switched: every site runs by fallback, no binaries
 	}
-	ov := filepath.Join(s.run.path, "overlay.json")
+	ov := filepath.Join(s.run.scratch, "overlay.json")
 	if err := writeOverlay(ov, overlay); err != nil {
 		return err
 	}
@@ -445,7 +445,7 @@ func spanAt(spans map[string][]goSpan, te types.Error) (siteRef, bool) {
 // writeSources writes the instrumented files under <run>/src/<k>/ with
 // their own names (a test reading runtime.Caller sees the file's name).
 func (s *goSchemata) writeSources(k int, sources map[string][]byte) (map[string]string, string) {
-	dir := filepath.Join(s.run.path, "src", strconv.Itoa(k))
+	dir := filepath.Join(s.run.scratch, "src", strconv.Itoa(k))
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return nil, err.Error()
 	}
@@ -496,7 +496,7 @@ func (s *goSchemata) build(ctx context.Context, tested []goPkg, overlay string) 
 	}
 	started := time.Now()
 	for i, b := range batches {
-		out := filepath.Join(s.run.path, "bin", strconv.Itoa(i)) + string(filepath.Separator)
+		out := filepath.Join(s.run.scratch, "bin", strconv.Itoa(i)) + string(filepath.Separator)
 		argv := append([]string{"go", "test", "-c", "-vet=off", "-overlay=" + overlay, "-o", out}, s.call.build...)
 		for _, p := range b {
 			argv = append(argv, p.ImportPath)

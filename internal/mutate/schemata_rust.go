@@ -16,7 +16,8 @@ package mutate
 // fingerprints follow rustc's dep-info, which names the copy's files, so a
 // rewritten copy is rebuilt.
 //
-// One target dir, <run>/target, holds the one instrumented build
+// One target dir, <scratch>/target (the run's scratch, outside the
+// project: rundir.go), holds the one instrumented build
 // (cargo nextest run --no-run, with cargo's JSON messages); each mutant run
 // is the call's own command narrowed as the mirrors narrow it, against
 // that target dir, with CODEREFINERY_MUTANT set: cargo finds nothing to
@@ -148,7 +149,7 @@ type cargoMeta struct {
 
 // newRustSchemata reads the call; its scratch goes in the run's dir.
 func newRustSchemata(e *engine) (*rustSchemata, error) {
-	run := e.run.path
+	run := e.run.scratch
 	s := &rustSchemata{schBase: newSchBase(e), root: e.root, argv: e.req.Command.Call.Argv, env: e.req.Command.Call.Env, wrapper: filepath.Join(run, "rustc-wrapper"),
 		tree: filepath.Join(run, "tree"), target: filepath.Join(run, "target"), tmp: filepath.Join(run, "cargotmp"),
 		files: map[int]*rustFile{}}
@@ -286,7 +287,7 @@ func (s *rustSchemata) openSlots() {
 	s.nslots = max(1, min(s.limit, len(s.fell)/8))
 	s.slots = make(chan *rustSlot, s.nslots)
 	for i := range s.nslots {
-		dir := filepath.Join(s.run.path, fmt.Sprintf("fb%d", i))
+		dir := filepath.Join(s.run.scratch, fmt.Sprintf("fb%d", i))
 		s.slots <- &rustSlot{dir: dir, tree: filepath.Join(dir, "tree"), target: filepath.Join(dir, "target")}
 	}
 }
@@ -379,7 +380,7 @@ func (s *rustSchemata) demote(res rustBuild) {
 // buildCommand is the instrumented build: the call's own command at level
 // 0 building only, from the module dir, against the run's target dir.
 func (s *rustSchemata) buildCommand(g *groupPlan) ([]string, []string, error) {
-	cmd := g.tc.Command(s.cwd, filepath.Join(s.run.path, "build", "results.xml"), nil)
+	cmd := g.tc.Command(s.cwd, filepath.Join(s.run.scratch, "build", "results.xml"), nil)
 	if cmd.Prepare != nil {
 		if err := cmd.Prepare(); err != nil {
 			return nil, nil, fmt.Errorf("preparing the build: %v", err)

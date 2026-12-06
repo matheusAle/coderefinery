@@ -53,7 +53,8 @@ footprints, own-project-first, carry, and the stored identities and verdicts.
 4. **Fallback.** A site the switch cannot hold runs today's way, but still without a mirror: an overlay with
    that one mutant applied.
 5. **One run dir, always removed**: `.coderefinery/work/mutants/<run>/`, locked by its owner, removed on exit
-   and reaped by the next run when the owner died.
+   and reaped by the next run when the owner died; everything the run writes but the lock goes in its
+   scratch dir under the system temp (§9).
 
 The decision layer does not move: only `once` (run tests) and `mutated` (activate a site) dispatch on the
 engine. Verdicts, killers and identities are computed by the same code from the same kind of report.
@@ -128,7 +129,7 @@ measure.go (unchanged decisions)          pool interface (workdir.go)
 - `-vet=off` on the build: the measured run vetted the code. Vet's go-test subset can reject a *mutant*
   (bools: `x != 1 || x != 2` is "suspect or"; go test reports a build failure, verified), which today is a
   `<build>` kill; the switch would run it instead, so such sites fall back (§5.3).
-- `GOTMPDIR=<run>/gotmp` for every go command of the run, so a killed `go` leaves its `$WORK` in the run dir.
+- `GOTMPDIR=<scratch>/gotmp` for every go command of the run, so a killed `go` leaves its `$WORK` in the run's scratch.
 - Call flags: build flags (`-tags`, `-race`, `-ldflags`, `-gcflags`, `-mod`, `-trimpath`, …) go to `go list`
   and `go test -c`; test flags (`-run`, `-skip`, `-short`, `-timeout`, `-parallel`, `-cpu`, `-shuffle`,
   `-failfast`) to each binary as `-test.<name>` before the engine's `-test.count=1 -test.run`; `-args` last;
@@ -372,17 +373,24 @@ copy's). A call that runs a build made elsewhere (`--archive-file`, `--binaries-
 
 - **One dir per run, for both engines** (`rundir.go`): `.coderefinery/work/mutants/r<pid>-<hex start>/`, made
   as `.r<…>`, locked (exclusive `flock` on `lock`, held for the run's life), then renamed, so a concurrent
-  reaper never sees it unlocked. It holds `sessions` (below) and, for the schemata engine on Go,
+  reaper never sees it unlocked. It holds the lock only. Its **scratch** is a dir under the system temp named
+  from the run dir's path (`coderefinery-run-<sha1 of the path, 12 hex>`), made once the lock is held and
+  removed with the run dir. The scratch holds `sessions` (below) and, for the schemata engine on Go,
   `overlay.json`, `src/<k>/` (instrumented files), `bin/<batch>/` (test binaries), `gotmp/` (go's `$WORK`),
   `w<i>/` (fallback overlay, results); on Rust, `rustc-wrapper`, `tree/` (the sparse copy), `target/` (the
   instrumented build), `cargotmp/` (the builds' TMPDIR), `build/` (the build's nextest config), `fb<i>/`
-  (a fallback slot's copy and target dir), `w<i>/` (results). The target dirs go with the run dir. Mirrors keep their workers in `.coderefinery/work/workers/`. The worker
-  TMPDIRs are the one exception (system temp, design-cli §3.7: a test's temp project inside the repo would sit
-  in the user's git repository); their names derive from the worker paths, so the run dir alone says what to
-  remove (decision 4).
+  (a fallback slot's copy and target dir), `w<i>/` (results). Why outside the project (benchmark v0.2.0,
+  finding 3): cargo fingerprints a package whose build script prints no `rerun-if-changed` by every file git
+  lists in its dir, untracked ones included, so the results and sessions a mutant run wrote under
+  `.coderefinery/work` rebuilt ripgrep's `rg` for every mutant (208 cargo builds instead of 2). Go needs none
+  of it (its cache keys on content and `./...` skips dot dirs); mirrors neither (a worker is a copy outside
+  git, where cargo lists files by walking the dir, skipping dot dirs and the root `target`). Mirrors keep
+  their workers in `.coderefinery/work/workers/`. The worker TMPDIRs are system temp too (design-cli §3.7: a
+  test's temp project inside the repo would sit in the user's git repository); their names derive from the
+  worker paths, so the run dir alone says what to remove (decision 4).
 - **Sessions.** Every test run is its own session (`CommandRunner`, `Setsid`), as is every go command of the
   schemata engine. The moment one starts, its leader's pid and start time (wall clock, nanoseconds) are
-  appended to `<run>/sessions`, one line each, written at once.
+  appended to `<scratch>/sessions`, one line each, written at once.
 - **Normal end, SIGINT/SIGTERM, timeout**: measure's context is cancelled, `killTree` stops every running
   session, `Reap` kills what finished sessions left, and `Measure`'s deferred closes remove the pool and the
   run dir with the temps; the empty `work/mutants` home is removed when no other run is in it.

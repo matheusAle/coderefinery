@@ -14,12 +14,18 @@ package mutate
 // without a mirror: rebuilt with that one mutant applied (a per-worker
 // overlay for Go, a fallback slot's copy and target dir for Rust).
 //
-// Everything the run writes lives under the run's own dir (rundir.go,
-// <root>/.coderefinery/work/mutants/<run>/: overlays, instrumented files,
-// binaries, go's own temp dir, cargo's target dirs), plus each worker's
-// TMPDIR under the system temp, named from the worker's path in it. The
-// run removes it when it ends; a run whose owner died (kill -9, a crash)
-// is removed by the next run's reaper, with the test processes it left.
+// Everything the run writes lives in its run dir's scratch (rundir.go: a
+// dir under the system temp named from <root>/.coderefinery/work/mutants/
+// <run>/, which holds the lock: overlays, instrumented files, binaries,
+// go's own temp dir, cargo's sparse copies and target dirs, results), plus
+// each worker's TMPDIR under the system temp, named from the worker's path.
+// Nothing lands in the project while tests run, so cargo never sees a
+// changed file in a package dir (a build script without rerun-if-changed
+// would rebuild its package for every mutant); go needs none of it (its
+// build cache keys on content, and ./... skips dot dirs) and takes the
+// same layout. The run removes it when it ends; a run whose owner died
+// (kill -9, a crash) is removed by the next run's reaper, with the test
+// processes it left.
 //
 // The decisions of measure.go (canary, decide, confirmTimeouts,
 // confirmKills, uncredit, confirm-survivors, narrowing, carry and
@@ -168,7 +174,7 @@ func (s *schBase) worker(i int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for len(s.order) <= i {
-		dir := filepath.Join(s.run.path, "w"+strconv.Itoa(len(s.order)))
+		dir := filepath.Join(s.run.scratch, "w"+strconv.Itoa(len(s.order)))
 		w := &schWorker{dir: dir, tmp: schemataTemp(dir)}
 		if err := os.MkdirAll(dir, 0o777); err != nil {
 			return "", err

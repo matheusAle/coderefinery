@@ -16,13 +16,25 @@ import (
 
 func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {
 	root := tempRoot(t)
-	// a run that died: its lock is not held (kill -9 drops the flock)
+	tmp := tempRoot(t)
+	t.Setenv("TMPDIR", tmp)
+	// a run that died: its lock is not held (kill -9 drops the flock); its
+	// scratch in the system temp, named from its path, holds a build and a
+	// worker whose temp is named from the worker's path
 	dead := filepath.Join(mutantsHome(root), "r1-1")
 	writeFile(t, filepath.Join(dead, "lock"), "")
-	writeFile(t, filepath.Join(dead, "bin", "0", "x.test"), "binary")
-	deadTemp := schemataTemp(filepath.Join(dead, "w0"))
-	writeFile(t, filepath.Join(dead, "w0", "overlay.json"), "{}")
+	deadScratch := scratchPath(dead)
+	writeFile(t, filepath.Join(deadScratch, "target", "debug", "x"), "binary")
+	deadTemp := schemataTemp(filepath.Join(deadScratch, "w0"))
+	writeFile(t, filepath.Join(deadScratch, "w0", "results.xml"), "<testsuites/>")
 	writeFile(t, filepath.Join(deadTemp, "leftover"), "x")
+	// and one an earlier version left, its scratch in the run dir
+	older := filepath.Join(mutantsHome(root), "r4-4")
+	writeFile(t, filepath.Join(older, "lock"), "")
+	writeFile(t, filepath.Join(older, "bin", "0", "x.test"), "binary")
+	olderTemp := schemataTemp(filepath.Join(older, "w0"))
+	writeFile(t, filepath.Join(older, "w0", "overlay.json"), "{}")
+	writeFile(t, filepath.Join(olderTemp, "leftover"), "x")
 	// a live run of another process in the same root: its lock is held
 	live := filepath.Join(mutantsHome(root), "r2-2")
 	writeFile(t, filepath.Join(live, "lock"), "")
@@ -37,15 +49,16 @@ func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {
 	// a run that is opening its dir right now: pending, fresh
 	opening := filepath.Join(mutantsHome(root), ".r3-3")
 	writeFile(t, filepath.Join(opening, "lock"), "")
-	if dirs, killed := reapRuns(root); dirs != 1 || killed != 0 {
+	if dirs, killed := reapRuns(root); dirs != 2 || killed != 0 {
 		t.Fatalf("reaped %d dir(s), killed %d", dirs, killed)
 	}
 	run, err := openRunDir(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, exists := range map[string]bool{dead: false, deadTemp: false, live: true, opening: true, run.path: true,
-		filepath.Join(run.path, "sessions"): true, filepath.Join(mutantsHome(root), "."+run.name): false} {
+	for path, exists := range map[string]bool{dead: false, deadScratch: false, deadTemp: false, older: false, olderTemp: false,
+		live: true, opening: true, run.path: true, filepath.Join(run.scratch, "sessions"): true,
+		filepath.Join(mutantsHome(root), "."+run.name): false} {
 		if _, err := os.Stat(path); (err == nil) != exists {
 			t.Errorf("%s exists: %v, want %v", path, err == nil, exists)
 		}
@@ -53,14 +66,24 @@ func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {
 	if !runName.MatchString(filepath.Base(run.path)) || filepath.Dir(run.path) != filepath.Join(root, store.DirName, "work", "mutants") {
 		t.Fatalf("run dir %s", run.path)
 	}
+	// the run dir in the project holds the lock only; its scratch is in the
+	// system temp, outside the project
+	if entries, _ := os.ReadDir(run.path); len(entries) != 1 || entries[0].Name() != "lock" {
+		t.Errorf("the run dir holds %v, want the lock only", entries)
+	}
+	if run.scratch != scratchPath(run.path) || filepath.Dir(run.scratch) != filepath.Clean(tmp) || strings.HasPrefix(run.scratch, root+"/") {
+		t.Errorf("scratch %s, want %s in %s", run.scratch, scratchPath(run.path), tmp)
+	}
 	if ownerGone(run.path) {
 		t.Fatal("this run's own dir is held by its lock")
 	}
 	if err := run.close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(run.path); !os.IsNotExist(err) {
-		t.Fatalf("the run dir outlives its run: %v", err)
+	for _, dir := range []string{run.path, run.scratch} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("%s outlives its run: %v", dir, err)
+		}
 	}
 	if _, err := os.Stat(mutantsHome(root)); err != nil {
 		t.Fatalf("the home holds the live run: %v", err)
@@ -75,6 +98,9 @@ func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(mutantsHome(root)); len(left) != 0 {
 		t.Fatalf("left %v", left)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Fatalf("the temp keeps %v", left)
 	}
 }
 
@@ -132,6 +158,7 @@ func gone(pid int) bool {
 // started at another time is another process and is left alone.
 func TestReapingADeadRunKillsTheSessionsItRecorded(t *testing.T) {
 	root := tempRoot(t)
+	t.Setenv("TMPDIR", tempRoot(t))
 	run, err := openRunDir(root)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +181,7 @@ func TestReapingADeadRunKillsTheSessionsItRecorded(t *testing.T) {
 	if !gone(orphaned) || !alive(orphanedChild) {
 		t.Fatal("the orphaned session's leader is gone and its member alive")
 	}
-	got := readSessions(run.path)
+	got := readSessions(run.scratch)
 	if len(got) != 3 || got[0].pid != ours || got[1].pid != orphaned || got[2].pid != other || time.Since(got[0].start) > time.Minute {
 		t.Fatalf("sessions %+v", got)
 	}
@@ -173,8 +200,10 @@ func TestReapingADeadRunKillsTheSessionsItRecorded(t *testing.T) {
 	if !reflect.DeepEqual(status, want) {
 		t.Fatalf("gone\n got %v\nwant %v", status, want)
 	}
-	if _, err := os.Stat(run.path); !os.IsNotExist(err) {
-		t.Fatalf("the dead run's dir is left: %v", err)
+	for _, dir := range []string{run.path, run.scratch} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("the dead run's %s is left: %v", dir, err)
+		}
 	}
 }
 

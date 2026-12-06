@@ -672,6 +672,85 @@ func TestSchemataEngineFallsBackLikeTheMirrorsOnRust(t *testing.T) {
 	}
 }
 
+// countingBuildScript is a build script with no rerun-if-changed (as
+// ripgrep's outside Windows): cargo reruns it, and rebuilds the package,
+// whenever a file git lists in the package dir changes. It appends a line
+// to $CR_BUILD_SCRIPT_LOG each time it runs.
+const countingBuildScript = `use std::io::Write;
+
+fn main() {
+    if let Ok(log) = std::env::var("CR_BUILD_SCRIPT_LOG") {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+        writeln!(f, "{}", std::env::var("OUT_DIR").unwrap()).unwrap();
+    }
+}
+`
+
+// Benchmark v0.2.0, finding 3: the schemata engine kept its run's files
+// (sparse copy, target dir, results, sessions) under .coderefinery/work,
+// inside the package dir; git lists those untracked files as the
+// package's, so a crate whose build script prints no rerun-if-changed was
+// rebuilt for every mutant run (ripgrep: 208 cargo builds instead of 2).
+// The run's files now live in the system temp: the build script runs once,
+// for the one instrumented build (there is no fallback here), and the
+// verdicts are the mirrors'.
+func TestSchemataEngineBuildsACrateWithoutRerunIfChangedOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the fixture crate and runs its mutants twice")
+	}
+	if missing := rustToolchainMissing(); missing != "" {
+		t.Skip("the Rust footprint collector needs " + missing)
+	}
+	if shared, ok := os.LookupEnv("CARGO_TARGET_DIR"); ok {
+		_ = os.Unsetenv("CARGO_TARGET_DIR")
+		t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
+	}
+	root := copyFixture(t, "rust-footprints")
+	writeTestFile(t, filepath.Join(root, "build.rs"), countingBuildScript)
+	for _, argv := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "shop"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, argv...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", argv, err, out)
+		}
+	}
+	f := storeCall(t, root, &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls["rust-footprints"]}, 8)
+	ctx := context.Background()
+	req := f.req
+	req.Key.Options = `{"engine":"mirrors"}`
+	mirrors, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "build-script.log")
+	t.Setenv("CR_BUILD_SCRIPT_LOG", log)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	req.Engine, req.Key.Options = mutate.EngineSchemata, `{"engine":"schemata"}`
+	schemata, err := mutate.Measure(ctx, f.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(log)
+	runs := strings.Count(string(data), "\n")
+	if !strings.Contains(schemata.Note, "schemata: 6 site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s)") {
+		t.Fatalf("note %q", schemata.Note)
+	}
+	if runs != 1 {
+		t.Errorf("the build script ran %d times, want once (1 instrumented build, no fallback):\n%s", runs, data)
+	}
+	if mv, sv := verdicts(mirrors), verdicts(schemata); !reflect.DeepEqual(mv, sv) || schemata.Killed == 0 || schemata.Ran != mirrors.Ran {
+		t.Errorf("verdicts: schemata %v, mirrors %v", sv, mv)
+	}
+	if out, err := exec.Command("git", "-C", root, "status", "--porcelain", "--untracked-files=no").CombinedOutput(); err != nil || len(out) != 0 {
+		t.Errorf("the project changed: %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", "mutants")); !os.IsNotExist(err) {
+		t.Errorf("the run dir is left behind: %v", err)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("the temp dir keeps %d entries, first %s", len(left), left[0].Name())
+	}
+}
+
 func TestMutantsEngineNarrowsLikeTheFullSuiteOnJS(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest/jest and mutants")

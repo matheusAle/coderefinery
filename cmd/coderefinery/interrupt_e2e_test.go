@@ -30,6 +30,8 @@ func TestATerminatedMeasureLeavesNoTestRunsBehind(t *testing.T) {
 			if err := os.MkdirAll(pids, 0o777); err != nil {
 				t.Fatal(err)
 			}
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
 			// unmutated (measure's run, the canary): one passing test; a
 			// mutant: a run that never ends, which records its pids
 			command := `if cmp -s calc.py '` + orig + `'; then ` + junitCommand("test_a", "") + `; else ` +
@@ -65,8 +67,13 @@ func TestATerminatedMeasureLeavesNoTestRunsBehind(t *testing.T) {
 					t.Errorf("test run process %d outlived measure", pid)
 				}
 			}
-			if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", "workers")); !os.IsNotExist(err) {
-				t.Errorf("the workers are removed: %v", err)
+			for _, dir := range []string{"workers", "mutants"} {
+				if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", dir)); !os.IsNotExist(err) {
+					t.Errorf("work/%s is removed: %v", dir, err)
+				}
+			}
+			if left, _ := filepath.Glob(filepath.Join(tmp, "coderefinery-*")); len(left) != 0 {
+				t.Errorf("the run's scratch and worker temps are removed: %v", left)
 			}
 			if !strings.Contains(stderr.String(), "stopping") {
 				t.Errorf("stderr says it stops:\n%s", stderr.String())
@@ -162,8 +169,8 @@ func TestAdd(t *testing.T) {
 
 // A measure killed with -9 runs nothing at exit: its test runs, each its
 // own session, run on as orphans. The run recorded each session's leader
-// (pid and start time) in its run dir, so the next run kills them, then
-// removes the dir. Both engines.
+// (pid and start time) in its run dir's scratch (system temp), so the next
+// run kills them, then removes the dir and its scratch. Both engines.
 func TestAKilledMeasuresTestRunsAreKilledByTheNextRun(t *testing.T) {
 	needTools(t, "go")
 	for _, engine := range []string{"mirrors", "schemata"} {
@@ -175,6 +182,9 @@ func TestAKilledMeasuresTestRunsAreKilledByTheNextRun(t *testing.T) {
 			hang := t.TempDir()
 			flag := testutil.WriteFile(t, filepath.Join(hang, "hang"), "")
 			t.Setenv("HANG_DIR", hang)
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			scratch := func() []string { m, _ := filepath.Glob(filepath.Join(tmp, "coderefinery-run-*")); return m }
 			exe, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
@@ -198,8 +208,8 @@ func TestAKilledMeasuresTestRunsAreKilledByTheNextRun(t *testing.T) {
 				}
 			}
 			runs, _ := filepath.Glob(filepath.Join(root, ".coderefinery", "work", "mutants", "r*"))
-			if len(runs) != 1 {
-				t.Fatalf("the killed run left %d run dir(s), want 1", len(runs))
+			if len(runs) != 1 || len(scratch()) != 1 {
+				t.Fatalf("the killed run left %d run dir(s) and %d scratch dir(s), want 1 each", len(runs), len(scratch()))
 			}
 			t.Cleanup(func() { // whatever the test's outcome, nothing outlives it
 				for _, pid := range orphans {
@@ -227,6 +237,9 @@ func TestAKilledMeasuresTestRunsAreKilledByTheNextRun(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(root, ".coderefinery", "work", dir)); !os.IsNotExist(err) {
 					t.Errorf("work/%s is left: %v", dir, err)
 				}
+			}
+			if left := scratch(); len(left) != 0 {
+				t.Errorf("the run dirs' scratch is left in the temp: %v", left)
 			}
 			note := "reaped 1 mutants run dir(s) a run that died left, killing "
 			if !strings.Contains(string(out), note) {
