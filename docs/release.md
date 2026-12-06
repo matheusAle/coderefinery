@@ -74,7 +74,7 @@ stores/_dryrun/…         the same layout, written by manual runs off main and 
   when it is an ancestor of HEAD, else none. A bundle is one snapshot's store, so
   the job gunzips it into a store file (`--store`) and runs
   `coderefinery measure --store <file> --base origin/<base> --affected --gate
-  --project . --suite test -- go test ./...`, adding `--mutants` only when a
+  --project . --suite test -- go test -timeout 60m ./...`, adding `--mutants` only when a
   baseline was restored (survivor confirmation is off). Only the tests the change
   can affect run. The gate's text is the job summary and its exit code the job's
   (3 new findings, 4 a layer `gates.require` lists was not measured; 2 the
@@ -108,7 +108,8 @@ fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
 the step "Previous main bundle" fetches `stores/main/latest` and its bundle (it
 must be an ancestor of HEAD), gunzips it into the store file, and main is
 measured with `measure --store <file> --per-test --mutants --set
-mutants.confirm-survivors=false --project . --suite test -- go test ./...`:
+mutants.confirm-survivors=false --project . --suite test -- go test -timeout 60m ./...`
+(per-test runs one top-level test at a time, past go test's default 10 min):
 the store already holds the previous run, so only the functions changed since
 its mutants run are mutated, every other outcome is carried, and a survivor of
 the tests covering it is kept without re-running the whole suite (a

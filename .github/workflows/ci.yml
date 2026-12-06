@@ -196,8 +196,10 @@ jobs:
     # off main write and read stores/_dryrun/ and delete what they wrote.
     runs-on: ubuntu-latest
     # The weekly run confirms every survivor of the functions changed in a
-    # week with the full suite: up to GitHub's 6 h job limit.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 350 || 60 }}
+    # week with the full suite: up to GitHub's 6 h job limit. A push
+    # measures the whole suite --per-test (cmd/coderefinery alone: ~14 min
+    # on a 10-core laptop, over go test's default 10 min on this runner).
+    timeout-minutes: ${{ github.event_name == 'schedule' && 350 || 90 }}
     concurrency:
       # Publishes run one at a time (a newer pending run replaces an older
       # pending one); a pull request's newer push cancels its older run.
@@ -219,7 +221,10 @@ jobs:
       # each). Main runs the full suite (no --affected): it builds the
       # footprints the pull requests select with.
       MEASURE_FLAGS: --per-test
-      MEASURE_CALL: --project . --suite test -- go test ./...
+      # -timeout as `make test` gives it, raised: --per-test runs each
+      # top-level test in a process of its own, one after another, so a
+      # package's t.Parallel tests no longer overlap.
+      MEASURE_CALL: --project . --suite test -- go test -timeout 60m ./...
       # Pushes and pull requests keep a narrowed run's survivor without
       # re-running the whole suite (a one-function change on this repo spent
       # ~40 min confirming 6 survivors locally); a kill only a test outside
