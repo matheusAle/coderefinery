@@ -321,3 +321,47 @@ func TestRunFilesNamesOnlyTheFilesTheRunHit(t *testing.T) {
 	must(t, err)
 	eq(t, "files", files, []string{"core/a.py"})
 }
+
+// FlakyTests is a suite's flaky history: every key with a flaky row in any
+// complete run of the module's suite, any layer; another suite's and
+// another module's rows, and rows that only failed, are not.
+func TestFlakyTestsIsTheSuitesFlakyHistory(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t, t.TempDir())
+	var snap, web, core int64
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		sn, err := tx.Snapshot("c1", "tree1", false)
+		if err != nil {
+			return err
+		}
+		w, err := tx.Module("apps/web", "typescript", "vitest")
+		if err != nil {
+			return err
+		}
+		c, err := tx.Module("packages/core", "typescript", "vitest")
+		snap, web, core = sn.ID, w.ID, c.ID
+		return err
+	}))
+	unit := storeSuiteRun(t, s, snap, web, "unit", "h1", Results, "a", "b", "c")
+	dom := storeSuiteRun(t, s, snap, web, "dom", "h2", Mutants, "d")
+	other := storeSuiteRun(t, s, snap, core, "unit", "h3", Results, "e")
+	mark := func(run int64, key, set string) {
+		_, err := s.w.ExecContext(ctx, `UPDATE test SET `+set+` WHERE run_id = ? AND key = ?`, run, key)
+		must(t, err)
+	}
+	mark(unit.ID, "a", "flaky = 1")
+	mark(unit.ID, "b", "status = 'fail', failure = 'boom'")
+	mark(dom.ID, "d", "flaky = 1, failure = 'flaky: fails on unmutated code'")
+	mark(other.ID, "e", "flaky = 1")
+	mutants := storeSuiteRun(t, s, snap, web, "unit", "h4", Mutants, "c")
+	mark(mutants.ID, "c", "flaky = 1, failure = 'flaky: failed on a mutant, passed when it ran again'")
+	got, err := s.FlakyTests(ctx, web, unit.Key.Suite)
+	must(t, err)
+	eq(t, "web unit's flaky history", got, map[string]bool{"a": true, "c": true})
+	got, err = s.FlakyTests(ctx, web, dom.Key.Suite)
+	must(t, err)
+	eq(t, "web dom's", got, map[string]bool{"d": true})
+	got, err = s.FlakyTests(ctx, core, 0)
+	must(t, err)
+	eq(t, "smoke: no suite 0 runs, none", len(got), 0)
+}

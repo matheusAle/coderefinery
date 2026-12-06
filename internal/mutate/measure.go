@@ -50,8 +50,9 @@ const (
 // Nth (schema 4), numbered over every site of the file. 4: kills are
 // confirmed (confirmKills): a test failing at random is credited with none
 // and stored as a flaky row. 5: a <timeout> kill is confirmed
-// (confirmTimeouts): a mutant that ends when run again is not one.
-const Producer = 5
+// (confirmTimeouts): a mutant that ends when run again is not one. 6: a
+// kill runs again only where doubted (confirmKills), after a canary repeat.
+const Producer = 6
 
 // File is one source file of the module.
 type File struct {
@@ -99,6 +100,12 @@ type Request struct {
 	// without the checks of confirmKills (config mutants.confirm-kills
 	// false): faster, but a test that fails at random is credited.
 	NoConfirmKills bool
+	// CanaryRepeats is how many more times the suite runs on unmutated code
+	// after the canary, before any mutant (config mutants.canary-repeats,
+	// default 1; 0 = none; with confirmKills only): a test whose status
+	// differs between those runs fails at random and is never credited
+	// (repeatCanary).
+	CanaryRepeats int
 	// Run ids of this snapshot's layers; 0 = not measured. Coverage gates
 	// sites, Footprints narrows each mutant to its covering tests, Results
 	// tells worker-only canary failures from tests failing anyway.
@@ -291,8 +298,12 @@ type engine struct {
 	unstable  map[string]testresult.Case // worker-only failures
 	failing   map[string]bool
 	flaky     map[string]testresult.Case // tests failing at random within the run (Failure: why)
-	status    store.RunStatus
-	lock      sync.Mutex
+	// suspects are the suite's tests with a flaky row in the store (any
+	// earlier run, any layer): a kill whose only killer is one of them is
+	// run again (confirmKills step 2).
+	suspects map[string]bool
+	status   store.RunStatus
+	lock     sync.Mutex
 }
 
 func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error) {
@@ -316,7 +327,7 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 		results: map[string]store.Test{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
 		owned: map[identity]store.Mutant{}, ownedForm: map[identity]string{}, ownedKeys: map[siteKey]int{},
 		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
-		failing: map[string]bool{}, flaky: map[string]testresult.Case{}, status: store.RunOK}
+		failing: map[string]bool{}, flaky: map[string]testresult.Case{}, suspects: map[string]bool{}, status: store.RunOK}
 	if e.stderr == nil {
 		e.stderr = io.Discard
 	}
@@ -356,6 +367,13 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 		if err := e.loadPrevious(); err != nil {
 			return nil, err
 		}
+	}
+	if !req.NoConfirmKills {
+		suspects, err := s.FlakyTests(ctx, req.Key.Module, req.Key.Suite)
+		if err != nil {
+			return nil, err
+		}
+		e.suspects = suspects
 	}
 	if err := e.loadOwners(); err != nil {
 		return nil, err
@@ -958,15 +976,32 @@ func (e *engine) execute(g *groupPlan, cmd Command, dir, results string, timeout
 // failing tests are excluded from attribution; those the stored results
 // pass (or lack) are worker-unstable and reported, so a test that fails
 // only because it runs in a copy can never turn every mutant into a kill.
+// With confirmKills, Request.CanaryRepeats more unmutated runs go at the
+// same time on other workers (one after the other when the pool has one):
+// repeatCanary compares them with the canary. Like the canary, they run
+// with no timeout.
 func (e *engine) runCanary(g *groupPlan) error {
 	if g.canary != nil || g.failed != "" {
 		return nil
 	}
-	worker, err := e.pool.worker(0)
-	if err != nil {
+	repeats := 0
+	if !e.req.NoConfirmKills {
+		repeats = max(0, e.req.CanaryRepeats)
+	}
+	type unmutated struct {
+		res CommandResult
+		run *testresult.Run
+		err error
+	}
+	runs := make([]unmutated, 1+repeats)
+	if err := e.parallel(e.ctx, len(runs), func(worker string, i int) error {
+		res, run, err := e.once(g, worker, nil, 0)
+		runs[i] = unmutated{res, run, err}
+		return nil
+	}); err != nil {
 		return err
 	}
-	res, run, perr := e.once(g, worker, nil, 0)
+	res, run, perr := runs[0].res, runs[0].run, runs[0].err
 	switch {
 	case perr != nil:
 		g.failed = fmt.Sprintf("canary (%s) wrote no test report: %v", g.key, perr)
@@ -1012,8 +1047,46 @@ func (e *engine) runCanary(g *groupPlan) error {
 		return nil
 	}
 	g.canary = c
+	for _, r := range runs[1:] {
+		if r.err == nil && !r.run.BuildFailed {
+			e.repeatCanary(g, run, r.run)
+		}
+	}
 	return nil
 }
+
+// repeatCanary compares a repeat of the canary (runCanary) with the canary
+// (first), before any mutant (confirmKills): a test that passes in one and
+// fails in the other fails at random on unmutated code. It is flaky from the
+// first mutant, never credited, and listed as flaky, not worker-unstable or
+// failing, when the canary was the run that failed it. Cost: one run of the
+// suite per repeat (mutants.canary-repeats, default 1), beside the canary.
+func (e *engine) repeatCanary(g *groupPlan, first, again *testresult.Run) {
+	status := map[string]testresult.Case{}
+	for _, tc := range first.Cases {
+		status[tc.ID] = tc
+	}
+	for _, tc := range again.Cases {
+		was, ok := status[tc.ID]
+		if !ok || tc.Parent || failed(was.Status) == failed(tc.Status) || !judged(was.Status) || !judged(tc.Status) {
+			continue
+		}
+		c := tc
+		if failed(was.Status) {
+			c = was
+		}
+		g.canary.excluded[tc.ID] = true
+		delete(e.unstable, tc.ID) // it passed in one run: random, not the worker
+		delete(e.failing, tc.ID)
+		e.markFlaky(tc.ID, c, "failed on unmutated code in one canary run, passed in another")
+	}
+}
+
+// failed reports whether a case's status is a failure (fail or error).
+func failed(s testresult.Status) bool { return s == testresult.Fail || s == testresult.Error }
+
+// judged reports whether a case ran to a verdict (passed or failed).
+func judged(s testresult.Status) bool { return s == testresult.Pass || failed(s) }
 
 // runGroup runs one group's sites on the pool's workers in parallel, then
 // confirms their timeouts (confirmTimeouts) and kills (confirmKills).
@@ -1146,26 +1219,36 @@ func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i i
 // confirmKills never credits a kill to a test that fails at random within
 // the run (final benchmark 2026-11-09, bug 2: ripgrep's racing `ignore`
 // tests were credited with 17 kills of globset mutants that survive when
-// the tests run one at a time). The canary is one unmutated run; after the
-// group's sites ran:
+// the tests run one at a time). Before any mutant, repeatCanary has run the
+// suite on unmutated code once more (Request.CanaryRepeats): a test whose
+// status differed is flaky from the start. After the group's sites ran:
 //
 //  1. every test credited with a kill runs on unmutated code once in each
 //     worker at the same time (the load the mutants ran under); one that
-//     fails is flaky (a run the timeout cut short is no verdict: it is
-//     load, not the test);
-//  2. every kill runs again on the mutant with its killers only (a runner
-//     that cannot select tests: only a kill no covering test made, the full
-//     suite killing a site whose footprints say none of its killers runs
-//     it); a killer that passes now, in a run that ended, is flaky. A race
-//     that fails a test under the load of the first run rarely fails it
-//     twice;
+//     fails is flaky. This is the guarantee: a test that fails on unmutated
+//     code within the run never keeps a kill. A run the timeout cut short,
+//     that wrote no report or failed to build is no verdict (load, not the
+//     test);
+//  2. a kill runs again on the mutant with its killers only when there is a
+//     reason to doubt it (doubted): no killer's footprint executes the site
+//     (the full suite killed a site whose footprints say none of its
+//     killers runs it), or its only killer is a suspect (a test with a flaky
+//     row in the store, or one the measured results lack). A killer the run
+//     reports passing, in a run that ended, is flaky; one it does not report
+//     (not run, skipped) is no verdict. A race that fails a test under the
+//     load of the first run rarely fails it twice. A <timeout> kill has no
+//     killer: confirmTimeouts confirmed it;
 //  3. flaky tests lose every kill of the run and are never credited after
 //     it; a mutant left with no killer runs once more without them (its
 //     covering tests, a survivor confirmed with the full suite).
 //
-// Cost: one run of the killers per worker per test command, plus one run
-// per kill of step 2 (the killers only: a few tests) and one or two per
-// mutant of step 3 (none on a suite whose tests do not fail at random).
+// Cost: one run of the suite (the canary repeat), one run of the killers
+// per worker per test command, one run per doubted kill (the killers only:
+// a few tests; none on a suite whose kills all come from covering tests
+// and that has no flaky history), and one or two per mutant of step 3
+// (none on a suite whose tests do not fail at random). Re-running every
+// kill, as step 2 did before the v0.2.0 benchmark, doubled every mutation
+// run (flask: 366 -> 737 s).
 func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef, timeout time.Duration) error {
 	killers := map[string]bool{}
 	for _, ref := range refs {
@@ -1182,8 +1265,8 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 	}
 	err := e.parallel(ctx, min(len(refs), e.pool.size()), func(worker string, _ int) error {
 		res, run, err := e.once(g, worker, ids, timeout)
-		if err != nil || res.TimedOut {
-			return nil // no report, or a run cut short: no verdict
+		if err != nil || res.TimedOut || run.BuildFailed {
+			return nil // no report, a run cut short or a build that failed: no verdict
 		}
 		for _, id := range run.Failing() {
 			if killers[id] {
@@ -1197,11 +1280,7 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 	}
 	var again []siteRef
 	for _, ref := range refs {
-		o := e.out[ref]
-		if len(o.by) == 0 {
-			continue
-		}
-		if g.tc.Selects && len(o.by) <= maxSelected || !o.narrowed && e.req.Footprints != 0 && !e.anyCovers(ref, o.by) {
+		if o := e.out[ref]; len(o.by) > 0 && e.doubted(ref, o) {
 			again = append(again, ref)
 		}
 	}
@@ -1214,16 +1293,12 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 		}
 		return e.mutated(worker, ref, func() {
 			res, run, err := e.once(g, worker, tests, timeout)
-			if err != nil || res.TimedOut {
+			if err != nil || res.TimedOut || run.BuildFailed {
 				return // no verdict
 			}
-			failing := map[string]bool{}
-			for _, id := range run.Failing() {
-				failing[id] = true
-			}
 			for _, id := range by {
-				if !failing[id] {
-					e.markFlaky(id, caseOf(run, id), "failed on a mutant, passed when it ran again")
+				if c, ok := caseIn(run, id); ok && c.Status == testresult.Pass {
+					e.markFlaky(id, c, "failed on a mutant, passed when it ran again")
 				}
 			}
 		})
@@ -1232,6 +1307,28 @@ func (e *engine) confirmKills(ctx context.Context, g *groupPlan, refs []siteRef,
 		return err
 	}
 	return e.uncredit(ctx, g, refs, timeout)
+}
+
+// doubted reports whether a kill runs again with its killers only
+// (confirmKills step 2): no killer's footprint executes the site, or its
+// only killer is a suspect, so dropping that killer would turn the kill
+// into a survivor.
+func (e *engine) doubted(ref siteRef, o *siteOutcome) bool {
+	if !o.narrowed && e.req.Footprints != 0 && !e.anyCovers(ref, o.by) {
+		return true
+	}
+	return len(o.by) == 1 && e.suspect(o.by[0])
+}
+
+// suspect reports whether a test has a flaky history in the store, or is
+// one the measured results lack (a results layer exists and has no row for
+// it).
+func (e *engine) suspect(id string) bool {
+	if e.suspects[id] {
+		return true
+	}
+	_, known := e.results[id]
+	return e.req.Results != 0 && !known
 }
 
 // uncredit drops the flaky tests from every kill of refs and excludes them
@@ -1545,12 +1642,20 @@ const maxSelected = 200
 // caseOf is the run's case of id (one with the id only when the run has
 // none).
 func caseOf(run *testresult.Run, id string) testresult.Case {
-	for _, c := range run.Cases {
-		if c.ID == id {
-			return c
-		}
+	if c, ok := caseIn(run, id); ok {
+		return c
 	}
 	return testresult.Case{ID: id}
+}
+
+// caseIn is the run's case of id, if the run reports one.
+func caseIn(run *testresult.Run, id string) (testresult.Case, bool) {
+	for _, c := range run.Cases {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return testresult.Case{}, false
 }
 
 func sortedSet(set map[string]bool) []string {

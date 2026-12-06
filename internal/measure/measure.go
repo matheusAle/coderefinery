@@ -114,8 +114,10 @@ type MutantsRequest struct {
 	// IncludeUncovered runs sites on lines no test covers.
 	IncludeUncovered bool
 	// From config: mutants.react false (NoReact), mutants.confirm-survivors
-	// false (NoConfirmSurvivors), mutants.confirm-kills false (NoConfirmKills).
+	// false (NoConfirmSurvivors), mutants.confirm-kills false (NoConfirmKills),
+	// mutants.canary-repeats (CanaryRepeats).
 	NoReact, NoConfirmSurvivors, NoConfirmKills bool
+	CanaryRepeats                               int
 	// Suite is the call's suite id (store.Tx.Suite), SuiteName and
 	// CommandSHA what its run options hold.
 	Suite                 int64
@@ -788,7 +790,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		req := MutantsRequest{Root: opts.Root, Snapshot: snap, Module: mod, Suite: j.suiteID(),
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
-			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
+			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, CanaryRepeats: opts.Config.Mutants.CanaryRepeats, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
 			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
 		req.Engine = opts.Config.MutantsEngine(j.call.call.Project)

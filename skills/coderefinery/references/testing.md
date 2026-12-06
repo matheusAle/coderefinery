@@ -140,12 +140,16 @@ reads them as one repository:
   `mutants.confirm-survivors: false` skips that re-run: faster, but a kill
   only a test outside the footprint makes is missed).
 - Flaky tests are not credited (`mutants.confirm-kills`, on by default): the
-  credited killers run on unmutated code once per worker and each kill runs
-  again with its killers only; a test that fails there (or passed when its
-  kill re-ran) fails at random: it is credited with no kill, stored as flaky
-  and listed by refine as `flaky` under `Left out of the math`, and measure
-  notes `<n> flaky test(s) not credited: <ids>`. `mutants.confirm-kills:
-  false` skips this: faster, but a random failure is credited as a kill.
+  suite runs once more on unmutated code beside the canary
+  (`mutants.canary-repeats`, default 1) and the credited killers run on
+  unmutated code once per worker after the mutants; a test that fails on
+  unmutated code there fails at random: it is credited with no kill, stored as
+  flaky and listed by refine as `flaky` under `Left out of the math`, and
+  measure notes `<n> flaky test(s) not credited: <ids>`. A kill runs again
+  with its killers only when it is doubtful (no killer's footprint runs the
+  site, or its only killer was flaky before in the store or is unknown to the
+  results); a killer that passes then is flaky too. `mutants.confirm-kills:
+  false` skips all this: faster, but a random failure is credited as a kill.
 - Timeout kills are confirmed (always): each `<timeout>` mutant runs once
   more after the parallel runs, with a longer timeout; only one that times
   out again is a kill by timeout.

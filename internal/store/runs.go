@@ -309,6 +309,28 @@ func (s *Store) LatestRun(ctx context.Context, module, suite int64, layer Layer)
 	return r, err == nil, err
 }
 
+// FlakyTests is the keys of the tests a module's suite has a flaky row for
+// in any complete run of the store, every layer (results: a status change
+// across --repeat; mutants: a test confirmKills caught failing at random):
+// the tests the kill confirmation re-checks (internal/mutate).
+func (s *Store) FlakyTests(ctx context.Context, module, suite int64) (map[string]bool, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT DISTINCT t.key FROM test t JOIN run r ON r.id = t.run_id
+		WHERE r.complete = 1 AND r.module_id = ? AND r.suite_id IS ? AND t.flaky = 1`, module, suiteID(suite))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
+}
+
 // Runs is the complete runs of a snapshot, by module dir, lang and layer.
 func (s *Store) Runs(ctx context.Context, snapshotID int64) ([]Run, error) {
 	rows, err := s.r.QueryContext(ctx, runColumns+`, sr.carried

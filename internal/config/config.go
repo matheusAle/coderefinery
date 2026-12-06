@@ -82,7 +82,11 @@ type Refine struct {
 type Mutants struct {
 	ConfirmSurvivors bool `json:"confirm-survivors"`
 	ConfirmKills     bool `json:"confirm-kills"`
-	React            bool `json:"react"`
+	// CanaryRepeats is how many more times the suite runs on unmutated code
+	// after the canary, before any mutant (with confirm-kills): a test whose
+	// status differs between those runs is flaky and never credited.
+	CanaryRepeats int  `json:"canary-repeats"`
+	React         bool `json:"react"`
 	// Attribution is which suites run a site (design-monorepo §9.2):
 	// AttributionComplete (every suite covering it) or
 	// AttributionOwnProjectFirst (skip unchanged sites of another project
@@ -173,7 +177,7 @@ func Default() Config {
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, React: true, Attribution: AttributionComplete, Engine: EngineMirrors},
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
@@ -487,6 +491,9 @@ func (c Config) Validate() error {
 		bad(`mutants.attribution must be %q or %q, got %q`, AttributionComplete, AttributionOwnProjectFirst, a)
 	}
 	engine("mutants.engine", c.Mutants.Engine, false, bad)
+	if r := c.Mutants.CanaryRepeats; r < 0 || r > 10 {
+		bad("mutants.canary-repeats must be 0 to 10, got %d", r)
+	}
 	for dir, p := range c.Projects {
 		if !IsProjectDir(dir) {
 			bad("projects: %q must be a clean dir relative to the root", dir)

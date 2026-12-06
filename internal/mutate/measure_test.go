@@ -36,6 +36,9 @@ type demoSuite struct {
 	// whether it outlasts its timeout (called under mu, so it may count);
 	// the report of a run cut short fails every test it ran.
 	timing func(lines []string, timeout time.Duration) (seconds float64, timedOut bool)
+	// unnamed is a test a run that selects tests never reports, as if the
+	// selection could not name it.
+	unnamed string
 }
 
 const demoFile = "tests/test_demo.py"
@@ -79,7 +82,7 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, timeout time.D
 	b.WriteString(`<testsuites name="pytest tests"><testsuite name="pytest">`)
 	code := 0
 	for _, name := range names {
-		if len(selected) > 0 && !selected[name] {
+		if len(selected) > 0 && (!selected[name] || name == d.unnamed) {
 			continue
 		}
 		b.WriteString(`<testcase classname="tests.test_demo" name="` + name + `" file="` + demoFile + `" time="0.01">`)
@@ -210,7 +213,7 @@ func (d *demoStore) layers(t *testing.T, source string, footprints bool) {
 func (d *demoStore) request(runner Runner, mode Mode) Request {
 	return Request{Root: d.root, Snapshot: d.snap, Key: store.RunKey{Module: d.mod, InputHash: "in"}, Lang: "python",
 		ModuleDir: d.root, Files: []File{{Path: "src/demo.py"}}, Mode: mode, Coverage: d.cov, Footprints: d.fps,
-		Results: d.results, Command: demoCommand, MaxWorkers: 2, Runner: runner, Stderr: &strings.Builder{}}
+		Results: d.results, Command: demoCommand, MaxWorkers: 2, Runner: runner, Stderr: &strings.Builder{}, CanaryRepeats: 1}
 }
 
 // outcomesByLine is "<line> <description>" -> "<outcome> <killers or sentinel>".
@@ -256,11 +259,12 @@ func TestMeasureCreditsKillersAndExcludesWorkerUnstableTests(t *testing.T) {
 	if rep.Ran != 4 || rep.Killed != 2 || rep.Survived != 2 || rep.Carried != 0 || rep.Uncovered != 0 {
 		t.Fatalf("counts %+v", rep)
 	}
-	// canary + one full run per mutant + the killers on unmutated code once
-	// per worker + each kill run again with its killers (confirmKills),
-	// every one inside a worker
-	if len(suite.runs) != 9 {
-		t.Fatalf("runs %d", len(suite.runs))
+	// canary and its repeat + one full run per mutant + the killers on
+	// unmutated code once per worker (confirmKills), every one inside a
+	// worker; no kill is run again: no footprints to doubt it with, and its
+	// killers have no flaky history
+	if len(suite.runs) != 8 {
+		t.Fatalf("runs %d: %v", len(suite.runs), suite.runs)
 	}
 	killers := 0
 	for _, sel := range suite.runs {
@@ -364,11 +368,11 @@ func TestNarrowingRunsCoveringTestsAndMatchesTheFullSuite(t *testing.T) {
 	for _, sel := range suite.runs {
 		selections[strings.Join(sel, " ")]++
 	}
-	// canary + 2 confirmations of line 2's survivors run everything; line 2's
-	// narrowed runs select both tests, line 3 test_pos, line 4 test_neg; the
-	// killers (both tests) run on unmutated code once per worker; each kill
-	// runs again with its killer only
-	want := map[string]int{"": 3, demoID("test_neg") + " " + demoID("test_pos"): 4, demoID("test_pos"): 2, demoID("test_neg"): 2}
+	// the canary, its repeat and 2 confirmations of line 2's survivors run
+	// everything; line 2's narrowed runs select both tests, line 3 test_pos,
+	// line 4 test_neg; the killers (both tests) run on unmutated code once
+	// per worker; no kill runs again: each was made by a test that covers it
+	want := map[string]int{"": 4, demoID("test_neg") + " " + demoID("test_pos"): 4, demoID("test_pos"): 1, demoID("test_neg"): 1}
 	if !reflect.DeepEqual(selections, want) {
 		t.Fatalf("selections %v", selections)
 	}
@@ -396,7 +400,8 @@ func TestChangedModeCarriesKillsOfUnchangedFunctions(t *testing.T) {
 	if got := outcomesByLine(again.Mutants); !reflect.DeepEqual(got, demoWant) {
 		t.Fatalf("outcomes %v", got)
 	}
-	// the two kills are carried from the first run's rows; the survivors re-run (canary + 2)
+	// the two kills are carried from the first run's rows; the survivors
+	// re-run (the canary, its repeat and 2)
 	ids := map[int64]bool{}
 	for _, m := range first.Mutants {
 		if m.Outcome == store.Killed {
@@ -408,7 +413,7 @@ func TestChangedModeCarriesKillsOfUnchangedFunctions(t *testing.T) {
 			t.Errorf("line %d %s carried from %d", m.Line, m.Outcome, m.CarriedFrom)
 		}
 	}
-	if again.Carried != 2 || again.Ran != 2 || len(suite.runs) != 3 {
+	if again.Carried != 2 || again.Ran != 2 || len(suite.runs) != 4 {
 		t.Fatalf("carried %d ran %d runs %d", again.Carried, again.Ran, len(suite.runs))
 	}
 
@@ -520,7 +525,8 @@ func TestACanaryWithNoReportIsAModuleError(t *testing.T) {
 }
 
 // mutants.confirm-survivors false: a narrowed survivor is kept without the
-// full-suite re-run (only the canary runs everything), and it says so.
+// full-suite re-run (only the canary and its repeat run everything), and it
+// says so.
 func TestSurvivorsCanSkipTheFullSuiteConfirmation(t *testing.T) {
 	d := newDemoStore(t, true)
 	suite := &demoSuite{}
@@ -536,8 +542,8 @@ func TestSurvivorsCanSkipTheFullSuiteConfirmation(t *testing.T) {
 			full++
 		}
 	}
-	if full != 1 {
-		t.Fatalf("%d full-suite runs, want the canary's only: %v", full, suite.runs)
+	if full != 2 {
+		t.Fatalf("%d full-suite runs, want the canary's and its repeat's only: %v", full, suite.runs)
 	}
 	for _, m := range rep.Mutants {
 		if m.Outcome != store.Uncovered && !m.Narrowed {
@@ -627,16 +633,18 @@ func TestAKillByATestThatFailsAtRandomIsNotCredited(t *testing.T) {
 	}
 }
 
-// A killer that fails on unmutated code when the killers run again (here
-// its second unmutated run) is flaky: its kill of line 3 is dropped, and
-// test_pos, which kills it for real, keeps it.
+// A killer that fails on unmutated code when the killers run again in each
+// worker (here its third unmutated run: the canary and its repeat pass it)
+// is flaky: its kill of line 3 is dropped, and test_pos, which kills it for
+// real, keeps it. Its kill is not run again (test_pos kills it too, and no
+// footprint can doubt it): the unmutated run alone takes the credit away.
 func TestAKillerThatFailsOnUnmutatedCodeIsNotCredited(t *testing.T) {
 	d := newDemoStore(t, false)
 	unmutated := 0
 	suite := &demoSuite{flaky: func(lines []string, _ bool) bool {
 		if strings.Join(lines, "\n") == addSource {
 			unmutated++
-			return unmutated == 2 // the canary passes it
+			return unmutated == 3 // the canary and its repeat pass it
 		}
 		return strings.Contains(lines[2], "a - b")
 	}}
@@ -651,8 +659,137 @@ func TestAKillerThatFailsOnUnmutatedCodeIsNotCredited(t *testing.T) {
 	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(rep.Flaky, []string{demoID("test_flaky")}) {
 		t.Fatalf("flaky rows %v report %v, want %v", got, rep.Flaky, want)
 	}
-	if unmutated != 3 {
-		t.Errorf("unmutated runs of test_flaky: %d, want the canary and one per worker", unmutated)
+	if unmutated != 4 {
+		t.Errorf("unmutated runs of test_flaky: %d, want the canary, its repeat and one per worker", unmutated)
+	}
+}
+
+// A test that fails in one of the canary's unmutated runs and passes in the
+// other (the canary repeat, mutants.canary-repeats) is flaky before any
+// mutant runs: never selected, never credited, listed as flaky (not
+// worker-unstable, whichever of the two failed it). With no repeat the
+// canary alone fails it, and it reads as worker-unstable: the smoke run.
+func TestATestThatVariesBetweenTheCanaryRunsIsNeverCredited(t *testing.T) {
+	flakySuite := func() *demoSuite {
+		unmutated := 0
+		return &demoSuite{flaky: func(lines []string, _ bool) bool {
+			if strings.Join(lines, "\n") == addSource {
+				unmutated++
+				return unmutated == 1 // one of the two concurrent canary runs
+			}
+			return strings.Contains(lines[3], "a - b") // a real kill of line 4, beside test_neg
+		}}
+	}
+	d := newDemoStore(t, false)
+	req := d.request(flakySuite(), ModeAll)
+	req.CanaryRepeats = 0
+	smoke, err := Measure(context.Background(), d.s, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(smoke.Unstable, []string{demoID("test_flaky"), demoID("test_path")}) || smoke.Flaky != nil {
+		t.Fatalf("smoke: without the repeat the canary alone fails test_flaky, which reads as worker-unstable: unstable %v flaky %v",
+			smoke.Unstable, smoke.Flaky)
+	}
+
+	d = newDemoStore(t, false)
+	suite := flakySuite()
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v (line 4 killed by test_neg only)", got, demoWant)
+	}
+	want := map[string]string{demoID("test_flaky"): "flaky: failed on unmutated code in one canary run, passed in another"}
+	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
+		t.Fatalf("flaky rows %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(rep.Unstable, []string{demoID("test_path")}) || !reflect.DeepEqual(rep.Flaky, []string{demoID("test_flaky")}) {
+		t.Fatalf("unstable %v flaky %v: test_path fails in every worker run, test_flaky in one", rep.Unstable, rep.Flaky)
+	}
+	for _, sel := range suite.runs {
+		if slices.Contains(sel, demoID("test_flaky")) {
+			t.Fatalf("a flaky test is never selected: %v", suite.runs)
+		}
+	}
+}
+
+// A kill whose only killer has a flaky row in the store (an earlier run of
+// the suite caught it failing at random) is run again with its killer only:
+// test_flaky, which fails once in a full-suite run of line 2's >=, passes
+// there, is flaky and loses the kill. Without that history the kill is not
+// doubted (no footprints, a killer the results know, passing on unmutated
+// code) and is credited: the smoke run.
+func TestAKillWhoseOnlyKillerHasAFlakyHistoryRunsAgain(t *testing.T) {
+	known := store.Test{Key: demoID("test_flaky"), Locator: demoFile, File: demoFile, Name: "test_flaky", Base: demoID("test_flaky"), Status: store.TestPass}
+	d := newDemoStore(t, false, known)
+	smoke, err := Measure(context.Background(), d.s, d.request(&demoSuite{flaky: failsOnceOn(2, "a >= 0")}, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(smoke.Mutants)["2 > -> >="]; got != "killed "+demoID("test_flaky") || smoke.Flaky != nil {
+		t.Fatalf("smoke: with no history the random failure is credited: %q, flaky %v", got, smoke.Flaky)
+	}
+
+	d = newDemoStore(t, false, known)
+	unmutated := 0
+	history := &demoSuite{flaky: func(lines []string, _ bool) bool { // varies between the canary runs: a flaky row
+		if strings.Join(lines, "\n") == addSource {
+			unmutated++
+			return unmutated == 1
+		}
+		return false
+	}}
+	first, err := Measure(context.Background(), d.s, d.request(history, ModeAll))
+	if err != nil || !reflect.DeepEqual(first.Flaky, []string{demoID("test_flaky")}) {
+		t.Fatalf("the history run: %v, flaky %v", err, first.Flaky)
+	}
+	suite := &demoSuite{flaky: failsOnceOn(2, "a >= 0")}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants); !reflect.DeepEqual(got, demoWant) {
+		t.Fatalf("outcomes %v, want %v", got, demoWant)
+	}
+	want := map[string]string{demoID("test_flaky"): "flaky: failed on a mutant, passed when it ran again"}
+	if got := flakyRows(t, d, rep.Run); !reflect.DeepEqual(got, want) {
+		t.Fatalf("flaky rows %v, want %v", got, want)
+	}
+	reruns := 0
+	for _, sel := range suite.runs {
+		if reflect.DeepEqual(sel, []string{demoID("test_flaky")}) {
+			reruns++
+		}
+	}
+	if reruns != 1 {
+		t.Errorf("the doubted kill ran again %d times with its killer only, want once: %v", reruns, suite.runs)
+	}
+}
+
+// A doubted kill's re-run that does not report its killer (the selection
+// could not name it) is no verdict: the killer keeps the kill. Here
+// test_flaky kills line 2's >= in every full-suite run (outside every
+// footprint: the kill is doubted) and the selected re-run never lists it.
+func TestAKillerTheReRunDoesNotReportKeepsItsKill(t *testing.T) {
+	d := newDemoStore(t, true)
+	suite := &demoSuite{unnamed: "test_flaky", flaky: func(lines []string, selected bool) bool {
+		return !selected && strings.Contains(lines[1], "a >= 0")
+	}}
+	rep, err := Measure(context.Background(), d.s, d.request(suite, ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomesByLine(rep.Mutants)["2 > -> >="]; got != "killed "+demoID("test_flaky") || rep.Flaky != nil {
+		t.Fatalf("line 2's >=: %q, flaky %v: a killer the re-run does not report keeps its kill", got, rep.Flaky)
+	}
+	reran := false
+	for _, sel := range suite.runs {
+		reran = reran || reflect.DeepEqual(sel, []string{demoID("test_flaky")})
+	}
+	if !reran {
+		t.Fatalf("smoke: the kill (outside every footprint) is doubted and runs again: %v", suite.runs)
 	}
 }
 
