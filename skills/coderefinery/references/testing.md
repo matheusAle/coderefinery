@@ -234,7 +234,8 @@ b774b56d  tests/test_quote.py::test_three_items_are_counted                  1  
   **Fns**: distinct functions among the kills. Rows without an ID are not
   findings.
 - **Covering set**: greedy; each step takes the test with the most uncovered
-  kills, ties to the lower level, then the shorter duration, then the id. Tests
+  kills, ties to the lower level, then a clearly shorter duration (over 2x and
+  over 50 ms shorter; close durations never decide), then the id. Tests
   with Unique > 0 are always in it.
 - **Shadowed by**: for a test outside the covering set with kills, the cover
   tests that already kill all its mutants (up to 2 ids, then `+N`). Deleting

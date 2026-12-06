@@ -123,6 +123,69 @@ func TestShadowedRowsCanBeDeletedWithoutLosingKills(t *testing.T) {
 	}
 }
 
+// Benchmark v0.2.0, finding 4: two equivalent tests (the same kills) were
+// judged by their JUnit durations, which jitter between runs, so which one
+// was shadowed flipped (commons-cli testBuilderGet / testBuilderBuild, bytes'
+// allocator test copies). Close durations, swapped either way and in any
+// row order, never flip the verdict: the id decides. A clearly shorter one
+// (more than 2x and more than 50 ms) still wins, and a known duration beats
+// an unknown one.
+func TestCloseDurationsNeverDecideATie(t *testing.T) {
+	files := map[string]string{"testBuilderBuild": "src/test/OptionTest.java", "testBuilderGet": "src/test/OptionTest.java", "other": "src/test/OtherTest.java"}
+	kills := map[string][]int{"testBuilderBuild": {0, 1}, "testBuilderGet": {0, 1}, "other": {1}}
+	want := []string{
+		"other: shadowed by [testBuilderBuild], kills=1 unique=0 copies=[] offender=true",
+		"testBuilderBuild: cover, kills=2 unique=0 copies=[] offender=false",
+		"testBuilderGet: shadowed by [testBuilderBuild], kills=2 unique=0 copies=[] offender=true",
+	}
+	close := [][2]float64{{0.001, 0.002}, {0.010, 0.030}, {0.020, 0.069}, {0.100, 0.190}, {0.300, 0.500}, {1.0, 1.04}}
+	for _, d := range close {
+		for _, swap := range []bool{false, true} {
+			a, b := d[0], d[1]
+			if swap {
+				a, b = b, a
+			}
+			durations := map[string]float64{"testBuilderBuild": a, "testBuilderGet": b, "other": 0.001}
+			for range 8 { // matrix() adds the tests in map order: the scan order varies too
+				if got := verdicts(Analyze(matrix(2, kills, files), durations)); !reflect.DeepEqual(got, want) {
+					t.Fatalf("durations %v: got\n%q\nwant\n%q", durations, got, want)
+				}
+			}
+		}
+	}
+	// smoke: a clearly shorter duration (> 2x and > 50 ms) decides the tie
+	got := byID(Analyze(matrix(2, kills, files), map[string]float64{"testBuilderBuild": 0.2, "testBuilderGet": 0.01}))
+	if !got["testBuilderGet"].InCover || got["testBuilderBuild"].InCover || !reflect.DeepEqual(got["testBuilderBuild"].ShadowedBy, []string{"testBuilderGet"}) {
+		t.Fatalf("a clearly shorter test wins: %q", verdicts(Analyze(matrix(2, kills, files), map[string]float64{"testBuilderBuild": 0.2, "testBuilderGet": 0.01})))
+	}
+	// a known duration is clearly shorter than an unknown one
+	got = byID(Analyze(matrix(2, kills, files), map[string]float64{"testBuilderGet": 0.5, "other": 0.001}))
+	if !got["testBuilderGet"].InCover || !reflect.DeepEqual(got["testBuilderBuild"].ShadowedBy, []string{"testBuilderGet"}) {
+		t.Fatalf("known beats unknown: %+v", got)
+	}
+}
+
+// Chains of close durations are judged as a pool: a is clearly shorter than
+// c, but b is close to both; the shortest sets the bar, so b and a tie (the
+// id decides) whatever order the rows are scanned in.
+func TestTiedUnitsArePooledByTheShortestDuration(t *testing.T) {
+	kills := map[string][]int{"a": {0}, "b": {0}, "c": {0}}
+	durations := map[string]float64{"a": 0.010, "b": 0.055, "c": 0.120}
+	for range 16 {
+		rows := byID(Analyze(matrix(1, kills, nil), durations))
+		if !rows["a"].InCover || rows["b"].InCover || rows["c"].InCover {
+			t.Fatalf("pool {a, b} (c is clearly longer than a), smallest id a: %q", verdicts(Analyze(matrix(1, kills, nil), durations)))
+		}
+	}
+	durations = map[string]float64{"a": 0.120, "b": 0.055, "c": 0.010}
+	for range 16 {
+		rows := byID(Analyze(matrix(1, kills, nil), durations))
+		if !rows["b"].InCover || rows["a"].InCover || rows["c"].InCover {
+			t.Fatalf("pool {b, c} (a is clearly longer than c), smallest id b: %q", verdicts(Analyze(matrix(1, kills, nil), durations)))
+		}
+	}
+}
+
 // verdicts is each row as "id: cover|shadowed by X|zero-kill, unique=N
 // copies=[...]", sorted by id: the whole judgement of a matrix.
 func verdicts(rows []Row) []string {
@@ -145,15 +208,15 @@ func verdicts(rows []Row) []string {
 
 // design-monorepo §7: one test file run by two suites of a project gives
 // two ids (" @unit", " @dom") that kill the same mutants. Judged as two
-// tests, the covering set's tie between them is broken by duration, so
-// which copy is shadowed flips with the timings of the run (a gate failed
-// on it with nothing changed). Judged as one test (Matrix.Copies) neither
+// tests, the covering set's tie between them is broken by a clearly shorter
+// duration, so which copy is shadowed flips with the timings of the run (a
+// gate failed on it with nothing changed). Judged as one test (Matrix.Copies) neither
 // copy shadows the other whatever the durations, the kill only they make
 // is unique, and another test their union covers is shadowed by both.
 func TestCopiesOfOneTestNeverShadowEachOther(t *testing.T) {
 	kills := map[string][]int{"p @unit": {0, 1}, "p @dom": {0, 1}, "q": {1}}
-	fast := map[string]float64{"p @unit": 0.01, "p @dom": 0.02, "q": 0.5}
-	slow := map[string]float64{"p @unit": 0.02, "p @dom": 0.01, "q": 0.5}
+	fast := map[string]float64{"p @unit": 0.01, "p @dom": 0.2, "q": 0.5}
+	slow := map[string]float64{"p @unit": 0.2, "p @dom": 0.01, "q": 0.5}
 
 	// the flip, as two tests
 	two := matrix(2, kills, nil)

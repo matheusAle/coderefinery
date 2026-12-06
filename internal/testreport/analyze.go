@@ -285,9 +285,19 @@ func (t unit) killersOf(rows []Row, own map[int]bool) []string {
 	return out
 }
 
-// greedy is the covering-set heuristic over units: the one with the most
-// uncovered kills; ties to the lower level, the shorter duration, the
-// smaller ID.
+// greedy is the covering-set heuristic over units: each step takes the
+// unit with the most uncovered kills; ties go to the lower level, then to a
+// clearly shorter duration, then to the smaller id. A duration is clearly
+// shorter only when the other is more than durationRatio times it AND more
+// than durationGap longer (an unknown duration is +Inf, so a known one is
+// clearly shorter): JUnit durations of equivalent tests jitter between runs
+// by more than their difference, so "the shorter" alone flipped which of two
+// tests with the same kills was shadowed from one run to the next (commons-cli
+// testBuilderGet / testBuilderBuild, bytes' allocator test copies). The
+// rule is applied to the tied units as a pool, not pairwise: the shortest
+// duration among them sets the bar, every unit not clearly longer than it
+// stays in, and the smallest id among those wins, so the pick depends on
+// neither the scan order nor durations that are close.
 func greedy(units []unit, candidates []int, universe map[int]bool) []int {
 	left := map[int]bool{}
 	for k := range universe {
@@ -295,8 +305,9 @@ func greedy(units []unit, candidates []int, universe map[int]bool) []int {
 	}
 	var picked []int
 	used := map[int]bool{}
+	gains := make(map[int]int, len(candidates))
 	for len(left) > 0 {
-		best, bestGain := -1, 0
+		bestGain, bestLevel, shortest := 0, 0, math.Inf(1)
 		for _, i := range candidates {
 			if used[i] {
 				continue
@@ -307,15 +318,27 @@ func greedy(units []unit, candidates []int, universe map[int]bool) []int {
 					gain++
 				}
 			}
-			if gain == 0 {
-				continue
-			}
-			if best < 0 || better(units[i], gain, units[best], bestGain) {
-				best, bestGain = i, gain
+			gains[i] = gain
+			lvl := levelOrder[units[i].level]
+			switch {
+			case gain == 0:
+			case gain > bestGain || gain == bestGain && lvl < bestLevel:
+				bestGain, bestLevel, shortest = gain, lvl, units[i].duration
+			case gain == bestGain && lvl == bestLevel:
+				shortest = min(shortest, units[i].duration)
 			}
 		}
-		if best < 0 {
+		if bestGain == 0 {
 			break
+		}
+		best := -1
+		for _, i := range candidates {
+			if used[i] || gains[i] != bestGain || levelOrder[units[i].level] != bestLevel || clearlyShorter(shortest, units[i].duration) {
+				continue
+			}
+			if best < 0 || units[i].id < units[best].id {
+				best = i
+			}
 		}
 		used[best] = true
 		picked = append(picked, best)
@@ -326,17 +349,20 @@ func greedy(units []unit, candidates []int, universe map[int]bool) []int {
 	return picked
 }
 
-func better(a unit, ga int, b unit, gb int) bool {
-	if ga != gb {
-		return ga > gb
+// A duration decides a tie only past both bars (greedy).
+const (
+	durationRatio = 2.0
+	durationGap   = 0.050 // seconds
+)
+
+// clearlyShorter reports whether duration a is clearly shorter than b: b is
+// more than durationRatio times a and more than durationGap longer. Two
+// unknown (+Inf) durations are not.
+func clearlyShorter(a, b float64) bool {
+	if math.IsInf(b, 1) {
+		return !math.IsInf(a, 1)
 	}
-	if levelOrder[a.level] != levelOrder[b.level] {
-		return levelOrder[a.level] < levelOrder[b.level]
-	}
-	if a.duration != b.duration {
-		return a.duration < b.duration
-	}
-	return a.id < b.id
+	return b > a*durationRatio && b-a > durationGap
 }
 
 // LevelGroup is one form killed at two or more levels.

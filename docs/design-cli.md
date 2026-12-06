@@ -738,8 +738,8 @@ phase that ran the site).
   rust) a shared-dependency change, a test-only change, a rename and a new uncovered file; the stored
   layers (results, coverage, methods, footprints, targets, mutants) and the assay/refine findings equal
   a full run's on an empty store, the base read from a bundle; which of two tests killing the same
-  mutants is shadowed is compared by count only (the covering set breaks that tie by duration, which
-  differs between any two runs).
+  mutants is shadowed is compared by count only (the covering set breaks that tie by a clearly shorter
+  duration, which a fixture's tiny tests rarely have, and by id otherwise).
 - Tests assert named values (fluent expectations on rows and keys), not counts alone, plus a smoke run of the binary.
 - Since design-monorepo P2, every measure step in the oracle, the e2e tests and bench names `--suite` and
   the command after `--` (the oracle reads a per-fixture table, `harness/suites.txt`; the

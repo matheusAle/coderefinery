@@ -185,7 +185,10 @@ Definitions. **kills** = mutants whose KilledBy contains the test. **unique** = 
 (computed at the row granularity: cases by default; parametrized groups with `--group`; Go fuzz seeds
 always fold onto their fuzz target). **Cover** = greedy set cover over U = mutants with ≥1 real killer.
 Each step picks the row with the most uncovered kills. Ties go to the lower level
-(unit<integration<api<e2e), then the smaller duration (missing = +∞), then the smaller ID. It stops when
+(unit<integration<api<e2e), then to the shortest duration, but only over rows it is clearly shorter
+than (they take more than 2× as long and more than 50 ms longer; missing = +∞), then the smaller ID
+among the rest: durations jitter between runs, so close ones never decide which of two equivalent tests
+is shadowed. It stops when
 U is covered. Rows with unique>0 are always in the cover. **shadowed by** (rows outside the cover with
 kills>0) = the same greedy algorithm run over that row's kills using only cover rows. Up to 2 IDs are
 printed, then `+N`. Deleting every shadowed row keeps the killed set. A zero-unique row in the cover is

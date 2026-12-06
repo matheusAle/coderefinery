@@ -153,8 +153,9 @@ func mut(site string, line, at int, original, replacement string, outcome store.
 const pkg = "m/algo::"
 
 // algoMeasured: FuzzMatch's three seeds kill the same two mutants
-// TestMatch kills; TestShort kills nothing; TestFlakyPath failed only in
-// the canary's unmutated worker.
+// TestMatch kills, and take clearly longer (0.15 s folded, against 0.01 s:
+// the covering set's tie goes to TestMatch); TestShort kills nothing;
+// TestFlakyPath failed only in the canary's unmutated worker.
 func algoMeasured() measured {
 	seeds := []string{pkg + "FuzzMatch/seed#0", pkg + "FuzzMatch/seed#1", pkg + "FuzzMatch/582528ddfad69eb5"}
 	tests := []store.Test{goTest(pkg+"TestMatch", pkg+"TestMatch"), goTest(pkg+"TestShort", pkg+"TestShort"),
@@ -163,7 +164,9 @@ func algoMeasured() measured {
 	parent.Parent = true
 	tests = append(tests, parent)
 	for _, s := range seeds {
-		tests = append(tests, goTest(s, pkg+"FuzzMatch"))
+		seed := goTest(s, pkg+"FuzzMatch")
+		seed.Duration = 0.05
+		tests = append(tests, seed)
 	}
 	unstable := goTest(pkg+"TestFlakyPath", pkg+"TestFlakyPath")
 	unstable.Status, unstable.Failure = store.TestFail, "worker-unstable: open testdata/x: no such file"
