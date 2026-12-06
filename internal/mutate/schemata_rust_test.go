@@ -389,10 +389,14 @@ exit $rc
 // holds is bisected over the file's switches until the one it comes with
 // is found. Every other site stays switched, and the copy holds them.
 func TestRustSchemataDemotesWhatRustcRejectsAndBisectsTheRest(t *testing.T) {
-	if _, err := exec.LookPath("cargo"); err != nil {
-		t.Skip("no cargo (cargo metadata)")
-	}
 	root := tempRoot(t)
+	// cargo metadata runs for real: a cargo that is on PATH but cannot run
+	// (a rustup proxy with no toolchain for this HOME) is as good as none
+	probe := exec.Command("cargo", "--version")
+	probe.Dir = root
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("no usable cargo (cargo metadata): %v %s", err, out)
+	}
 	writeFile(t, filepath.Join(root, "Cargo.toml"), "[package]\nname = \"fake\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
 	src := "pub fn f(a: u32, b: u32) -> u32 {\n    let x = a + b;\n    let y = a * b;\n    let z = a - b;\n    x + y + z\n}\n"
 	lib := writeFile(t, filepath.Join(root, "src", "lib.rs"), src)
@@ -427,7 +431,7 @@ func TestRustSchemataDemotesWhatRustcRejectsAndBisectsTheRest(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ids, map[int]int{0: 1, 2: 3, 4: 5}) || !reflect.DeepEqual(fell, map[int]string{
 		1: "the switch does not compile", 3: "the switch does not compile (found by bisection)"}) {
-		t.Fatalf("switched %v, fell back %v", ids, fell)
+		t.Fatalf("switched %v, fell back %v; notes %q", ids, fell, e.notes)
 	}
 	// 1: switch 2 demoted; 2: switch 4's error outside; bisection: 1 and 3
 	// build, then 4 alone fails; 5: the build with 1, 3 and 5
