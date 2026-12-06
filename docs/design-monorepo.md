@@ -892,7 +892,7 @@ P1 wrapped each family: JS (vitest, jest, mocha, node --test), Python (pytest), 
   - Mocha and node --test without per-file selection run whole.
   - Running more tests than selected is always safe.
 - **Rust adds no `--workspace`.** The user's `-p` decides which crates run. Coverage is one `cargo llvm-cov nextest … --json` command, so there is no lcov outside per-test runs. `cargo test` without coverage runs plain `cargo nextest run`.
-- **The Python wrap assumes a modern toolchain** (pytest-cov JSON report, `--cov-context`, coverage ≥ 5). Selection works at every level, and ids assume pytest's rootdir is the project dir.
+- **The Python wrap asks pytest-cov only for what its version has**: the JSON report from 4.1 (before, `coverage json` writes it), `--cov-context` from 2.8; coverage.py < 5 has no JSON report at all (coverage missing). The python-footprints CI job's version matrix runs them. Selection works at every level, and ids assume pytest's rootdir is the project dir.
 - **Maven selection** goes to `-Dtest=` for Surefire and `-Dit.test=` for Failsafe names (`IT*`, `*IT`, `*ITCase`). A side with no selected tests runs nothing.
 - **Gradle test tasks** are `test`, names ending in `Test`, and `check`/`build` (meaning `test`). Gradle and kaocha are tested by argv only (not installed here).
 
@@ -927,7 +927,7 @@ The call model is live. `measure` needs `--suite` and a command, `--test-command
 **Per-family behaviour**
 - **pytest** probes the interpreter the command uses: `X -m pytest` gives X; `uv run` and `poetry run` give their python; a `pytest` script gives its shebang.
   - Without pytest-cov it falls back to `coverage run`.
-  - A per-test run adds `coverage json --show-contexts`.
+  - A per-test run, and any coverage run before pytest-cov 4.1, adds `coverage json --show-contexts`.
 - **Mutation workers** drop Maven's `-Dmaven.test.failure.ignore=true`, because a verdict reads the exit code.
 - **Kaocha** is recognised as `kaocha` or `bin/kaocha` only. `clojure -M:test` is opaque.
 

@@ -54,6 +54,54 @@ func fakePythons(t *testing.T, versions string) {
 // fullPython is a probe of a modern toolchain.
 const fullPython = `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.17.1", "pytest_cov": "7.0.0"}`
 
+// pytest-cov writes a JSON report from 4.1 and takes --cov-context from
+// 2.8: before, no report is asked of it and `coverage json` writes the
+// one measure reads; before 2.8 the run has no contexts either
+// (python-footprints' version matrix runs them for real).
+func TestWrappedPytestAsksOldPytestCovOnlyForWhatItHas(t *testing.T) {
+	// the report paths are relative to cov, each case's own root (the probe is cached per dir)
+	cov := "<cov>"
+	json := []string{"python", "-m", "coverage", "json", "--show-contexts", "--data-file=" + filepath.Join(cov, ".coverage"), "-o", filepath.Join(cov, "coverage.json")}
+	for _, c := range []struct {
+		pytestCov string
+		flags     []string // measure's coverage flags, after --cov-branch
+		steps     [][]string
+	}{
+		{"4.1.0", []string{"--cov-context=test", "--cov-report=json:" + filepath.Join(cov, "coverage.json")}, nil},
+		{"4.0.0", []string{"--cov-context=test", "--cov-report="}, [][]string{json}},
+		{"2.7.1", []string{"--cov-report="}, [][]string{json}},
+	} {
+		t.Run("pytest-cov "+c.pytestCov, func(t *testing.T) {
+			fakePythons(t, `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.0.0", "pytest_cov": "`+c.pytestCov+`"}`)
+			root := discover.Resolve(t.TempDir())
+			testutil.WriteFile(t, filepath.Join(root, "src", "shop", "price.py"), "def price():\n    return 1\n")
+			inv := pytestInvocation(t, root, ".", "unit", "python", "-m", "pytest")
+			p := prepared(t, inv, runner.Level{Coverage: true}, runner.Selection{})
+			rel := func(words []string) []string { // cov's paths as <cov>/...
+				out := make([]string, len(words))
+				for i, w := range words {
+					out[i] = strings.ReplaceAll(w, inv.CoverageDir, cov)
+				}
+				return out
+			}
+			argv := rel(p.Steps[0].Argv)
+			at := slices.Index(argv, "--cov-branch")
+			if at < 0 {
+				t.Fatalf("no --cov-branch in %q", argv)
+			}
+			wantEq(t, "coverage flags", argv[at+1:], c.flags)
+			var steps [][]string
+			for _, s := range p.Steps[1:] {
+				steps = append(steps, rel(s.Argv))
+				if !s.Optional {
+					t.Errorf("the report step %q is not optional", s.Argv)
+				}
+			}
+			wantEq(t, "the steps after the run", steps, c.steps)
+		})
+	}
+}
+
 // The pytest family of design-monorepo §5.2 on each level and launcher:
 // the user's words first and untouched, measure's appended.
 func TestWrappedPytestKeepsTheUsersMarkers(t *testing.T) {

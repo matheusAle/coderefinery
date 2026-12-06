@@ -75,9 +75,16 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 			perTest = false
 		}
 	}
+	// pytest-cov writes the JSON report from 4.1; before, it writes none and `coverage json` reads the data file
+	covJSON := versionAtLeast(versions["pytest_cov"], 4, 1)
 	if coverage {
-		ours = append(ours, pytestCov(pytestCovRoots(inv), true)...)
-		ours = append(ours, "--cov-report=json:"+filepath.Join(inv.CoverageDir, "coverage.json"))
+		// --cov-context needs pytest-cov 2.8 (coverage.py 5.0 is checked above); older ones reject it
+		ours = append(ours, pytestCov(pytestCovRoots(inv), versionAtLeast(versions["pytest_cov"], 2, 8))...)
+		if covJSON {
+			ours = append(ours, "--cov-report=json:"+filepath.Join(inv.CoverageDir, "coverage.json"))
+		} else {
+			ours = append(ours, "--cov-report=")
+		}
 		env = append(env, "COVERAGE_FILE="+filepath.Join(inv.CoverageDir, ".coverage"))
 		report, prefix := filepath.Join(inv.CoverageDir, "coverage.json"), modulePrefix(projectRel(inv))
 		p.Coverage = func() (*Coverage, error) { return LoadCoveragePy(report, inv.Root, prefix) }
@@ -104,10 +111,11 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 		}
 	}
 	p.Steps = []Step{{Argv: pytestAppend(inv.Argv, ours), Env: env}}
-	if perTest {
+	if perTest || coverage && !covJSON {
 		// pytest-cov's JSON report has no contexts: coverage json
 		// --show-contexts replaces it, so the line tier
-		// can read each test's lines when the helper cannot read its arcs
+		// can read each test's lines when the helper cannot read its arcs;
+		// before pytest-cov 4.1 it is the only JSON report
 		interpreter := py
 		if len(interpreter) == 0 {
 			interpreter = []string{"python"}
