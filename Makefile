@@ -10,8 +10,11 @@ PY_CORPUS ?= testdata/python fixtures/python upstream/crapper/src upstream/crapp
 build:
 	$(ENV) CGO_ENABLED=0 go build -o bin/coderefinery ./cmd/coderefinery
 
+# go vet for every release OS, not only this machine's: a syscall one OS
+# lacks (Linux has no syscall.Getsid) fails here, not first on the runner.
 vet:
-	$(ENV) gofmt -l cmd internal tools testdata | (! grep .) && go vet ./...
+	$(ENV) gofmt -l cmd internal tools testdata | (! grep .) && \
+	  for os in $(sort $(foreach t,$(RELEASE_TARGETS),$(firstword $(subst /, ,$(t))))); do GOOS=$$os go vet ./... || exit 1; done
 
 test:
 	$(ENV) go test -timeout 30m ./...

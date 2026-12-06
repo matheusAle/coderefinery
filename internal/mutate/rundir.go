@@ -246,7 +246,7 @@ func killSessions(recorded []session) int {
 			continue
 		}
 		byPid[p.pid] = p
-		if sid, err := syscall.Getsid(p.pid); err == nil {
+		if sid, err := getsid(p.pid); err == nil {
 			held[sid] = true
 		}
 		if g, err := syscall.Getpgid(p.pid); err == nil {

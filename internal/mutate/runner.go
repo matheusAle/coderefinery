@@ -80,7 +80,7 @@ func (r *CommandRunner) Reap() int {
 		if p.zombie || p.pid == self {
 			continue
 		}
-		if sid, err := syscall.Getsid(p.pid); err == nil && ended[sid] {
+		if sid, err := getsid(p.pid); err == nil && ended[sid] {
 			left[sid] = true
 		}
 	}

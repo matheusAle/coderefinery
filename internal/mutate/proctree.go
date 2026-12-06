@@ -111,7 +111,7 @@ func members(leader int) []int {
 // inSession reports whether pid is in the session or process group whose
 // id is leader.
 func inSession(pid, leader int) bool {
-	if sid, err := syscall.Getsid(pid); err == nil && sid == leader {
+	if sid, err := getsid(pid); err == nil && sid == leader {
 		return true
 	}
 	g, err := syscall.Getpgid(pid)
