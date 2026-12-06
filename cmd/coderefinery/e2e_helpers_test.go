@@ -27,12 +27,18 @@ func TestMain(m *testing.M) {
 }
 
 // copyFixture copies fixtures/<name> (symlinks kept as links) to a temp dir.
-// Top-level entries named in linked (e.g. node_modules) are symlinked instead.
+// Top-level entries named in linked (e.g. node_modules) are symlinked instead;
+// the test skips when one is missing (fixtures/setup-tests.sh installs them).
 func copyFixture(t *testing.T, name string, linked ...string) string {
 	t.Helper()
 	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", name))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, l := range linked {
+		if _, err := os.Stat(filepath.Join(src, l)); err != nil {
+			t.Skipf("fixtures/%s/%s missing: run fixtures/setup-tests.sh", name, l)
+		}
 	}
 	dst := filepath.Join(discover.Resolve(t.TempDir()), name)
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {

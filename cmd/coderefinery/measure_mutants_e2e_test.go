@@ -142,9 +142,6 @@ func TestMeasureMutantsRunReactOperatorsOnTheReactFixture(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest and mutants")
 	}
-	if _, err := os.Stat(filepath.Join("..", "..", "fixtures", "react", "node_modules")); err != nil {
-		t.Skip("fixtures/react/node_modules missing: run fixtures/setup-tests.sh")
-	}
 	pinAsdfNode(t)
 	root := copyFixture(t, "react", "node_modules")
 	m := measureRun(t, root, "--no-coverage", "--include-uncovered", "--mutants=all", "--lines", "23,31,32,33",

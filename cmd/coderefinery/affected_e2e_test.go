@@ -98,9 +98,6 @@ func copied(name string, tools []string, linked ...string) func(t *testing.T) st
 	return func(t *testing.T) string {
 		t.Helper()
 		needTools(t, tools...)
-		for _, l := range linked {
-			needsDir("fixtures/" + name + "/" + l)(t)
-		}
 		return copyFixture(t, name, linked...)
 	}
 }

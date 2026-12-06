@@ -489,8 +489,13 @@ func TestMeasurePlanPrintsTheRunnerAndTheWrappedSteps(t *testing.T) {
 	}
 	m := measureRun(t, root, "--plan", "--project", "web", "--suite", "dom", "--", "pnpm", "exec", "vitest", "run", "--project", "dom")
 	eqCall(t, "an unknown dir is a usage error", m.code, 1)
+}
+
+// --plan on a JS workspace: the runner behind npx, and the wrapped vitest
+// command in the JSON (its coverage provider is read from node_modules).
+func TestMeasurePlanPrintsTheWrappedVitestCommand(t *testing.T) {
 	js := copyFixture(t, "monorepo-js", "node_modules")
-	m = measureRun(t, js, "--plan", "--project", "apps/web", "--suite", "dom", "--", "npx", "vitest", "run", "--project", "dom")
+	m := measureRun(t, js, "--plan", "--project", "apps/web", "--suite", "dom", "--", "npx", "vitest", "run", "--project", "dom")
 	mod := m.doc.Sections.Modules[0]
 	eqCall(t, "JSON: the call", []string{mod.Dir, mod.Suite, mod.Runner, mod.Action}, []string{"apps/web", "dom", "vitest (behind npx)", "would run"})
 	if len(mod.Commands) != 1 || !strings.HasPrefix(mod.Commands[0], "CI=true npx vitest run --project dom --reporter=default --reporter=junit --outputFile.junit=") {

@@ -35,6 +35,8 @@ func rustInvocation(t *testing.T, root, dir string, argv []string) runner.Invoca
 }
 
 func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
+	// only the argv is checked, nothing runs: stand-ins satisfy the plan's tool check on a machine without them
+	fakeTools(t, map[string]string{"cargo-nextest": "exit 0", "cargo-llvm-cov": "exit 0"})
 	root := discover.Resolve(t.TempDir())
 	dir := filepath.Join(root, "app")
 	tool := func(inv runner.Invocation) string {

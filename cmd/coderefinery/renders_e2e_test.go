@@ -55,9 +55,6 @@ func TestMeasureRendersProfilesTheReactFixture(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest")
 	}
-	if _, err := os.Stat(filepath.Join("..", "..", "fixtures", "react", "node_modules")); err != nil {
-		t.Skip("fixtures/react/node_modules missing: run fixtures/setup-tests.sh")
-	}
 	pinAsdfNode(t)
 	root := copyFixture(t, "react", "node_modules")
 	m := measureRun(t, root, "--no-coverage", "--renders", "--keep-raw")
