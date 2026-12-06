@@ -330,6 +330,7 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
 		passed        int
 		named         map[string]string // site -> verdict, under both engines
 		switched      int
+		narrowed      int // mutants run narrowed under both engines (0: some)
 		// skips: "none" (one binary: nothing to leave out), "some" (a
 		// survivor's full suite leaves a binary out), "any" (whether a
 		// mutant runs narrowed or full is the run's choice)
@@ -350,7 +351,9 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
 			named: map[string]string{"lib/lib.go:16 * -> / @190": "killed example.com/mono/svc::TestCheckoutAddsTheLines"}},
 		{name: "monorepo-go lib with svc's tests", fixture: "monorepo-go", call: &measure.Call{Project: "lib", Suite: "deps",
 			Command: []string{"go", "test", "./...", "../svc/..."}}, passed: 6, switched: 9, skips: "any",
-			named: map[string]string{"lib/lib.go:20 * -> / @260": "killed example.com/mono/svc::TestPriceInCentsConvertsThePrice"}},
+			// every kill narrowed: svc's tests have footprints in lib's call too (their .prof is not lib's)
+			narrowed: 7,
+			named:    map[string]string{"lib/lib.go:20 * -> / @260": "killed example.com/mono/svc::TestPriceInCentsConvertsThePrice"}},
 	} {
 		t.Run(c.name, func(t *testing.T) { // one at a time: each owns TMPDIR
 			root := copyFixture(t, c.fixture)
@@ -392,8 +395,8 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnGo(t *testing.T) {
 					t.Errorf("%s: got %q want %q", k, sv[k], want)
 				}
 			}
-			if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
-				t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
+			if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 || c.narrowed != 0 && narrowedCount(schemata) != c.narrowed {
+				t.Errorf("narrowed: schemata %d mirrors %d, want %d (0: some)", narrowedCount(schemata), narrowedCount(mirrors), c.narrowed)
 			}
 			engine := fmt.Sprintf("schemata: %d site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s), ", c.switched)
 			if !strings.Contains(schemata.Note, engine) || schemata.Status != store.RunOK || strings.Contains(mirrors.Note, "schemata") {

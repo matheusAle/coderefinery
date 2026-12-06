@@ -57,13 +57,16 @@ func (f GoFiles) Install(exe, moduleDir string) error {
 // Stale is the collector's previous outputs (globs), removed before a run.
 func (f GoFiles) Stale() []string { return []string{filepath.Join(f.Tests, "*.prof")} }
 
-// profSlug names a package's .prof file: its dir below the module, / -> __.
+// profSlug names a package's .prof file: its dir relative to the module,
+// / -> __ ("_" for the module's own dir). A call may run packages of other
+// modules (lib's `go test ./... ../svc/...` under go.work): theirs keep the
+// .. segments ("..__svc"), so no two of the run's packages share a file.
 func profSlug(moduleDir, pkgDir string) string {
-	rel, ok := discover.RelativeTo(discover.Resolve(pkgDir), discover.Resolve(moduleDir))
-	if !ok || rel == "" || rel == "." {
+	rel, err := filepath.Rel(discover.Resolve(moduleDir), discover.Resolve(pkgDir))
+	if err != nil || rel == "." {
 		return "_"
 	}
-	return strings.ReplaceAll(rel, "/", "__")
+	return strings.ReplaceAll(filepath.ToSlash(rel), "/", "__")
 }
 
 // testName is a listed top-level test, example or fuzz target (benchmarks

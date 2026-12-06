@@ -317,8 +317,10 @@ func TestGoExecHelpers(t *testing.T) {
 		t.Errorf("leaves: %v", got)
 	}
 	mod := t.TempDir()
-	if profSlug(mod, filepath.Join(mod, "a", "b")) != "a__b" || profSlug(mod, mod) != "_" {
-		t.Error("slugs")
+	slugs := []string{profSlug(mod, filepath.Join(mod, "a", "b")), profSlug(mod, mod),
+		profSlug(filepath.Join(mod, "lib"), filepath.Join(mod, "svc")), profSlug(filepath.Join(mod, "lib"), filepath.Join(mod, "lib"))}
+	if want := []string{"a__b", "_", "..__svc", "_"}; !reflect.DeepEqual(slugs, want) {
+		t.Errorf("slugs %q, want %q (a package of another module never shares its module root's file)", slugs, want)
 	}
 	var b strings.Builder
 	var seen []string
