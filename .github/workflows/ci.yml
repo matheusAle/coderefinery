@@ -67,7 +67,9 @@ jobs:
     # §6, version matrix): no contexts (4.5), the oldest with contexts (5.2.1),
     # 6.5 (first with branch arcs in the JSON report), 7.0 and the latest. The
     # fixture's own pins (fixtures/setup-tests.sh) run the reader and tier tests.
-    runs-on: ubuntu-latest
+    # Python 3.12.3 (harness/env.sh) has no setup-python build for Ubuntu
+    # 26.04 (now ubuntu-latest): the image stays on 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
