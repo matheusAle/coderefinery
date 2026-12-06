@@ -62,7 +62,7 @@ func TestEachFamilyNamesWhatToInstall(t *testing.T) {
 	cases := []struct {
 		name    string
 		root    func(t *testing.T) string
-		path    string // prepended to PATH ("" keeps it); "only:" + dir replaces it but for the system dirs
+		path    string // prepended to PATH ("" keeps it); "only:" + dir replaces it but for the system dirs; "alone:" + dir replaces it
 		command string
 		level   Level
 		hint    string
@@ -94,7 +94,8 @@ func TestEachFamilyNamesWhatToInstall(t *testing.T) {
 		}, "", "bin/kaocha", Level{Coverage: true}, "add lambdaisland/kaocha-cloverage to the test alias (coverage), or pass --no-coverage"},
 		{"cargo without cargo-nextest", func(t *testing.T) string { return t.TempDir() }, "only:" + filepath.Join(fakes, "cargo-only"),
 			"cargo nextest run", Level{}, "install cargo-nextest: cargo install cargo-nextest --locked"},
-		{"a runner that is not installed", func(t *testing.T) string { return t.TempDir() }, "only:" + filepath.Join(fakes, "cargo-only"),
+		// no system dirs: a runner image may have go in /usr/bin
+		{"a runner that is not installed", func(t *testing.T) string { return t.TempDir() }, "alone:" + filepath.Join(fakes, "cargo-only"),
 			"go test ./...", Level{}, "go is not installed or not on PATH: install it, or check the command after --"},
 	}
 	for _, c := range cases {
@@ -103,6 +104,8 @@ func TestEachFamilyNamesWhatToInstall(t *testing.T) {
 			switch {
 			case strings.HasPrefix(c.path, "only:"):
 				t.Setenv("PATH", strings.TrimPrefix(c.path, "only:")+string(os.PathListSeparator)+"/usr/bin:/bin")
+			case strings.HasPrefix(c.path, "alone:"):
+				t.Setenv("PATH", strings.TrimPrefix(c.path, "alone:"))
 			case c.path != "":
 				t.Setenv("PATH", c.path+string(os.PathListSeparator)+os.Getenv("PATH"))
 			}
