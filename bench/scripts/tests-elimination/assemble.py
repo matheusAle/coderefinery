@@ -8,13 +8,14 @@ Inputs ($TESTS_RUN = the run directory, default .local/bench-tests/runs-final; t
   $TESTS_RUN/pairs.jsonl                 paired plain/per-test timings (pairs.py)
   $TESTS_RUN/VERSION                     `coderefinery version` of the measured binary
   S/examples.json     hand-checked examples: {repo: [{short, test, finding, verdict, note, vs_2026_11_07,
-                      vs_2026_11_09, vs_final}]}; verdict "fixed" = an earlier false positive no longer reported, "not-judged" = the
+                      vs_2026_11_09, vs_final, vs_v0_2_0}]}; verdict "fixed" = an earlier false positive no longer reported, "not-judged" = the
                       test is now left out of the math (the detail is the example's "gone" reason)
   S/extra.json        per repo: runner, status, caveats, false_positive_classes; optionally run_dir and pairs_run_dir
                       (a repo's outputs, or its overhead pairs, from another run directory, relative to the folder holding .local);
                       _headline_note
   S/definitions.json  the definitions block
-  bench/results/tests-elimination-2026-11-07.json, -2026-11-09.json, -2026-11-09-final.json   the earlier runs (compared_to)
+  bench/results/tests-elimination-2026-11-07.json, -2026-11-09.json, -2026-11-09-final.json, -2026-12-05-v0.2.0.json
+                      the earlier runs (compared_to)
   $TESTS_RUN/engine/<repo>/compare.json  engine.sh + engine_compare.py, when present (engine_comparison)
 usage: python3 -I assemble.py <generated_at> <run label>     (env.sh sourced)
 """
@@ -26,10 +27,12 @@ S = os.path.dirname(os.path.abspath(__file__))
 OUT = ROOT + '/bench/results/tests-elimination.json'
 PREV = {'2026-11-07': ROOT + '/bench/results/tests-elimination-2026-11-07.json',
         '2026-11-09': ROOT + '/bench/results/tests-elimination-2026-11-09.json',
-        '2026-11-09-final': ROOT + '/bench/results/tests-elimination-2026-11-09-final.json'}
+        '2026-11-09-final': ROOT + '/bench/results/tests-elimination-2026-11-09-final.json',
+        '2026-12-05-v0.2.0': ROOT + '/bench/results/tests-elimination-2026-12-05-v0.2.0.json'}
 SURFACE = {'2026-11-07': '57c55a1 (old surface: test --footprints, mutate --attribute, tests, dry --tests)',
            '2026-11-09': '5e72790 (measure --per-test --mutants, assay, refine; before the fixes of 2026-11-09)',
-           '2026-11-09-final': 'b93f2ed (2026-11-09 (final): the released surface, before calls, --affected and confirmKills)'}
+           '2026-11-09-final': 'b93f2ed (2026-11-09 (final): the released surface, before calls, --affected and confirmKills)',
+           '2026-12-05-v0.2.0': '767daac (the v0.2.0 release candidate: every kill re-run by confirmKills)'}
 ORDER = ['flask', 'commons-cli', 'fzf', 'bytes', 'ts-pattern', 'ripgrep']
 # run_dir / pairs_run_dir are relative to the folder that holds .local (REPO_LOCAL's parent): the output may go to
 # another checkout (a worktree) than the one the run's data lives in
@@ -98,7 +101,7 @@ def detail_of(f, row):
 def example(repo, ex):
     base = {'test': ex['test'], 'finding': ex['finding'], 'short': ex.get('short'), 'verdict': ex['verdict'], 'note': ex['note'],
             'status_vs_2026_11_07': ex.get('vs_2026_11_07'), 'status_vs_2026_11_09': ex.get('vs_2026_11_09'),
-            'status_vs_2026_11_09_final': ex.get('vs_final')}
+            'status_vs_2026_11_09_final': ex.get('vs_final'), 'status_vs_2026_12_05_v0_2_0': ex.get('vs_v0_2_0')}
     if ex['verdict'] in ('fixed', 'not-judged'):
         base['detail'] = ex.get('gone', 'no longer reported')
         return base
@@ -208,7 +211,7 @@ def prev_repo(o, run):
          'footprint_overhead_pct': o['footprint_overhead_pct'],
          'false_positives': {'checked': o['false_positives']['checked'], 'count': o['false_positives']['count']},
          'status': o['status']}
-    if run in ('2026-11-09', '2026-11-09-final'):
+    if run in ('2026-11-09', '2026-11-09-final', '2026-12-05-v0.2.0'):
         c['tests_left_out'] = o.get('tests_left_out')
         im = o.get('impact') or {}
         c['impact'] = {k: im.get(k) for k in ('tests_selected', 'tests_total', 'tests_ran', 'tests_carried', 'mutants_run',
@@ -379,9 +382,10 @@ def main():
     defs = json.load(open(f'{S}/definitions.json'))
     doc = {'generated_at': sys.argv[1], 'run': sys.argv[2],
            'coderefinery_version': open(f'{RUNS}/VERSION').read().strip(),
-           'previous': 'bench/results/tests-elimination-2026-11-09-final.json',
+           'previous': 'bench/results/tests-elimination-2026-12-05-v0.2.0.json',
            'previous_runs': ['bench/results/tests-elimination-2026-11-07.json', 'bench/results/tests-elimination-2026-11-09.json',
-                             'bench/results/tests-elimination-2026-11-09-final.json'],
+                             'bench/results/tests-elimination-2026-11-09-final.json',
+                             'bench/results/tests-elimination-2026-12-05-v0.2.0.json'],
            'definitions': defs, 'summary': summary, 'repos': repos}
     engines = engine_comparison()
     if engines:

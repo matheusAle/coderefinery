@@ -1637,15 +1637,19 @@ copy_to_bytes`, `take_chunks_vectored`): deterministic tests, which pass 20 of 2
 45 matching tests alone. **Suspected false flaky flags**; they moved no kill in bytes (each mutant had
 other killers) but cost flask 2.
 
-#### Bugs and findings (not fixed; this run changed no tool code)
+#### Bugs and findings (this run changed no tool code; 1–3 and the tie are fixed since, see "Re-timed with the release fixes" below)
 
 1. **The kill confirmation doubles the mutation wall** (A/B above: 2.0× wall, 1.9× CPU on flask; every
    repo 1.5–2.6× at comparable load). Its design note counts one run per kill; on these suites that
-   is the same order as the mutant runs themselves.
+   is the same order as the mutant runs themselves. *(Re-timed below: on flask and bytes most of the
+   doubling was `confirmTimeouts` running each hanging mutant a second time with the same 300 s
+   timeout, which the A/B above did not separate from the kill confirmation.)*
 2. **Suspected false "flaky" / "worker-unstable" flags** (flask 2, bytes 5 per run; ripgrep none in the
    lane, 1 under mirrors and 15 under schemata in the engine runs):
    tests that pass alone, every time, fail in the confirmation's runs. Under schemata on ripgrep the
    cause is bug 3; on bytes and flask (mirrors) it is not known. On flask it costs two real kills.
+   *(Causes found, below: flask's two tests failed in every worker's canary because of the workers'
+   PYTHONPATH; bytes' were killers of mutants with undefined behaviour.)*
 3. **Schemata, Rust: a package whose build script has no `rerun-if-*` is rebuilt for every mutant**,
    because `.coderefinery/work` sits inside the package dir and is neither tracked nor ignored by git
    (cargo's file list). A `.coderefinery/.gitignore` holding `*` would likely keep it out of cargo's
@@ -1658,9 +1662,107 @@ other killers) but cost flask 2.
 
 * Total runtime 16:21–22:58 UTC (6 h 37 min): the lane (with the lost fzf attempt), ripgrep, the two
   engine comparisons, the A/B, the reruns, hand checks.
+* Superseded in part by the re-timing below: `bench/results/tests-elimination.json` now holds it,
+  and this run's file is kept as `bench/results/tests-elimination-2026-12-05-v0.2.0.json`
+  (`compared_to["2026-12-05-v0.2.0"]`).
 * Numbers the site and docs/product-direction.md quote that changed: the mutation walls (§12.1
   table) roughly doubled; the impact range is now 0.7–4.5% over **six** repos with ripgrep at 3.2%
   (was 0.7–4.6% over five, ripgrep 100.2%); flask's impact run 5.4 s of 756.3 s (was 2.7 of 370.3 s);
   flask 229 / 74 kills (was 231 / 72) and 85.2% offenders (84.8%); pooled offenders 90.7% (90.6%) over
   2301 in scope (2307); 2018 mutants in 141.2 min (69.2). Unchanged: per-repo median offenders
   88.15%, false positives 6 / 34 (17.6%) and 11 / 41 (26.8%).
+
+#### Re-timed with the release fixes (2026-12-06, `fix/release-v0.2.0`)
+
+* **Change under test:** the v0.2.0 release candidate plus five fixes (commits on `fix/release-v0.2.0`):
+  the kill confirmation re-runs only the kills there is a reason to doubt (a killer's footprint does not
+  run the site, or its only killer has a flaky row in the store or is unknown to the results), after a
+  repeat of the canary beside it (`mutants.canary-repeats`, default 1; the killers' unmutated run in each
+  worker stays); a kill that does not happen again costs that killer that kill only, and a test is flaky
+  only when it fails on unmutated code; Python workers no longer put a namespace subpackage
+  (`src/flask/sansio`) on `PYTHONPATH`; a `<timeout>` kill runs again only when its timeout can be raised;
+  a mutants run writes nothing inside the project (the schemata engine's copy, target dir, results and the
+  sessions file live in a scratch dir in the system temp); ties between equivalent tests go to the smaller
+  id unless one duration is clearly shorter (> 2× and > 50 ms).
+* **Run:** 2026-12-06 15:11–16:45 UTC on the same shared M4, `make build`-equivalent binary of
+  `fix/release-v0.2.0` at `844b734` (its stamp still reads `767daac…+dirty`: the enclosing checkout).
+  The same clones were fetched again at the pinned SHAs (`bench/run.sh tests-fetch tests-deps`, `cargo
+  fetch` for ripgrep; bytes' dependencies resolved again). `lane.sh flask bytes fzf` with `PAIRS=0`,
+  then `NEXTEST_TEST_THREADS=1 engine.sh ripgrep`, then two A/Bs (below). Raw data:
+  `.local/bench-tests/runs-v0.2.0-fix/`. Load (1-minute, every 30 s until 16:38, 344 samples): 3.6–42.0, median 9.1;
+  per step median (max): flask 5.1 (6.4), bytes 32.2 (42.0, its own nextest runs), fzf 11.6 (19.5), the
+  engine comparison 9.3 (16.8), flask's A/B 4.6 (7.0); fzf's A/B started at 3.3 and 9.4.
+* **Not re-measured, from the v0.2.0 run above (`767daac`):** commons-cli, ts-pattern and ripgrep (their
+  lanes: mutation walls, impact demos, refine), every repo's footprint-overhead pairs, and fzf's engine
+  comparison. Their walls still carry v0.2.0's extra confirmation runs; their kill matrices were already
+  the final run's.
+
+**Mutation step (`measure --per-test --mutants=all <sample> <call>`, from an empty store):**
+
+| repo | final (`b93f2ed`) | v0.2.0 (`767daac`) | fixed | fixed vs final | kills (final → v0.2.0 → fixed) | left out as flaky / worker-unstable |
+|---|---:|---:|---:|---:|---|---|
+| flask | 370.3 s (load 3.6) | 756.3 s / 1806 s CPU (3.1) | **389.5 s** / 1025 s CPU (3.8) | +5.2% | 231 / 72 → 229 / 74 → **231 / 72** | 0 → 2 → **0** |
+| bytes | 553.4 s (9.1) | 1095.0 s / 1795 s CPU (9.1) | **588.7 s** / 1385 s CPU (8.1) | +6.4% | 89 / 18 (all three) | 0 → 5 → **0** |
+| fzf | 1683.4 s (7.7) | 3576.1 s / 8007 s CPU (5.7) | **2169.4 s** / 8110 s CPU (5.5) | +28.9% | 835 / 261 (all three) | 2 → 2 → 2 (as in every run) |
+
+What doubled the walls: an A/B with the fixed binary on flask, `mutants.confirm-kills` off then on, back
+to back from an empty store: **380.5 s / 1004 s CPU vs 390.2 s / 1029 s CPU, +2.5%** (load 5.6 / 3.8):
+the kill confirmation now costs 2.5% of the run (target: under 15%), and the confirmation-off run is the
+final binary's 370 s. Most of v0.2.0's doubling on flask and bytes was not the kill re-runs but
+`confirmTimeouts`: both repos have two mutants that hang, and with `--min-timeout 300` the confirmation
+ran each again with the same 300 s timeout (raised = max(300 s, 10 × the median mutant run of a few
+seconds)), a second 300 s round per run. It now confirms a `<timeout>` kill only when it can raise the
+timeout. On fzf an A/B on `src/tokenizer.go src/merger.go src/history.go` (169 sites run), off then on:
+230.8 s vs 212.3 s (load 3.3 / 9.4), within noise; fzf's remaining +29% against the final run is not the
+kill confirmation and is not explained (its load during the step was ~12, against ~8 then).
+
+**False flaky flags.** None left on flask or bytes. flask's `test_help_echo_loading_error` and
+`test_no_command_echo_loading_error` were worker-unstable, not flaky: they failed in every worker's canary
+(`ImportError: attempted relative import with no known parent package`) because the workers'
+`PYTHONPATH` held `src/flask/sansio`, a namespace subpackage (no `__init__.py`) that the Python import
+roots took for a root of its own; its `app.py` became a top-level `app`, which flask's CLI imports when it
+looks for an app. With the fix both kill their `cli.py` `err=True → False` mutants again (231 / 72).
+bytes' flags (5 per run, a different set each time) were made by the re-run of a kill with its killers
+only: the killed mutants were `src/bytes.rs:998`'s pointer-tag flips (`ptr as usize & 0x1 == 0` → `!=`,
+`0` → `1`), undefined behaviour in unsafe code that crashes a random subset of their 25 killers
+(SIGSEGV, SIGABRT, SIGTRAP in the re-run's output), so whichever killer passed that time was called
+flaky and lost every kill. A kill that does not happen twice now costs that kill only (none happened in
+this bytes run). flask's lane run and its A/B "on" run each note `1 kill(s) not confirmed`: one doubted
+kill whose killer passed when the mutant ran again, which leaves the verdicts the final run's.
+
+**Impact demo** (same change and command as above; flask, bytes and fzf re-run): flask 4.1 s of 389.5 s
+(**1.1%**), bytes 33.5 s of 588.7 s (**5.7%**: the full run got cheaper, the impact run did not), fzf
+21.9 s of 2169.4 s (**1.0%**), with the same tests and mutants selected and carried as in the v0.2.0 run.
+With the three not re-run (commons-cli 4.5%, ts-pattern 3.0%, ripgrep 3.2%) the range is **1.0–5.7%**.
+
+**Engine comparison, ripgrep** (`engine.sh`, glob.rs, 117 of 121 sites run, serialized, same method):
+
+| engine | v0.2.0: wall / CPU / peak disk / cargo builds | fixed: wall (load) | CPU | peak disk | builds | verdicts |
+|---|---|---:|---:|---:|---|---|
+| mirrors | 799.1 s / 3962 s / 1315 MB / 215 (3394 rustc runs) | **568.3 s** (8.1) | 2520 s | 1315 MB | 122 cargo builds (1999 rustc runs) | 99 / 18; 4 |
+| schemata | 661.1 s / 2265 s / 869 MB / 208 (1049 rustc runs) | **394.0 s** (9.4) | 977 s | 860 MB | **17 cargo builds** (344 rustc runs): 2 instrumented + 15 fallback runs | 99 / 18; 4 |
+
+Schemata now takes 31% less wall and 61% less CPU than mirrors (v0.2.0: 17% and 43%): the instrumented
+build is built once (2 builds: one compile round demoted a switch) and each fallback site once; the
+`rg` binary is no longer rebuilt for every mutant, because nothing the run writes is in the package dir.
+Mirrors got faster too (799 → 568 s): their kills are no longer all re-run, each re-run a Rust rebuild.
+Parity: **0 outcome differences**; 3 killer-set differences, all ripgrep `integration` tests that
+schemata credits and mirrors does not (`f2288_context_partial_override` at glob.rs:369,
+`f1842_field_context_separator` at :446, `regression::r1163` at :522): tests that run the `rg` binary as
+a subprocess, with no footprint, on a site that other tests kill too. Both engines left out
+`integration::feature::f1414_no_require_git` as worker-unstable, as in v0.2.0; schemata no longer flags
+any test flaky (v0.2.0: 14). After both runs: no `work/mutants`, no `work/workers`, an empty temp dir, a
+clean `git status`, no process left. fzf's comparison is not re-measured (v0.2.0's figures above stand).
+
+**False positives, re-checked** (`check_examples.py`): every example as before, except the two bytes ties,
+which the new rule decides by id: the allocator copies are back to the final run's direction (the
+`test_bytes_vec_alloc.rs` copy shadowed by the `test_bytes.rs` one, finding `e471fd12`), and the per-type
+`get_u8` tests now go to `box_bytes::get_u8` (`bytes::get_u8` shadowed by it, `ca1bfd17`); same verdicts.
+commons-cli's `testBuilderGet` / `testBuilderBuild` tie is not re-judged (no re-run). **6 of 34 (17.6%)
+and 11 of 41 (26.8%)**, unchanged.
+
+**Pooled** (flask, bytes and fzf re-run; the others from v0.2.0): 2307 tests in scope (v0.2.0 2301: the 7
+left out are back), **90.6% offenders** (90.7%), per-repo median offenders 88.15%, median shadowed
+82.35%; flask 85.0% offenders, 419 shadowed (418: one tie now goes to the smaller id); bytes and fzf as in
+the final run. Mutation: the same 2018 mutants in 103.2 min (v0.2.0 141.2, final 69.2), of which 50.7 min
+are the three repos not re-timed with v0.2.0's extra confirmation runs (their final-run walls: 25.7 min).

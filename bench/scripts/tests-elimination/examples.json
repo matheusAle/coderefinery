@@ -253,24 +253,26 @@
    "vs_final": "same"
   },
   {
-   "short": "7fc908ae",
-   "test": "tests/test_bytes.rs::test_bytes_into_vec_promotable_even (copy: tests/test_bytes_vec_alloc.rs::test_bytes_into_vec)",
+   "short": "e471fd12",
+   "test": "tests/test_bytes_vec_alloc.rs::test_bytes_into_vec (copy of: tests/test_bytes.rs::test_bytes_into_vec_promotable_even)",
    "finding": "shadowed",
    "verdict": "false-positive",
    "vs_2026_11_07": "changed: on 11-07 the test_bytes.rs copy was the shadowed one; the greedy cover now keeps it and shadows this one",
    "note": "Deliberate copy: tests/test_bytes_vec_alloc.rs::test_bytes_into_vec runs test_bytes.rs's test_bytes_into_vec_promotable_even body under another #[global_allocator]; the kill matrix cannot tell the allocators apart, so the greedy cover shadows one copy (which one flips between runs).",
    "vs_2026_11_09": "same",
-   "vs_final": "moved: the greedy cover's tie between the two copies broke the other way; the test_bytes.rs copy (test_bytes_into_vec_promotable_even) is now shadowed by the test_bytes_vec_alloc.rs one (final: the reverse, finding e471fd12)"
+   "vs_final": "moved: the greedy cover's tie between the two copies broke the other way; the test_bytes.rs copy (test_bytes_into_vec_promotable_even) is now shadowed by the test_bytes_vec_alloc.rs one (final: the reverse, finding e471fd12)",
+   "vs_v0_2_0": "moved back: close durations no longer decide the tie (the id does), so the test_bytes_vec_alloc.rs copy is shadowed by the test_bytes.rs one in every run, as in the final run (v0.2.0: the reverse, finding 7fc908ae)"
   },
   {
-   "short": "0226b83c",
-   "test": "tests/test_buf.rs::box_bytes::get_u8",
+   "short": "ca1bfd17",
+   "test": "tests/test_buf.rs::bytes::get_u8",
    "finding": "shadowed",
    "verdict": "plausible",
    "vs_2026_11_07": "same class",
-   "note": "Macro-generated per-type Buf tests shadow each other (here by cursor::get_u8): the sampled buf_impl.rs code is shared, the Buf impls differ.",
+   "note": "Macro-generated per-type Buf tests shadow each other (here by box_bytes::get_u8, the smallest id of the tie): the sampled buf_impl.rs code is shared, the Buf impls differ.",
    "vs_2026_11_09": "same",
-   "vs_final": "same"
+   "vs_final": "same",
+   "vs_v0_2_0": "moved: the tie between the per-type get_u8 tests goes to the smallest id now (box_bytes::get_u8), not the shortest run; box_bytes::get_u8 shadows the others (v0.2.0: 0226b83c, box_bytes::get_u8 shadowed by cursor::get_u8); same class, same verdict"
   },
   {
    "short": "01b5abf8",

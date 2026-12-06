@@ -1,18 +1,19 @@
 {
- "_headline_note": "Per-repo figures are the reliable ones: pooled percentages are dominated by bytes (1003 in-scope tests), whose 733 zero-kill cases come from a sparse sample (29 buf_impl.rs mutants against 876 macro-generated Buf tests). ts-pattern's 208 type-only tests are left out of the math. ripgrep is measured as a workspace (1208 tests); its in-scope figures are the 272 unit tests in glob.rs, scoped by test id, and every ripgrep step ran with nextest's NEXTEST_TEST_THREADS=1 (the ignore crate's test temp-dir helper races under nextest's process-per-test). v0.2.0 confirms every kill (a credited killer must pass on unmutated code): kill matrices are those of the final run except flask (2 kills by CLI tests the confirmation calls worker-unstable), and the mutation walls are about twice the final run's.",
+ "_headline_note": "Per-repo figures are the reliable ones: pooled percentages are dominated by bytes (1003 in-scope tests), whose 733 zero-kill cases come from a sparse sample (29 buf_impl.rs mutants against 876 macro-generated Buf tests). ts-pattern's 208 type-only tests are left out of the math. ripgrep is measured as a workspace (1208 tests); its in-scope figures are the 272 unit tests in glob.rs, scoped by test id, and every ripgrep step ran with nextest's NEXTEST_TEST_THREADS=1 (the ignore crate's test temp-dir helper races under nextest's process-per-test). flask, bytes and fzf were re-timed with the release fixes (2026-12-06): kill matrices are the final run's in every repo, and their mutation walls are within 5-6% of the final run's (fzf +29%, not the kill confirmation); commons-cli, ts-pattern and ripgrep keep the v0.2.0 run's figures (767daac), whose walls carry v0.2.0's extra confirmation runs.",
  "flask": {
   "runner": "pytest + pytest-cov",
-  "status": "complete: whole src/flask mutated (same sample as 2026-11-07, 2026-11-09 and 2026-11-09 (final))",
+  "status": "complete: whole src/flask mutated (same sample as 2026-11-07, 2026-11-09 and 2026-11-09 (final)); re-timed on 2026-12-06 with the release fixes (fix/release-v0.2.0), overhead pairs from the v0.2.0 run",
   "caveats": [
-   "Kill matrix: 303 mutants, 229 killed, 74 survived, 47 uncovered (final: 231 / 72). The new kill confirmation (confirmKills, since the final run) runs every credited killer on unmutated code in each worker: tests/test_cli.py::test_help_echo_loading_error and test_no_command_echo_loading_error fail there, so they are 'worker-unstable', credited with no kill and left out (492 judged rows of 494), and the 2 mutants only they killed now survive.",
-   "Mutation 12.6 min at load 3.0 (final: 6.2 min at 3.6): the kill confirmation re-runs each kill with its killers, which about doubles the wall on every repo of this run (docs/benchmarks.md, v0.2.0 entry: a back-to-back A/B with the final binary).",
-   "Re-tested 6 -> 4, only-guard 3422 -> 3415: the two CLI tests left out take their rows with them.",
-   "Footprint overhead +68.5% (final +32.8%): plain measure got 2.8x faster (9.0 s -> 3.2 s with the measure call), the per-test run 2.2 s slower than plain (final: 2.8 s)."
+   "Kill matrix: 303 mutants, 231 killed, 72 survived, 47 uncovered, the final run's (v0.2.0: 229 / 74). The two CLI tests v0.2.0 left out as worker-unstable (test_help_echo_loading_error, test_no_command_echo_loading_error) are back with their kills: the workers' PYTHONPATH held src/flask/sansio (a namespace subpackage taken for an import root), whose app.py flask's CLI imported as 'app' (fixed).",
+   "Mutation 6.5 min at load 3.8 (v0.2.0: 12.6 min, final: 6.2 min). An A/B with this binary, mutants.confirm-kills off then on, back to back: 380.5 s / 1004 s CPU vs 390.2 s / 1029 s CPU (+2.5%). Most of v0.2.0's doubling was confirmTimeouts running flask's two hanging mutants a second time with the same 300 s timeout (fixed).",
+   "Shadowed 418 -> 419: one tie between equivalent tests now goes to the smaller id (close durations no longer decide).",
+   "Footprint overhead from the v0.2.0 run's pairs (+68.5%): plain measure got 2.8x faster (9.0 s -> 3.2 s with the measure call), the per-test run 2.2 s slower than plain (final: 2.8 s)."
   ],
   "false_positive_classes": [
    "app-context teardown run by every test (_CollectErrors.__exit__): a keep-lower level and same-path pairs sharing only setup plus teardown",
    "zero-kill tests whose checked path has no mutation site"
-  ]
+  ],
+  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0"
  },
  "commons-cli": {
   "runner": "Maven Surefire + JUnit 5 + JaCoCo (the project's own prepare-agent reused)",
@@ -32,26 +33,27 @@
  },
  "fzf": {
   "runner": "go test -json (per-test footprints through go test -exec)",
-  "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go (same sample as all earlier runs)",
+  "status": "sampled: src/algo/algo.go, pattern.go, tokenizer.go, merger.go, history.go, cache.go (same sample as all earlier runs); re-timed on 2026-12-06 with the release fixes (fix/release-v0.2.0), overhead pairs from the v0.2.0 run",
   "caveats": [
    "Kill matrix identical to 2026-11-09 and the final run (1096 mutants: 835 killed, 261 survived, 245 uncovered; 5 zero-kill, 9 shadowed of 48 in scope).",
-   "Mutation 59.6 min at load ~8 (final: 28.1 min at 7.7): the kill confirmation's extra runs, each a Go test build under the mirrors engine. A first attempt hit the lane's 45-minute time box and stored no mutants (lane.sh's default box is now 120 min).",
+   "Mutation 36.2 min at load ~5.5 (v0.2.0: 59.6 min; final: 28.1 min). The kill confirmation is not the remaining gap: an A/B on tokenizer.go + merger.go + history.go (169 sites run), confirm-kills off then on, took 230.8 s vs 212.3 s (within noise). The +29% against the final run is not explained (load ~12 during the step against ~8 then).",
    "Impact: ran 1 of 286 tests, carried 285 (final: 'carried 293', the Go parent rows; fixed).",
    "Engine comparison (docs/benchmarks.md, v0.2.0 entry): on the design doc's sample A (412 sites) schemata took 114 s against mirrors' 609 s; every outcome difference is in merger.go, whose tests use unseeded math/rand."
   ],
   "false_positive_classes": [
    "zero-kill tests of unsampled files sharing a package with sampled ones (TestIndexByteTwo/*, TestNormalizedKeysAreFlagged)",
    "fuzz targets judged by their seed corpus only"
-  ]
+  ],
+  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0"
  },
  "bytes": {
   "runner": "cargo nextest under cargo llvm-cov (a profile per test through a generated target runner)",
-  "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (same sample as all earlier runs); figures from the rerun (the first run ran at load 5-57)",
+  "status": "sampled: src/buf/buf_impl.rs + src/bytes.rs (same sample as all earlier runs); re-timed on 2026-12-06 with the release fixes (fix/release-v0.2.0), overhead pairs from the v0.2.0 rerun",
   "caveats": [
    "Kill matrix identical to every earlier run (107 mutants: 89 killed, 18 survived, 16 uncovered). 671 of the 733 zero-kill cases are tests/test_buf.rs macro-generated cases against the 29 buf_impl.rs mutants: the sparse sample, not useless tests.",
-   "The new kill confirmation flagged 5 tests 'flaky' and left them out (1052 judged rows of 1057; in scope 1003 of 1007): chain_u8_slice/cursor/vec_deque::copy_to_bytes, freeze_after_advance, take_chunks_vectored. The first run of this release flagged a different 5 (freeze_after_advance, owned_buf_slicing, test_bytes_capacity_len, test_bytesmut_from_bytes_bytes_mut_vec, take_copy_to_bytes). All 7 distinct tests are deterministic and pass 20 of 20 nextest runs alone: suspected false flaky flags (docs/benchmarks.md, v0.2.0 entry). No kill moved: each of those mutants has other killers.",
-   "Mutation 18.3 min from load 9.1 (first run of this release: 26.5 min at load 5-57; final: 9.2 min).",
-   "Impact: 12 of 1057 tests, 2 mutants run, 105 carried; 34.2 s, 3.1% of the full run.",
+   "No test left out (v0.2.0 flagged 5 per run as flaky, a different set each time: chain_u8_slice/cursor/vec_deque::copy_to_bytes, freeze_after_advance, take_chunks_vectored, owned_buf_slicing, test_bytes_capacity_len, test_bytesmut_from_bytes_bytes_mut_vec, take_copy_to_bytes). They were killers of src/bytes.rs:998's pointer-tag mutants (KIND_VEC on an odd pointer in unsafe code), undefined behaviour that crashes a random subset of their 25 killers (SIGSEGV, SIGABRT, SIGTRAP): a re-run of the kill called whichever passed that time flaky. Now a kill that does not happen twice costs that kill only, and only a test failing on unmutated code is flaky (fixed).",
+   "Mutation 9.8 min from load 8.1 (v0.2.0: 18.3 min; final: 9.2 min); load during the step ~32 (its own nextest runs).",
+   "Impact: 12 of 1057 tests, 2 mutants run, 105 carried; 33.5 s, 5.7% of the 588.7 s full run (the share rose because the full run got cheaper).",
    "No Cargo.lock upstream: dependencies were resolved again on 2026-12-05 (cargo fetch), so they are not the final run's versions."
   ],
   "false_positive_classes": [
@@ -59,7 +61,7 @@
    "zero-kill #[should_panic] tests whose check is an assert! (never mutated) or out of sample",
    "same-assertion groups whose fingerprint erases literals (assert_eq!(x.capacity(), N) with different N)"
   ],
-  "run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
+  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
  },
  "ts-pattern": {
   "runner": "Jest 30 + ts-jest + jest-junit",
@@ -75,7 +77,8 @@
    "type tests through the TypeScript compiler API (runtime expect on compiler output) counted as zero-kill",
    "zero-kill tests whose path has no mutation operator that changes their outcome"
   ],
-  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0-rerun"
+  "pairs_run_dir": ".local/bench-tests/runs-v0.2.0-rerun",
+  "run_dir": ".local/bench-tests/runs-v0.2.0"
  },
  "ripgrep": {
   "runner": "cargo nextest under cargo llvm-cov (root workspace: crates/ and the rg package), NEXTEST_TEST_THREADS=1 for every step",
@@ -102,7 +105,8 @@
   ],
   "false_positive_classes": [
    "zero-kill tests of an outcome no mutation operator changes (which error kind a parse returns)"
-  ]
+  ],
+  "run_dir": ".local/bench-tests/runs-v0.2.0"
  },
  "_engine": {
   "fzf": "sample A of docs/design-mutants-engine.md §12 (src/util/chars.go, src/tokenizer.go, src/merger.go, src/history.go: 412 sites, 291 covered and run), the repo's call (go test ./...), --min-timeout 300 --max-workers 3, layers stored first (measure --per-test), then one timed mutants run per engine from a copy of that store",
