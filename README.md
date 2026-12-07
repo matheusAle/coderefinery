@@ -185,6 +185,8 @@ react.props=null`). Defaults: `thresholds.crap` 10 (a function offends at ≥),
 `jsx.min-elements`/`min-nodes` 4/40, `react.<metric>` (below),
 `refine.own-coverage`/`own-score`/`same-path` 0.8/0.8/0.9,
 `mutants.attribution` `"complete"` (or `"own-project-first"`),
+`mutants.engine` `"mirrors"` (or `"schemata"`), `mutants.confirm-kills` true,
+`mutants.canary-repeats` 1,
 `gates.findings.new`/`worsened`/`newly-judged` `"fail"`/`"warn"`/`"warn"`,
 `gates.require` `[]` (e.g. `["coverage","mutants"]` turns "not judged" into
 exit 4), metric gates off ([Gates](#gates)). Every key:
@@ -274,7 +276,18 @@ longer timeout. `changed` keeps the outcomes of functions unchanged since the
 suite's last mutants run (a kill is kept only while its killer test still
 exists); `all` re-runs every site. `--lines N,...` and paths limit the sites,
 `--include-uncovered` also runs sites no test covers, `--max-workers`,
-`--timeout-factor` and `--min-timeout` tune the runs. Files that import
+`--timeout-factor` and `--min-timeout` tune the runs. Before the mutants the
+suite runs once more on unmutated code (`mutants.canary-repeats`, default 1)
+to catch tests that fail at random.
+
+For Go and Rust, `mutants.engine: "schemata"` (opt-in; also
+`projects.<dir>.mutants.engine`) replaces the copies: one build holds every
+mutant behind a switch, and each run turns one on. The verdicts match (except tests that
+are random themselves); in the benchmark fzf took 114 s against 609 s and
+ripgrep 394 s against 568 s, with 17 cargo builds against 122. It covers `go test`, `cargo test` and `cargo nextest` calls without
+coverage flags; other runners, calls with coverage flags and sites a switch
+cannot hold use the copies. Keep the default `mirrors` for a project whose
+tests write into the tree. Files that import
 `react` also get the React operators ([below](#react-mutation-operators)).
 Tools that watch the tree (tsc, eslint, IDE indexers) should exclude
 `.coderefinery/`.
@@ -740,15 +753,18 @@ newest:
 ```
 history: 1 snapshot, newest first
 
-When              Commit        Branch  Score%  Survived  Tests  Suite s  Layers
-2026-11-15 17:36  6bfa39f41a26  main      47.7         6     10     4.73  coverage,footprints,mutants,results
+When              Commit        Branch  Mutation score%  Survived  Tests  Suite s  Layers
+2026-12-07 00:38  df8a6fcd6cd7  main               24.5        18      5     0.99  coverage,footprints,mutants,results
 ```
 
 `--suite apps/web/dom` (project dir, slash, suite name; a root project's suite
 is just its name) prints one suite's own numbers; `--metric NAME` one value per
-snapshot with its change: a total the lines recorded (`score`, `survived`,
-`tests`, `suite_s`, ...), or with `--suite` one of the suite's numbers
-(`coverage`, `crap_over`, `dup_pairs`, ...); an unknown name exits 1 listing
+snapshot with its change: a total the lines recorded (`mutation_score`, `survived`,
+`tests`, `suite_s`, `crap_over`, `dup_pairs`, ...), or with `--suite` one of the suite's numbers
+(`coverage`, `kill_rate`, ...). `mutation_score` is killed ÷ all sites
+(uncovered included); `kill_rate` is killed ÷ (killed + survived), the number
+the `gates.mutation.*` rules judge. `--metric score` still reads as
+`mutation_score`; an unknown name exits 1 listing
 the recorded ones; `--since YYYY-MM-DD` and `--limit N`
 (default 20) narrow; `--json` gives the rows and the lines. Schema 1 lines,
 written by every measure, assay and refine before, stay readable (totals

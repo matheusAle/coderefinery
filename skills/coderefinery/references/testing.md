@@ -139,6 +139,17 @@ reads them as one repository:
   suite, so killed and survived equal a full-suite run (config
   `mutants.confirm-survivors: false` skips that re-run: faster, but a kill
   only a test outside the footprint makes is missed).
+- Engine (config `mutants.engine`, also `projects.<dir>.mutants.engine`):
+  `mirrors` (default) runs each mutant in a copy of the repository.
+  `schemata` (Go and Rust only) builds once with every mutant behind a
+  switch and turns one on per run, with no copy: a Go call builds one test
+  binary per package with `-overlay`; a Rust call compiles from a sparse copy
+  of the mutated files in the system temp. Mutants that cannot sit behind a
+  switch (constants in declarations, patterns, macro arguments, a switch the
+  compiler rejects) run alone the old way. Calls with coverage flags stay on
+  mirrors, and measure's note says why. The run note counts switched and
+  fallback sites. Verdicts match mirrors' except for tests that are random
+  themselves.
 - Flaky tests are not credited (`mutants.confirm-kills`, on by default): the
   suite runs once more on unmutated code beside the canary
   (`mutants.canary-repeats`, default 1) and the credited killers run on

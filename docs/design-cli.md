@@ -194,7 +194,7 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
   Without `--gate`, it is how main's parallel jobs build one baseline store. With no input stores it judges
   `--into` as it is. It writes no history and lists the test files no merged suite ran.
 - `history`: one row per snapshot, newest first: commit, date, functions ≥ CRAP, dup pairs, mutation
-  score, survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines;
+  score (`mutation_score`: killed ÷ all sites), kill rate (`kill_rate`: killed ÷ (killed + survived)), survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines;
   `--suite PROJECT/SUITE` prints one suite's own metrics (history schema 2, §4.1; a root project's suite is
   just its name).
 - `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key, its
@@ -258,7 +258,7 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | key | default | meaning |
 |---|---|---|
 | `gates.coverage.no-drop` / `.tolerance` / `.min` / `.changed-lines` | off / `0` / off / off | line coverage %: not below the baseline by more than `tolerance` points; at least `min`; at least `changed-lines` % of the executable lines the change adds or edits |
-| `gates.mutation.no-drop` / `.tolerance` / `.min` / `.changed-lines` | off / `0` / off / off | mutation score %, same rules; `changed-lines` = score of mutants on added or edited lines |
+| `gates.mutation.no-drop` / `.tolerance` / `.min` / `.changed-lines` | off / `0` / off / off | kill rate % (killed ÷ (killed + survived); the gate row is `kill-rate`), same rules; `changed-lines` = the kill rate of mutants on added or edited lines |
 | `gates.crap.no-drop` / `.tolerance` / `.max` | off / `0` / off | count of functions at or over `thresholds.crap` |
 | `gates.duplication.no-drop` / `.tolerance` / `.max` | off / `0` / off | count of duplicate pairs at or over `thresholds.dry` |
 | `gates.findings.new` / `.worsened` / `.newly-judged` | `"fail"` / `"warn"` / `"warn"` | the finding ratchet (§4.4 step 5); a first-judged finding fails only on a changed line |
