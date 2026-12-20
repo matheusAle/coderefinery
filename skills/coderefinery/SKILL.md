@@ -151,10 +151,28 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * `references/react.md`: before acting on assay's `React` or `Duplicate JSX` sections, `Runtime renders` (`measure --renders`), or React operators in refine's gaps (`drop render`, `noop onClick`, `drop dep`, ...).
 * `references/gates.md`: before acting on a gates block (`measure --gate`, `store merge --gate`), when one exits 3 or 4, when an item is deferred, when you set `gates.*`, and when you set up CI.
 * `references/install.md`: the launcher exits 127, the version is not the expected one, or a command finds no files.
+* `references/errors.md`: a message you don't understand. One row per error and note the CLI prints, by command: what it means, its exit code, what to do.
+
+## The loop
+
+The loop tells you what to fix. It gives no verdict: the gate is the verdict.
+
+Local loop, run many times while you work (expect many runs):
+
+1. Run each suite your change touches with its call, plus `--base HEAD~1 --affected --per-test --mutants`: `coderefinery measure --project packages/core --suite unit --base HEAD~1 --affected --per-test --mutants -- npx vitest run`. It runs only the tests the change since `HEAD~1` can affect and mutates only the functions it changed. With no stored snapshot of `HEAD~1` or an ancestor the suite runs whole (`affected: no snapshot of <commit> or of an ancestor in the store: the suite runs whole`): still right, only slower.
+2. Exit 2, or a layer shown as `results:failed`, `coverage:error`, ...: fix that first (see Measure). Nothing else is judged from a failed layer.
+3. `coderefinery refine --only gaps`.
+4. Fix the gaps your change made (see Refine), one at a time. Go back to 1.
+
+The verdict, once, before you open or update a pull request:
+
+5. The base needs a baseline in the store: on the base commit, each suite's call (without `--base`), then `coderefinery assay` and `coderefinery refine`. A base never assayed or refined is judged leniently (`the baseline snapshot was never assayed; head findings first-judged: ...`).
+6. Back on the branch, each suite's call with `--base origin/<target> --affected --gate`: `coderefinery measure --project packages/core --suite unit --per-test --mutants --base origin/main --affected --gate -- npx vitest run`. With several suites, then `coderefinery store merge --into .coderefinery/coderefinery.db --base origin/main --gate`.
+7. Exit 0 from every call and the merge means done. 3: fix the `New` rows, then back to the loop. 2: tests or the build failed. 4: a required layer is missing; never read it as a pass (see Gates).
 
 ## Measure
 
-* Every call measures one suite of one project: `coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e] [--per-test] [--mutants] -- <command>`. Run it from the repository root, one call per suite. `--project` is the project dir, relative to the root (default `.`): its name, and the dir the command runs from. `--suite` is the suite's name (`[a-z0-9][a-z0-9_.-]*`). The test command after `--` is required; it is never stored (the run key holds its sha256). A call without `--suite` or a command exits 1: `coderefinery: measure needs --suite NAME and the test command after --`.
+* Every call measures one suite of one project: `coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e] [--per-test] [--mutants] -- <command>`. Run it from the repository root, one call per suite. `--project` is the project dir, relative to the root (default `.`): its name, and the dir the command runs from. `--suite` is the suite's name (`[a-z0-9][a-z0-9_.-]*`). The test command after `--` is required; it is never stored (the run key holds its sha256). A call without `--suite` or a command exits 1: `coderefinery: measure needs --suite NAME and the test command after --, e.g. coderefinery measure --suite unit -- npx vitest run (see the skill's Measure section)`.
 * A single-project repository needs one call per suite too: `coderefinery measure --suite unit --per-test --mutants -- npx vitest run`.
 * measure recognises the runner in the command, also behind `npx`, `pnpm exec`, `yarn`, `bunx`, `uv run`, `poetry run`, `python -m` and leading `K=V` assignments: vitest, jest, mocha, node --test, pytest, go test, mvn and `./mvnw`, gradle and `./gradlew`, cargo test, cargo nextest, kaocha. It keeps your arguments and adds what it needs: the JUnit reporter, coverage of every source file of the repository the suite executes (so a package's dependents' tests count for it), the per-test hook, and test selection for mutants and `--affected`. The language reference says what it adds per runner. `--plan` prints the recognised runner and the full command, and runs nothing.
 * An unrecognised command (`npm test`, `make test`, a script) runs as given, without a shell, and gets the env contract: it must write JUnit XML or `go test -json` to `$CODEREFINERY_RESULTS` and may write `coverage.json` (coverage.py), `coverage.out` (a Go coverprofile) or `lcov.info` to `$CODEREFINERY_COVERAGE_DIR`. Use `sh -c '...'` when the command must expand those variables. It gets no per-test footprints (`--per-test` stores level 0 data with a note), `--affected` runs it whole, and each mutant runs it whole. Prefer passing the runner itself (`npx vitest run`, not `npm test`).
@@ -170,7 +188,7 @@ Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Co
 * A call whose command and inputs (the project's files, the files its last run covered, lockfiles, toolchain versions) are unchanged reuses its stored run: Action `reused`. `--fresh` runs it again.
 * A layer that failed is listed as `results:failed` or `coverage:error`, and a note says why. Fix these first: assay and refine cannot judge what was not measured.
 * Exit 2 means a test failed, the build failed, the runner wrote no results, or a tool is missing: the note names what to install. Fix the tests, or install what the line names; coderefinery never installs anything.
-* `--per-test` records what each test executes (its footprint). `--mutants` alone means `--mutants=changed`: only functions changed since the last mutants run are mutated, the other outcomes are carried. `--mutants=all` re-runs every site, `--lines <n,...>` limits the lines, `--include-uncovered` also runs sites no test covers, and paths after the flags limit the mutated files. A mutant runs the call's own command, narrowed to the tests that execute its line when the suite has footprints; a survivor is confirmed with the whole suite: the same verdicts, faster.
+* `--per-test` records what each test executes (its footprint). `--mutants` alone means `--mutants=changed`: only functions changed since the last mutants run are mutated. In the others a kill is carried while its killing tests still exist; a survivor is carried only with per-test footprints and when no test that runs its line changed, otherwise it runs again. `--mutants=all` re-runs every site, `--lines <n,...>` limits the lines, `--include-uncovered` also runs sites no test covers, and paths after the flags limit the mutated files. A mutant runs the call's own command, narrowed to the tests that execute its line when the suite has footprints; a survivor is confirmed with the whole suite: the same verdicts, faster.
 * Mutants run in copies of the repository under `.coderefinery/work/workers/` (dependency directories such as `node_modules` and `.venv` are linked, workspace links point at the copy), removed when measure ends. Tools that watch the tree (tsc, eslint, IDE indexers) should exclude `.coderefinery/`.
 * For Go and Rust, set `mutants.engine` to `schemata` (config, or `--set mutants.engine=schemata`; per project: `projects.<dir>.mutants.engine`) to skip the copies: one build holds every mutant behind a switch, and each run turns one on. The verdicts match (except tests that are random themselves); in the benchmark it ran 1.4× (ripgrep) to 5× (fzf) faster with far fewer builds. It covers `go test`, `cargo test` and `cargo nextest` calls without coverage flags; other runners, and sites a switch cannot hold, use the copies. Keep `mirrors` (the default) for a project whose tests write into the tree.
 * If kills turn into `<timeout>` only on a loaded machine, add `--min-timeout <seconds>` (for example 300). The timeout is `max(--min-timeout, --timeout-factor × the unmutated run)`, defaults 2 s and 10.
@@ -230,6 +248,23 @@ Nothing discovers suites: measure runs exactly the calls you give it. Before the
 * `--group` gives one row per parametrized test instead of one per case.
 * Exit 0: no gate finding. Exit 3: a survivor, a test that kills nothing or is shadowed, or a duplicated test pair. Exit 4: a section named with `--only` was not judged (`refine --only kills` before any call with `--mutants`).
 
+## Prove a test catches a break
+
+A test can be too weak and still pass. Break the code it targets on purpose: the test must fail. After you write or change a test:
+
+1. Mutate exactly the lines it targets: `coderefinery measure [--project DIR] --suite S --per-test --mutants=all --lines <n,...> [<file>] -- <command>`. `<file>` (relative to the root) keeps the same line numbers of other files out: `coderefinery measure --project packages/core --suite unit --per-test --mutants=all --lines 23,24 packages/core/src/index.js -- npx vitest run`. Use `=all`: plain `--mutants` carries the earlier kills of a function whose code did not change, so the new test is never credited with them.
+2. `coderefinery refine --only gaps,kills`.
+3. Read it:
+
+| you see | it means | do |
+|---|---|---|
+| no `survived:` row on those lines, and the test's Kills equals measure's `<n> killed` | this test fails on every break there | done |
+| a `survived:` row on those lines | the test is too weak | Strengthen the assertion: the exact value, the boundary, the other arm. Run 1 again. |
+| a survivor no honest test can kill (`if (rate <= 0) return total;` before `total - total * rate`: `<=` → `<` changes nothing) | an equivalent mutant, or dead code | Remove the code. Or, only when the user agrees, `decide accept <id> --why "..."` (see Decisions). |
+| the test's row says `(no kills)` | it notices no break on those lines | Rewrite it to assert the behaviour it claims to test. |
+
+4. `--mutants=all --lines` narrows the suite's stored mutants to those lines, so refine's Kills now undercounts every other test. Run the suite's full call (`--per-test --mutants`) again before you judge the whole suite.
+
 ## Gates
 
 * Before you open or update a pull request, judge the change against its base: run each suite's call with `--base <ref> --affected --gate` (base: the branch the pull request targets, e.g. `origin/main`). `--affected` runs only the tests whose stored footprints touch the change, plus new and changed tests, and carries the others; with `--mutants`, only changed functions are mutated. A call fails only on what this change made worse: old debt never blocks, and every fix becomes the floor.
@@ -250,6 +285,19 @@ Nothing discovers suites: measure runs exactly the calls you give it. Before the
 * Exit codes of `--gate`: 0 pass (worsened, newly judged and deferred items are listed); 2 a test or the build failed (2 wins); 3 a gate failed; 4 a layer `gates.require` lists was not measured (3 wins over 4). Never read 4 as a pass: add the layer to the calls and run again.
 * With no baseline snapshot in the store (a fresh clone, an evicted CI cache) the suite runs whole, `no-drop` gates compare with the newest committed history line of the base branch (`baseline: history (store cache missing)`), and every finding is judged for the first time: only those on lines the change wrote fail.
 * Renamed files and moved functions keep their findings: a rename is never new + fixed. Metric gates (`no-drop`, `min`, `max`, `changed-lines`) are off until `gates.*` sets them. `references/gates.md` has the config, `store merge`, the no-cache rules and a CI workflow.
+
+## Don't game the gates
+
+A gate passes when the code and the tests are right, never by changing what is measured. Never pass a gate by:
+
+* deleting or weakening a test that kills mutants no other test kills (Unique > 0 in Kills);
+* adding a coverage-ignore pragma (`# pragma: no cover`, `/* istanbul ignore ... */`, `/* v8 ignore ... */`, `/* c8 ignore ... */`): on a changed line it is a `coverage-ignore` finding;
+* `decide accept` without the user asking for that finding (see Decisions);
+* widening `paths.exclude`, or declaring `--kind e2e`, to keep code out of CRAP or mutants;
+* lowering thresholds or gates in `.coderefinery/config.json` (`thresholds.*`, `react.*`, `gates.*`), or with `--set` or `--gate KEY=VALUE`;
+* `--set mutants.confirm-kills=false`, `--set mutants.confirm-survivors=false`, `--report-only` or any other switch that makes the numbers look better without changing the code or the tests.
+
+If a finding cannot be fixed honestly, leave it open and tell the user its ID, what it is and why.
 
 ## Decisions
 
