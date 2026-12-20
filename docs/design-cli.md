@@ -34,7 +34,8 @@ coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
                      [--base REF] [--affected] [--gate [KEY=VALUE]] [--record]
                      [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N] [--fresh] [--plan]
                      [--no-coverage] [--include-uncovered] [--lines N,...]
-                     [--max-workers N] [--timeout-factor X] [--min-timeout S] [--keep-raw] [path|filter ...]
+                     [--max-workers N] [--timeout-factor X] [--min-timeout S] [--memory-factor X] [--min-memory-mb N]
+                     [--keep-raw] [path|filter ...]
                      -- <command> [args...]
 coderefinery assay   [--only crap,dry,jsx,react] [--changed | --base REF] [--top N] [--report-only] [path|filter ...]
 coderefinery refine  [--only gaps,kills,footprints,dups,levels] [--group] [--changed | --base REF] [--report-only] [path|filter ...]
@@ -100,8 +101,9 @@ picks no command (design-monorepo §4–§6, §10, §11).
 | `--fresh` | off | ignore reusable runs (input-hash reuse, carried mutants) |
 | `--plan` | off | print the recognised runner, the wrapped argv and the reuse decision; with `--mutants`, the mutation sites per file and function (counts; `--verbose` lists each site, `--json` every site with its byte span; `--lines` applies), before coverage picks which run; run nothing, write no store (old `mutate --scan`) |
 | `--no-coverage` | off | results only (then `--mutants` needs `--include-uncovered`; `--per-test` exits 1) |
-| `--max-workers N` | cores | parallel mutant workers per file |
+| `--max-workers N` | cores | parallel mutant workers per file; fewer when their memory limits do not fit 0.6 × RAM (noted) |
 | `--timeout-factor X` / `--min-timeout S` | 10 / 2 | mutant timeout = max(S, X × baseline) |
+| `--memory-factor X` / `--min-memory-mb N` | `mutants.memory-factor` / `mutants.min-memory-mb` (4 / 1024) | a mutant run's process tree may hold max(N MB, X × the canary's peak), capped by 0.6 × RAM / workers, or the mutant is a `<memory>` kill |
 | `--keep-raw` | off | keep raw tool reports under `.coderefinery/work/raw/` |
 | `--test-command`, `--changed`, `--base-bundle` | – | **removed** (unknown flags, exit 1): `-- <command>` replaces `--test-command`, `--base HEAD --affected` replaces `--changed`, `--store` replaces the bundle |
 
@@ -126,6 +128,20 @@ times out again is a kill by timeout. When that raised timeout is no longer than
 the mutants' runs, as the benchmarks' 300 s), the kills stand as they are: a second run would wait for the same timeout,
 and a hanging mutant cost a whole second timeout round (v0.2.0: +300 s on flask and on bytes). A killers' run the
 timeout cuts short confirms nothing either way.
+A `<memory>` kill is a mutant whose test run's process tree outgrew its memory limit (2026-12-20: mutants that
+turned a loop bound or a size into an unbounded allocation grew five Rust test binaries to 15-40 GB each on a 32 GB
+Mac, and the kernel panicked twice; the timeout fires far too late, and macOS enforces neither `RLIMIT_AS` nor
+`RLIMIT_DATA`). One sampler lists the process table about every 200 ms (one `ps`, or `/proc`, per tick for every
+run) and sums each run's resident memory over its tree (descendants, session and group: what the timeout kills); a
+tree over its limit is killed like a timed-out one. The limit is max(`mutants.min-memory-mb`,
+`mutants.memory-factor` × the canary's peak; a schemata fallback run, which builds, takes the instrumented build's
+peak too), capped by 0.6 × RAM / workers, and the workers are first capped to as many runs of that limit as 0.6 ×
+RAM holds (noted in the run's note). The canary and its repeats may hold 0.6 × RAM: over it the run stops, an error
+run (exit 2), with no mutant run. Before each run starts and on every tick the system's available memory is read
+(Linux `MemAvailable`; macOS free, speculative, purgeable and file-backed pages): under 10% of RAM new runs wait, and
+the largest run is killed and run again alone (never the last run alive), where only its own limit can make it a
+`<memory>` kill (noted). Not confirmed otherwise: memory does not depend on load as time does. Resident memory
+leaves out what the compressor or swap took; the system guard is the backstop.
 A suite whose per-test collector cannot be set up (a missing llvm-tools, Vitest without
 `ast-v8-to-istanbul`) is measured with the plain run instead, with one note; its footprints run is stored as
 an error carrying that reason (`Plan.Missing`), refine prints the reason where it cannot judge, and the call
@@ -251,7 +267,7 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `dry.min-lines` / `min-nodes` | 4 / 20 | `jsx.min-elements` / `min-nodes` | 4 / 40 |
 | `react.<metric>` | design-react §5 (props 7 … nested 0; elements, inline-* off) | `refine.own-coverage` / `own-score` / `same-path` | 0.8 / 0.8 / 0.9 |
 | `mutants.confirm-survivors` / `mutants.confirm-kills` | true / true | `mutants.react` | true |
-| `mutants.canary-repeats` | 1 (0–10: unmutated runs beside the canary; with confirm-kills) | | |
+| `mutants.canary-repeats` | 1 (0–10: unmutated runs beside the canary; with confirm-kills) | `mutants.memory-factor` / `mutants.min-memory-mb` | 4 (≥ 1) / 1024 (≥ 1): a mutant run's process tree may hold max(min-memory-mb, factor × the canary's peak) MB, capped by 0.6 × RAM / workers, else `<memory>` (§2.2) |
 | `react.split` | true (callbacks own CRAP rows) | | |
 | `measure.inputs` | root lock/build files (§3.3) | `impact.ignore` | `["**/*.md","docs/**"]` |
 | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs | `paths.include` / `exclude` | `[]` / crapper's skip list |
@@ -383,7 +399,7 @@ footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, setup_lines BLOB, setu
 target(test_id INT, fv_id INT, line INT /*0 = whole file*/, name TEXT, func_id INT NULL, PRIMARY KEY(test_id, fv_id, line)) WITHOUT ROWID
 mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, start_byte INT, end_byte INT,
        op TEXT, original TEXT, replacement TEXT, label TEXT, outcome TEXT CHECK(outcome IN ('killed','survived','uncovered')),
-       sentinel TEXT, narrowed INT, carried_from INT, nth INT /*schema 4*/, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<build>'
+       sentinel TEXT, narrowed INT, carried_from INT, nth INT /*schema 4*/, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<memory>' /*schema 7*/|'<build>'
 kill(mutant_id INT, test_key TEXT, PRIMARY KEY(mutant_id, test_key)) WITHOUT ROWID
 render(run_id INT, path TEXT, ns TEXT, component TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL, PRIMARY KEY(run_id, path, component))
 finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, severity TEXT, file TEXT, line INT,
@@ -473,9 +489,9 @@ next open. Deleting the DB loses only measured data.
   bug 2). Not inside the worker: a test's temp project would then sit in the user's git repository and under
   `.coderefinery/` (the ratchet's own canary failed that way). Emptied when the worker is made and after a
   killed run, removed with the workers; entries are removed through an `os.Root` on the dir. A run is its
-  own session; on timeout or interruption (SIGINT/SIGTERM cancel measure's context) its whole process tree
-  is stopped, walked by parent pid and killed group by group, since a runner such as nextest gives each test
-  its own process group (bug 1).
+  own session; on timeout, over its memory limit, for the system's memory (§2.2 `<memory>`) or on
+  interruption (SIGINT/SIGTERM cancel measure's context) its whole process tree is stopped, walked by parent
+  pid and killed group by group, since a runner such as nextest gives each test its own process group (bug 1).
 
 ## 4. History, decisions, gates
 

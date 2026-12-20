@@ -8,7 +8,7 @@ refine output, and before you delete or merge a test.
 - Layers and order
 - Suites and kinds
 - measure --per-test (footprints)
-- measure --mutants (workers, canary, sites, narrowing, flaky and timeout kills, attribution)
+- measure --mutants (workers, canary, sites, narrowing, flaky, timeout and memory kills, attribution)
 - refine: sections and not judged
 - Gaps
 - Kills: columns and math
@@ -105,7 +105,7 @@ reads them as one repository:
 - `--per-test` with `--no-coverage` is a usage error (exit 1:
   `--per-test needs coverage: drop --no-coverage`).
 
-## measure --mutants (workers, canary, sites, narrowing, flaky and timeout kills, attribution)
+## measure --mutants (workers, canary, sites, narrowing, flaky, timeout and memory kills, attribution)
 
 - Workers: each mutant runs in a copy of the repository root under
   `.coderefinery/work/workers/<n>/`, with the call's own command run from the
@@ -124,8 +124,9 @@ reads them as one repository:
   fails stops that call's mutants (`canary (...): every test fails in an
   unmutated worker`, exit 2).
 - Attribution is always on: a killed mutant records the tests that failed on
-  it. A kill credited to no test is `<timeout>` (the mutant timed out) or
-  `<build>` (compile or collection error, no report). Many `<build>` kills mean
+  it. A kill credited to no test is `<timeout>` (the mutant timed out),
+  `<memory>` (its tests' processes outgrew their memory limit) or `<build>`
+  (compile or collection error, no report). Many `<build>` kills mean
   mutants that do not compile, not good tests.
 - Sites: the functions of any project that this suite's coverage executes, so
   web's call mutates core's functions its tests run. Paths after the flags
@@ -192,8 +193,22 @@ reads them as one repository:
   tests: add `--min-timeout <seconds>` (for example 300). Raise
   `--timeout-factor` when a slow suite times out on mutants that should
   survive.
-- Exit 2: the suite's tests fail before mutation, its canary could not run, or
-  a tool is missing. Fix the tests first.
+- Memory: every test run's process tree (the runner and every process it
+  starts) is watched about every 200 ms. A mutant whose tree outgrows
+  `max(--min-memory-mb, --memory-factor × the canary's peak)`, defaults
+  1024 MB and 4 (config `mutants.min-memory-mb`, `mutants.memory-factor`),
+  capped by 0.6 × RAM / workers, is killed as `<memory>`: it changed what the
+  tests allocate (a loop bound or a size turned unbounded). Workers are cut to
+  as many runs of that limit as 0.6 × RAM holds (`memory: <n> worker(s), not
+  <m>: ...` in the run's note). When the machine's available memory falls
+  under 10% of RAM, new runs wait and the largest run is killed and run again
+  alone; only its own limit can make it `<memory>` then (`memory: available
+  memory fell under 10% of RAM: ...`). Raise `--memory-factor` or
+  `--min-memory-mb` when a suite whose mutants legitimately use more memory
+  than its canary gets `<memory>` kills; close other programs, or lower
+  `--max-workers`, when runs keep waiting.
+- Exit 2: the suite's tests fail before mutation, its canary could not run, its
+  canary alone outgrew 0.6 × RAM, or a tool is missing. Fix the tests first.
 
 ## refine: sections and not judged
 
@@ -337,8 +352,8 @@ ID        Function                                   Levels                     
   them; then measure again.
 - Flaky tests (`measure --repeat <n>`, a status that changes between runs) show
   `(flaky; left out)` and are left out of the math.
-- `refine: unattributed kills: N <timeout>, M <build>`: kills credited to no
-  test; not offenders.
+- `refine: unattributed kills: N <timeout>, M <build>` (`, K <memory>` when
+  there are any): kills credited to no test; not offenders.
 - `refine: stale test id <id> (it kills a mutant but is not in the results): dropped`:
   re-run `measure --mutants=all` on its files.
 

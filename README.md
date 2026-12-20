@@ -267,8 +267,8 @@ repository under `.coderefinery/work/workers/` (sources and tests copied,
 dependency dirs linked, workspace links pointed at the copy; removed when
 measure ends), after a canary run of the unmutated copy whose failing tests
 are reported and never credited with a kill. A mutant runs the call's own
-command; every kill is credited to the tests that failed (`<timeout>` and
-`<build>` when none did). With `--per-test` each mutant runs only the tests
+command; every kill is credited to the tests that failed (`<timeout>`,
+`<memory>` and `<build>` when none did). With `--per-test` each mutant runs only the tests
 that execute it, and survivors are confirmed with the whole suite, so the
 outcomes equal a full-suite run. A test that fails at random is credited with
 no kill (`mutants.confirm-kills`), and a `<timeout>` kill is confirmed with a
@@ -278,7 +278,13 @@ exists); `all` re-runs every site. `--lines N,...` and paths limit the sites,
 `--include-uncovered` also runs sites no test covers, `--max-workers`,
 `--timeout-factor` and `--min-timeout` tune the runs. Before the mutants the
 suite runs once more on unmutated code (`mutants.canary-repeats`, default 1)
-to catch tests that fail at random.
+to catch tests that fail at random. Every test run's memory is watched: a
+mutant whose process tree outgrows max(`mutants.min-memory-mb` 1024,
+`mutants.memory-factor` 4 × the canary's peak), capped by 0.6 × RAM / workers,
+is killed as `<memory>` (`--memory-factor`, `--min-memory-mb`); the workers
+are cut to what 0.6 × RAM holds, and when the system's available memory falls
+under 10% of RAM new runs wait and the largest is killed and run again alone.
+A canary over 0.6 × RAM stops the call (exit 2).
 
 For Go and Rust, `mutants.engine: "schemata"` (opt-in; also
 `projects.<dir>.mutants.engine`) replaces the copies: one build holds every

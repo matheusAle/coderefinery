@@ -44,8 +44,9 @@ Exit codes are in SKILL.md (Quality Gates). Launcher messages (exit 127) and
 | `--verbose and --quiet exclude each other` | 1 | Both given. | Keep one. |
 | `--store needs a path` | 1 | `--store ""`. | Name the store file, or drop the flag. |
 | `--root <path> is not a directory` | 1 | The root does not exist. | Run from the repository root, or fix `--root`. |
-| `--<flag> needs an integer ≥ <n>, got "<v>"` | 1 | `--repeat`, `--max-workers` (≥ 1), `--top`, `--limit` (≥ 0). | Give a whole number in range. |
+| `--<flag> needs an integer ≥ <n>, got "<v>"` | 1 | `--repeat`, `--max-workers`, `--min-memory-mb` (≥ 1), `--top`, `--limit` (≥ 0). | Give a whole number in range. |
 | `--<flag> needs a positive number, got "<v>"` | 1 | `--timeout-factor`, `--min-timeout`. | Give a number > 0. |
+| `--memory-factor needs a number ≥ 1, got "<v>"` | 1 | | Give a factor ≥ 1. |
 | `.coderefinery/coderefinery.db is not git-ignored; add to .gitignore:` and a block | unchanged | A warning: the store would be committed. | Add the block it prints to `.gitignore` (SKILL.md, Quality Gates). |
 | `store built by a newer coderefinery (schema <n>, this build reads <m>)` | 1 | An older binary opened a newer store. | Run the newer coderefinery (`install.md`), or point `--store` at another file. |
 | `the store was unreadable, moved to <path> and rebuilt` | unchanged | The store file was corrupt; measure started a new one. | Re-run every suite's call: the old runs are gone. |
@@ -66,7 +67,8 @@ From `.coderefinery/config.json`, `--config FILE`, `--set KEY=VALUE` or
 | `<file>: cannot read: <why>` | 1 | `--config` names a file that cannot be read. | Fix the path. Without `--config` an absent file means defaults. |
 | `config: thresholds.crap must be > 0, got <v>` | 1 | | Keep the default 10 unless the project agreed on another. |
 | `config: <key> must be in (0, 1], got <v>` | 1 | `thresholds.dry`, `thresholds.jsx`, `refine.own-coverage`, `refine.own-score`, `refine.same-path`. | A fraction, not a percent. |
-| `config: <key> must be ≥ 1, got <v>` | 1 | `dry.min-lines`, `dry.min-nodes`, `jsx.min-*`, `store.keep`, `store.max-mb`, `work.max-mb`. | |
+| `config: <key> must be ≥ 1, got <v>` | 1 | `dry.min-lines`, `dry.min-nodes`, `jsx.min-*`, `store.keep`, `store.max-mb`, `work.max-mb`, `mutants.min-memory-mb`. | |
+| `config: mutants.memory-factor must be ≥ 1, got <v>` | 1 | | Default 4: a mutant run may hold 4 × the canary's memory. |
 | `config: react.<metric> must be ≥ 0 or null (off), got <v>` | 1 | | `null` turns a metric off (`react.md`). |
 | `config: mutants.engine must be "mirrors" or "schemata", got "<v>"` | 1 | Also `projects.<dir>.mutants.engine`. | |
 | `config: mutants.attribution must be "complete" or "own-project-first", got "<v>"` | 1 | | `testing.md`, measure --mutants. |
@@ -168,6 +170,9 @@ cannot judge what was not measured.
 | `<n> test(s) fail in an unmutated worker and are not credited with kills: <ids>` | 0 | Worker-unstable tests (stderr). | Fix them; `testing.md`, Canary. |
 | `canary (<key>): every test fails in an unmutated worker` | 2 | The suite cannot run in a copy (absolute paths, files outside the repo). | `testing.md`, Canary. |
 | `canary (<key>) wrote no test report: <why>` / `canary (<key>) failed to build or collect:` | 2 | The unmutated copy did not build or run. | Run the command in the project; fix the build. |
+| `canary (<key>) outgrew <n> MB, 0.6 x RAM: the unmutated suite alone holds more memory than mutants can safely run with; no mutant ran` | 2 | The unmutated suite's processes (runner, test binaries) held more than 0.6 × RAM. | Narrow the call (fewer test binaries or threads, e.g. nextest `--test-threads`), or run it on a machine with more memory. |
+| `memory: <n> worker(s), not <m>: a run may hold <x> MB (...) and the runs share 0.6 x RAM, <y> MB` | 0 | Workers cut so their memory limits fit 0.6 × RAM. | Nothing; `testing.md`, Memory. |
+| `coderefinery: memory: <n> MB available, under 10% of RAM: new test runs wait` / `... killed the largest test run (<x> MB) to run it again alone` (stderr) and `memory: available memory fell under 10% of RAM: <k> test run(s) killed and run again alone, new runs waited <w> time(s)` | 0 | The machine ran low on memory; the run protected it. Verdicts are unaffected. | Close other programs or lower `--max-workers`. |
 | `<n> worker-unstable test(s) not credited: <ids>` | 0 | As above. | Fix the tests; do not delete them. |
 | `<n> flaky test(s) not credited: <ids>` | 0 | They fail on unmutated code at random. | Fix the tests; do not delete them. |
 | `<n> test(s) failing before mutation not credited` | 0 | | Fix the failing tests first. |
@@ -193,7 +198,7 @@ cannot judge what was not measured.
 | `Not run by any suite` | unchanged | Test files no stored suite ran. Advice. | Add the call, or tell the user. |
 | `refine: reading snapshot <n> (tree <hash>): the working tree was not measured; files changed since are left out` | unchanged | refine read an older snapshot. | Re-run the calls before you act. |
 | `refine: <n> files changed since measure: their arms and footprints are left out` | unchanged | | Re-run the calls before you act. |
-| `refine: unattributed kills: <n> <timeout>, <m> <build>` | unchanged | Kills credited to no test. | Not offenders. Many `<build>`: mutants that do not compile (`testing.md`). |
+| `refine: unattributed kills: <n> <timeout>, <m> <build>` (`, <k> <memory>` when there are any) | unchanged | Kills credited to no test. | Not offenders. Many `<build>`: mutants that do not compile; `<memory>`: mutants whose tests outgrew their memory limit (`testing.md`). |
 | `refine: stale test id <id> (it kills a mutant but is not in the results): dropped` | unchanged | | Re-run the call with `--mutants=all` on its files. |
 | `tested by dependents only: <project> <function> ← <suites>: push a test down into <project>` | unchanged | Only other projects' tests run it. | Write the project's own test. |
 | `only covered by e2e (<suites>): add a unit or integration test` | unchanged | | Write that test. |
