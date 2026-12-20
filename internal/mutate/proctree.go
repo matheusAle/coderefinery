@@ -74,15 +74,31 @@ func killTree(leader int) int {
 }
 
 // members is every live process of the run leader leads, the leader
-// itself left out: its descendants through parent pids, and the processes
-// of its session and of its process group (both have leader's pid as id).
-// Zombies are left out: they are dead, their parent reaps them.
+// itself left out (treeOf).
 func members(leader int) []int {
 	procs := processes()
+	var out []int
+	for _, p := range treeOf(procs, childrenOf(procs), leader) {
+		out = append(out, p.pid)
+	}
+	return out
+}
+
+// childrenOf is the pids of procs by parent pid.
+func childrenOf(procs []proc) map[int][]int {
 	children := map[int][]int{}
 	for _, p := range procs {
 		children[p.ppid] = append(children[p.ppid], p.pid)
 	}
+	return children
+}
+
+// treeOf is every live process of procs in the run leader leads, the
+// leader itself and this process left out: its descendants through parent
+// pids (children is childrenOf(procs)), and the processes of its session
+// and of its process group (both have leader's pid as id). Zombies are left
+// out: they are dead, their parent reaps them.
+func treeOf(procs []proc, children map[int][]int, leader int) []proc {
 	seen := map[int]bool{leader: true}
 	queue := []int{leader}
 	for len(queue) > 0 {
@@ -96,31 +112,23 @@ func members(leader int) []int {
 		}
 	}
 	self := os.Getpid()
-	var out []int
+	var out []proc
 	for _, p := range procs {
 		if p.pid == leader || p.pid == self || p.zombie {
 			continue
 		}
-		if seen[p.pid] || inSession(p.pid, leader) {
-			out = append(out, p.pid)
+		if seen[p.pid] || p.sid == leader || p.pgid == leader {
+			out = append(out, p)
 		}
 	}
 	return out
 }
 
-// inSession reports whether pid is in the session or process group whose
-// id is leader.
-func inSession(pid, leader int) bool {
-	if sid, err := getsid(pid); err == nil && sid == leader {
-		return true
-	}
-	g, err := syscall.Getpgid(pid)
-	return err == nil && g == leader
-}
-
 // proc is one row of the process table.
 type proc struct {
 	pid, ppid int
+	pgid, sid int   // its process group and session (0 = unknown)
+	rss       int64 // resident bytes
 	zombie    bool
 	start     time.Time // when it started (zero = unknown); ps gives whole seconds
 }
@@ -139,30 +147,46 @@ func processes() []proc {
 	return out
 }
 
+// listProcesses is one listing of the process table: /proc on Linux; ps
+// elsewhere, with the session ids from getsid (ps prints no portable
+// session id). Empty when the listing fails.
 func listProcesses() []proc {
 	if runtime.GOOS == "linux" {
 		return procTable()
 	}
-	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "etime=").Output()
+	raw, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=", "-o", "stat=", "-o", "etime=").Output()
 	if err != nil {
 		return nil
 	}
-	now := time.Now()
+	return parsePS(string(raw), time.Now(), getsid)
+}
+
+// parsePS reads ps's pid, ppid, pgid, rss (KiB), stat and etime columns
+// as of now; sid is getsid.
+func parsePS(raw string, now time.Time, sid func(int) (int, error)) []proc {
 	var out []proc
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 {
+		if len(f) != 6 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 == nil && err2 == nil {
-			p := proc{pid: pid, ppid: ppid, zombie: strings.HasPrefix(f[2], "Z")}
-			if d, ok := parseEtime(f[3]); ok {
-				p.start = now.Add(-d)
-			}
-			out = append(out, p)
+		if err1 != nil || err2 != nil {
+			continue
 		}
+		p := proc{pid: pid, ppid: ppid, zombie: strings.HasPrefix(f[4], "Z")}
+		p.pgid, _ = strconv.Atoi(f[2])
+		if kib, err := strconv.ParseInt(f[3], 10, 64); err == nil {
+			p.rss = kib << 10
+		}
+		if s, err := sid(pid); err == nil {
+			p.sid = s
+		}
+		if d, ok := parseEtime(f[5]); ok {
+			p.start = now.Add(-d)
+		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -192,39 +216,57 @@ func parseEtime(s string) (time.Duration, bool) {
 	return time.Duration(days*86400+secs) * time.Second, true
 }
 
-// procTable reads /proc/<pid>/stat: "pid (comm) state ppid ...", where comm
-// may hold spaces and parentheses; field 22 is the start time in clock
-// ticks since boot (/proc/stat's btime; USER_HZ is 100 on every Linux
-// architecture Go supports).
+// procTable reads /proc/<pid>/stat (parseStat).
 func procTable() []proc {
 	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
 	boot := bootTime()
+	page := int64(os.Getpagesize())
 	var out []proc
 	for _, path := range stats {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue // gone since the glob
 		}
-		end := bytes.LastIndexByte(data, ')')
-		if end < 0 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(strings.TrimSpace(string(data[:bytes.IndexByte(data, ' ')])))
-		fields := strings.Fields(string(data[end+1:]))
-		if err1 != nil || len(fields) < 2 {
-			continue
-		}
-		if ppid, err := strconv.Atoi(fields[1]); err == nil {
-			p := proc{pid: pid, ppid: ppid, zombie: fields[0] == "Z"}
-			if len(fields) > 19 && !boot.IsZero() {
-				if ticks, err := strconv.ParseInt(fields[19], 10, 64); err == nil {
-					p.start = boot.Add(time.Duration(ticks) * 10 * time.Millisecond)
-				}
-			}
+		if p, ok := parseStat(data, boot, page); ok {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// parseStat reads one /proc/<pid>/stat: "pid (comm) state ppid pgrp
+// session ...", where comm may hold spaces and parentheses; field 22 is the
+// start time in clock ticks since boot (USER_HZ is 100 on every Linux
+// architecture Go supports), field 24 the resident pages of page bytes.
+func parseStat(data []byte, boot time.Time, page int64) (proc, bool) {
+	end := bytes.LastIndexByte(data, ')')
+	space := bytes.IndexByte(data, ' ')
+	if end < 0 || space < 0 {
+		return proc{}, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data[:space])))
+	fields := strings.Fields(string(data[end+1:]))
+	if err != nil || len(fields) < 4 {
+		return proc{}, false
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return proc{}, false
+	}
+	p := proc{pid: pid, ppid: ppid, zombie: fields[0] == "Z"}
+	p.pgid, _ = strconv.Atoi(fields[2])
+	p.sid, _ = strconv.Atoi(fields[3])
+	if len(fields) > 19 && !boot.IsZero() {
+		if ticks, err := strconv.ParseInt(fields[19], 10, 64); err == nil {
+			p.start = boot.Add(time.Duration(ticks) * 10 * time.Millisecond)
+		}
+	}
+	if len(fields) > 21 {
+		if pages, err := strconv.ParseInt(fields[21], 10, 64); err == nil {
+			p.rss = pages * page
+		}
+	}
+	return p, true
 }
 
 // bootTime is /proc/stat's btime (zero when unknown).
