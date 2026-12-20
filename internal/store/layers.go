@@ -516,9 +516,11 @@ const (
 	Uncovered Outcome = "uncovered"
 )
 
-// Sentinel kills that name no test.
+// Sentinel kills that name no test: the run timed out, its process tree
+// outgrew its memory limit, or the mutant did not build.
 const (
 	SentinelTimeout = "<timeout>"
+	SentinelMemory  = "<memory>"
 	SentinelBuild   = "<build>"
 )
 
@@ -535,7 +537,7 @@ type Mutant struct {
 	Replacement        string
 	Label              string // React operators' description
 	Outcome            Outcome
-	Sentinel           string   // SentinelTimeout or SentinelBuild when killed by no test
+	Sentinel           string   // SentinelTimeout, SentinelMemory or SentinelBuild when killed by no test
 	Narrowed           bool     // run with the tests whose footprint covers the site only
 	CarriedFrom        int64    // mutant id this outcome was carried from, 0 when measured
 	KilledBy           []string // canonical test ids, sorted

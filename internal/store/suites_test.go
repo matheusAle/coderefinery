@@ -365,3 +365,38 @@ func TestFlakyTestsIsTheSuitesFlakyHistory(t *testing.T) {
 	must(t, err)
 	eq(t, "smoke: no suite 0 runs, none", len(got), 0)
 }
+
+// Schema 6 -> 7 (007_memory_sentinel.sql): mutant, rebuilt to take
+// <memory> kills, keeps every row and killer, and kill still references it
+// and cascades from it.
+func TestMigrationSevenTakesMemoryKills(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	old, err := openWith(t, root, atSchema(6))
+	must(t, err)
+	fx := writeFixture(t, old)
+	before, err := old.Mutants(ctx, fx.mu)
+	must(t, err)
+	if _, err := old.w.Exec(`UPDATE mutant SET sentinel = '<memory>' WHERE site = 's3'`); err == nil {
+		t.Fatal("smoke: schema 6 refuses a <memory> kill")
+	}
+	must(t, old.Close())
+
+	s, err := openWith(t, root, embedded)
+	must(t, err)
+	eq(t, "migrated in place, not rebuilt", s.Rebuilt(), "")
+	after, err := s.Mutants(ctx, fx.mu)
+	must(t, err)
+	eq(t, "every mutant and its killers kept", after, before)
+	_, err = s.w.Exec(`UPDATE mutant SET sentinel = '<memory>' WHERE site = 's3'`)
+	must(t, err)
+	eq(t, "a <memory> kill", strs(t, s, "SELECT site || ' ' || sentinel FROM mutant WHERE sentinel != '' ORDER BY site"), []string{"s3 <memory>"})
+	eq(t, "kill references the new mutant", strs(t, s, `SELECT "table" || '.' || "to" FROM pragma_foreign_key_list('kill')`), []string{"mutant.id"})
+	eq(t, "both indexes rebuilt", strs(t, s, `SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name IN ('mutant', 'kill')
+		AND sql IS NOT NULL ORDER BY name`), []string{"kill_test", "mutant_func"})
+	eq(t, "no copy left", strs(t, s, `SELECT name FROM sqlite_schema WHERE name LIKE '%\_new' ESCAPE '\'`), []string(nil))
+	eq(t, "kills before", strs(t, s, "SELECT count(*) FROM kill"), []string{"2"})
+	_, err = s.w.Exec("DELETE FROM mutant WHERE run_id = ?", fx.mu)
+	must(t, err)
+	eq(t, "kills cascade from their mutants", strs(t, s, "SELECT count(*) FROM kill"), []string{"0"})
+}
