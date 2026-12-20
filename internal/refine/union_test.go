@@ -53,12 +53,14 @@ type covRows struct {
 }
 
 // suiteRun is one (project, suite) of a seeded snapshot: its tests (the
-// results run), its coverage of corePath and its mutants.
+// results run), its coverage of corePath, its mutants and its tests'
+// footprints on corePath (test key -> lines; nil: no footprints run).
 type suiteRun struct {
 	project, name, kind string
 	tests               []store.Test
 	cov                 *covRows
 	mutants             []store.Mutant
+	footprints          map[string][]int
 }
 
 // seed writes one complete snapshot of the world's tree with each suite's
@@ -141,6 +143,25 @@ func seed(t *testing.T, w *world, suites ...suiteRun) {
 				}
 				if err := rw.Coverage([]store.FileCoverage{{FileVersion: fv, Granularity: "branch", Exec: exec, Hit: store.BitsOf(su.cov.hit...),
 					Units: all, Taken: taken}}); err != nil {
+					return err
+				}
+				if err := rw.Finish(store.RunOK, "", 1); err != nil {
+					return err
+				}
+			}
+			if su.footprints != nil {
+				rw, err := tx.NewRun(snap.ID, key(store.Footprints))
+				if err != nil {
+					return err
+				}
+				if err := rw.Tests(su.tests); err != nil {
+					return err
+				}
+				var fps []store.Footprint
+				for _, id := range sortedKeys(su.footprints) {
+					fps = append(fps, store.Footprint{Test: id, FileVersion: fv, Lines: store.BitsOf(su.footprints[id]...)})
+				}
+				if err := rw.Footprints(fps); err != nil {
 					return err
 				}
 				if err := rw.Finish(store.RunOK, "", 1); err != nil {

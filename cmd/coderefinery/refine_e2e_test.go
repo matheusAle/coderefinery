@@ -364,6 +364,39 @@ func TestRefineFootprintsOnTheGoFixture(t *testing.T) {
 		t.Fatalf("refine exit %d:\n%s\n%s", res.code, res.text, res.stderr)
 	}
 	footprintParity(t, res, goFootprintSections)
+	// Price's `return 0, err` survives `0 -> 1`: the one test that runs the
+	// line checks the error only. The row hands over that test and what to assert.
+	expectSurvivorHint(t, res, "pricing/pricing.go", "constant", "pricing/pricing.go:18  example.com/shop/pricing.Service/Price  survived: 0 -> 1",
+		[]string{"example.com/shop/pricing::TestNegativeTotalsAreRejected"}, "assert the value this constant produces")
+}
+
+// expectSurvivorHint finds the survivor of op in file: its --json detail
+// names the tests that ran the line (covered_by) and the hint, and its text
+// row prints both under it.
+func expectSurvivorHint(t *testing.T, res refined, file, op, row string, coveredBy []string, hint string) {
+	t.Helper()
+	for _, f := range res.doc.Findings {
+		var d struct {
+			Op        string    `json:"op"`
+			CoveredBy *[]string `json:"covered_by"`
+			Hint      string    `json:"hint"`
+		}
+		if f.Kind != "survivor" || f.File != file || json.Unmarshal(f.Detail, &d) != nil || d.Op != op {
+			continue
+		}
+		if d.CoveredBy == nil || !reflect.DeepEqual(*d.CoveredBy, coveredBy) || d.Hint != hint {
+			t.Errorf("survivor %s detail: covered_by %v hint %q; want %q, %q", f.Short, d.CoveredBy, d.Hint, coveredBy, hint)
+		}
+		block := f.Short + "  " + row + "\n  covered by: " + strings.Join(coveredBy, ", ") + "\n  hint: " + hint + "\n"
+		if !strings.Contains(squeeze(res.text), block) {
+			t.Errorf("text lacks\n%s\nin:\n%s", block, res.text)
+		}
+		if strings.Count(res.text, "decide accept ID") != 1 {
+			t.Errorf("the equivalent-mutant pointer is printed %d times, want once:\n%s", strings.Count(res.text, "decide accept ID"), res.text)
+		}
+		return
+	}
+	t.Errorf("no %s survivor in %s:\n%s", op, file, res.text)
 }
 
 func TestRefineFootprintsOnTheJSFixtures(t *testing.T) {

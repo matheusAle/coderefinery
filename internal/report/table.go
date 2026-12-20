@@ -27,7 +27,11 @@ type Column struct {
 type Table struct {
 	Columns []Column
 	Rows    [][]string
-	Top     int
+	// Notes are lines printed under a row, indented to its second column
+	// (Notes[i] belongs to Rows[i]; shorter than Rows when the last rows
+	// have none). Note attaches them; whoever drops rows drops their notes.
+	Notes [][]string
+	Top   int
 }
 
 // NewTable is a table with the given column titles (all left-aligned, no
@@ -49,6 +53,22 @@ func (t *Table) Add(cells ...string) {
 	row := make([]string, len(t.Columns))
 	copy(row, cells)
 	t.Rows = append(t.Rows, row)
+}
+
+// Note attaches lines to the last row added.
+func (t *Table) Note(lines ...string) {
+	for len(t.Notes) < len(t.Rows) {
+		t.Notes = append(t.Notes, nil)
+	}
+	t.Notes[len(t.Rows)-1] = append(t.Notes[len(t.Rows)-1], lines...)
+}
+
+// NotesOf is the lines under row i.
+func (t *Table) NotesOf(i int) []string {
+	if i < len(t.Notes) {
+		return t.Notes[i]
+	}
+	return nil
 }
 
 // Len is the number of rows.
@@ -84,8 +104,12 @@ func (t *Table) Write(w io.Writer) {
 			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
 		}
 	}
+	indent := ""
+	if len(widths) > 1 {
+		indent = strings.Repeat(" ", widths[0]+2)
+	}
 	var b strings.Builder
-	for _, line := range cells {
+	for n, line := range cells {
 		b.Reset()
 		for i, cell := range line {
 			if i > 0 {
@@ -99,6 +123,11 @@ func (t *Table) Write(w io.Writer) {
 			}
 		}
 		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
+		if n > 0 {
+			for _, note := range t.NotesOf(n - 1) {
+				fmt.Fprintln(w, indent+oneLine(note))
+			}
+		}
 	}
 	if more > 0 {
 		fmt.Fprintf(w, "… %d more (--top 0 prints all)\n", more)

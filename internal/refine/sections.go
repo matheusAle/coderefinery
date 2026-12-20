@@ -398,6 +398,7 @@ func (j *judge) gaps() error {
 	survived, uncovered, arms := 0, 0, 0
 	var rows []gapRow
 	if j.d.has[store.Mutants] {
+		cov := j.coveringTests()
 		ord := map[string]int{}
 		ms := append([]mutant(nil), j.d.mutants...)
 		sort.SliceStable(ms, func(a, b int) bool {
@@ -424,14 +425,20 @@ func (j *judge) gaps() error {
 			default:
 				continue
 			}
-			f := findings.Finding{Key: findings.MutantKey(kind, mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement, n),
-				File: mu.Path, Line: mu.Line, Over: true, Detail: detail(map[string]any{"function": mu.Namespace + "/" + mu.Name,
-					"op": mu.Op, "original": mu.Original, "replacement": mu.Replacement, "label": mu.Label})}
-			text := "survived: " + change(mu)
-			if kind == findings.Uncovered {
-				text = "uncovered: " + change(mu) + " · line never executed"
+			d := map[string]any{"function": mu.Namespace + "/" + mu.Name, "op": mu.Op, "original": mu.Original,
+				"replacement": mu.Replacement, "label": mu.Label}
+			r := gapRow{where: report.Loc(mu.Path, mu.Line), fn: mu.Namespace + "/" + mu.Name, text: "survived: " + change(mu)}
+			if kind == findings.Survivor {
+				ids, ok := cov.of(mu.Path, mu.Line)
+				h := hint(mu)
+				d["covered_by"], d["hint"] = ids, h // covered_by null: no footprint names the file
+				r.notes = []string{coveringText(ids, ok, mu.Line), "hint: " + h}
+			} else {
+				r.text = "uncovered: " + change(mu) + " · line never executed"
 			}
-			rows = append(rows, gapRow{f, report.Loc(mu.Path, mu.Line), mu.Namespace + "/" + mu.Name, text})
+			r.f = findings.Finding{Key: findings.MutantKey(kind, mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement, n),
+				File: mu.Path, Line: mu.Line, Over: true, Detail: detail(d)}
+			rows = append(rows, r)
 		}
 	}
 	gran := map[string]string{}
@@ -465,6 +472,9 @@ func (j *judge) gaps() error {
 	})
 	for _, r := range rows {
 		j.row(tb, r.f.Key, nil, string(r.f.Key.Short()), r.where, r.fn, r.text)
+		if len(r.notes) > 0 {
+			tb.Note(r.notes...)
+		}
 	}
 	var parts []string
 	if j.d.has[store.Mutants] {
@@ -484,9 +494,17 @@ func (j *judge) gaps() error {
 	}
 	j.res.Sections[Gaps] = map[string]any{"survived": survived, "uncovered": uncovered, "arms": arms, "granularity": gran,
 		"e2e_only": e2eOnly, "dependents_only": depOnly, "coverage_ignore": ignores}
-	j.res.Text = append(j.res.Text, report.Section{Name: Gaps, Title: "Gaps", Summary: strings.Join(parts, ", "), Table: tb})
+	sec := report.Section{Name: Gaps, Title: "Gaps", Summary: strings.Join(parts, ", "), Table: tb}
+	if survived > 0 {
+		sec.Lines = []string{equivalentNote}
+	}
+	j.res.Text = append(j.res.Text, sec)
 	return nil
 }
+
+// equivalentNote closes a gaps section with survivors: a mutant no test can
+// tell apart from the code is recorded with decide, not chased with tests.
+const equivalentNote = `equivalent mutant (no test can observe the change): coderefinery decide accept ID --why "equivalent: <reason>"`
 
 func change(mu mutant) string {
 	if mu.Label != "" {
@@ -526,6 +544,7 @@ type untested struct {
 type gapRow struct {
 	f               findings.Finding
 	where, fn, text string
+	notes           []string // lines under the row: a survivor's covering tests and hint
 }
 
 func (u untested) row() (r gapRow) {

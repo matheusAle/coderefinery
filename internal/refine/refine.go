@@ -251,17 +251,17 @@ func (j *judge) row(tb *report.Table, key findings.Key, files []string, cells ..
 func (j *judge) narrow(keep func(files []string) bool) {
 	index := findings.Index(j.res.Findings)
 	for tb, refs := range j.tableRows {
-		var rows [][]string
+		var rows, notes [][]string
 		for i, r := range refs {
 			files := r.files
 			if r.key != "" {
 				files = j.filesOf(index[r.key])
 			}
 			if keep(files) {
-				rows = append(rows, tb.Rows[i])
+				rows, notes = append(rows, tb.Rows[i]), append(notes, tb.NotesOf(i))
 			}
 		}
-		tb.Rows = rows
+		tb.Rows, tb.Notes = rows, notes
 	}
 }
 

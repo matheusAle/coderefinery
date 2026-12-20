@@ -157,6 +157,17 @@ arm text of design-tests §6), `kills` (zero-kill, shadowed, unique, covering se
 are test files), `levels` (same function at several levels, keep-lower). `--group` = one row per
 parametrized test. Covering set, unique and shadowing are always computed over the whole matrix.
 
+A survivor row hands over the next action with no model. Under it, `covered by:` names the tests
+whose per-test footprint runs the site's line: they ran the change and missed it. Up to 3 are
+shown, smallest footprint first, then `+N more`. Without footprints the line reads `no per-test
+footprints: run with --per-test`. `hint:` is what a killing test must observe, one line per
+mutation operator (`internal/refine/hints.go`): the boundary for `<`/`<=`, both cases for
+`==`/`!=`, and so on. `--json` puts the same data in the survivor's detail. `covered_by` holds
+every covering test id, with ` @<suite>` when two suites share the key, and is null without
+footprints. `hint` holds the hint text. Whether a mutant is equivalent cannot be known
+statically, so no row claims it. Instead the section ends once with the way to record one:
+`coderefinery decide accept ID --why "equivalent: <reason>"`.
+
 ### 2.5 Degradation: what cannot be judged without a layer
 
 | missing layer | assay | refine |

@@ -249,6 +249,41 @@ func TestTableAlignsByRunesCapsWidthsAndLimitsRows(t *testing.T) {
 	}
 }
 
+// A row's notes print under it, indented to the second column, and leave
+// with the row when Top cuts it.
+func TestTableNotesPrintUnderTheirRow(t *testing.T) {
+	tb := NewTable("ID", "Gap")
+	tb.Add("aaaa1111", "survived: > -> >=")
+	tb.Note("covered by: TestA", "hint: assert\tat the boundary")
+	tb.Add("bb", "uncovered")
+	tb.Add("cccc3333", "survived: + -> -")
+	tb.Note("hint: assert the computed value")
+	var buf bytes.Buffer
+	tb.Write(&buf)
+	want := "" +
+		"ID        Gap\n" +
+		"aaaa1111  survived: > -> >=\n" +
+		"          covered by: TestA\n" +
+		"          hint: assert at the boundary\n" +
+		"bb        uncovered\n" +
+		"cccc3333  survived: + -> -\n" +
+		"          hint: assert the computed value\n"
+	if buf.String() != want {
+		t.Fatalf("table:\n%s\nwant:\n%s", buf.String(), want)
+	}
+	if got := [][]string{tb.NotesOf(0), tb.NotesOf(1), tb.NotesOf(2), tb.NotesOf(3)}; !reflect.DeepEqual(got,
+		[][]string{{"covered by: TestA", "hint: assert\tat the boundary"}, nil, {"hint: assert the computed value"}, nil}) {
+		t.Errorf("notes %q", got)
+	}
+	// smoke: the cut rows' notes are not printed
+	tb.Top = 2
+	buf.Reset()
+	tb.Write(&buf)
+	if strings.Contains(buf.String(), "computed") || !strings.HasSuffix(buf.String(), "bb        uncovered\n… 1 more (--top 0 prints all)\n") {
+		t.Fatalf("top 2:\n%s", buf.String())
+	}
+}
+
 func TestFormattersAndElide(t *testing.T) {
 	one := 1.0 / 3
 	cases := map[string]string{
