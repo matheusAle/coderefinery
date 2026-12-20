@@ -96,10 +96,13 @@ type schemataEngine interface {
 	// mutated calls fn with the site active in the worker.
 	mutated(worker string, ref siteRef, f *fileSites, fn func()) error
 	// command is a run of tests (nil = all) in the worker, from dir(): the
-	// command, its report path and the timeout to use.
-	command(g *groupPlan, worker string, tests []string, timeout time.Duration) (Command, string, time.Duration)
+	// command, its report path and the limits to use.
+	command(g *groupPlan, worker string, tests []string, lim Limits) (Command, string, Limits)
 	dir() string
 	stats() string
+	// buildPeak is the largest tree of the engine's own builds, resident
+	// bytes: what a fallback run, which builds, may hold beside its tests.
+	buildPeak() int64
 }
 
 // newSchemata is the call's schemata engine (schemataFor said yes).
@@ -149,6 +152,7 @@ type schBase struct {
 	cwd    string  // the module dir: where every command starts
 	factor float64 // Request.TimeoutFactor
 	limit  int
+	guard  *memGuard // measures the builds' memory (nil = none)
 
 	ids map[siteRef]int // the switched sites' ids
 
@@ -159,12 +163,13 @@ type schBase struct {
 	next         int                // the last switch id given
 	builds       int                // builds of the instrumented tests
 	buildSeconds float64            // their wall time
+	builtPeak    int64              // the largest tree of a session (session), resident bytes
 	fallbackRuns int
 	prepared     bool
 }
 
 func newSchBase(e *engine) schBase {
-	return schBase{run: e.run, cwd: discover.Resolve(e.req.ModuleDir), factor: e.req.TimeoutFactor,
+	return schBase{run: e.run, cwd: discover.Resolve(e.req.ModuleDir), factor: e.req.TimeoutFactor, guard: e.guard,
 		limit: workerCount(len(e.toRun), e.req.MaxWorkers), ids: map[siteRef]int{}, workers: map[string]*schWorker{},
 		fell: map[siteRef]string{}}
 }
@@ -208,7 +213,8 @@ func (s *schBase) get(worker string) *schWorker {
 // session runs one of the engine's own commands (a build, a listing)
 // from the module dir with env added: its own session, recorded in the run
 // dir (a kill -9 of measure leaves it to the next run's reaper) and killed
-// with its tree when ctx ends. It returns stdout and stderr.
+// with its tree when ctx ends; the memory guard measures its tree, never
+// kills it (buildPeak). It returns stdout and stderr.
 func (s *schBase) session(ctx context.Context, argv, env []string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.cwd
@@ -223,9 +229,25 @@ func (s *schBase) session(ctx context.Context, argv, env []string) ([]byte, []by
 	err := cmd.Start()
 	if err == nil {
 		s.run.record(cmd.Process.Pid)
+		var w *watch
+		if s.guard != nil {
+			w = s.guard.watch(cmd.Process.Pid, 0, false)
+		}
 		err = cmd.Wait()
+		if w != nil {
+			seen := s.guard.done(w)
+			s.mu.Lock()
+			s.builtPeak = max(s.builtPeak, seen.peak)
+			s.mu.Unlock()
+		}
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+func (s *schBase) buildPeak() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.builtPeak
 }
 
 // tempEnv is the worker's TMPDIR, TMP and TEMP, and its active mutant.
@@ -315,8 +337,9 @@ func (s *goSchemata) mutated(worker string, ref siteRef, f *fileSites, fn func()
 // command is a run of tests (nil = all) in the worker: the test binaries
 // with the active switch, or the call's own go test with the worker's
 // overlay (a fallback site, or no binaries at all), from the module dir.
-// It returns the report path and the timeout to use.
-func (s *goSchemata) command(g *groupPlan, worker string, tests []string, timeout time.Duration) (Command, string, time.Duration) {
+// It returns the report path and the limits to use: a fallback run builds,
+// which the canary that timed the binaries did not.
+func (s *goSchemata) command(g *groupPlan, worker string, tests []string, lim Limits) (Command, string, Limits) {
 	w := s.get(worker)
 	results := filepath.Join(w.dir, "results")
 	var cmd Command
@@ -326,14 +349,15 @@ func (s *goSchemata) command(g *groupPlan, worker string, tests []string, timeou
 			cmd.Argv = withOverlay(cmd.Argv, w.fallback)
 		}
 		if len(s.bins) > 0 { // the canary timed the binaries: a fallback run builds too
-			timeout += time.Duration(s.factor * s.buildSeconds * float64(time.Second))
+			lim.Timeout += time.Duration(s.factor * s.buildSeconds * float64(time.Second))
+			lim.Memory = max(lim.Memory, lim.Build)
 		}
 	} else {
 		cmd = s.binaries(tests, w.mutant)
 	}
 	env := append(append([]string(nil), s.env...), s.tempEnv(w)...)
 	cmd.Env = append(cmd.Env, append(env, "GOTMPDIR="+s.goTmp)...)
-	return cmd, results, timeout
+	return cmd, results, lim
 }
 
 // withOverlay is a go test argv with -overlay after the subcommand.

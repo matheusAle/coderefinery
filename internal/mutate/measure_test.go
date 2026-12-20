@@ -36,6 +36,11 @@ type demoSuite struct {
 	// whether it outlasts its timeout (called under mu, so it may count);
 	// the report of a run cut short fails every test it ran.
 	timing func(lines []string, timeout time.Duration) (seconds float64, timedOut bool)
+	// memory, when set, is what the memory guard did to a run of the
+	// source lines with these limits (called under mu, so it may count): a
+	// run killed over its limit or for the system's sake reports nothing.
+	memory func(lines []string, lim Limits) (over, evicted bool)
+	limits []Limits // the limits of each run
 	// unnamed is a test a run that selects tests never reports, as if the
 	// selection could not name it.
 	unnamed string
@@ -47,7 +52,7 @@ func demoID(name string) string { return demoFile + "::" + name }
 
 func (d *demoSuite) IsVerbose() bool { return false }
 
-func (d *demoSuite) Run(_ context.Context, c Command, cwd string, timeout time.Duration) CommandResult {
+func (d *demoSuite) Run(_ context.Context, c Command, cwd string, lim Limits) CommandResult {
 	src, _ := os.ReadFile(filepath.Join(cwd, "src", "demo.py"))
 	lines := strings.Split(string(src), "\n")
 	selected := map[string]bool{}
@@ -58,6 +63,7 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, timeout time.D
 	d.mu.Lock()
 	d.runs = append(d.runs, c.Argv[2:])
 	d.cwds = append(d.cwds, cwd)
+	d.limits = append(d.limits, lim)
 	n := len(d.runs)
 	flaky := false
 	if d.flaky != nil && (len(selected) == 0 || selected["test_flaky"]) {
@@ -66,9 +72,17 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, timeout time.D
 	}
 	seconds, timedOut := 0.01, false
 	if d.timing != nil {
-		seconds, timedOut = d.timing(lines, timeout)
+		seconds, timedOut = d.timing(lines, lim.Timeout)
+	}
+	over, evicted := false, false
+	if d.memory != nil {
+		over, evicted = d.memory(lines, lim)
 	}
 	d.mu.Unlock()
+	if over || evicted {
+		_ = os.Remove(c.Argv[1])
+		return CommandResult{Code: -9, OverMemory: over, Evicted: evicted, Seconds: seconds}
+	}
 	if d.cancel != nil && n == d.at {
 		d.cancel()
 	}
@@ -339,12 +353,12 @@ func TestWithoutTheCanaryAWorkerOnlyFailureKillsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.ClearWork(d.root, store.Workers)
-	if o := e.decide(g, worker, nil, time.Second, nil); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
+	if o := e.decide(g, worker, nil, Limits{Timeout: time.Second}, nil); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
 		t.Fatalf("unmutated worker: %+v", o)
 	}
 	g.canary.excluded[demoID("test_path")] = true
 	g.canary.clean = false
-	if o := e.decide(g, worker, nil, time.Second, nil); o.status != store.Survived {
+	if o := e.decide(g, worker, nil, Limits{Timeout: time.Second}, nil); o.status != store.Survived {
 		t.Fatalf("excluded: %+v", o)
 	}
 }
@@ -514,7 +528,7 @@ func TestUncoveredAndLinesFollowTheCoverageLayer(t *testing.T) {
 
 func TestACanaryWithNoReportIsAModuleError(t *testing.T) {
 	d := newDemoStore(t, false)
-	req := d.request(runnerFunc(func(Command, string, time.Duration) CommandResult { return CommandResult{Code: 2} }), ModeAll)
+	req := d.request(runnerFunc(func(Command, string, Limits) CommandResult { return CommandResult{Code: 2} }), ModeAll)
 	rep, err := Measure(context.Background(), d.s, req)
 	if err != nil {
 		t.Fatal(err)

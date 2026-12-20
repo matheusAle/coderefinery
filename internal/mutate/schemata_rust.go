@@ -763,9 +763,10 @@ func (s *rustSchemata) slotAt(dir string) (tree, target string) {
 // command narrowed as on mirrors, from the module dir, against the
 // instrumented build with the active switch, or against the worker's
 // fallback slot (which rebuilds the mutant: the timeout grows by the
-// instrumented build's time, as the canary timed a run that built
-// nothing). It returns the report path and the timeout to use.
-func (s *rustSchemata) command(g *groupPlan, worker string, tests []string, timeout time.Duration) (Command, string, time.Duration) {
+// instrumented build's time and the memory limit is Limits.Build, as the
+// canary measured a run that built nothing). It returns the report path and
+// the limits to use.
+func (s *rustSchemata) command(g *groupPlan, worker string, tests []string, lim Limits) (Command, string, Limits) {
 	w := s.get(worker)
 	results := filepath.Join(w.dir, "results.xml")
 	_ = os.Remove(results) // a run that builds nothing writes none: never read the last one
@@ -773,11 +774,12 @@ func (s *rustSchemata) command(g *groupPlan, worker string, tests []string, time
 	target, tree := s.target, s.tree
 	if w.fallback != "" {
 		tree, target = s.slotAt(w.fallback)
-		timeout += time.Duration(s.factor * s.buildSeconds * float64(time.Second))
+		lim.Timeout += time.Duration(s.factor * s.buildSeconds * float64(time.Second))
+		lim.Memory = max(lim.Memory, lim.Build)
 	}
 	cmd.Argv = withTargetDir(cmd.Argv, target)
 	cmd.Env = append(append(append([]string(nil), cmd.Env...), s.cargoEnv(target, tree)...), s.tempEnv(w)...)
-	return cmd, results, timeout
+	return cmd, results, lim
 }
 
 // stats is the run's engine summary for the run's note.

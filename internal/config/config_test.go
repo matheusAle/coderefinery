@@ -23,7 +23,8 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 		t.Fatalf("gates/store = %+v %+v", c.Gates.Findings, c.Store)
 	}
 	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
-		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: "complete", Engine: "mirrors"}) {
+		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: "complete", Engine: "mirrors",
+			MemoryFactor: 4, MinMemoryMB: 1024}) {
 		t.Fatalf("refine/mutants/gates = %+v %+v %+v", c.Refine, c.Mutants, c.Gates.Require)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {
@@ -73,12 +74,17 @@ func TestFileOverridesDefaultsAndSetOverridesTheFile(t *testing.T) {
 
 func TestSetParsesJSONValuesAndPlainStrings(t *testing.T) {
 	c := Default()
-	for _, kv := range []string{"react.split=false", "react.elements=12", "store.path=x.db", `paths.include=["src","lib"]`, "refine.same-path=0.95", "mutants.canary-repeats=0"} {
+	if d := Default().Mutants; d.MemoryFactor != 4 || d.MinMemoryMB != 1024 {
+		t.Fatalf("smoke: memory defaults %v / %d, want 4 / 1024", d.MemoryFactor, d.MinMemoryMB)
+	}
+	for _, kv := range []string{"react.split=false", "react.elements=12", "store.path=x.db", `paths.include=["src","lib"]`, "refine.same-path=0.95", "mutants.canary-repeats=0",
+		"mutants.memory-factor=2.5", "mutants.min-memory-mb=512"} {
 		if err := c.Set(kv); err != nil {
 			t.Fatalf("%s: %v", kv, err)
 		}
 	}
 	if c.React.Split || *c.React.Elements != 12 || c.Store.Path != "x.db" || c.Refine.SamePath != 0.95 || c.Mutants.CanaryRepeats != 0 ||
+		c.Mutants.MemoryFactor != 2.5 || c.Mutants.MinMemoryMB != 512 ||
 		!reflect.DeepEqual(c.Paths.Include, []string{"src", "lib"}) {
 		t.Fatalf("got %+v", c)
 	}
@@ -105,6 +111,8 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{}`, []string{"mutants.engine=warp"}, `config: mutants.engine must be "mirrors" or "schemata", got "warp"`},
 		{`{}`, []string{"mutants.canary-repeats=-1"}, `config: mutants.canary-repeats must be 0 to 10, got -1`},
 		{`{"mutants": {"canary-repeats": 11}}`, nil, `config: mutants.canary-repeats must be 0 to 10, got 11`},
+		{`{}`, []string{"mutants.memory-factor=0.5"}, `config: mutants.memory-factor must be ≥ 1, got 0.5`},
+		{`{"mutants": {"min-memory-mb": 0}}`, nil, `config: mutants.min-memory-mb must be ≥ 1, got 0`},
 		{`{"mutants": {"engine": ""}}`, nil, `config: mutants.engine must be "mirrors" or "schemata", got ""`},
 		{`{}`, []string{"projects.svc.mutants.engine=fast"}, `config: projects.svc.mutants.engine must be "mirrors" or "schemata", got "fast"`},
 		{`{"projects": {"../up": {"mutants": {"engine": "mirrors"}}}}`, nil, `config: projects: "../up" must be a clean dir relative to the root`},

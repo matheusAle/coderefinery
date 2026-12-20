@@ -20,6 +20,7 @@ func init() {
 		{Name: "repeat", Kind: Value}, {Name: "base", Kind: Value},
 		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
+		{Name: "memory-factor", Kind: Value}, {Name: "min-memory-mb", Kind: Value},
 		{Name: "keep-raw", Kind: Bool},
 		{Name: "project", Kind: Value}, {Name: "suite", Kind: Value}, {Name: "kind", Kind: Value}, {Name: "affected", Kind: Bool},
 		{Name: "gate", Kind: OptionalList}, {Name: "record", Kind: Bool}}})
@@ -90,9 +91,14 @@ Flags:
                          decision (with --mutants, the mutation sites per file and
                          function; --verbose lists each); run nothing
   --no-coverage          results only
-  --max-workers N        parallel mutant workers per file (default: cores)
+  --max-workers N        parallel mutant workers per file (default: cores; fewer when
+                         their memory limits do not fit 0.6 × RAM)
   --timeout-factor X     mutant timeout = max(min-timeout, X × baseline) (default 10)
   --min-timeout S        (default 2)
+  --memory-factor X      a mutant run's process tree may hold max(min-memory-mb, X ×
+                         the baseline's peak), capped by 0.6 × RAM / workers, or the
+                         mutant is a <memory> kill (default: mutants.memory-factor, 4)
+  --min-memory-mb N      (default: mutants.min-memory-mb, 1024)
   --keep-raw             keep the raw tool reports under .coderefinery/work/raw/
 `
 
@@ -183,7 +189,8 @@ func measureOptions(c *Context) (measure.Options, error) {
 		Mutants: f["mutants"], Renders: f["renders"] == "true", IncludeUncovered: f["include-uncovered"] == "true",
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr,
-		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2}
+		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2,
+		MemoryFactor: c.Config.Mutants.MemoryFactor, MinMemoryMB: c.Config.Mutants.MinMemoryMB}
 	call, err := measureCall(c)
 	if err != nil {
 		return opts, err
@@ -224,6 +231,16 @@ func measureOptions(c *Context) (measure.Options, error) {
 		return opts, e
 	} else if ok {
 		opts.MinTimeout = x
+	}
+	if x, ok, e := floatFlag(c, "memory-factor"); e != nil || ok && x < 1 {
+		return opts, &usageError{fmt.Sprintf("--memory-factor needs a number ≥ 1, got %q", f["memory-factor"])}
+	} else if ok {
+		opts.MemoryFactor = x
+	}
+	if n, ok, e := intFlag(c, "min-memory-mb", 1); e != nil {
+		return opts, e
+	} else if ok {
+		opts.MinMemoryMB = n
 	}
 	return opts, nil
 }

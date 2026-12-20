@@ -17,7 +17,7 @@ type Mutant struct {
 	Start, End                                  int
 	Killed                                      bool
 	KilledBy                                    []string // real test IDs only, sorted
-	Sentinel                                    string   // "", "<build>", "<timeout>"
+	Sentinel                                    string   // "", "<build>", "<timeout>", "<memory>"
 }
 
 // Matrix is the kill matrix.

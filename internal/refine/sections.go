@@ -183,15 +183,19 @@ func (j *judge) kills() error {
 	}
 	j.res.Sections[Kills] = map[string]any{"rows": rowsKind, "tests": data, "killed": killed, "attributed": attributed,
 		"zero_kill": zero, "shadowed": shadowed, "unattributed": map[string]int{"timeout": j.view.Unattributed[store.SentinelTimeout],
-			"build": j.view.Unattributed[store.SentinelBuild]}, "left_out": leftOut}
+			"memory": j.view.Unattributed[store.SentinelMemory], "build": j.view.Unattributed[store.SentinelBuild]}, "left_out": leftOut}
 	sec := report.Section{Name: Kills, Title: "Kills", Summary: summary, Table: tb}
 	if j.opts.Config.Mutants.Attribution == config.AttributionOwnProjectFirst {
 		sec.Lines = append(sec.Lines, "mutants.attribution own-project-first: a test is credited only with its own project's mutants; "+
 			"unique, shadowed and levels across projects are judged only under complete")
 	}
 	j.res.Text = append(j.res.Text, sec)
-	if t, b := j.view.Unattributed[store.SentinelTimeout], j.view.Unattributed[store.SentinelBuild]; t+b > 0 {
-		j.res.Notes = append(j.res.Notes, fmt.Sprintf("refine: unattributed kills: %d <timeout>, %d <build>", t, b))
+	if t, m, b := j.view.Unattributed[store.SentinelTimeout], j.view.Unattributed[store.SentinelMemory], j.view.Unattributed[store.SentinelBuild]; t+m+b > 0 {
+		line := fmt.Sprintf("refine: unattributed kills: %d <timeout>, %d <build>", t, b)
+		if m > 0 {
+			line += fmt.Sprintf(", %d <memory>", m)
+		}
+		j.res.Notes = append(j.res.Notes, line)
 	}
 	j.leftOutSection()
 	return nil

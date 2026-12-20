@@ -46,11 +46,16 @@ type Options struct {
 	MaxWorkers       int
 	TimeoutFactor    float64
 	MinTimeout       float64
-	KeepRaw          bool
-	Verbose, Quiet   bool
-	Tool             string // the coderefinery version recorded in the store
-	Store            string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
-	Stderr           io.Writer
+	// MemoryFactor and MinMemoryMB bound a mutant run's memory (config
+	// mutants.memory-factor and mutants.min-memory-mb, --memory-factor and
+	// --min-memory-mb; 0 = the mutate engine's defaults).
+	MemoryFactor   float64
+	MinMemoryMB    int
+	KeepRaw        bool
+	Verbose, Quiet bool
+	Tool           string // the coderefinery version recorded in the store
+	Store          string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
+	Stderr         io.Writer
 	// Mutator is the mutate engine (wired by cmd/coderefinery); nil means
 	// --mutants cannot run.
 	Mutator Mutator
@@ -126,6 +131,8 @@ type MutantsRequest struct {
 	Results, Coverage, Footprints int64
 	MaxWorkers                    int
 	TimeoutFactor, MinTimeout     float64
+	MemoryFactor                  float64
+	MinMemoryMB                   int
 	WorkMaxMB                     int
 	Command                       *MutateCommand
 	Stderr                        io.Writer
@@ -791,7 +798,7 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, CanaryRepeats: opts.Config.Mutants.CanaryRepeats, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
-			WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
+			MemoryFactor: opts.MemoryFactor, MinMemoryMB: opts.MinMemoryMB, WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
 		req.Engine = opts.Config.MutantsEngine(j.call.call.Project)
 		if im != nil && opts.Mutants != MutantsAll {

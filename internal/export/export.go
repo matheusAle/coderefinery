@@ -132,7 +132,7 @@ type Mutant struct {
 	Replacement string        `json:"replacement"`
 	Label       string        `json:"label"` // React operators' description; "" for upstream's operators
 	Outcome     store.Outcome `json:"outcome"`
-	Sentinel    string        `json:"sentinel"` // "", "<timeout>", "<build>"
+	Sentinel    string        `json:"sentinel"` // "", "<timeout>", "<memory>", "<build>"
 	KilledBy    []string      `json:"killed_by"`
 	Narrowed    bool          `json:"narrowed"`
 	Carried     bool          `json:"carried"` // outcome carried from an earlier run (§3.5)

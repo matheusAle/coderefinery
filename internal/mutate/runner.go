@@ -34,18 +34,28 @@ type Command = testplan.Command
 type CommandResult struct {
 	Code     int
 	TimedOut bool
-	Seconds  float64
-	Output   string
+	// OverMemory: the memory guard killed the run, its tree outgrew
+	// Limits.Memory (memguard.go); Evicted: it killed it for the system's
+	// sake (available memory low), which says nothing of the run: run it
+	// again alone. Peak is its tree's largest resident size the guard saw.
+	OverMemory, Evicted bool
+	Peak                int64
+	Seconds             float64
+	Output              string
 }
+
+// CutShort reports whether a limit ended the run (timeout or memory): its
+// report is not a verdict on its tests.
+func (r CommandResult) CutShort() bool { return r.TimedOut || r.OverMemory }
 
 // Runner runs a command; CommandRunner is the real one, tests use fakes.
 // A canceled ctx ends the run: what it returns then is not a verdict.
 type Runner interface {
-	Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult
+	Run(ctx context.Context, command Command, cwd string, lim Limits) CommandResult
 	IsVerbose() bool
 }
 
-// CommandRunner is runner.CommandRunner. timeout 0 = none.
+// CommandRunner is runner.CommandRunner.
 type CommandRunner struct {
 	Verbose bool
 	Stderr  io.Writer
@@ -53,8 +63,11 @@ type CommandRunner struct {
 	// one): the engine records it in the run dir (runDir.record), so the
 	// next run kills what a run killed with -9 left running.
 	Started func(leader int)
-	mu      sync.Mutex
-	ended   []int // sessions (leader pids) of the runs that ended since the last Reap
+	// Guard watches each run's memory (nil = none): Limits.Memory, the
+	// system's available memory, Limits.Alone.
+	Guard *memGuard
+	mu    sync.Mutex
+	ended []int // sessions (leader pids) of the runs that ended since the last Reap
 }
 
 // Reap kills what the runs that ended left running: the members of their
@@ -228,19 +241,24 @@ func spawnError(err error, argv0, cwd string) string {
 }
 
 // Run is CommandRunner.run: merged stdout+stderr captured as text, its own
-// session; on timeout (code 124) and when ctx is canceled (measure
-// interrupted) the run is killed with every process it started (killTree):
+// session; on timeout (code 124), when the memory guard kills it (its tree
+// outgrew lim.Memory, or the system ran low: OverMemory, Evicted) and when
+// ctx is canceled (measure interrupted) the run is killed with every
+// process it started (killTree):
 // a run in a worker is its own process group, which no signal to
 // coderefinery's group reaches, and a test runner may give each test a
 // group of its own, so anything less leaves tests running. A run that
 // ends by itself is listed for Reap (what it left running). In a worker,
 // TMPDIR, TMP and TEMP are the worker's own (workerTemp): tests of two
 // workers writing one temp path would fail each other.
-func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, timeout time.Duration) CommandResult {
+func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, lim Limits) CommandResult {
 	if r.Verbose {
 		r.mu.Lock()
 		fmt.Fprintf(r.Stderr, "+ (%s) %s\n", cwd, command.Display())
 		r.mu.Unlock()
+	}
+	if r.Guard != nil {
+		defer r.Guard.enter(ctx, lim.Alone)()
 	}
 	started := time.Now()
 	if err := ctx.Err(); err != nil {
@@ -265,6 +283,10 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	if r.Started != nil {
 		r.Started(leader)
 	}
+	var w *watch
+	if r.Guard != nil {
+		w = r.Guard.watch(leader, lim.Memory, !lim.Alone)
+	}
 	var killed atomic.Bool
 	stop := context.AfterFunc(ctx, func() {
 		killed.Store(true)
@@ -272,8 +294,8 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	})
 	var timedOut atomic.Bool
 	var timer *time.Timer
-	if timeout > 0 {
-		timer = time.AfterFunc(timeout, func() {
+	if lim.Timeout > 0 {
+		timer = time.AfterFunc(lim.Timeout, func() {
 			timedOut.Store(true)
 			killed.Store(true)
 			killTree(leader)
@@ -284,18 +306,27 @@ func (r *CommandRunner) Run(ctx context.Context, command Command, cwd string, ti
 	if timer != nil {
 		timer.Stop()
 	}
+	var seen watch
+	if w != nil {
+		seen = r.Guard.done(w)
+	}
 	r.mu.Lock()
 	r.ended = append(r.ended, leader)
 	r.mu.Unlock()
-	if killed.Load() {
+	if killed.Load() || seen.over || seen.evicted {
 		_, _ = workerTemp(workerHome(cwd), true) // what a killed run left in its temp dir
 	}
-	result := CommandResult{Seconds: time.Since(started).Seconds(), Output: source.UniversalNewlines(source.DecodeReplace(out.Bytes()))}
+	result := CommandResult{Peak: seen.peak, Seconds: time.Since(started).Seconds(), Output: source.UniversalNewlines(source.DecodeReplace(out.Bytes()))}
+	if err != nil {
+		result.Code = exitCode(err)
+	}
 	switch {
+	case seen.over:
+		result.OverMemory = true
 	case timedOut.Load():
 		result.Code, result.TimedOut = 124, true
-	case err != nil:
-		result.Code = exitCode(err)
+	case seen.evicted:
+		result.Evicted = true
 	}
 	return result
 }

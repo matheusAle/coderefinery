@@ -98,6 +98,12 @@ type Mutants struct {
 	// mutant compiled into one build behind a switch, no copy; any other
 	// call, or one with coverage instrumentation, still runs on mirrors).
 	Engine string `json:"engine"`
+	// MemoryFactor and MinMemoryMB bound a test run's memory: its process
+	// tree may hold max(MinMemoryMB, MemoryFactor x the canary's peak) MB,
+	// capped by 0.6 x RAM / workers, or the mutant is a <memory> kill
+	// (measure --memory-factor and --min-memory-mb beat them).
+	MemoryFactor float64 `json:"memory-factor"`
+	MinMemoryMB  int     `json:"min-memory-mb"`
 }
 
 // mutants.attribution values.
@@ -176,8 +182,9 @@ func Default() Config {
 		JSX:        JSX{MinElements: 4, MinNodes: 40},
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
-		Refine:  Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors},
+		Refine: Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors,
+			MemoryFactor: 4, MinMemoryMB: 1024},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
@@ -476,7 +483,7 @@ func (c Config) Validate() error {
 	}
 	for k, v := range map[string]int{"dry.min-lines": c.Dry.MinLines, "dry.min-nodes": c.Dry.MinNodes,
 		"jsx.min-elements": c.JSX.MinElements, "jsx.min-nodes": c.JSX.MinNodes, "store.keep": c.Store.Keep,
-		"store.max-mb": c.Store.MaxMB, "work.max-mb": c.Work.MaxMB} {
+		"store.max-mb": c.Store.MaxMB, "work.max-mb": c.Work.MaxMB, "mutants.min-memory-mb": c.Mutants.MinMemoryMB} {
 		if v < 1 {
 			bad("%s must be ≥ 1, got %d", k, v)
 		}
@@ -493,6 +500,9 @@ func (c Config) Validate() error {
 	engine("mutants.engine", c.Mutants.Engine, false, bad)
 	if r := c.Mutants.CanaryRepeats; r < 0 || r > 10 {
 		bad("mutants.canary-repeats must be 0 to 10, got %d", r)
+	}
+	if f := c.Mutants.MemoryFactor; f < 1 {
+		bad("mutants.memory-factor must be ≥ 1, got %v", f)
 	}
 	for dir, p := range c.Projects {
 		if !IsProjectDir(dir) {

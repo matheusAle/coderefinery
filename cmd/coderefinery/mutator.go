@@ -69,7 +69,7 @@ func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest
 	req := mutate.Request{Root: r.Root, Snapshot: r.Snapshot, Key: key, Lang: r.Module.Lang, ModuleDir: r.ModuleDir,
 		Mode: mutate.Mode(r.Mode), IncludeUncovered: r.IncludeUncovered, NoReact: r.NoReact, NoConfirmSurvivors: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, CanaryRepeats: r.CanaryRepeats, Coverage: r.Coverage, Footprints: r.Footprints,
 		Results: r.Results, MaxWorkers: r.MaxWorkers, TimeoutFactor: r.TimeoutFactor,
-		MinTimeout: r.MinTimeout, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
+		MinTimeout: r.MinTimeout, MemoryFactor: r.MemoryFactor, MinMemoryMB: r.MinMemoryMB, WorkMaxMB: r.WorkMaxMB, Stderr: r.Stderr, Verbose: r.Verbose,
 		Changed: r.Changed, BaseMutants: r.BaseMutants, Renames: r.Renames, Changes: r.ChangedTests, Engine: r.Engine}
 	for _, o := range r.Owners {
 		req.Owners = append(req.Owners, mutate.Owner{Run: o.Run, Project: o.Project})

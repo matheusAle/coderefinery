@@ -51,6 +51,41 @@ func TestMeasureFlagsParseIntoTheCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, "defaults: project ., no gate", *opts.Call, measure.Call{Project: ".", Suite: "test", Command: []string{"go", "test", "./..."}})
+	eq(t, "memory limits from the config", []any{opts.MemoryFactor, opts.MinMemoryMB}, []any{4.0, 1024})
+}
+
+// --memory-factor and --min-memory-mb beat mutants.memory-factor and
+// mutants.min-memory-mb, as --timeout-factor and --min-timeout set the
+// timeout.
+func TestMemoryFlagsBeatTheConfig(t *testing.T) {
+	cfg := config.Default()
+	cfg.Mutants.MemoryFactor, cfg.Mutants.MinMemoryMB = 3, 2048
+	options := func(args string) (measure.Options, error) {
+		p, err := parse(strings.Fields("measure --suite test " + args + " -- go test ./..."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return measureOptions(&Context{Globals: Globals{Root: "/repo"}, Config: cfg, Flags: p.flags, Lists: p.lists, Command: p.argv})
+	}
+	opts, err := options("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "smoke: the config's", []any{opts.MemoryFactor, opts.MinMemoryMB}, []any{3.0, 2048})
+	opts, err = options("--memory-factor 6 --min-memory-mb 300")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "the flags'", []any{opts.MemoryFactor, opts.MinMemoryMB}, []any{6.0, 300})
+	for args, want := range map[string]string{
+		"--memory-factor 0.5": `--memory-factor needs a number ≥ 1, got "0.5"`,
+		"--memory-factor x":   `--memory-factor needs a number ≥ 1, got "x"`,
+		"--min-memory-mb 0":   `--min-memory-mb needs an integer ≥ 1, got "0"`,
+	} {
+		if _, err := options(args); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %q", args, err, want)
+		}
+	}
 }
 
 // design-monorepo §4.3, one line per mistake, exit 1.

@@ -23,7 +23,7 @@ func TestAnArgumentWithShellCharactersIsOneArgument(t *testing.T) {
 	if got := command.Display(); got != "/bin/echo './a;echo no'" {
 		t.Fatalf("display %q", got)
 	}
-	echoed := (&CommandRunner{}).Run(context.Background(), command, dir, 0)
+	echoed := (&CommandRunner{}).Run(context.Background(), command, dir, Limits{})
 	if echoed.Code != 0 || strings.TrimSpace(echoed.Output) != "./a;echo no" {
 		t.Fatalf("echo %+v", echoed)
 	}
@@ -32,26 +32,26 @@ func TestAnArgumentWithShellCharactersIsOneArgument(t *testing.T) {
 func TestCommandRunnerCodesOutputAndTimeouts(t *testing.T) {
 	dir := tempRoot(t)
 	r := &CommandRunner{}
-	if res := r.Run(context.Background(), shell("printf 'a\\r\\nb'; echo err >&2; exit 3"), dir, 0); res.Code != 3 || res.Output != "a\nberr\n" || res.TimedOut {
+	if res := r.Run(context.Background(), shell("printf 'a\\r\\nb'; echo err >&2; exit 3"), dir, Limits{}); res.Code != 3 || res.Output != "a\nberr\n" || res.TimedOut {
 		t.Fatalf("shell %+v", res)
 	}
 	started := time.Now()
-	res := r.Run(context.Background(), shell("sleep 30"), dir, 400*time.Millisecond)
+	res := r.Run(context.Background(), shell("sleep 30"), dir, Limits{Timeout: 400 * time.Millisecond})
 	if !res.TimedOut || res.Code != 124 || time.Since(started) > 10*time.Second {
 		t.Fatalf("timeout %+v", res)
 	}
-	if res := r.Run(context.Background(), Command{Argv: []string{"definitely-not-a-command-coderefinery"}}, dir, 0); res.Code != 127 ||
+	if res := r.Run(context.Background(), Command{Argv: []string{"definitely-not-a-command-coderefinery"}}, dir, Limits{}); res.Code != 127 ||
 		res.Output != "cannot run definitely-not-a-command-coderefinery: not found" {
 		t.Fatalf("spawn failure %+v", res)
 	}
-	if res := r.Run(context.Background(), shell("kill -9 $$"), dir, 0); res.Code != -9 {
+	if res := r.Run(context.Background(), shell("kill -9 $$"), dir, Limits{}); res.Code != -9 {
 		t.Fatalf("a signal is -N: %+v", res)
 	}
-	if res := r.Run(context.Background(), shell("echo $PYTHONDONTWRITEBYTECODE"), dir, 0); strings.TrimSpace(res.Output) != "1" {
+	if res := r.Run(context.Background(), shell("echo $PYTHONDONTWRITEBYTECODE"), dir, Limits{}); strings.TrimSpace(res.Output) != "1" {
 		t.Fatalf("env %+v", res)
 	}
 	var stderr strings.Builder
-	(&CommandRunner{Verbose: true, Stderr: &stderr}).Run(context.Background(), Command{Argv: []string{"true", "a b"}}, dir, 0)
+	(&CommandRunner{Verbose: true, Stderr: &stderr}).Run(context.Background(), Command{Argv: []string{"true", "a b"}}, dir, Limits{})
 	if stderr.String() != "+ ("+dir+") true 'a b'\n" {
 		t.Fatalf("verbose %q", stderr.String())
 	}
@@ -76,7 +76,7 @@ func TestAWorkerOverlayIsImportedAheadOfTheEnvironment(t *testing.T) {
 		t.Fatalf("env lacks %s", want)
 	}
 	if py, err := exec.LookPath("python3"); err == nil {
-		res := (&CommandRunner{}).Run(context.Background(), shell(py+" -c 'import demo; print(demo.VALUE)'"), worker, 120*time.Second) // a hang guard, not a speed check
+		res := (&CommandRunner{}).Run(context.Background(), shell(py+" -c 'import demo; print(demo.VALUE)'"), worker, Limits{Timeout: 120 * time.Second}) // a hang guard, not a speed check
 		if res.Code != 0 || strings.TrimSpace(res.Output) != "worker" {
 			t.Fatalf("python import %+v", res)
 		}
@@ -99,7 +99,7 @@ func TestACanceledRunKillsEveryProcessItStarted(t *testing.T) {
 	dir := tempRoot(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan CommandResult)
-	go func() { done <- (&CommandRunner{}).Run(ctx, shell(treeScript), dir, 0) }()
+	go func() { done <- (&CommandRunner{}).Run(ctx, shell(treeScript), dir, Limits{}) }()
 	started := waitForPids(t, filepath.Join(dir, "pids"), 3)
 	if g, _ := syscall.Getpgid(started[1]); g != started[1] {
 		t.Fatalf("smoke: the first sleep leads its own group (%d), not %d", started[1], g)
@@ -119,7 +119,7 @@ func TestACanceledRunKillsEveryProcessItStarted(t *testing.T) {
 		}
 	}
 	// a context canceled before the run starts nothing
-	if res := (&CommandRunner{}).Run(ctx, shell("touch ran"), dir, 0); res.Code == 0 || fileExists(filepath.Join(dir, "ran")) {
+	if res := (&CommandRunner{}).Run(ctx, shell("touch ran"), dir, Limits{}); res.Code == 0 || fileExists(filepath.Join(dir, "ran")) {
 		t.Fatalf("a canceled context ran the command: %+v", res)
 	}
 }
@@ -130,7 +130,7 @@ func TestATimedOutRunKillsEveryProcessItStarted(t *testing.T) {
 	dir := tempRoot(t)
 	done := make(chan CommandResult)
 	go func() {
-		done <- (&CommandRunner{}).Run(context.Background(), shell(treeScript), dir, time.Second)
+		done <- (&CommandRunner{}).Run(context.Background(), shell(treeScript), dir, Limits{Timeout: time.Second})
 	}()
 	started := waitForPids(t, filepath.Join(dir, "pids"), 3)
 	select {
@@ -167,7 +167,7 @@ func TestATimedOutRunKillsAnOrphanInAGroupOfItsOwn(t *testing.T) {
 	dir := tempRoot(t)
 	done := make(chan CommandResult)
 	go func() {
-		done <- (&CommandRunner{}).Run(context.Background(), shell(orphanScript), dir, 3*time.Second)
+		done <- (&CommandRunner{}).Run(context.Background(), shell(orphanScript), dir, Limits{Timeout: 3 * time.Second})
 	}()
 	started := waitForPids(t, filepath.Join(dir, "pids"), 4)
 	orphan := started[2]
@@ -204,7 +204,7 @@ func TestReapKillsWhatAFinishedRunLeftRunning(t *testing.T) {
 	dir := tempRoot(t)
 	r := &CommandRunner{}
 	script := `sh -c 'perl -e "setpgrp(0, 0); exec @ARGV" sleep 300 </dev/null >/dev/null 2>&1 & echo $! > pids'`
-	if res := r.Run(context.Background(), shell(script), dir, 20*time.Second); res.Code != 0 || res.TimedOut {
+	if res := r.Run(context.Background(), shell(script), dir, Limits{Timeout: 20 * time.Second}); res.Code != 0 || res.TimedOut {
 		t.Fatalf("the run ends by itself: %+v", res)
 	}
 	left := waitForPids(t, filepath.Join(dir, "pids"), 1)[0]
@@ -237,7 +237,7 @@ printf %s "$PWD" > "$TMPDIR/shared"; sleep 1; [ "$(cat "$TMPDIR/shared")" = "$PW
 		if err := os.MkdirAll(workers[i], 0o777); err != nil {
 			t.Fatal(err)
 		}
-		go func(w string) { results <- (&CommandRunner{}).Run(context.Background(), shell(script), w, 0) }(workers[i])
+		go func(w string) { results <- (&CommandRunner{}).Run(context.Background(), shell(script), w, Limits{}) }(workers[i])
 	}
 	seen := map[string]bool{}
 	for range workers {
@@ -260,11 +260,11 @@ printf %s "$PWD" > "$TMPDIR/shared"; sleep 1; [ "$(cat "$TMPDIR/shared")" = "$PW
 		t.Fatalf("temp dirs %v, want %v", seen, want)
 	}
 	// outside a worker the environment's TMPDIR stays
-	if res := (&CommandRunner{}).Run(context.Background(), shell(`printf %s "$TMPDIR"`), root, 0); res.Output != os.Getenv("TMPDIR") {
+	if res := (&CommandRunner{}).Run(context.Background(), shell(`printf %s "$TMPDIR"`), root, Limits{}); res.Output != os.Getenv("TMPDIR") {
 		t.Fatalf("TMPDIR outside a worker: %q", res.Output)
 	}
 	// a killed run's temp files are removed; a finished run's stay for the next
-	res := (&CommandRunner{}).Run(context.Background(), shell(`touch "$TMPDIR/left"; sleep 30`), workers[0], 300*time.Millisecond)
+	res := (&CommandRunner{}).Run(context.Background(), shell(`touch "$TMPDIR/left"; sleep 30`), workers[0], Limits{Timeout: 300 * time.Millisecond})
 	tmp0, _ := workerTemp(workers[0], false)
 	tmp1, _ := workerTemp(workers[1], false)
 	if !res.TimedOut || fileExists(filepath.Join(tmp0, "left")) || !fileExists(filepath.Join(tmp1, "shared")) {
