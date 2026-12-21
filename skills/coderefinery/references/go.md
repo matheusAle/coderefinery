@@ -52,6 +52,10 @@ directories. Namespace: the import path; methods are `import/path.Receiver`.
   methods are matched by name, so a common name can name several functions.
 - Cost: about 1.1-2.4x the plain run. A test that only passes after another one
   fails here: fix the order dependence.
+- A binary built with `go build -cover` that a test runs (`exec.Command`, the
+  environment inherited) writes to the `GOCOVERDIR` each test process gets:
+  its blocks join that test's footprint and the coverage. A child given its
+  own `GOCOVERDIR` is not read; level 0 does not count children.
 
 ## measure --mutants
 

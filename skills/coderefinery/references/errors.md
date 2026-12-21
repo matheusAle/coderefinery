@@ -179,6 +179,7 @@ cannot judge what was not measured.
 | `<n> kill(s) not confirmed: the killer passed when its mutant ran again with its killers only` | 0 | A random failure was not counted as a kill. | Nothing; never turn `mutants.confirm-kills` off to win kills. |
 | `<n> <timeout> kill(s) not confirmed: the mutant ended when run again with a <s> timeout` | 0 | The first timeout was load, not the mutant. | On a loaded machine add `--min-timeout 300`. |
 | `own-project-first: <n> site(s) other projects' own suites kill in the baseline kept their outcome, not re-run` / `own-project-first: no baseline snapshot (--base REF with a stored snapshot): every site runs` | 0 | `mutants.attribution: own-project-first`. | `testing.md`. |
+| `mutants: <n> sites, <m> outside <project> (<dir> <k>, ...): pass <project> to mutate this project's files only` | 0 | The call's coverage ran other projects' files, so their functions are sites too (the default scope); `<dir>` is each file's nearest manifest dir. Only for a call without paths. | Keep it to judge your tests on them, or pass `<project>` (or `<project>/src`) after the flags to mutate the project's own files. `testing.md`, Sites. |
 | `schemata: <n> site(s) switched, <m> by fallback; ...` | 0 | `mutants.engine: schemata` summary. | Nothing. |
 | `<file>: no coverage for this version; its sites are uncovered` | 2 with a failed coverage layer | No coverage of that file. | Fix the coverage layer first. |
 

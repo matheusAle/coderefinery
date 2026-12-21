@@ -74,6 +74,9 @@ Namespace: `package.Class`, the function name is the method name.
 - Targets are the calls of the `@Test` method (lambdas, helper methods of the
   test class); `x.foo()` names every `foo` of the repository's main classes
   the test file sees. Constructors are never targets.
+- A JVM a test starts (`ProcessBuilder("java", ...)`) has no JaCoCo agent: its
+  code is not in the footprint nor the coverage. Call the code in-process to
+  cover it.
 - Cost: about the plain run; the first run adds ~2 s compiling the listener
   and the probe-map helper. Tests run serially (Jupiter parallelism is turned
   off).

@@ -97,6 +97,9 @@ in a generated one.
   a class's constructor or a method of an imported class. Calls into packages
   or path aliases are not targets.
 - Concurrent tests (`it.concurrent`, `test.concurrent`) are re-run one by one.
+- A child process a test spawns (`node child.js`, a CLI) is not measured,
+  at level 0 either: its code is uncovered and its mutants are not run.
+  Test the module the CLI calls in-process to cover it.
 - Code at module top level belongs to no test. Generated files live under
   `.coderefinery/work/raw/typescript/`; your config is not edited.
 

@@ -275,6 +275,9 @@ tests, on a quiet machine; under load the same runs took 10-20 s; the test now r
 Each row also forces the contexts line tier (`CODEREFINERY_FOOTPRINT_READER=json`), which gives
 the same covered lines.
 
+- **Child processes** (§6f): a Python child a test starts is measured under the test's context
+  (`COVERAGE_PROCESS_CONFIG`, coverage.py 7.10+).
+
 ## 6b. Go collector (built)
 
 ```
@@ -328,6 +331,9 @@ go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.ou
   footprint. Method calls are resolved by name, so a common name (`String`) may name several
   targets. The wrapper is a POSIX shell script (no Windows build exists).
 
+- **Child processes** (§6f): each test process gets `GOCOVERDIR`; a `-cover` binary it runs
+  is read with `go tool covdata textfmt` into the test's profile.
+
 ## 6c. JS/TS collector (built)
 
 Everything generated lives under `.coderefinery/work/raw/typescript[/<slug>]/footprints/`; the
@@ -376,6 +382,8 @@ project is never edited (the `design-react.md` §11 pattern, sharing its config/
   (noise); Vitest + coverage-istanbul 1.33 s vs 1.47 s; Vitest + coverage-v8 1.34 s vs 2.88 s (the
   second run and the conversion). `footprints.json` 3.4 KB. Research on 2000 tests: Istanbul hook
   +17 %, V8 collection +70 % plus a conversion that grows with tests × touched scripts.
+
+- **Child processes** (§6f): a limit; a `node` child is not measured.
 
 ## 6d. Java collector (built: Maven + JUnit Platform)
 
@@ -463,6 +471,8 @@ mvn -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoc
   (javac of the listener and the helper). `jacoco.exec` 3.0 KB, `probes.txt` 0.6 KB,
   `footprints.json` 5.6 KB. Research: the listener costs ~0 on 3000 tests (6.3 s vs 6.7 s).
 
+- **Child processes** (§6f): a limit; a JVM the test starts has no agent.
+
 ## 6e. Rust collector (built)
 
 ```
@@ -475,6 +485,7 @@ CARGO_TARGET_<HOST>_RUNNER=<out>/footprints/runner.sh \
 llvm-profdata merge -sparse (every profile) + llvm-cov export -format=text|lcov (every binary)
                                                        # coverage/llvm-cov.json and lcov.info
 llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU workers, decoded from the pipe
+                     [-object <each bin target>]       # when a child process of the test wrote a profile (§6f)
 ```
 
 - **One process per test** (research §3): nextest runs every test alone; a cargo target runner
@@ -529,11 +540,35 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
   first footprint run builds once more (1.9 s, 2.5 MB build dir); `footprints.json` 9.9 KB. Per
   test, profiles are ~1 KB and nothing else stays on disk. Research on 600 tests: ~15 ms CPU per
   export, 9 s on 8 workers; it grows with the binary's size, not the test's.
+- **Child processes**: §6f (a spawned bin target's profile is the test's).
 - **Limits**: doctests (nextest does not run them) have no footprint; a test killed before exit
   (abort, timeout) writes no profile and has none; a torn profile is skipped. Custom target paths
   (`[lib] path`, `#[path]`) and examples/benches are not followed for targets. Methods are
   resolved by name. Foreign `macro_rules!` expansions map to the call site and carry no branch
   records. Only macOS arm64 was run; Windows has no build.
+
+## 6f. Child processes
+
+A test that runs a program of the repo in a child process (an integration test running the built
+binary) executes that program's code in another process. The footprint credits it to the test where
+the child inherits the measuring environment and the collector reads what it wrote:
+
+| lang | what the child inherits | the footprint |
+|---|---|---|
+| Rust | `LLVM_PROFILE_FILE` of the runner: `<binary id>/<test>-%p.profraw`, so an instrumented child (`CARGO_BIN_EXE_<name>`, any workspace bin) writes its own profile beside the test's | **credited.** A test with more than one profile (a child, or a retry) is exported with the bin targets as objects too: the instrumented executables of each profile dir above a test binary's `deps/` (`footprint.rustBins`, a Mach-O or ELF `__llvm_covmap` section). The run's report takes them as objects when any test did, so the bin's files join the universe. |
+| Go | `GOCOVERDIR` = the test process's own covdata dir (the wrapper sets it): a binary built with `go build -cover` writes its pod there | **credited.** The test binary's profile reads only its own pods (go issue 57924), so `__go-exec` reads the others: the pods with counters whose hash the test process (its pid) wrote none for go through `go tool covdata textfmt`, and their counts join the test's blocks that its profile lists (the `-coverpkg` packages: the universe stays the run's). Pods of the test binary itself are in its profile already. |
+| Python | `COVERAGE_PROCESS_CONFIG`, set by the targets plugin during each phase of a test: the running coverage's config with the static context `<nodeid>\|<phase>` and a parallel data file | **credited** with coverage.py 7.10+, whose `.pth` starts coverage in any Python child; pytest-cov combines the child's data file, and the helper reads its context like the test's own. |
+| JS/TS | nothing the collector reads: the per-test hooks snapshot Istanbul counters or take V8 coverage inside the test's process | **a limit.** A `node child.js` is neither instrumented nor profiled; level 0 (Jest, Vitest) does not count it either. |
+| Java | nothing: the JaCoCo agent is a `-javaagent` of the Surefire JVM, not inherited by a JVM the test starts | **a limit**, as at level 0. A child JVM would need its own agent and a per-test session the listener cannot hand it (a JVM's environment is fixed). |
+
+Where the footprint credits a child, mutants of its code run narrowed to the tests that started it
+(the mutant reaches the child: the Rust and Go engines rebuild what the tests run, Python children
+read the mutated tree). The limits: a child the test gives its own environment (`env_clear`, an
+explicit `GOCOVERDIR`, `env=` without the variable) writes elsewhere or nothing; a child that
+outlives the test is not waited for; under the Rust per-binary fallback (a `cfg(..)` runner) a
+child's `%m` profile matches no test binary and is not read; a Go child whose pods clash in
+counter mode with another child's is dropped; Go's level-0 run (`go test -coverprofile`) does not
+count child pods.
 
 ## 7. Seams for collectors
 

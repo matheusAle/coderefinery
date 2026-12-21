@@ -79,6 +79,11 @@ Namespace: the dotted module path with a leading `src/` removed; methods are
   is read. It is for debugging only.
 - Code a test's pytest fixtures ran in setup is not a dependency the test
   re-tests.
+- A Python child process a test starts (`subprocess.run([sys.executable,
+  ...])`, the environment inherited) is measured under that test's context
+  with coverage.py 7.10+ (its `.pth` reads `COVERAGE_PROCESS_CONFIG`): its
+  lines are the test's. Older coverage.py, or a child given its own `env=`,
+  leaves the child unmeasured.
 
 ## measure --mutants
 

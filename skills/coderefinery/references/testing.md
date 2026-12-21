@@ -104,6 +104,13 @@ reads them as one repository:
   set JAVA_HOME or put javac on PATH`.
 - `--per-test` with `--no-coverage` is a usage error (exit 1:
   `--per-test needs coverage: drop --no-coverage`).
+- A test that runs a program of the repo in a child process (an integration
+  test running the built binary) gets the child's lines in its footprint in
+  Rust (an instrumented bin target), Go (a binary built with `-cover`) and
+  Python (a Python child, coverage.py 7.10+); mutants of that code then run
+  narrowed to the test. JS/TS and Java children are not measured, at level 0
+  either. A child started with its own environment is never measured. The
+  language reference says what each child needs.
 
 ## measure --mutants (workers, canary, sites, narrowing, flaky, timeout and memory kills, attribution)
 
@@ -131,6 +138,11 @@ reads them as one repository:
 - Sites: the functions of any project that this suite's coverage executes, so
   web's call mutates core's functions its tests run. Paths after the flags
   and `--lines <n,...>` narrow them.
+  When a call without paths has sites outside its project dir, measure says
+  how many and where:
+  `mutants: 1,869 sites, 1,804 outside crates/cli (crates/raw 900, crates/core 600, crates/render 304): pass crates/cli to mutate this project's files only`.
+  The scope stays as it is; pass the project dir (or its `src`) to mutate
+  its own files only.
 - Narrowing: with footprints, a mutant runs the call's command narrowed by the
   runner's own selection (pytest node ids, `go test -run`, Jest and Vitest test
   files, Maven `-Dtest=` / `-Dit.test=`, Gradle `--tests`, nextest filters,

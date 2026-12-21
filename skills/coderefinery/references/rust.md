@@ -71,6 +71,12 @@ Namespace: `crate::module`; methods are `crate::module::Type`.
   rustup component add llvm-tools-preview (level 0 data only)`, `cannot set up
   per-test footprints: cargo llvm-cov show-env: ...`.
 - Doctests have no footprint (nextest does not run them).
+- A test that runs the built binary (`Command::new(env!("CARGO_BIN_EXE_x"))`,
+  assert_cmd) gets the binary's code in its footprint: the child inherits the
+  test's profile path, and the test is exported with the bin targets too.
+  Mutants of `src/main.rs` then run, narrowed to that test. A child started
+  with `env_clear()` writes no profile; under a `cfg(..)` runner (one profile
+  per test binary) a child's profile is not read.
 
 ## measure --mutants
 
