@@ -442,6 +442,7 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnRust(t *testing.T) {
 		passed        int
 		named         map[string]string // site -> verdict, under both engines
 		switched      int
+		killsNarrowed bool // every kill comes from a run narrowed to the site's covering tests
 	}{
 		{name: "rust-footprints", fixture: "rust-footprints", call: &measure.Call{Project: ".", Suite: "test", Command: fixtureCalls["rust-footprints"]},
 			passed: 8, switched: 6, named: map[string]string{
@@ -464,6 +465,15 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnRust(t *testing.T) {
 			named: map[string]string{
 				"app/src/lib.rs:5 - -> + @179":       "killed app/tests/checkout.rs::checkout_adds_the_lines",
 				"core_lib/src/lib.rs:16 * -> / @245": "uncovered",
+			}},
+		// the binary's sites run only in the child process greets_by_name
+		// spawns (CARGO_BIN_EXE_greet): its footprint narrows them to it (a
+		// survivor is confirmed with the full suite)
+		{name: "rust-spawn greet integration", fixture: "rust-spawn", call: &measure.Call{Project: "greet", Suite: "integration",
+			Kind: store.KindIntegration, Command: nextest("-p", "greet")}, passed: 2, switched: 2, killsNarrowed: true,
+			named: map[string]string{
+				"greet/src/main.rs:9 1 -> 0 @235": "killed greet/tests/cli.rs::greets_by_name",
+				"greet/src/main.rs:2 > -> >= @51": "survived", // "ada" is far from the 12-letter boundary
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) { // one at a time: each owns TMPDIR
@@ -509,6 +519,9 @@ func TestSchemataEngineJudgesLikeTheMirrorsOnRust(t *testing.T) {
 			}
 			if narrowedCount(schemata) != narrowedCount(mirrors) || narrowedCount(schemata) == 0 {
 				t.Errorf("narrowed: schemata %d mirrors %d", narrowedCount(schemata), narrowedCount(mirrors))
+			}
+			if c.killsNarrowed && narrowedCount(schemata) != schemata.Killed {
+				t.Errorf("narrowed %d sites, want each of the %d kills", narrowedCount(schemata), schemata.Killed)
 			}
 			engine := fmt.Sprintf("schemata: %d site(s) switched, 0 by fallback; 1 build(s) of test binaries, 0 fallback run(s), 1 fallback slot(s)", c.switched)
 			if !strings.Contains(schemata.Note, engine) || schemata.Status != store.RunOK || strings.Contains(mirrors.Note, "schemata") {

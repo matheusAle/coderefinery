@@ -8,9 +8,18 @@ package footprint
 // bounded pool of workers; the export JSON is decoded from the pipe and only
 // the executed spans are kept, so no per-test JSON is ever written. The
 // run's coverage report is the merge of every test's profraw.
+//
+// A process the test spawns inherits LLVM_PROFILE_FILE: an instrumented
+// child (an integration test running CARGO_BIN_EXE_<name>) writes its own
+// <test>-<pid>.profraw beside the test's, so the test's merge holds it. Its
+// code is in another binary, though: a test with more than one profile is
+// exported with the bin targets cargo built beside the test binaries as
+// objects too (rustBins), and so is the run's report when any test was.
 
 import (
 	"bytes"
+	"debug/elf"
+	"debug/macho"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -226,15 +235,77 @@ func (t RustTools) exportArgs(format, profdata string, objects []string) []strin
 	return args
 }
 
+// spawned reports whether a process other than the test wrote a profile of
+// the test: a child it ran (or a retry of the test, which costs only a
+// wider export).
+func (p *rustProfile) spawned() bool { return p.name != "" && len(p.profraws) > 1 }
+
+// objects is what the export of p maps: its binary, and the bins when a
+// child process of the test wrote a profile.
+func (p *rustProfile) objects(bins []string) []string {
+	if !p.spawned() {
+		return []string{p.object}
+	}
+	objects := []string{p.object}
+	for _, b := range bins {
+		if b != p.object {
+			objects = append(objects, b)
+		}
+	}
+	return objects
+}
+
+// rustBins is the bin targets cargo built beside the test binaries: the
+// instrumented executables of each profile dir (<target>/<profile>, above
+// a test binary's deps/). An integration test's CARGO_BIN_EXE_<name> is
+// one of them.
+func rustBins(objects []string) []string {
+	var bins []string
+	seen := map[string]bool{}
+	for _, o := range objects {
+		deps := filepath.Dir(o)
+		dir := filepath.Dir(deps)
+		if filepath.Base(deps) != "deps" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			path := filepath.Join(dir, e.Name())
+			if info, err := e.Info(); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 &&
+				filepath.Ext(e.Name()) == "" && instrumented(path) {
+				bins = append(bins, path)
+			}
+		}
+	}
+	sort.Strings(bins)
+	return bins
+}
+
+// instrumented reports whether the executable at path holds a coverage
+// map (-C instrument-coverage): llvm-cov export fails on an object
+// without one.
+func instrumented(path string) bool {
+	if f, err := macho.Open(path); err == nil {
+		defer f.Close()
+		return f.Section("__llvm_covmap") != nil
+	}
+	if f, err := elf.Open(path); err == nil {
+		defer f.Close()
+		return f.Section("__llvm_covmap") != nil
+	}
+	return false
+}
+
 // units merges one test's profiles and decodes the export straight from the
-// pipe: the spans of every file the binary maps, with their counts.
-func (t RustTools) units(p *rustProfile) (map[string]*coverage.LlvmUnits, error) {
+// pipe: the spans of every file its objects map, with their counts.
+func (t RustTools) units(p *rustProfile, bins []string) (map[string]*coverage.LlvmUnits, error) {
 	profdata := strings.TrimSuffix(p.profraws[0], ".profraw") + ".profdata"
 	if err := t.merge(p.profraws, profdata); err != nil {
 		return nil, err
 	}
 	defer os.Remove(profdata)
-	cmd := exec.Command(t.Cov, t.exportArgs("text", profdata, []string{p.object})...)
+	cmd := exec.Command(t.Cov, t.exportArgs("text", profdata, p.objects(bins))...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	pipe, err := cmd.StdoutPipe()
@@ -289,7 +360,8 @@ func eachProfile(profiles []*rustProfile, fn func(*rustProfile) error) error {
 
 // RustAggregate writes the run's coverage report from every profile the
 // run left (per test, or per binary in the fallback): the llvm-cov export
-// JSON (what `cargo llvm-cov report --json` writes) and LCOV.
+// JSON (what `cargo llvm-cov report --json` writes) and LCOV. The bins are
+// objects too when a test spawned a process.
 func RustAggregate(r *RustRun, jsonOut, lcovOut string) error {
 	profiles, err := r.profiles()
 	if err != nil {
@@ -299,9 +371,11 @@ func RustAggregate(r *RustRun, jsonOut, lcovOut string) error {
 	seen := map[string]bool{}
 	for _, p := range profiles {
 		profraws = append(profraws, p.profraws...)
-		if !seen[p.object] {
-			seen[p.object] = true
-			objects = append(objects, p.object)
+		for _, o := range p.objects(r.bins) {
+			if !seen[o] {
+				seen[o] = true
+				objects = append(objects, o)
+			}
 		}
 	}
 	if len(profraws) == 0 {
@@ -347,16 +421,27 @@ type RustRun struct {
 
 	once  sync.Once
 	found []*rustProfile
+	bins  []string // the bin targets, found when a test spawned a process
 	err   error
 }
 
-// profiles is the run's profiles, read once: per test, or per binary.
+// profiles is the run's profiles, read once: per test, or per binary. A
+// test that spawned a process has its run look up the bins.
 func (r *RustRun) profiles() ([]*rustProfile, error) {
 	r.once.Do(func() {
-		if r.PerBinary == "" {
-			r.found = readRustProfiles(r.Files.Prof)
-		} else {
+		if r.PerBinary != "" {
 			r.found, r.err = r.readPerBinary()
+			return
+		}
+		r.found = readRustProfiles(r.Files.Prof)
+		var objects []string
+		spawned := false
+		for _, p := range r.found {
+			objects = append(objects, p.object)
+			spawned = spawned || p.spawned()
+		}
+		if spawned {
+			r.bins = rustBins(objects)
 		}
 	})
 	return r.found, r.err

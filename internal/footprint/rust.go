@@ -121,8 +121,8 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 			doc.Files[rel] = u.file
 		}
 	}
-	// only test files ran (integration tests that spawn the binary): an empty
-	// universe; nothing under the module: binaries of another copy
+	// only test files ran (a crate of tests alone): an empty universe;
+	// nothing under the module: binaries of another copy
 	if !inModule && len(all) > 0 {
 		return nil, fmt.Errorf("the coverage report maps no source file under %s (were the test binaries built from another copy of the crate?)", m.dir)
 	}
@@ -142,7 +142,7 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 	}
 	var mu sync.Mutex
 	err = eachProfile(profiles, func(p *rustProfile) error {
-		units, err := r.Tools.units(p)
+		units, err := r.Tools.units(p, r.bins)
 		if err != nil {
 			return err
 		}

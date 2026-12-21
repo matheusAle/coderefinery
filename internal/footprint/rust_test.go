@@ -402,6 +402,57 @@ func TestRustUnitsAreLocatedOnTheirBranchPointAndArm(t *testing.T) {
 	}
 }
 
+func TestATestThatSpawnedAProcessIsExportedWithTheBins(t *testing.T) {
+	bins := []string{"/t/debug/cli", "/t/debug/deps/cli-1"}
+	alone := &rustProfile{name: "parses", object: "/t/debug/deps/cli-1", profraws: []string{"parses-10.profraw"}}
+	spawner := &rustProfile{name: "runs_the_binary", object: "/t/debug/deps/cli-1", profraws: []string{"runs_the_binary-10.profraw", "runs_the_binary-11.profraw"}}
+	perBinary := &rustProfile{object: "/t/debug/deps/cli-1", tests: []string{"a"}, profraws: []string{"a.profraw", "b.profraw"}}
+	for _, c := range []struct {
+		p    *rustProfile
+		want []string
+	}{
+		{alone, []string{"/t/debug/deps/cli-1"}},
+		{spawner, []string{"/t/debug/deps/cli-1", "/t/debug/cli"}},
+		{perBinary, []string{"/t/debug/deps/cli-1"}}, // a binary's profiles, not a child's
+	} {
+		if got := c.p.objects(bins); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: objects %q, want %q", c.p.name, got, c.want)
+		}
+	}
+	if !spawner.spawned() || alone.spawned() || perBinary.spawned() {
+		t.Errorf("spawned: %v %v %v", spawner.spawned(), alone.spawned(), perBinary.spawned())
+	}
+}
+
+func TestRustBinsAreTheInstrumentedExecutablesBesideTheTestBinaries(t *testing.T) {
+	dir := t.TempDir()
+	debug := filepath.Join(dir, "debug")
+	self, err := os.Executable() // an executable without a coverage map
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct {
+		name string
+		mode os.FileMode
+	}{{"cli.d", 0o755}, {"libcli.rlib", 0o644}, {"notes", 0o644}} {
+		if err := os.MkdirAll(debug, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(debug, f.name), []byte("x"), f.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(self, filepath.Join(debug, "plain")); err != nil {
+		t.Skipf("cannot link the test binary: %v", err)
+	}
+	if got := rustBins([]string{filepath.Join(debug, "deps", "cli-1"), filepath.Join(dir, "elsewhere")}); len(got) != 0 {
+		t.Errorf("no instrumented executable beside the test binary, got %q", got)
+	}
+	if instrumented(filepath.Join(debug, "cli.d")) || instrumented(self) {
+		t.Errorf("a text file or an uninstrumented binary holds no coverage map")
+	}
+}
+
 func TestEachProfileFailsOnlyWhenEveryProfileFails(t *testing.T) {
 	profiles := []*rustProfile{{name: "a"}, {name: "b"}}
 	fail := func(p *rustProfile) error {

@@ -342,6 +342,53 @@ func TestWrapRustPerTestFootprintsOfTheMonorepoFixture(t *testing.T) {
 	}
 }
 
+// fixtures/rust-spawn: greet's integration test greets_by_name runs the
+// built binary (CARGO_BIN_EXE_greet), which calls the lib's initial;
+// initial_of_an_empty_name calls initial in its own process.
+func TestWrapRustPerTestFootprintsCreditAChildProcessToTheTestThatSpawnedIt(t *testing.T) {
+	w := runRustWrapped(t, "rust-spawn", "greet", []string{"cargo", "nextest", "run", "-p", "greet"},
+		runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+	if w.failed {
+		t.Fatalf("the rustWrapped command failed:\n%s", w.out)
+	}
+	if err := w.wrap.Aggregate(); err != nil {
+		t.Fatalf("aggregate: %v\n%s", err, w.out)
+	}
+	if got := w.missing(t, "greet/src/main.rs"); !reflect.DeepEqual(got, []int{3}) {
+		t.Errorf("the merged report maps the binary's main.rs, its child-run lines executed: unexecuted %v, want [3] (the too-long arm)", got)
+	}
+	doc, err := w.wrap.Footprints(w.inv.Root)
+	if err != nil {
+		t.Fatalf("footprints: %v\n%s", err, w.out)
+	}
+	lines := map[string]map[string][]int{}
+	for id, test := range doc.Tests {
+		lines[id] = map[string][]int{}
+		for file, c := range test.Covered {
+			lines[id][file] = c.Lines
+		}
+	}
+	want := map[string]map[string][]int{
+		"greet/tests/cli.rs::greets_by_name": {
+			"greet/src/main.rs": {1, 2, 4, 5, 6, 8, 9, 10, 11},
+			"greet/src/lib.rs":  {1, 2, 3},
+		},
+		"greet/tests/cli.rs::initial_of_an_empty_name": {
+			"greet/src/lib.rs": {1, 2, 3},
+		},
+	}
+	if !reflect.DeepEqual(lines, want) {
+		t.Errorf("covered lines per test %v, want %v", lines, want)
+	}
+	// smoke: the spawning test covers the binary's main, the other test does not
+	if !containsInt(lines["greet/tests/cli.rs::greets_by_name"]["greet/src/main.rs"], 9) {
+		t.Errorf("greets_by_name misses main's body (line 9)")
+	}
+	if _, ok := lines["greet/tests/cli.rs::initial_of_an_empty_name"]["greet/src/main.rs"]; ok {
+		t.Errorf("a test that spawns nothing is credited with the binary's lines")
+	}
+}
+
 func TestWrapRustFailingTestsKeepTheirCoverageReport(t *testing.T) {
 	requireTools(t, "cargo", "cargo-nextest", "cargo-llvm-cov")
 	root := discover.Resolve(t.TempDir())
