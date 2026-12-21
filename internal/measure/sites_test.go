@@ -95,3 +95,62 @@ func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 		t.Errorf("plain --plan listed sites")
 	}
 }
+
+// A call whose site files reach other projects (the files its coverage
+// ran, §9.1) gets a note: the sites, those outside the project per
+// project (the nearest manifest dir), and the positional that narrows it.
+func TestScopeNoteCountsTheSitesOutsideTheProject(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"crates/cli/Cargo.toml", "crates/core/Cargo.toml", "crates/raw/Cargo.toml"} {
+		testutil.WriteFile(t, filepath.Join(root, f), "[package]\n")
+	}
+	sites := func(file string, n int) []PlannedSite {
+		out := make([]PlannedSite, n)
+		for i := range out {
+			out[i] = PlannedSite{File: file, Line: i + 1}
+		}
+		return out
+	}
+	var all []PlannedSite
+	for _, s := range [][]PlannedSite{sites("crates/cli/src/main.rs", 65), sites("crates/raw/src/lib.rs", 900),
+		sites("crates/core/src/lib.rs", 600), sites("crates/core/src/deep/x.rs", 304), sites("shared/gen.rs", 2)} {
+		all = append(all, s...)
+	}
+	var asked []string
+	opts := Options{Root: root, Sites: func(_ string, paths []string, _ bool) ([]PlannedSite, error) {
+		asked = paths
+		return all, nil
+	}}
+	files := []string{filepath.Join(root, "crates/cli/src/main.rs"), filepath.Join(root, "crates/raw/src/lib.rs"),
+		filepath.Join(root, "crates/core/src/lib.rs"), filepath.Join(root, "crates/core/src/deep/x.rs"), filepath.Join(root, "shared/gen.rs")}
+	want := "mutants: 1,871 sites, 1,806 outside crates/cli (crates/core 904, crates/raw 900, . 2): " +
+		"pass crates/cli to mutate this project's files only"
+	if got := scopeNote(opts, "crates/cli", files); got != want {
+		t.Errorf("note\n got %q\nwant %q", got, want)
+	}
+	if !reflect.DeepEqual(asked, []string{"crates/cli/src/main.rs", "crates/raw/src/lib.rs", "crates/core/src/lib.rs",
+		"crates/core/src/deep/x.rs", "shared/gen.rs"}) {
+		t.Errorf("the lister is asked for the site files, repo-relative: %q", asked)
+	}
+	// smoke: no note where there is nothing to narrow
+	for name, got := range map[string]string{
+		"the root project":    scopeNote(opts, ".", files),
+		"only the project's":  scopeNote(opts, "crates/cli", files[:1]),
+		"paths already named": scopeNote(Options{Root: root, Sites: opts.Sites, Positionals: []string{"crates"}}, "crates/cli", files),
+		"no site lister":      scopeNote(Options{Root: root}, "crates/cli", files),
+	} {
+		if got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := scopeNote(opts, "crates/c", files[:1]); !strings.Contains(got, "1,871 outside crates/c (") {
+		t.Errorf("crates/cli is not under crates/c: %q", got)
+	}
+}
+
+func TestGroupedPutsACommaEveryThreeDigits(t *testing.T) {
+	got := []string{grouped(0), grouped(999), grouped(1000), grouped(1869), grouped(1234567)}
+	if want := []string{"0", "999", "1,000", "1,869", "1,234,567"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

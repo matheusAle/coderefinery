@@ -5,6 +5,7 @@ package main
 // fixture.
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -34,11 +35,12 @@ func TestDependentSuiteCoversTheInternalPackageOnMonorepoGo(t *testing.T) {
 // the go.work root, kill it: svc resolves the mutated lib through
 // `use ./lib` (design-monorepo §9.3, "a test proves it per language").
 // svc's own call mutates lib too: its coverage runs ToCents, so lib.go is
-// one of its site files (§9.1).
+// one of its site files (§9.1), and its run note says so.
 func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoGo(t *testing.T) {
 	needTools(t, "go")
 	root := copyFixture(t, "monorepo-go")
 	gitRoot(t, root)
+	var stderr string
 	outcome := func(project string, args ...string) string {
 		t.Helper()
 		m := measureRun(t, root, append([]string{"--project", project, "--suite", "unit", "--mutants=all", "--include-uncovered", "--fresh",
@@ -46,6 +48,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoGo(t *testing.T) {
 		if m.code != 0 && m.code != 3 {
 			t.Fatalf("exit %d\n%s", m.code, m.stderr)
 		}
+		stderr = m.stderr
 		for _, mu := range exportMutants(t, root) {
 			if mu.File == "lib/lib.go" && mu.Line == 20 {
 				return mu.Original + "->" + mu.Replacement + " " + mu.Outcome
@@ -55,6 +58,9 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoGo(t *testing.T) {
 		return ""
 	}
 	eqCall(t, "lib's own tests", outcome("lib", "go", "test", "./..."), "*->/ survived")
+	eqCall(t, "lib's own tests run lib's files only: no scope note", strings.Contains(stderr, " outside "), false)
 	eqCall(t, "with the dependent's tests", outcome("lib", "go", "test", "./...", "../svc/..."), "*->/ killed")
 	eqCall(t, "svc's own call", outcome("svc", "go", "test", "./..."), "*->/ killed")
+	eqCall(t, "svc's call says how many of its sites are lib's and how to leave them out",
+		strings.Contains(stderr, "mutants: 13 sites, 8 outside svc (lib 8): pass svc to mutate this project's files only\n"), true)
 }

@@ -833,6 +833,12 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 		if err != nil {
 			return err
 		}
+		if note := scopeNote(opts, j.env.Module.Rel, files); note != "" {
+			rep.Notes = append(rep.Notes, note)
+			if !opts.Quiet {
+				fmt.Fprintln(stderr, note)
+			}
+		}
 		fs := newFiles(tree)
 		for _, f := range files {
 			p := rel(opts.Root, f)
