@@ -426,3 +426,110 @@ func TestGoExecRunsEachTestAloneUnderGoTest(t *testing.T) {
 		t.Errorf("the merged profile sums the top-level runs:\n%s", merged)
 	}
 }
+
+// spawnMain is a command whose test builds it with -cover and runs it: its
+// code runs only in that child process.
+const spawnMain = `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func shout(name string) string {
+	if len(name) > 12 {
+		return "NAME TOO LONG"
+	}
+	return "HELLO, " + name + "!"
+}
+
+func main() {
+	fmt.Println(shout(os.Args[1]))
+}
+`
+
+const spawnTest = `package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+var bin string
+
+func TestMain(m *testing.M) {
+	dir, _ := os.MkdirTemp("", "hello")
+	bin = filepath.Join(dir, "hello")
+	if out, err := exec.Command("go", "build", "-cover", "-o", bin, ".").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func TestGreetsByName(t *testing.T) {
+	out, err := exec.Command(bin, "ada").Output()
+	if err != nil || string(out) != "HELLO, ada!\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestSpawnsNothing(t *testing.T) {}
+`
+
+// TestGoExecCreditsAChildProcessToTheTestThatRanIt: a binary built with
+// -cover writes its pod to the GOCOVERDIR each test process gets, and its
+// blocks join the footprint of the test that ran it (and the merged
+// profile), not of the test that ran nothing.
+func TestGoExecCreditsAChildProcessToTheTestThatRanIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := discover.Resolve(t.TempDir())
+	for name, body := range map[string]string{"go.mod": "module example.com/spawn\n\ngo 1.22\n",
+		"hello/main.go": spawnMain, "hello/main_test.go": spawnTest} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(mod, name)), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(mod, name), []byte(body), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := goFilesIn(t.TempDir())
+	if err := files.Install(exe, mod); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(files.Dir, "coverage.out")
+	cmd := exec.Command("go", "test", "-count=1", "-covermode=count", "-coverprofile="+profile, "-coverpkg=./...", "-exec", files.Exec, "./...")
+	cmd.Dir = mod
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test: %v\n%s", err, out)
+	}
+	doc, err := BuildGo(mod, mod, profile, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := map[string][]int{}
+	for id, test := range doc.Tests {
+		if c := test.Covered["hello/main.go"]; c != nil {
+			covered[id] = c.Lines
+		}
+	}
+	want := map[string][]int{"example.com/spawn/hello::TestGreetsByName": {8, 9, 12, 15, 16, 17}}
+	if !reflect.DeepEqual(covered, want) {
+		t.Errorf("main.go lines per test %v, want %v", covered, want)
+	}
+	// smoke: the merged profile counts the child's run, the too-long arm stays unexecuted
+	merged, _ := os.ReadFile(profile)
+	if !strings.Contains(string(merged), "example.com/spawn/hello/main.go:15.13,17.2 1 1\n") ||
+		!strings.Contains(string(merged), "example.com/spawn/hello/main.go:9.20,11.3 1 0\n") {
+		t.Errorf("the merged profile:\n%s", merged)
+	}
+}

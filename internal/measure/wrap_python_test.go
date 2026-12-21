@@ -380,6 +380,63 @@ func TestWrappedPytestPerTestFootprintsMatchTheResults(t *testing.T) {
 		[]footprint.Target{{File: "src/shop/pricing.py", Line: 5, Name: "__init__"}, {File: "src/shop/pricing.py", Line: 8, Name: "price"}})
 }
 
+// pythonCLI runs only in the child process test_greets_by_name starts.
+const pythonCLI = `import sys
+
+
+def shout(name):
+    if len(name) > 12:
+        return "NAME TOO LONG"
+    return "HELLO, %s!" % name.upper()
+
+
+if __name__ == "__main__":
+    print(shout(sys.argv[1]))
+`
+
+const pythonCLITest = `import os
+import subprocess
+import sys
+
+CLI = os.path.join(os.path.dirname(__file__), "..", "src", "shop", "cli.py")
+
+
+def test_greets_by_name():
+    out = subprocess.run([sys.executable, CLI, "ada"], capture_output=True, text=True, check=True).stdout
+    assert out == "HELLO, ADA!\n"
+
+
+def test_spawns_nothing():
+    assert True
+`
+
+// A Python child process a test starts is measured under the test's
+// context (COVERAGE_PROCESS_CONFIG, coverage's .pth): its lines are in the
+// footprint of that test only, and in the coverage.
+func TestWrappedPytestCreditsAChildProcessToTheTestThatStartedIt(t *testing.T) {
+	requirePytestVenv(t, "python-footprints")
+	root := discover.Resolve(t.TempDir())
+	copyProject(t, fixturePath(t, "python-footprints"), root, ".venv")
+	for name, body := range map[string]string{"src/shop/cli.py": pythonCLI, "tests/test_cli.py": pythonCLITest} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := runWrappedPython(t, pytestInvocation(t, root, ".", "unit", ".venv/bin/pytest"), runner.Level{Coverage: true, PerTest: true}, runner.Selection{})
+
+	const cli = "src/shop/cli.py"
+	byTest := map[string][]int{}
+	for id, test := range w.doc.Tests {
+		if c := test.Covered[cli]; c != nil {
+			byTest[id] = c.Lines
+		}
+	}
+	wantEq(t, "cli.py's lines per test: the spawning test only", byTest,
+		map[string][]int{"tests/test_cli.py::test_greets_by_name": {1, 4, 5, 7, 10, 11}})
+	wantEq(t, "smoke: the coverage runs shout's body, not the too-long arm",
+		[]bool{hasLine(w.cov.Files[cli].Hit, 7), hasLine(w.cov.Files[cli].Hit, 6)}, []bool{true, false})
+}
+
 // design-monorepo §5.3 and §8.1 on monorepo-python: api's unit suite covers
 // core's functions, and core's own tests do not.
 func TestDependentSuiteCoversTheInternalPackageOnMonorepoPython(t *testing.T) {

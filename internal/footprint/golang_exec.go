@@ -9,6 +9,12 @@ package footprint
 // runs' output is the normal `go test -json` stream; a test with subtests is
 // run again per leaf subtest, silently, for the leaves' footprints. The
 // profile go test asked for is the sum of the top-level runs.
+//
+// Each test process gets GOCOVERDIR too, its own covdata dir: a binary built
+// with -cover that the test runs (exec.Command, environment inherited)
+// writes its pod there, and that pod's counts join the test's profile
+// (childBlocks). The test's own profile leaves them out: it reads only the
+// pods of its own binary.
 
 import (
 	"fmt"
@@ -18,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/coverage"
@@ -240,6 +247,7 @@ func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, 
 	profile := filepath.Join(scratch, "profile.out")
 	args := append(append([]string{}, r.flags...), "-test.run="+runPattern(name), "-test.gocoverdir="+covdir, "-test.coverprofile="+profile)
 	cmd := exec.Command(r.bin, args...)
+	cmd.Env = append(os.Environ(), "GOCOVERDIR="+covdir) // the child processes' pods
 	cmd.Stdout = stdout
 	if stdout != io.Discard {
 		cmd.Stderr = r.stderr
@@ -249,20 +257,116 @@ func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, 
 	if err != nil {
 		return code, nil, err
 	}
+	blocks, err := r.parse(string(raw))
+	if err != nil {
+		return code, nil, err
+	}
+	if cmd.ProcessState != nil {
+		addChildBlocks(blocks, childBlocks(covdir, cmd.ProcessState.Pid()))
+	}
+	return code, blocks, nil
+}
+
+// parse reads a coverprofile's blocks (the first mode line is the run's).
+func (r *goRunner) parse(raw string) ([]coverage.GoBlock, error) {
 	var blocks []coverage.GoBlock
-	for i, line := range coverage.SplitLines(string(raw)) {
+	for i, line := range coverage.SplitLines(raw) {
 		if r.mode == "" && strings.HasPrefix(line, "mode:") {
 			r.mode = line
 		}
 		b, ok, err := coverage.ParseGoBlockLine(line, i+1)
 		if err != nil {
-			return code, nil, err
+			return nil, err
 		}
 		if ok {
 			blocks = append(blocks, b)
 		}
 	}
-	return code, blocks, nil
+	return blocks, nil
+}
+
+// childBlocks is what the test's child processes wrote to covdir: the pods
+// (covmeta.<hash>, covcounters.<hash>.<pid>.<time>) with counters, minus
+// those of a hash the test process (pid) wrote counters for, as `go tool
+// covdata textfmt` reads them. The test's own pod is never read (its
+// counter mode may clash with a child's): it has the test's pid, or no
+// counters when the test ran none of its instrumented code. A child that is
+// the test binary again is in the test's own profile already. nil when no
+// child wrote a pod, or covdata fails (two children of different counter
+// modes).
+func childBlocks(covdir string, pid int) []coverage.GoBlock {
+	entries, _ := os.ReadDir(covdir)
+	own := map[string]bool{}
+	pods := map[string][]string{} // hash -> its files
+	metas := map[string]bool{}
+	for _, e := range entries {
+		name := e.Name()
+		if hash, ok := strings.CutPrefix(name, "covmeta."); ok {
+			metas[hash] = true
+			pods[hash] = append(pods[hash], name)
+		} else if rest, ok := strings.CutPrefix(name, "covcounters."); ok {
+			parts := strings.Split(rest, ".")
+			if len(parts) != 3 {
+				continue
+			}
+			pods[parts[0]] = append(pods[parts[0]], name)
+			if parts[1] == strconv.Itoa(pid) {
+				own[parts[0]] = true
+			}
+		}
+	}
+	children := filepath.Join(covdir, "children")
+	if err := os.Mkdir(children, 0o777); err != nil {
+		return nil
+	}
+	defer removeFlat(children)
+	found := false
+	for hash, files := range pods {
+		if own[hash] || !metas[hash] || len(files) < 2 {
+			continue
+		}
+		for _, f := range files {
+			if os.Link(filepath.Join(covdir, f), filepath.Join(children, f)) != nil {
+				return nil
+			}
+		}
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	out := filepath.Join(children, "profile.txt")
+	// go test puts its GOROOT/bin first on the PATH of what it runs
+	if exec.Command("go", "tool", "covdata", "textfmt", "-i="+children, "-o="+out).Run() != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		return nil
+	}
+	var blocks []coverage.GoBlock
+	for i, line := range coverage.SplitLines(string(raw)) {
+		if b, ok, err := coverage.ParseGoBlockLine(line, i+1); err == nil && ok {
+			blocks = append(blocks, b)
+		}
+	}
+	return blocks
+}
+
+// addChildBlocks adds the children's counts to the test's blocks: only to
+// blocks of the test's profile (the packages of -coverpkg), so the
+// universe stays the run's.
+func addChildBlocks(blocks, children []coverage.GoBlock) {
+	if len(children) == 0 {
+		return
+	}
+	hits := map[string]int{}
+	for _, b := range children {
+		hits[blockKey(b)] += b.Hits
+	}
+	for i := range blocks {
+		blocks[i].Hits += hits[blockKey(blocks[i])]
+	}
 }
 
 // removeFlat removes the files directly inside dir, then dir (never
