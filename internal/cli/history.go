@@ -19,15 +19,19 @@ const historyUsage = `Usage: coderefinery history [--limit N] [--metric NAME] [-
 
 How the project evolved: "measure --record" appends one line per (commit, project, suite)
 to .coderefinery/history/<YYYY-MM>.jsonl (commit, tree, branch, tool version, measured
-layers, the suite's metrics, the repository's totals). Nothing else records. history folds them into one row per snapshot (commit and tree), newest
-first: CRAP offenders, duplicate pairs, mutation score (killed / all sites; kill_rate, killed / covered, is a suite's), survivors, zero-kill and
-shadowed tests, tests, suite seconds; then the trend from the oldest row shown to
-the newest. The files are the record (commit them; merge=union); the store indexes them.
+layers, the suite's metrics, the repository's totals: every metric "coderefinery stats"
+prints, schema 4). Nothing else records. history folds them into one row per snapshot
+(commit and tree), newest first: CRAP offenders, duplicate pairs, mutation score (killed /
+all sites), kill rate (killed / (killed + survived)), survivors, zero-kill and shadowed
+tests, tests, suite seconds; then the trend from the oldest row shown to the newest. The
+files are the record (commit them; merge=union); the store indexes them.
 
 Flags:
   --limit N          print at most N snapshots (default 20; 0 = all)
-  --metric NAME      print one total per snapshot with its change, e.g. crap_over,
-                     dup_pairs, mutation_score, survived, zero_kill, shadowed, tests, suite_s
+  --metric NAME      print one total per snapshot with its change: any metric stats prints
+                     (coverage, arm_coverage, functions, crap_max, uncovered, flaky, ...),
+                     e.g. crap_over, dup_pairs, mutation_score, survived, zero_kill, shadowed,
+                     tests, suite_s
   --since DATE       only lines on or after DATE (YYYY-MM-DD, UTC)
   --suite P/S        one suite's own numbers (project dir, slash, suite name: apps/web/dom;
                      a root project is just the suite name) with its kill_rate; schema 1

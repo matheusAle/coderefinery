@@ -96,14 +96,14 @@ func TestRecordWritesOneLinePerSuite(t *testing.T) {
 	var keys []string
 	for _, l := range lines {
 		keys = append(keys, l.Project+" "+l.Suite)
-		eqCall(t, l.Suite+": schema 3, event record, this commit", []any{l.Schema, l.Event, l.Commit}, []any{3, "record", head})
+		eqCall(t, l.Suite+": schema 4, event record, this commit", []any{l.Schema, l.Event, l.Commit}, []any{4, "record", head})
 	}
 	eqCall(t, "in call order", keys, []string{"packages/core unit", "apps/web unit", "apps/web dom"})
 	eqCall(t, "the suite's kind", []string{lines[0].Kind, lines[2].Kind}, []string{"", "integration"})
 	eqCall(t, "tests per suite", []float64{lines[0].Metrics["tests"], lines[1].Metrics["tests"], lines[2].Metrics["tests"]}, []float64{3, 3, 4})
 	eqCall(t, "nothing failed", []float64{lines[0].Metrics["failed"], lines[2].Metrics["failed"]}, []float64{0, 0})
 	for _, l := range lines {
-		if l.Metrics["coverage"] <= 0 || l.Metrics["seconds"] <= 0 {
+		if l.Metrics["coverage"] <= 0 || l.Metrics["suite_s"] <= 0 {
 			t.Errorf("%s %s metrics = %v", l.Project, l.Suite, l.Metrics)
 		}
 	}
