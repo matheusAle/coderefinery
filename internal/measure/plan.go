@@ -202,6 +202,7 @@ type CoverageFile struct {
 	Hit         []int            // lines executed at least once
 	Units       []footprint.Unit // every arm/block/region/probe the tool reported
 	Taken       []string         // ids of the units executed
+	Parsed      bool             // Lines are our parser's: the tool never loaded the file (FillUnloaded)
 }
 
 // MethodCount is one method's instruction counters (store.Method).

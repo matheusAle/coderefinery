@@ -76,11 +76,13 @@ func SnapshotCoverage(ctx context.Context, s *store.Store, snapshot int64) (runs
 	return runs, projects, results, nil
 }
 
-// UnionOf is the union of one file version's rows: executable and hit
-// lines, reported and taken units, each OR'ed. The granularity is the
-// first row's that has units (a line-only tool adds lines, no units).
-// JaCoCo branch counts union as a max: a line's taken units are its first
-// k branches, so OR keeps the larger k (design-monorepo §8.2).
+// UnionOf is the union of one file version's rows: hit lines, reported and
+// taken units, each OR'ed, and the version's executable lines
+// (store.ExecOf: the tool rows', the parser rows' only when no tool
+// reported the version; Parsed then). The granularity is the first row's
+// that has units (a line-only tool adds lines, no units). JaCoCo branch
+// counts union as a max: a line's taken units are its first k branches, so
+// OR keeps the larger k (design-monorepo §8.2).
 func UnionOf(rows []store.FileCoverage) store.FileCoverage {
 	if len(rows) == 0 {
 		return store.FileCoverage{}
@@ -90,9 +92,11 @@ func UnionOf(rows []store.FileCoverage) store.FileCoverage {
 		if len(out.Units) == 0 && len(r.Units) > 0 || out.Granularity == "" {
 			out.Granularity = r.Granularity
 		}
-		out.Exec, out.Hit = store.Or(out.Exec, r.Exec), store.Or(out.Hit, r.Hit)
+		out.Hit = store.Or(out.Hit, r.Hit)
 		out.Units, out.Taken = store.Or(out.Units, r.Units), store.Or(out.Taken, r.Taken)
+		out.Parsed = out.Parsed && r.Parsed
 	}
+	out.Exec = store.ExecOf(rows)
 	return out
 }
 

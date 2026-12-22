@@ -182,6 +182,43 @@ func TestFillUnloadedAddsTheFilesTheToolOmitted(t *testing.T) {
 	}
 }
 
+// pdfxray's extract.rs counted 174 lines through FillUnloaded and 80
+// through llvm-cov: the parser kept its `#[cfg(test)] pub(crate) mod tests`.
+// FillUnloaded leaves out a Rust file's test code as the tool path does
+// (fixtures/rust-exec-lines: lib.rs 70-97, extract.rs 27-46) and marks its
+// rows as the parser's.
+func TestFillUnloadedLeavesOutRustTestCode(t *testing.T) {
+	root := t.TempDir()
+	copyProject(t, fixturePath(t, "rust-exec-lines"), root)
+	var files []string
+	for _, rel := range []string{"shapes/src/lib.rs", "shapes/src/extract.rs"} {
+		files = append(files, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	cov := &Coverage{Files: map[string]*CoverageFile{}}
+	if added := FillUnloaded(root, cov, files); len(added) != 2 {
+		t.Fatalf("added %v", added)
+	}
+	for rel, test := range map[string][2]int{"shapes/src/lib.rs": {70, 97}, "shapes/src/extract.rs": {27, 46}} {
+		f := cov.Files[rel]
+		if !f.Parsed || len(f.Hit) != 0 || len(f.Lines) == 0 {
+			t.Fatalf("%s: %+v", rel, f)
+		}
+		for _, l := range f.Lines {
+			if l >= test[0] && l <= test[1] {
+				t.Errorf("%s: line %d of the test code is executable", rel, l)
+			}
+		}
+	}
+	if got := cov.Files["shapes/src/extract.rs"].Lines; !reflect.DeepEqual(got, []int{12, 13, 17, 24}) {
+		t.Errorf("extract.rs: the parser's statement lines %v", got)
+	}
+	// smoke: without the exclusion the parser counts the test module's statements too
+	tree := parseSource(files[1])
+	if n := len(ExecLines(tree)); n <= 4 {
+		t.Errorf("extract.rs has %d statement lines in all", n)
+	}
+}
+
 // A suite's ignored lines are counted over the files its coverage names:
 // per file and in total, as measure's note and --json "ignored" say.
 func TestIgnoredOfCountsTheSuitesDroppedLinesPerFile(t *testing.T) {

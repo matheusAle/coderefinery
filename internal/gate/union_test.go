@@ -376,3 +376,63 @@ func TestTheKillRateRuleIsAGateRowOfItsOwnName(t *testing.T) {
 	}
 	eq(t, "mutation score", score, "mutation_score 50.0")
 }
+
+// A suite's per-call gate counts a changed file its tool never loaded with
+// the executable lines another suite's tool reported for the version, not
+// our parser's (store.ToolExec): both suites see one denominator.
+func TestAPerCallGateReadsTheToolsLinesOfAFileItsToolNeverLoaded(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, t.TempDir(), store.Options{Tool: "vtest", Now: func() time.Time { return time.Unix(0, 0) }})
+	must(t, err)
+	t.Cleanup(func() { s.Close() })
+	var snapID int64
+	must(t, s.Update(ctx, func(tx *store.Tx) error {
+		snap, err := tx.Snapshot("c1", "tree1", false)
+		if err != nil {
+			return err
+		}
+		snapID = snap.ID
+		fv, err := tx.FileVersion(indexJS, "blob1", 22)
+		if err != nil {
+			return err
+		}
+		for _, su := range []struct {
+			project string
+			row     store.FileCoverage
+		}{
+			{"packages/core", store.FileCoverage{FileVersion: fv, Granularity: "branch", Exec: store.BitsOf(12, 16), Hit: store.BitsOf(12)}},
+			{"apps/web", store.FileCoverage{FileVersion: fv, Granularity: "line", Exec: store.BitsOf(11, 12, 15, 16, 17), Parsed: true}},
+		} {
+			mod, err := tx.Module(su.project, "typescript", "vitest")
+			if err != nil {
+				return err
+			}
+			u, err := tx.Suite(mod.ID, "unit", "vitest", "")
+			if err != nil {
+				return err
+			}
+			rw, err := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Suite: u.ID, Layer: store.Coverage, InputHash: "h", Producer: 5, Options: `{"suite":"unit"}`})
+			if err != nil {
+				return err
+			}
+			if err := rw.Coverage([]store.FileCoverage{su.row}); err != nil {
+				return err
+			}
+			if err := rw.Finish(store.RunOK, "", 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	runs, err := s.Runs(ctx, snapID)
+	must(t, err)
+	j := &judgement{s: s, headRuns: runs, cov: map[int64]map[string]store.FileCoverage{}}
+	var got []string
+	for _, r := range runs {
+		rows, err := j.coverage(r.ID)
+		must(t, err)
+		got = append(got, fmt.Sprintf("%s %v %v", r.Module.Dir, rows[indexJS].Exec.Ints(), rows[indexJS].Hit.Ints()))
+	}
+	slices.Sort(got)
+	eq(t, "each suite's rows", got, []string{"apps/web [12 16] []", "packages/core [12 16] [12]"})
+}

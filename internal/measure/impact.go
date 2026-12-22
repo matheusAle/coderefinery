@@ -366,7 +366,7 @@ func freshCoverage(c *Coverage) (map[string]*impact.FileCov, []impact.Method) {
 		if g == "" {
 			g = c.Granularity
 		}
-		files[p] = &impact.FileCov{Granularity: g, Lines: f.Lines, Units: f.Units, Hit: f.Hit, Taken: f.Taken}
+		files[p] = &impact.FileCov{Granularity: g, Lines: f.Lines, Units: f.Units, Hit: f.Hit, Taken: f.Taken, Parsed: f.Parsed}
 	}
 	methods := make([]impact.Method, len(c.Methods))
 	for i, m := range c.Methods {
@@ -391,7 +391,7 @@ func merge(o *outcome, doc *footprint.Doc, m *impact.Merged) {
 	sort.Slice(o.results.Cases, func(a, b int) bool { return o.results.Cases[a].ID < o.results.Cases[b].ID })
 	o.coverage.Files = make(map[string]*CoverageFile, len(m.Files))
 	for p, f := range m.Files {
-		o.coverage.Files[p] = &CoverageFile{Granularity: f.Granularity, Lines: f.Lines, Hit: f.Hit, Units: f.Units, Taken: f.Taken}
+		o.coverage.Files[p] = &CoverageFile{Granularity: f.Granularity, Lines: f.Lines, Hit: f.Hit, Units: f.Units, Taken: f.Taken, Parsed: f.Parsed}
 	}
 	o.coverage.Methods = o.coverage.Methods[:0]
 	for _, mm := range m.Methods {

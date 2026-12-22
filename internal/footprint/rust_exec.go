@@ -298,8 +298,9 @@ func instrumented(path string) bool {
 }
 
 // units merges one test's profiles and decodes the export straight from the
-// pipe: the spans of every file its objects map, with their counts.
-func (t RustTools) units(p *rustProfile, bins []string) (map[string]*coverage.LlvmUnits, error) {
+// pipe: the spans of every file its objects map, with their counts
+// (starts: coverage.ReadLlvmUnits).
+func (t RustTools) units(p *rustProfile, bins []string, starts coverage.LlvmStarts) (map[string]*coverage.LlvmUnits, error) {
 	profdata := strings.TrimSuffix(p.profraws[0], ".profraw") + ".profdata"
 	if err := t.merge(p.profraws, profdata); err != nil {
 		return nil, err
@@ -315,7 +316,7 @@ func (t RustTools) units(p *rustProfile, bins []string) (map[string]*coverage.Ll
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	units, decodeErr := coverage.ReadLlvmUnits(pipe)
+	units, decodeErr := coverage.ReadLlvmUnits(pipe, starts)
 	if err := cmd.Wait(); err != nil {
 		return nil, fmt.Errorf("llvm-cov export %s: %v %s", p.object, err, strings.TrimSpace(stderr.String()))
 	}

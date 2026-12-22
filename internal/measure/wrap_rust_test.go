@@ -144,6 +144,7 @@ type rustWrapped struct {
 	inv    runner.Invocation
 	wrap   *testrun.RustWrap
 	argv   []string
+	env    []string // the steps' extra environment
 	failed bool
 	out    string
 }
@@ -155,9 +156,16 @@ func runRustWrapped(t *testing.T, fixture, project string, argv []string, level 
 	requireTools(t, "cargo", "cargo-nextest", "cargo-llvm-cov")
 	root := discover.Resolve(t.TempDir())
 	copyProject(t, fixturePath(t, fixture), root)
+	return runRustWrappedAt(t, root, project, argv, level, sel)
+}
+
+// runRustWrappedAt is runRustWrapped on a copy already at root: suites run
+// one after the other share its target dir, as measure calls do.
+func runRustWrappedAt(t *testing.T, root, project string, argv []string, level runner.Level, sel runner.Selection) rustWrapped {
+	t.Helper()
 	inv := rustInvocation(t, root, filepath.Join(root, project), argv)
 	argv, env := wrapStep(t, inv, level, sel)
-	w := rustWrapped{inv: inv, argv: argv}
+	w := rustWrapped{inv: inv, argv: argv, env: env}
 	var err error
 	if w.wrap, err = testrun.WrapRust(inv, level, sel); err != nil { // the handle for what comes after the run
 		t.Fatal(err)

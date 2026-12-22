@@ -374,7 +374,13 @@ func TestMigrationSevenTakesMemoryKills(t *testing.T) {
 	root := t.TempDir()
 	old, err := openWith(t, root, atSchema(6))
 	must(t, err)
+	// the fixture's writers are today's: cov's parsed column (schema 9) is
+	// there while they write, then gone, as a schema-6 store had it
+	_, err = old.w.Exec(`ALTER TABLE cov ADD COLUMN parsed INTEGER NOT NULL DEFAULT 0`)
+	must(t, err)
 	fx := writeFixture(t, old)
+	_, err = old.w.Exec(`ALTER TABLE cov DROP COLUMN parsed`)
+	must(t, err)
 	before, err := old.Mutants(ctx, fx.mu)
 	must(t, err)
 	if _, err := old.w.Exec(`UPDATE mutant SET sentinel = '<memory>' WHERE site = 's3'`); err == nil {
@@ -399,4 +405,46 @@ func TestMigrationSevenTakesMemoryKills(t *testing.T) {
 	_, err = s.w.Exec("DELETE FROM mutant WHERE run_id = ?", fx.mu)
 	must(t, err)
 	eq(t, "kills cascade from their mutants", strs(t, s, "SELECT count(*) FROM kill"), []string{"0"})
+}
+
+// schemaEightCoverage is what a schema-8 coderefinery stored: a Rust run
+// whose tool reports regions and that filled two files with our parser
+// (granularity line, no hit, no unit, the run's note), and a coverage.py run
+// whose tool reports plain lines (every row 'line') with the same note.
+const schemaEightCoverage = `
+	INSERT INTO snapshot(commit_sha, tree_hash, tool, created, complete) VALUES ('c0ffee', 'tree1', 'v0.2.0', '2026-12-20T12:00:00Z', 1);
+	INSERT INTO module(dir, lang, tool) VALUES ('.', 'rust', 'nextest'), ('py', 'python', 'pytest');
+	INSERT INTO run(module_id, layer, input_hash, producer, options, tool, status, note, created, complete) VALUES
+		(1, 'coverage', 'h-rs', 4, '{}', 'v0.2.0', 'ok', '2 source files the tool never loaded: executable lines from our parser, none hit', '2026-12-20T12:00:00Z', 1),
+		(2, 'coverage', 'h-py', 4, '{}', 'v0.2.0', 'ok', '1 source file the tool never loaded: executable lines from our parser, none hit', '2026-12-20T12:00:00Z', 1);
+	INSERT INTO file(path) VALUES ('src/lib.rs'), ('src/a.rs'), ('src/b.rs'), ('py/m.py'), ('py/n.py');
+	INSERT INTO file_version(file_id, blob, lines) VALUES (1, 'b1', 9), (2, 'b2', 9), (3, 'b3', 9), (4, 'b4', 9), (5, 'b5', 9);
+	INSERT INTO cov(run_id, fv_id, granularity, exec, hit, units, taken) VALUES
+		(1, 1, 'region', x'0e', x'06', x'01', x'01'),
+		(1, 2, 'line', x'06', x'', x'', x''),
+		(1, 3, 'line', x'02', x'', x'', x''),
+		(2, 4, 'line', x'0e', x'', x'', x''),
+		(2, 5, 'line', x'06', x'', x'', x'');`
+
+// Schema 8 -> 9 (009_cov_parsed.sql): cov gains parsed; a run's parser rows
+// stored before are marked when its tool reports units, never a plain-line
+// tool's rows.
+func TestMigrationNineMarksTheParsersRows(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	old, err := openWith(t, root, atSchema(8))
+	must(t, err)
+	_, err = old.w.Exec(schemaEightCoverage)
+	must(t, err)
+	must(t, old.Close())
+
+	s, err := openWith(t, root, embedded)
+	must(t, err)
+	eq(t, "migrated in place, not rebuilt", s.Rebuilt(), "")
+	eq(t, "parsed rows", strs(t, s, `SELECT f.path || ' ' || c.parsed FROM cov c JOIN file_version v ON v.id = c.fv_id
+		JOIN file f ON f.id = v.file_id ORDER BY f.path`), []string{"py/m.py 0", "py/n.py 0", "src/a.rs 1", "src/b.rs 1", "src/lib.rs 0"})
+	rows, err := s.Coverage(ctx, 1)
+	must(t, err)
+	eq(t, "read back", []bool{rows[0].Parsed, rows[1].Parsed, rows[2].Parsed}, []bool{true, true, false})
+	eq(t, "smoke: the rows keep their lines", rows[2].Exec.Ints(), []int{1, 2, 3})
 }

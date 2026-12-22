@@ -24,20 +24,58 @@ import (
 // the list's statements that start inside it, so statements of nested
 // lists and function literals are counted by their own blocks.
 func GoBlockStatements(src []byte) (map[string]int, error) {
+	g, err := goBlocksOf(src)
+	if err != nil {
+		return nil, err
+	}
+	return g.out, nil
+}
+
+// GoBlockLines is, per block (GoBlockStatements' keys), the lines its
+// statements start on (a labeled control statement: the label's and the
+// statement's): a Go file's executable lines, as coverage.py counts a
+// statement on its first line. A block spans from an opening brace to a
+// cut, so every line it spans would count the blank and comment lines
+// between statements and the closing braces.
+func GoBlockLines(src []byte) (map[string][]int, error) {
+	g, err := goBlocksOf(src)
+	if err != nil {
+		return nil, err
+	}
+	return g.lines, nil
+}
+
+// GoBlockLinesOf is one block's executable lines: its statements' (lines,
+// GoBlockLines of the measured source), or every line from start to end
+// when lines has no such block (the source changed since the profile, or
+// did not parse).
+func GoBlockLinesOf(lines map[string][]int, id string, start, end int) []int {
+	if ls, ok := lines[id]; ok {
+		return ls
+	}
+	var out []int
+	for l := start; l <= max(start, end); l++ {
+		out = append(out, l)
+	}
+	return out
+}
+
+func goBlocksOf(src []byte) (*goBlocks, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
 	if err != nil {
 		return nil, err
 	}
-	g := &goBlocks{fset: fset, src: src, out: map[string]int{}}
+	g := &goBlocks{fset: fset, src: src, out: map[string]int{}, lines: map[string][]int{}}
 	ast.Inspect(file, g.visit)
-	return g.out, nil
+	return g, nil
 }
 
 type goBlocks struct {
-	fset *token.FileSet
-	src  []byte
-	out  map[string]int
+	fset  *token.FileSet
+	src   []byte
+	out   map[string]int
+	lines map[string][]int // block -> the lines its statements start on
 }
 
 func (g *goBlocks) visit(n ast.Node) bool {
@@ -147,7 +185,15 @@ func (g *goBlocks) add(pos, blockEnd token.Pos, list []ast.Stmt, extendToClosing
 		}
 		if pos != end {
 			start, stop := g.fset.Position(pos), g.fset.Position(end)
-			g.out[fmt.Sprintf("%d.%d-%d.%d", start.Line, start.Column, stop.Line, stop.Column)] += last
+			id := fmt.Sprintf("%d.%d-%d.%d", start.Line, start.Column, stop.Line, stop.Column)
+			g.out[id] += last
+			for _, st := range list[:last] {
+				g.lines[id] = append(g.lines[id], g.fset.Position(st.Pos()).Line)
+				if label, ok := st.(*ast.LabeledStmt); ok && isControl(label.Stmt) {
+					// a labeled for or switch: its header runs in this block too
+					g.lines[id] = append(g.lines[id], g.fset.Position(label.Stmt.Pos()).Line)
+				}
+			}
 		}
 		list = list[last:]
 		if len(list) == 0 {

@@ -20,6 +20,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/lang"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/matheusAle/coderefinery/internal/testcode"
 )
 
 // stmtContainers are, per grammar family, the node types whose named
@@ -336,11 +337,16 @@ func UnloadedNote(n int) string {
 // FillUnloaded adds to cov every file of files (absolute paths below root:
 // the source files of the suite's language, paths.exclude applied) that
 // cov does not name, with its executable lines from our parser, no hit
-// line and the lines its pragmas ignore left out (design-monorepo §13.4).
-// Test files, generated files, files a pragma ignores whole and files our
-// parser rejects are skipped. It notes the count on cov and returns the
-// repo-relative paths it added; a file cov names is never touched, so
-// calling it twice adds nothing.
+// line, the lines its pragmas ignore and its test code left out
+// (design-monorepo §13.4), marked Parsed: a reader takes these lines only
+// when no suite's tool reported the file's version. Test code is what the
+// tool path leaves out too: a Rust file's `#[cfg(test)]` items, test
+// functions and `mod tests` (testcode.RustTestCode); test files (Go
+// _test.go, Python test modules, JS test files, test dirs) are skipped
+// whole, as are generated files, files a pragma ignores whole and files our
+// parser rejects. It notes the count on cov and returns the repo-relative
+// paths it added; a file cov names is never touched, so calling it twice
+// adds nothing.
 func FillUnloaded(root string, cov *Coverage, files []string) []string {
 	var added []string
 	for _, f := range files {
@@ -363,13 +369,17 @@ func FillUnloaded(root string, cov *Coverage, files []string) []string {
 		if whole {
 			continue
 		}
+		var tests [][2]int
+		if tree.Language == "rust" {
+			tests = testcode.RustTestCode(string(tree.Source))
+		}
 		var lines []int
 		for _, l := range ExecLines(tree) {
-			if !ignored[l] {
+			if !ignored[l] && !testcode.In(tests, l) {
 				lines = append(lines, l)
 			}
 		}
-		cov.Files[r] = &CoverageFile{Granularity: "line", Lines: lines, Hit: []int{}}
+		cov.Files[r] = &CoverageFile{Granularity: "line", Lines: lines, Hit: []int{}, Parsed: true}
 		added = append(added, r)
 	}
 	if len(added) > 0 {

@@ -27,13 +27,46 @@ type Union struct {
 	Layers   []string          // layers some usable run holds
 }
 
-// Lines is one file's lines over the suites.
+// Lines is one file's lines over the suites. Exec is the file version's
+// one set of executable lines (store.ExecOf): the tools' when any suite's
+// tool reported the version, e2e suites included, else our parser's.
 type Lines struct {
 	Exec, Hit    store.Bits
 	Units, Taken store.Bits            // unit ordinals of the rows whose granularity names arms (Arms)
 	Arms         bool                  // some row's granularity names branch arms (footprint.GranBranch, GranBranchCount)
 	FileVersion  int64                 // the version the unit ordinals belong to
 	By           map[string]store.Bits // "project suite" -> its hit lines
+
+	fromTool bool       // a tool row is in Exec
+	parsed   store.Bits // the parser rows' lines
+	version  int64      // the version of the rows
+}
+
+// add ORs a row into the lines, a tool's executable lines apart from the
+// parser's.
+func (l *Lines) add(c store.FileCoverage, label string) {
+	if c.Parsed {
+		l.parsed = store.Or(l.parsed, c.Exec)
+	} else {
+		l.Exec, l.fromTool = store.Or(l.Exec, c.Exec), true
+	}
+	l.version = c.FileVersion
+	l.Hit = store.Or(l.Hit, c.Hit)
+	l.By[label] = store.Or(l.By[label], c.Hit)
+}
+
+// settle picks the executable lines once every row is in: the file's
+// tool rows', else the tools' of its version in the other map (tool),
+// else the parser's.
+func (l *Lines) settle(tool store.ToolExec) {
+	if l.fromTool {
+		return
+	}
+	if b, ok := tool[l.version]; ok {
+		l.Exec = b
+		return
+	}
+	l.Exec = l.parsed
 }
 
 // Site is one mutation site over the suites' mutants runs.
@@ -72,6 +105,7 @@ func ReadUnion(ctx context.Context, s *store.Store, runs []store.Run, ch *change
 		return u, err
 	}
 	at := map[string]*Site{}
+	tool := store.ToolExec{}
 	for _, r := range runs {
 		if !slices.Contains(u.Projects, r.Module.Dir) {
 			u.Projects = append(u.Projects, r.Module.Dir)
@@ -106,8 +140,8 @@ func ReadUnion(ctx context.Context, s *store.Store, runs []store.Run, ch *change
 					l = &Lines{By: map[string]store.Bits{}}
 					into[path] = l
 				}
-				l.Exec, l.Hit = store.Or(l.Exec, c.Exec), store.Or(l.Hit, c.Hit)
-				l.By[Label(r)] = store.Or(l.By[Label(r)], c.Hit)
+				tool.Add(c)
+				l.add(c, Label(r))
 				if !armed(c) {
 					continue
 				}
@@ -121,6 +155,11 @@ func ReadUnion(ctx context.Context, s *store.Store, runs []store.Run, ch *change
 			if err := addSites(ctx, s, r, cur, at, &u.Sites); err != nil {
 				return u, err
 			}
+		}
+	}
+	for _, m := range []map[string]*Lines{u.Cov, u.E2E} {
+		for _, l := range m {
+			l.settle(tool)
 		}
 	}
 	sort.Strings(u.Suites)

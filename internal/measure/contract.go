@@ -129,9 +129,11 @@ func goFile(mods map[string]string, key string) (string, bool) {
 }
 
 // LoadGoProfile reads a Go coverprofile: blocks with statements are units
-// (ids "line.col-line.col", the Go footprint collector's), their lines the
-// executable lines; a line is hit when a block over it ran. Keys outside
-// every go.mod below root and test files are left out.
+// (ids "line.col-line.col", the Go footprint collector's), the lines their
+// statements start on the executable lines (coverage.GoBlockLinesOf, as the
+// Go collector reads them); a line is hit when a block whose statement
+// starts on it ran. Keys outside every go.mod below root and test files are
+// left out.
 func LoadGoProfile(root, path string) (*Coverage, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -143,6 +145,7 @@ func LoadGoProfile(root, path string) (*Coverage, error) {
 		lines, hit map[int]bool
 		hits       map[string]int
 		units      map[string]footprint.Unit
+		stmts      map[string][]int // block id -> its statements' lines
 	}
 	files := map[string]*acc{}
 	for i, line := range coverage.SplitLines(string(raw)) {
@@ -160,12 +163,15 @@ func LoadGoProfile(root, path string) (*Coverage, error) {
 		a := files[file]
 		if a == nil {
 			a = &acc{lines: map[int]bool{}, hit: map[int]bool{}, hits: map[string]int{}, units: map[string]footprint.Unit{}}
+			if src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file))); err == nil {
+				a.stmts, _ = coverage.GoBlockLines(src)
+			}
 			files[file] = a
 		}
 		id := fmt.Sprintf("%d.%d-%d.%d", b.Pos[0], b.Pos[1], b.Pos[2], b.Pos[3])
 		a.units[id] = footprint.Unit{ID: id, Kind: "block", Line: b.Pos[0], Column: b.Pos[1], EndLine: b.Pos[2], EndColumn: b.Pos[3]}
 		a.hits[id] += b.Hits
-		for l := b.Pos[0]; l <= b.Pos[2]; l++ {
+		for _, l := range coverage.GoBlockLinesOf(a.stmts, id, b.Pos[0], b.Pos[2]) {
 			a.lines[l] = true
 			if b.Hits > 0 {
 				a.hit[l] = true

@@ -18,9 +18,16 @@ import (
 // Producer versions per layer (§3.3): bump one when its collector's
 // semantics change, so stored runs are not reused.
 const (
-	ProducerResults    = 1
-	ProducerCoverage   = 4 // 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java, Python); 4: Go -coverpkg at every level
-	ProducerFootprints = 3 // 2: setup-only lines and units (pytest fixtures); 3: a child process a test spawns is credited to it (Rust, Go, Python)
+	ProducerResults = 1
+	// ProducerCoverage 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java,
+	// Python); 4: Go -coverpkg at every level; 5: one set of executable lines per file version: Rust lines are
+	// llvm-cov's own (LCOV DA, not every line of a region) with no stale binary's regions, Go lines the lines its
+	// statements start on, Rust test code (#[cfg(test)] items, test fns, mod tests) out on the tool and the parser path
+	// alike, parser rows marked Parsed.
+	ProducerCoverage = 5
+	// ProducerFootprints 2: setup-only lines and units (pytest fixtures); 3: a child process a test spawns is credited
+	// to it (Rust, Go, Python); 4: Rust and Go lines as coverage 5 reads them.
+	ProducerFootprints = 4
 )
 
 func producer(l store.Layer) int {
@@ -151,7 +158,7 @@ func writeCoverage(tx *store.Tx, rw *store.RunWriter, fs *files, cov *Coverage) 
 			gran = cov.Granularity
 		}
 		rows = append(rows, store.FileCoverage{FileVersion: fv, Granularity: gran, Exec: bitsOf(f.Lines), Hit: bitsOf(f.Hit),
-			Units: units, Taken: taken})
+			Units: units, Taken: taken, Parsed: f.Parsed})
 	}
 	if err := rw.Coverage(rows); err != nil {
 		return 0, err

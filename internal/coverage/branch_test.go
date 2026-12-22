@@ -22,7 +22,7 @@ func sample(t *testing.T, name string) []byte {
 }
 
 func TestReadLlvmUnitsKeepsRegionsBesideBranches(t *testing.T) {
-	files, err := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-branches.json")))
+	files, err := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-branches.json")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,11 +33,11 @@ func TestReadLlvmUnitsKeepsRegionsBesideBranches(t *testing.T) {
 		t.Fatalf("units %+v", u)
 	}
 	// instantiations sharing a span add up; gap regions (kind 3) are dropped
-	regions, _ := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-regions.json")))
+	regions, _ := ReadLlvmUnits(bytes.NewReader(sample(t, "llvm-cov-regions.json")), nil)
 	if r := regions["/build/ub-demo/src/lib.rs"].Regions; len(r) != 10 || r[LlvmSpan{19, 20, 19, 25}] != 3 {
 		t.Fatalf("regions %+v", r)
 	}
-	if _, err := ReadLlvmUnits(strings.NewReader("{")); err == nil || !strings.HasPrefix(err.Error(), "llvm-cov JSON: ") {
+	if _, err := ReadLlvmUnits(strings.NewReader("{"), nil); err == nil || !strings.HasPrefix(err.Error(), "llvm-cov JSON: ") {
 		t.Errorf("bad JSON: %v", err)
 	}
 }
