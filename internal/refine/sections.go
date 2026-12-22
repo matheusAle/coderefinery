@@ -189,6 +189,9 @@ func (j *judge) kills() error {
 		sec.Lines = append(sec.Lines, "mutants.attribution own-project-first: a test is credited only with its own project's mutants; "+
 			"unique, shadowed and levels across projects are judged only under complete")
 	}
+	if line := j.scopeLine("unique, shadowed and levels"); line != "" {
+		sec.Lines = append(sec.Lines, line)
+	}
 	j.res.Text = append(j.res.Text, sec)
 	if t, m, b := j.view.Unattributed[store.SentinelTimeout], j.view.Unattributed[store.SentinelMemory], j.view.Unattributed[store.SentinelBuild]; t+m+b > 0 {
 		line := fmt.Sprintf("refine: unattributed kills: %d <timeout>, %d <build>", t, b)
@@ -261,6 +264,7 @@ func (j *judge) leftOutSection() {
 			Summary: fmt.Sprintf("%d %s %s only other projects' mutants; under mutants.attribution own-project-first kills across "+
 				"projects are not judged (complete judges them)", n, plural(n, "test", "tests"), plural(n, "kills", "kill")), Table: tb})
 	}
+	j.scopedSection()
 	if types := j.leftOut[typeOnlyWhy]; len(types) > 0 {
 		tb := report.NewTable("ID", "Test", "Not judged")
 		for _, id := range types {
@@ -744,7 +748,13 @@ func (j *judge) footprints() error {
 	j.res.Sections[Footprints] = map[string]any{"granularity": rep.Granularity, "tests": rep.Tests, "thresholds": map[string]float64{
 		"own-coverage": rep.Thresholds.OwnCoverage, "own-score": rep.Thresholds.OwnScore, "same-path": rep.Thresholds.SamePath},
 		"retested": len(rep.Retested), "only_guard": len(rep.OnlyGuard), "same_path": len(rep.SamePath), "same_assertion": len(rep.SameAssertion), "setup_code": rep.Setup}
-	j.res.Text = append(j.res.Text, report.Section{Name: Footprints, Title: "Footprints", Summary: summary, Table: tb})
+	sec := report.Section{Name: Footprints, Title: "Footprints", Summary: summary, Table: tb}
+	if j.d.has[store.Mutants] {
+		if line := j.scopeLine("re-tested dependency and only guard"); line != "" {
+			sec.Lines = append(sec.Lines, line)
+		}
+	}
+	j.res.Text = append(j.res.Text, sec)
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/impact"
 	"github.com/matheusAle/coderefinery/internal/report"
 )
@@ -177,6 +178,7 @@ func writeSelection(w io.Writer, im *ImpactReport, verbose bool) {
 // writeSites prints a module's mutation sites: the total, one line per
 // file with its functions' counts, and with --verbose each site.
 func (r *Report) writeSites(w io.Writer, sp *SitesPlan) {
+	fmt.Fprintf(w, "  mutant scope: %s\n", sp.scopeText())
 	fmt.Fprintf(w, "  mutant sites: %d in %d %s (coverage decides which run; --include-uncovered runs them all)\n",
 		sp.Sites, len(sp.Files), plural(len(sp.Files), "file", "files"))
 	for _, f := range sp.Files {
@@ -194,6 +196,28 @@ func (r *Report) writeSites(w io.Writer, sp *SitesPlan) {
 			}
 		}
 	}
+}
+
+// scopeText is the plan's scope line (docs/design-monorepo.md §13.12):
+// "project: crates/cli's files; 1,869 covered sites of other projects
+// skipped (--mutants-scope covered mutates them)".
+func (sp *SitesPlan) scopeText() string {
+	what := sp.Project + "'s files"
+	switch {
+	case sp.Named && sp.Project != ".":
+		what = "the paths named (one outside " + sp.Project + " brings in the files under it its coverage ran)"
+	case sp.Named:
+		what = "the paths named"
+	case sp.Project == ".":
+		what = "the whole repo (the root project)"
+	case sp.Scope == config.ScopeCovered:
+		what += " and every other project's file its coverage ran"
+	}
+	if sp.Skipped > 0 {
+		what += fmt.Sprintf("; %s covered %s of other projects skipped (--mutants-scope covered mutates them)", grouped(sp.Skipped),
+			plural(sp.Skipped, "site", "sites"))
+	}
+	return sp.Scope + ": " + what
 }
 
 func (r *Report) writeNotes(w io.Writer) {

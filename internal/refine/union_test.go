@@ -55,8 +55,10 @@ type covRows struct {
 // suiteRun is one (project, suite) of a seeded snapshot: its tests (the
 // results run), its coverage of corePath, its mutants and its tests'
 // footprints on corePath (test key -> lines; nil: no footprints run).
+// scope is the mutants run key's (measure.MutantsRequest.Scope).
 type suiteRun struct {
 	project, name, kind string
+	scope               string
 	tests               []store.Test
 	cov                 *covRows
 	mutants             []store.Mutant
@@ -172,7 +174,11 @@ func seed(t *testing.T, w *world, suites ...suiteRun) {
 				for i := range su.mutants {
 					su.mutants[i].Func = fns[0].ID
 				}
-				rw, err := tx.NewRun(snap.ID, key(store.Mutants))
+				mk := key(store.Mutants)
+				if su.scope != "" {
+					mk.Options = `{"scope":"` + su.scope + `","suite":"` + su.name + `"}`
+				}
+				rw, err := tx.NewRun(snap.ID, mk)
 				if err != nil {
 					return err
 				}

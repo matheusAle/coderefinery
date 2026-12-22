@@ -25,6 +25,7 @@ type mutantsOptions struct {
 	NoConfirm        bool   `json:"no_confirm_survivors,omitempty"`
 	NoConfirmKills   bool   `json:"no_confirm_kills,omitempty"`
 	Attribution      string `json:"attribution,omitempty"` // own-project-first (complete: none)
+	Scope            string `json:"scope,omitempty"`       // project (covered: none, as every run before the scope)
 }
 
 // mutantSites is measure.SiteLister: the sites internal/mutate would
@@ -51,7 +52,7 @@ func mutantSites(root string, paths []string, noReact bool) ([]measure.PlannedSi
 // inputs did not change, so neither did a mutant. --mutants=all re-runs.
 func mutantsEngine(ctx context.Context, s *store.Store, r measure.MutantsRequest) (measure.MutantsResult, error) {
 	opts, err := store.CanonicalJSON(mutantsOptions{Suite: r.SuiteName, Command: r.CommandSHA, Lines: r.Lines, IncludeUncovered: r.IncludeUncovered,
-		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Attribution: r.Attribution})
+		NoReact: r.NoReact, NoConfirm: r.NoConfirmSurvivors, NoConfirmKills: r.NoConfirmKills, Attribution: r.Attribution, Scope: r.Scope})
 	if err != nil {
 		return measure.MutantsResult{}, err
 	}

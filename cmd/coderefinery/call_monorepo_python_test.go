@@ -30,8 +30,8 @@ func TestDependentSuiteCoversTheInternalPackageThroughTheBinary(t *testing.T) {
 		[]bool{false, true})
 }
 
-// §9.1 and §9.3 on pytest: api's call mutates core's to_cents (line 14)
-// because its coverage runs it, and api's tests, importing the worker's
+// §9.1 and §9.3 on pytest: api's call under --mutants-scope covered
+// (§13.12) mutates core's to_cents (line 14) because its coverage runs it, and api's tests, importing the worker's
 // mutated core through the worker's PYTHONPATH, kill it; core's own call
 // leaves it uncovered.
 func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoPython(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoPython(t *testing.T) {
 	outcomes := func(project string) map[string]string {
 		t.Helper()
 		m := measureRun(t, root, "--project", project, "--suite", "unit", "--mutants=all", "--lines", "14", "--min-timeout", "120",
-			"--", "../.venv/bin/python", "-m", "pytest")
+			"--mutants-scope", "covered", "--", "../.venv/bin/python", "-m", "pytest")
 		if m.code != 0 && m.code != 3 {
 			t.Fatalf("exit %d\n%s", m.code, m.stderr)
 		}

@@ -16,7 +16,8 @@ import (
 // §9.2 own-project-first: main's lib unit kills Round2's mutants; svc's
 // call (whose suite runs Round2 through Price) keeps those kills instead
 // of re-running them, while ToCents, which lib's suite never kills, runs.
-// Once Round2 changes, its sites run again.
+// Once Round2 changes, its sites run again. svc's call mutates lib's sites
+// at all only under --mutants-scope covered (§13.12).
 func TestOwnProjectFirstSkipsUnchangedSitesTheOwnerKills(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs mutants")
@@ -30,7 +31,7 @@ func TestOwnProjectFirstSkipsUnchangedSitesTheOwnerKills(t *testing.T) {
 	testutil.Git(t, root, "checkout", "-q", "-b", "feature")
 	editLine(t, root, "svc/price.go", 1, "package svc // prices")
 	commitAll(t, root, "touch svc")
-	ownFirst := []string{"--set", "mutants.attribution=own-project-first"}
+	ownFirst := []string{"--set", "mutants.attribution=own-project-first", "--mutants-scope", "covered"}
 	svc := append(append(append([]string{}, ownFirst...), "--base", "main", "--mutants"), svcUnit...)
 
 	m := callOK(t, root, svc...)

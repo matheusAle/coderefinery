@@ -23,7 +23,7 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 		t.Fatalf("gates/store = %+v %+v", c.Gates.Findings, c.Store)
 	}
 	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
-		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: "complete", Engine: "mirrors",
+		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: "complete", Engine: "mirrors", Scope: "project",
 			MemoryFactor: 4, MinMemoryMB: 1024}) {
 		t.Fatalf("refine/mutants/gates = %+v %+v %+v", c.Refine, c.Mutants, c.Gates.Require)
 	}
@@ -115,6 +115,9 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{"mutants": {"min-memory-mb": 0}}`, nil, `config: mutants.min-memory-mb must be ≥ 1, got 0`},
 		{`{"mutants": {"engine": ""}}`, nil, `config: mutants.engine must be "mirrors" or "schemata", got ""`},
 		{`{}`, []string{"projects.svc.mutants.engine=fast"}, `config: projects.svc.mutants.engine must be "mirrors" or "schemata", got "fast"`},
+		{`{}`, []string{"mutants.scope=repo"}, `config: mutants.scope must be "project" or "covered", got "repo"`},
+		{`{"mutants": {"scope": ""}}`, nil, `config: mutants.scope must be "project" or "covered", got ""`},
+		{`{}`, []string{"projects.svc.mutants.scope=all"}, `config: projects.svc.mutants.scope must be "project" or "covered", got "all"`},
 		{`{"projects": {"../up": {"mutants": {"engine": "mirrors"}}}}`, nil, `config: projects: "../up" must be a clean dir relative to the root`},
 		{`{}`, []string{"projects.svc.mutants.engin=mirrors"}, `--set projects.svc.mutants.engin=mirrors: unknown key "engin"`},
 		{`{}`, []string{"measure.test-command.svc=make test"},
@@ -157,6 +160,32 @@ func TestMutantsEngineIsTopLevelUnlessTheProjectOverridesIt(t *testing.T) {
 	}
 	if d := Default(); d.MutantsEngine("apps/web") != EngineMirrors || d.Projects != nil {
 		t.Fatalf("default engine %q, projects %v", d.MutantsEngine("apps/web"), d.Projects)
+	}
+}
+
+// mutants.scope is project unless the config says otherwise; a project's
+// projects.<dir>.mutants.scope beats the top level, and a project without
+// one keeps the top level's (docs/design-monorepo.md §13.12).
+func TestMutantsScopeIsProjectUnlessTheProjectsKeyOrTheTopLevelSaysCovered(t *testing.T) {
+	if d := Default(); d.MutantsScope(".") != ScopeProject || d.MutantsScope("apps/web") != ScopeProject {
+		t.Fatalf("default scope %q (root) %q (apps/web), want project", d.MutantsScope("."), d.MutantsScope("apps/web"))
+	}
+	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"),
+		`{"mutants": {"scope": "covered"}, "projects": {"crates/cli": {"mutants": {"scope": "project"}}}}`)
+	c, err := Load(path, true, []string{"projects.apps/web.mutants.engine=schemata"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, dir := range []string{".", "crates/cli", "apps/web", "lib"} {
+		got[dir] = c.MutantsScope(dir)
+	}
+	want := map[string]string{".": ScopeCovered, "crates/cli": ScopeProject, "apps/web": ScopeCovered, "lib": ScopeCovered}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scopes = %v, want %v", got, want)
+	}
+	if c.Projects["apps/web"].Mutants != (ProjectMutants{Engine: EngineSchemata}) {
+		t.Fatalf("an engine-only override set a scope: %+v", c.Projects["apps/web"].Mutants)
 	}
 }
 

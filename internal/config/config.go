@@ -30,7 +30,7 @@ type Config struct {
 	Store      Store      `json:"store"`
 	Work       Work       `json:"work"`
 	// Projects are per-project overrides, keyed by the project's dir
-	// (relative to the root, "." the root): only mutants.engine for now.
+	// (relative to the root, "." the root): mutants.engine and mutants.scope.
 	Projects map[string]Project `json:"projects"`
 }
 
@@ -98,6 +98,12 @@ type Mutants struct {
 	// mutant compiled into one build behind a switch, no copy; any other
 	// call, or one with coverage instrumentation, still runs on mirrors).
 	Engine string `json:"engine"`
+	// Scope is which files a call mutates (docs/design-monorepo.md §13.12):
+	// ScopeProject (the files under its --project dir; the root project's
+	// are the whole repo) or ScopeCovered (also every file of another
+	// project its suite's coverage ran). Positionals narrow either, and a
+	// positional outside the project brings in the covered files under it.
+	Scope string `json:"scope"`
 	// MemoryFactor and MinMemoryMB bound a test run's memory: its process
 	// tree may hold max(MinMemoryMB, MemoryFactor x the canary's peak) MB,
 	// capped by 0.6 x RAM / workers, or the mutant is a <memory> kill
@@ -118,6 +124,12 @@ const (
 	EngineSchemata = "schemata"
 )
 
+// mutants.scope values.
+const (
+	ScopeProject = "project"
+	ScopeCovered = "covered"
+)
+
 // Project is one project's overrides (projects.<dir>).
 type Project struct {
 	Mutants ProjectMutants `json:"mutants"`
@@ -127,6 +139,7 @@ type Project struct {
 // top level's.
 type ProjectMutants struct {
 	Engine string `json:"engine"`
+	Scope  string `json:"scope"`
 }
 
 // MutantsEngine is the mutants engine of the project at dir:
@@ -136,6 +149,15 @@ func (c Config) MutantsEngine(dir string) string {
 		return e
 	}
 	return c.Mutants.Engine
+}
+
+// MutantsScope is the mutants scope of the project at dir:
+// projects.<dir>.mutants.scope, else mutants.scope.
+func (c Config) MutantsScope(dir string) string {
+	if s := c.Projects[dir].Mutants.Scope; s != "" {
+		return s
+	}
+	return c.Mutants.Scope
 }
 
 // Measure: extra root input files of every suite's input hash.
@@ -183,7 +205,7 @@ func Default() Config {
 		React: React{Split: true, Props: intp(7), BoolProps: intp(2), PassThrough: intp(3), State: intp(5), Effects: intp(3),
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine: Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
-		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors,
+		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors, Scope: ScopeProject,
 			MemoryFactor: 4, MinMemoryMB: 1024},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
@@ -497,7 +519,8 @@ func (c Config) Validate() error {
 	if a := c.Mutants.Attribution; a != AttributionComplete && a != AttributionOwnProjectFirst {
 		bad(`mutants.attribution must be %q or %q, got %q`, AttributionComplete, AttributionOwnProjectFirst, a)
 	}
-	engine("mutants.engine", c.Mutants.Engine, false, bad)
+	oneOf("mutants.engine", c.Mutants.Engine, false, bad, EngineMirrors, EngineSchemata)
+	oneOf("mutants.scope", c.Mutants.Scope, false, bad, ScopeProject, ScopeCovered)
 	if r := c.Mutants.CanaryRepeats; r < 0 || r > 10 {
 		bad("mutants.canary-repeats must be 0 to 10, got %d", r)
 	}
@@ -508,7 +531,8 @@ func (c Config) Validate() error {
 		if !IsProjectDir(dir) {
 			bad("projects: %q must be a clean dir relative to the root", dir)
 		}
-		engine("projects."+dir+".mutants.engine", p.Mutants.Engine, true, bad)
+		oneOf("projects."+dir+".mutants.engine", p.Mutants.Engine, true, bad, EngineMirrors, EngineSchemata)
+		oneOf("projects."+dir+".mutants.scope", p.Mutants.Scope, true, bad, ScopeProject, ScopeCovered)
 	}
 	if strings.TrimSpace(c.Store.Path) == "" {
 		bad("store.path must not be empty")
@@ -525,11 +549,11 @@ func (c Config) Validate() error {
 	return errors.New(strings.Join(errs, "; "))
 }
 
-// engine checks a mutants.engine value; unset is allowed below the top
-// level (the top level's applies).
-func engine(key, v string, unset bool, bad func(string, ...any)) {
-	if v != EngineMirrors && v != EngineSchemata && (!unset || v != "") {
-		bad(`%s must be %q or %q, got %q`, key, EngineMirrors, EngineSchemata, v)
+// oneOf checks a two-valued mutants key (engine, scope); unset is allowed
+// below the top level (the top level's applies).
+func oneOf(key, v string, unset bool, bad func(string, ...any), a, b string) {
+	if v != a && v != b && (!unset || v != "") {
+		bad(`%s must be %q or %q, got %q`, key, a, b, v)
 	}
 }
 

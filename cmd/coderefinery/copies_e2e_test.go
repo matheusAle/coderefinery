@@ -95,8 +95,10 @@ func mutationScore(g gated) string {
 // shadowed finding of a price.test.js copy is new. web dom's runs reach
 // the union carried from main as they were, on index.js before the
 // change: the union reads them on the changed tree, so its mutation score
-// is main's (17 sites, 10 killed), not 45.5 (the 5 percentOf sites the
-// change moved counted twice).
+// is main's (17 sites, 9 killed), not counted twice where the change moved
+// sites. Under the default mutants.scope, project (design-monorepo
+// §13.12), web's calls mutate web's files only, so toCents' mutant, which
+// only web's tests kill, stays uncovered.
 func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest and mutants")
@@ -128,7 +130,7 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	}
 	base := wantStableKills(t, "main", root, baseline, 3)
 	mainGaps := gapCounts(t, root, baseline)
-	eqCall(t, "main's gaps: clamp's two survivors, percentOf's five uncovered", mainGaps, "2 survived, 5 uncovered")
+	eqCall(t, "main's gaps: clamp's two survivors, percentOf's five and toCents' one uncovered", mainGaps, "2 survived, 6 uncovered")
 	eqCall(t, "main: both copies of price.test.js's tests are rows", len(slices.DeleteFunc(slices.Clone(base), func(r string) bool {
 		return !strings.HasPrefix(r, "apps/web/test/price.test.js::")
 	})), 6)
@@ -156,9 +158,9 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 	// core's call holds web unit's and web dom's runs carried from main (one
 	// of them on index.js before the change): its Totals mutation score is
 	// the sites of core's files (10) once each, as the union reads them, not
-	// the rows of the three runs added up (26.7 = (2+3+3)/(10+10+10)); the
-	// changed toCents has no verdict of web unit's carried run in the head
-	eqCall(t, "core's call: Totals mutation score over the sites of its files, each once", mutationScore(gc), "30.0 → 20.0")
+	// the rows of the runs added up; web's runs hold none of core's sites
+	// (mutants.scope project), so only core's own kills count
+	eqCall(t, "core's call: Totals mutation score over the sites of its files, each once", mutationScore(gc), "20.0 → 20.0")
 	for _, m := range gc.v.Metrics {
 		if m.Gate == "mutation" {
 			t.Errorf("core's call: a %q gate row: the kill rate's rules are rows of gate %q", m.Gate, gatepkg.KillRateGate)
@@ -186,12 +188,12 @@ func TestCopiesOfOneTestNeverFailACoreChangesGates(t *testing.T) {
 			score = append(score, fmt.Sprintf("%.1f → %.1f", *tot.Before, *tot.After))
 		}
 	}
-	eqCall(t, "the union's mutation score: a change to toCents moves no other site", score, []string{"58.8 → 58.8"})
+	eqCall(t, "the union's mutation score: a change to toCents moves no other site", score, []string{"52.9 → 52.9"})
 	eqCall(t, "the union's gaps: each site once", gapCounts(t, root, head), mainGaps)
 
 	// smoke: the text form of the union's verdict passes, and a second merge judges the same
 	code, stdout, _ := runCapture([]string{"store", "merge", "--root", root, a, b, "--into", jobStore(t, "text.db"), "--base", "main",
 		"--gate"}, "v0.0.0-test")
-	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ", "mutation score % (killed / all sites)  58.8 → 58.8\n")
+	wantText(t, stdout, "gates: PASS · store merge · baseline: store (main ", "mutation score % (killed / all sites)  52.9 → 52.9\n")
 	eqCall(t, "text exit", code, 0)
 }

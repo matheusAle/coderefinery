@@ -33,6 +33,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/history"
+	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/source"
@@ -475,7 +476,7 @@ func (j *judgement) headSpan(cur *store.Current, carried bool, f store.Func) (sp
 }
 
 // deferSurvivor is Input.Defer: a new survivor whose function another
-// suite covers in the baseline.
+// suite that mutates it covers in the baseline.
 func (j *judgement) deferSurvivor(e Entry) string {
 	best := ""
 	for ref := range j.spans {
@@ -487,7 +488,7 @@ func (j *judgement) deferSurvivor(e Entry) string {
 		return ""
 	}
 	sp := j.spans[best]
-	return j.coveredElsewhere(sp.file, sp.lo, sp.hi)
+	return j.killableElsewhere(sp.file, sp.lo, sp.hi)
 }
 
 // coveredElsewhere names the first other non-e2e suite whose baseline
@@ -496,6 +497,33 @@ func (j *judgement) deferSurvivor(e Entry) string {
 // new lines, so a changed line of a function covered elsewhere defers; "covered by apps/web unit in the
 // baseline"); "" when none does or there is no baseline snapshot.
 func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
+	return j.coveredBy(path, lo, hi, nil)
+}
+
+// killableElsewhere is coveredElsewhere for a survivor: only a suite that
+// mutates path can kill it, so a suite of another project counts only when
+// it mutates the covered files of other projects (mutants.scope covered,
+// docs/design-monorepo.md §13.12).
+func (j *judgement) killableElsewhere(path string, lo, hi int) string {
+	return j.coveredBy(path, lo, hi, func(cov store.Run) bool {
+		return history.InProject(path, cov.Module.Dir) || !j.projectScoped(cov)
+	})
+}
+
+// projectScoped is whether the suite of a baseline run mutates its
+// project's files only: its baseline mutants run says so, else (no such
+// run) the config's scope for its project does.
+func (j *judgement) projectScoped(cov store.Run) bool {
+	for _, r := range j.baseRuns {
+		if r.Key.Layer == store.Mutants && r.Key.Module == cov.Key.Module && r.Key.Suite == cov.Key.Suite {
+			return measure.ProjectScoped(r)
+		}
+	}
+	return cov.Module.Dir != "." && j.o.Config.MutantsScope(cov.Module.Dir) == config.ScopeProject
+}
+
+// coveredBy is coveredElsewhere over the suites keep accepts (nil: all).
+func (j *judgement) coveredBy(path string, lo, hi int, keep func(store.Run) bool) string {
 	if j.base == nil {
 		return ""
 	}
@@ -508,7 +536,7 @@ func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
 		basePath = f.OldPath
 	}
 	for _, r := range j.baseRuns {
-		if r.Key.Layer != store.Coverage || j.own(r) || r.Suite.Kind == store.KindE2E || r.Status == store.RunError {
+		if r.Key.Layer != store.Coverage || j.own(r) || r.Suite.Kind == store.KindE2E || r.Status == store.RunError || keep != nil && !keep(r) {
 			continue
 		}
 		rows, err := j.coverage(r.ID)
@@ -808,7 +836,7 @@ func (j *judgement) changedMutants(ctx context.Context) (hit, of int, err error)
 			case store.Killed:
 				hit, of = hit+1, of+1
 			case store.Survived:
-				if j.coveredElsewhere(fn.Path, fn.StartLine, fn.EndLine) == "" {
+				if j.killableElsewhere(fn.Path, fn.StartLine, fn.EndLine) == "" {
 					of++
 				}
 			}

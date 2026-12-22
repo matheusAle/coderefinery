@@ -34,8 +34,8 @@ func TestDependentSuiteCoversTheInternalPackageOnMonorepoRust(t *testing.T) {
 		[]bool{true, true, true})
 }
 
-// §9.1 and §9.3 on Cargo: app's call mutates core_lib's to_cents (line 16)
-// because its coverage runs it, and app's tests, building the worker's
+// §9.1 and §9.3 on Cargo: app's call under --mutants-scope covered
+// (§13.12) mutates core_lib's to_cents (line 16) because its coverage runs it, and app's tests, building the worker's
 // mutated core_lib through the relative path dependency, kill it; core_lib's
 // own call leaves it uncovered.
 func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoRust(t *testing.T) {
@@ -53,7 +53,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoRust(t *testing.T) {
 		return mutantsAt(t, root, "core_lib/src/lib.rs", 16)
 	}
 	own := outcomes(core...)
-	app := outcomes("--project", "app", "--suite", "unit", "--", "cargo", "nextest", "run", "-p", "app", "-E", "binary(price)")
+	app := outcomes("--project", "app", "--suite", "unit", "--mutants-scope", "covered", "--", "cargo", "nextest", "run", "-p", "app", "-E", "binary(price)")
 	eqCall(t, "core_lib/unit leaves to_cents' mutant unrun", own["*->/"], "uncovered")
 	eqCall(t, "app/unit kills it", app["*->/"], "killed")
 }

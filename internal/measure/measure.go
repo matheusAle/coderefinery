@@ -49,8 +49,11 @@ type Options struct {
 	// MemoryFactor and MinMemoryMB bound a mutant run's memory (config
 	// mutants.memory-factor and mutants.min-memory-mb, --memory-factor and
 	// --min-memory-mb; 0 = the mutate engine's defaults).
-	MemoryFactor   float64
-	MinMemoryMB    int
+	MemoryFactor float64
+	MinMemoryMB  int
+	// MutantsScope is --mutants-scope (config.ScopeProject or
+	// config.ScopeCovered); "" = the project's mutants.scope.
+	MutantsScope   string
 	KeepRaw        bool
 	Verbose, Quiet bool
 	Tool           string // the coderefinery version recorded in the store
@@ -86,6 +89,14 @@ type PlannedSite struct {
 type SitesPlan struct {
 	Sites int         `json:"sites"`
 	Files []FileSites `json:"files"`
+	// Scope is the call's mutants scope (config.ScopeProject or
+	// config.ScopeCovered), Project its project dir, Named whether
+	// positionals narrow the sites, and Skipped the covered sites of other
+	// projects the project scope leaves out.
+	Scope   string `json:"scope"`
+	Project string `json:"project"`
+	Named   bool   `json:"named,omitempty"`
+	Skipped int    `json:"skipped,omitempty"`
 }
 
 // FileSites is one file's sites.
@@ -158,6 +169,11 @@ type MutantsRequest struct {
 	// or config.EngineSchemata). It is not part of the run's key: both
 	// engines store the same verdicts; the run's note says which ran.
 	Engine string
+	// Scope is config.ScopeProject when the call mutated its project's
+	// files only (mutants.scope project), "" under covered: part of the
+	// run's key, and runs stored before the scope existed mutated every
+	// covered file. refine reads it to know a run left other projects out.
+	Scope string
 }
 
 // MutantsOwner is a project's own suite's mutants run in the baseline.
@@ -514,7 +530,7 @@ func planSites(ctx context.Context, s *store.Store, opts Options, j *job) (*Site
 	if opts.Sites == nil {
 		return nil, errors.New("--mutants --plan: the mutation engine is not wired into measure")
 	}
-	files, err := plannedSiteFiles(ctx, s, opts, j)
+	files, skipped, err := plannedSiteFiles(ctx, s, opts, j)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +546,13 @@ func planSites(ctx context.Context, s *store.Store, opts Options, j *job) (*Site
 	for _, l := range opts.Lines {
 		lines[l] = true
 	}
-	sp := &SitesPlan{Files: []FileSites{}}
+	project := j.call.call.Project
+	sp := &SitesPlan{Files: []FileSites{}, Scope: opts.mutantsScope(project), Project: project, Named: len(opts.Positionals) > 0}
+	if len(skipped) > 0 {
+		if _, outside, _, ok := sitesOutside(opts, project, skipped); ok {
+			sp.Skipped = outside
+		}
+	}
 	for _, s := range sites {
 		if len(lines) > 0 && !lines[s.Line] {
 			continue
@@ -801,6 +823,9 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			MemoryFactor: opts.MemoryFactor, MinMemoryMB: opts.MinMemoryMB, WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
 		req.Engine = opts.Config.MutantsEngine(j.call.call.Project)
+		if opts.mutantsScope(j.call.call.Project) == config.ScopeProject {
+			req.Scope = config.ScopeProject
+		}
 		if im != nil && opts.Mutants != MutantsAll {
 			if err := im.mutants(ctx, s, j, mr, &req); err != nil {
 				return err
@@ -829,11 +854,11 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 				req.Footprints = l.Run
 			}
 		}
-		files, err := siteFiles(ctx, s, opts, j, req.Coverage)
+		files, skipped, err := siteFiles(ctx, s, opts, j, req.Coverage)
 		if err != nil {
 			return err
 		}
-		if note := scopeNote(opts, j.env.Module.Rel, files); note != "" {
+		if note := scopeNote(opts, j.env.Module.Rel, files, skipped); note != "" {
 			rep.Notes = append(rep.Notes, note)
 			if !opts.Quiet {
 				fmt.Fprintln(stderr, note)

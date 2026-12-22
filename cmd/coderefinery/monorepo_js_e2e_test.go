@@ -103,7 +103,8 @@ func containsInt(xs []int, x int) bool {
 	return false
 }
 
-// §9.1 and §9.3: web's call mutates core's functions its suite runs, in
+// §9.1 and §9.3: web's call under --mutants-scope covered (§13.12)
+// mutates core's functions its suite runs, in
 // workers whose @m/core link is the worker's own (mutated) core. toCents'
 // `n * 100 -> n / 100` (line 16) is killed by web's priceInCents test;
 // core's own call leaves it unrun; percentOf's mutants stay uncovered.
@@ -129,7 +130,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoJS(t *testing.T) {
 	}
 	coreOwn := outcomes(measureRun(t, root, "--project", "packages/core", "--suite", "unit", "--mutants=all",
 		"--min-timeout", "60", "--", "npx", "vitest", "run"))
-	web := outcomes(measureRun(t, root, "--project", "apps/web", "--suite", "unit", "--mutants=all",
+	web := outcomes(measureRun(t, root, "--project", "apps/web", "--suite", "unit", "--mutants=all", "--mutants-scope", "covered",
 		"--min-timeout", "60", "--", "npx", "vitest", "run", "--project", "unit"))
 	eqCall(t, "toCents' mutant: unrun by core's suite, killed by web's", []string{coreOwn["*->/@16"], web["*->/@16"]},
 		[]string{"uncovered", "killed"})

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/gate"
 	"github.com/matheusAle/coderefinery/internal/measure"
 )
@@ -20,7 +21,7 @@ func init() {
 		{Name: "repeat", Kind: Value}, {Name: "base", Kind: Value},
 		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
-		{Name: "memory-factor", Kind: Value}, {Name: "min-memory-mb", Kind: Value},
+		{Name: "memory-factor", Kind: Value}, {Name: "min-memory-mb", Kind: Value}, {Name: "mutants-scope", Kind: Value},
 		{Name: "keep-raw", Kind: Bool},
 		{Name: "project", Kind: Value}, {Name: "suite", Kind: Value}, {Name: "kind", Kind: Value}, {Name: "affected", Kind: Bool},
 		{Name: "gate", Kind: OptionalList}, {Name: "record", Kind: Bool}}})
@@ -84,7 +85,12 @@ Flags:
                          coverage, when the project depends on react (assay --only react)
   --lines N,...          restrict mutants to these lines (implies --mutants)
   --include-uncovered    also mutate lines no test covers
-  path|filter ...        restrict mutants to these source files
+  --mutants-scope S      project: mutate the files under --project only (the root
+                         project's are the whole repo); covered: also every other
+                         project's file the suite's coverage ran (default:
+                         projects.<dir>.mutants.scope, else mutants.scope, project)
+  path|filter ...        restrict mutants to these source files; a path outside the
+                         project brings in its covered files whatever the scope
   --repeat N             run the tests N times; a test whose status changes is flaky
   --fresh                ignore stored runs: re-run the suite
   --plan                 print the recognised runner, the wrapped commands and the reuse
@@ -236,6 +242,12 @@ func measureOptions(c *Context) (measure.Options, error) {
 		return opts, &usageError{fmt.Sprintf("--memory-factor needs a number ≥ 1, got %q", f["memory-factor"])}
 	} else if ok {
 		opts.MemoryFactor = x
+	}
+	if v, ok := f["mutants-scope"]; ok {
+		if v != config.ScopeProject && v != config.ScopeCovered {
+			return opts, &usageError{fmt.Sprintf("--mutants-scope needs %s or %s, got %q", config.ScopeProject, config.ScopeCovered, v)}
+		}
+		opts.MutantsScope = v
 	}
 	if n, ok, e := intFlag(c, "min-memory-mb", 1); e != nil {
 		return opts, e

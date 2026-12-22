@@ -119,7 +119,7 @@ func TestCoreMutantIsKilledByTheDependentsTestOnMonorepoJava(t *testing.T) {
 		return out
 	}
 	mutants := []string{"--mutants=all", "--lines", "11,12,22,26", "--min-timeout", "120"}
-	app := outcomes(append(append([]string{}, appUnitCall[:4]...), append(mutants, appUnitCall[4:]...)...)...)
+	app := outcomes(append(append([]string{}, appUnitCall[:4]...), append(append(mutants, "--mutants-scope", "covered"), appUnitCall[4:]...)...)...)
 	core := outcomes(append(append([]string{}, coreUnitCall[:4]...), append(append(mutants, "--include-uncovered"), coreUnitCall[4:]...)...)...)
 	eqCall(t, "app/unit: toCents' mutant killed, clamp's boundary alive, percentOf uncovered", app, map[string]string{
 		"*->/@22": "killed", ">->>=@11": "survived",

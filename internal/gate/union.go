@@ -691,7 +691,7 @@ func (u *union) deferredSurvivors(ctx context.Context, call *judgement, r store.
 		if old[findings.MutantKey(findings.Survivor, f.Path, f.Namespace, f.Form, m.Op, m.Original, m.Replacement, max(m.Nth-1, 0))] {
 			continue
 		}
-		why := call.coveredElsewhere(f.Path, f.StartLine, f.EndLine)
+		why := call.killableElsewhere(f.Path, f.StartLine, f.EndLine)
 		if why == "" {
 			continue
 		}

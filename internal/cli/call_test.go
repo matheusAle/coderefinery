@@ -88,6 +88,30 @@ func TestMemoryFlagsBeatTheConfig(t *testing.T) {
 	}
 }
 
+// --mutants-scope takes project or covered and beats the config (measure
+// resolves the config's per project); without it the option stays empty.
+func TestMutantsScopeFlagIsProjectOrCovered(t *testing.T) {
+	options := func(args string) (measure.Options, error) {
+		p, err := parse(strings.Fields("measure --project apps/web --suite unit " + args + " -- go test ./..."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return measureOptions(&Context{Globals: Globals{Root: "/repo"}, Config: config.Default(), Flags: p.flags, Lists: p.lists, Command: p.argv})
+	}
+	got := map[string]string{}
+	for _, args := range []string{"", "--mutants-scope project", "--mutants-scope=covered"} {
+		opts, err := options(args)
+		if err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		got[args] = opts.MutantsScope
+	}
+	eq(t, "the flag's scope, none without it", got, map[string]string{"": "", "--mutants-scope project": "project", "--mutants-scope=covered": "covered"})
+	if _, err := options("--mutants-scope repo"); err == nil || err.Error() != `--mutants-scope needs project or covered, got "repo"` {
+		t.Errorf("a bad scope: %v", err)
+	}
+}
+
 // design-monorepo §4.3, one line per mistake, exit 1.
 func TestMeasureCallValidation(t *testing.T) {
 	root := t.TempDir()

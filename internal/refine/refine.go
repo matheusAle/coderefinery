@@ -452,6 +452,7 @@ func (j *judge) matrix() {
 	}
 	j.m = m
 	j.footprintReport()
+	j.leaveOutScoped(m)
 	if j.fp != nil {
 		m.Runs = map[string]map[string]bool{}
 		for id, fns := range j.fp.Runs {

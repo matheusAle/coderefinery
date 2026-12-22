@@ -103,7 +103,8 @@ func lowCrapThreshold(t *testing.T, root string) {
 // The README's cross-project facts, read as the union over the suites:
 // ToCents is covered only by the dependent (100 % in the union), Clamp's
 // high arm only by the dependent (Clamp 100 %: no untested arm), PercentOf
-// by nothing. svc's mutants run covers lib's sites too: ToCents' mutant,
+// by nothing. svc's mutants run, under --mutants-scope covered (§13.12),
+// covers lib's sites too: ToCents' mutant,
 // uncovered in lib's run, is killed by svc's test; PercentOf's survive
 // every suite as uncovered.
 func TestCrossProjectFactsOnMonorepoGo(t *testing.T) {
@@ -114,7 +115,8 @@ func TestCrossProjectFactsOnMonorepoGo(t *testing.T) {
 	callOK(t, root, "--project", "lib", "--suite", "unit", "--mutants=all", "--min-timeout", "120", "--", "go", "test", "./...")
 	only := refineFindings(t, root)
 	eqCall(t, "lib alone: Clamp's high arm is untested", len(only["arm"]), 1)
-	callOK(t, root, "--project", "svc", "--suite", "unit", "--mutants=all", "--min-timeout", "120", "--", "sh", "-c", svcCrossModule)
+	callOK(t, root, "--project", "svc", "--suite", "unit", "--mutants=all", "--mutants-scope", "covered", "--min-timeout", "120",
+		"--", "sh", "-c", svcCrossModule)
 
 	cov, suites := crapCov(t, root)
 	eqCall(t, "the union's suites", suites, []string{"lib unit", "svc unit"})

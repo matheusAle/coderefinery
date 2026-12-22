@@ -192,7 +192,7 @@ func layerNote(m measured, dir, layer string) string {
 // mutants.engine picks the engine (docs/design-mutants-engine.md); a
 // project's projects.<dir>.mutants.engine beats it; an unknown value exits
 // 1. Both engines store the same verdicts, and the run's note says which
-// one ran.
+// one ran. svc's counts take in lib's covered sites (mutants.scope covered).
 func TestMutantsEngineIsChosenByConfigPerProject(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go test and mutants")
@@ -206,7 +206,7 @@ func TestMutantsEngineIsChosenByConfigPerProject(t *testing.T) {
 		t.Fatalf("an unknown engine: exit %d %q", bad.code, bad.stderr)
 	}
 	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"),
-		`{"mutants": {"engine": "schemata"}, "projects": {"svc": {"mutants": {"engine": "mirrors"}}}}`)
+		`{"mutants": {"engine": "schemata", "scope": "covered"}, "projects": {"svc": {"mutants": {"engine": "mirrors"}}}}`)
 	got := map[string]string{}
 	for _, project := range []string{"lib", "svc"} {
 		m := callOK(t, root, append([]string{"--project", project}, lib[2:]...)...)

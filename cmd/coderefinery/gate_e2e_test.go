@@ -670,11 +670,15 @@ func assayAndRefine(t *testing.T, dir string) {
 // --- deferral to another suite (design-monorepo §9.2, §13.3 G3) ---
 
 // monorepoGoBase is fixtures/monorepo-go on main with lib/unit and
-// svc/unit measured, assayed and refined, checked out on a feature branch.
-func monorepoGoBase(t *testing.T) string {
+// svc/unit measured, assayed and refined, checked out on a feature branch;
+// config, unless "", is its committed .coderefinery/config.json.
+func monorepoGoBase(t *testing.T, config string) string {
 	t.Helper()
 	needTools(t, "go")
 	root := copyFixture(t, "monorepo-go")
+	if config != "" {
+		testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"), config)
+	}
 	gitRoot(t, root)
 	testutil.Git(t, root, "branch", "-M", "main")
 	callOK(t, root, "--project", "lib", "--suite", "unit", "--", "go", "test", "./...")
@@ -700,7 +704,7 @@ var libCall = []string{"--project", "lib", "--suite", "unit", "--base", "main", 
 // changed line of lib/unit, deferred to svc unit; PercentOf's line, which
 // no suite covers, fails.
 func TestUncoveredChangedLineCoveredByAnotherSuiteIsDeferred(t *testing.T) {
-	root := monorepoGoBase(t)
+	root := monorepoGoBase(t, "")
 	editLine(t, root, "lib/lib.go", 10, "\t\treturn hi // the ceiling")
 
 	args := append(append([]string{}, libCall...), "--gate", "coverage.changed-lines=100", "--", "go", "test", "./...")
@@ -726,14 +730,17 @@ func TestUncoveredChangedLineCoveredByAnotherSuiteIsDeferred(t *testing.T) {
 }
 
 // lib.go line 9 is Clamp's `if n > hi`: lib/unit covers it and leaves its
-// boundary mutant alive; the baseline shows svc unit covering Clamp, so
-// the survivors are deferred. Half, new and covered by lib's test only,
-// has survivors that are new and fail.
+// boundary mutant alive; the baseline shows svc unit covering Clamp, and
+// svc's suite mutates lib's covered sites (projects.svc.mutants.scope
+// covered, design-monorepo §13.12), so the survivors are deferred. Half,
+// new and covered by lib's test only, has survivors that are new and fail.
+// Under svc's default scope, project, svc never runs Clamp's sites, so the
+// survivor is not deferred to it.
 func TestSurvivorCoveredByAnotherSuiteIsDeferred(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs mutants")
 	}
-	root := monorepoGoBase(t)
+	root := monorepoGoBase(t, `{"projects": {"svc": {"mutants": {"scope": "covered"}}}}`)
 	editLine(t, root, "lib/lib.go", 9, "\tif n > hi { // above the range")
 	testutil.WriteFile(t, filepath.Join(root, "lib", "half.go"), "package lib\n\nfunc Half(n float64) float64 {\n\tif n > 0 {\n\t\treturn n / 2\n\t}\n\treturn 0\n}\n")
 	testutil.WriteFile(t, filepath.Join(root, "lib", "half_test.go"), "package lib\n\nimport \"testing\"\n\n"+
@@ -769,6 +776,16 @@ func TestSurvivorCoveredByAnotherSuiteIsDeferred(t *testing.T) {
 	wantText(t, stdout, fmt.Sprintf("%d deferred", deferred), "deferred  survivor", "lib/lib.go:9",
 		"(covered by svc unit in the baseline)", "judged by store merge", "Deferred: another suite covers the function in the baseline")
 	eqCall(t, "text exit", code, 3)
+
+	projectScope := gateRun(t, root, append(append([]string{"--set", "projects.svc.mutants.scope=project"}, libCall...), "--mutants", "--lines",
+		"4,9", "--min-timeout", "120", "--", "go", "test", "./...")...)
+	var clamp []string
+	for _, e := range projectScope.v.Ratchet.Entries {
+		if e.Key.Kind() == findings.Survivor && strings.HasPrefix(e.Key.Subject(), "lib/lib.go#") {
+			clamp = append(clamp, string(e.Class))
+		}
+	}
+	eqCall(t, "svc mutating its own files only: Clamp's survivors are new, none deferred", len(clamp) > 0 && !slices.Contains(clamp, "deferred"), true)
 }
 
 // --- no cache: history (design-monorepo §11.4, §13.3 G7) ---

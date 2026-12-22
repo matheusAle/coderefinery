@@ -164,7 +164,9 @@ func storeLayers(t *testing.T, root string, passed int) mutantsFixture {
 }
 
 // storeCall is storeLayers for any call (a project and suite of a
-// monorepo).
+// monorepo), under mutants.scope covered: the engines are compared on every
+// site the suite covers, other projects' included (a dependent's call
+// mutating an internal package, design-monorepo §13.12).
 func storeCall(t *testing.T, root string, call *measure.Call, passed int) mutantsFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -176,7 +178,7 @@ func storeCall(t *testing.T, root string, call *measure.Call, passed int) mutant
 		return measure.MutantsResult{Status: store.RunOK}, nil
 	}
 	rep, err := measure.Run(ctx, measure.Options{Root: root, Config: config.Default(), Call: call, PerTest: true, Repeat: 1,
-		Mutants: measure.MutantsAll, Mutator: capture, TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
+		MutantsScope: config.ScopeCovered, Mutants: measure.MutantsAll, Mutator: capture, TimeoutFactor: 10, MinTimeout: 2, Tool: "e2e", Stderr: &errb})
 	if err != nil || rep.Exit != 0 || len(rep.Modules) != 1 || rep.Modules[0].Tests.Pass != passed || got == nil {
 		t.Fatalf("measure --per-test: %v, want %d passed:\n%s", err, passed, errb.String())
 	}

@@ -1,12 +1,15 @@
 package measure
 
 // The files a call's mutation sites come from (docs/design-monorepo.md
-// §9.1): the project's files of the runner's language, plus every source
-// file of that language, in any project, that the suite's coverage ran.
-// Positionals and paths.exclude narrow both.
+// §9.1, §13.12): the project's files of the runner's language; under
+// mutants.scope covered, also every source file of that language, in any
+// project, that the suite's coverage ran. Positionals and paths.exclude
+// narrow both, and a positional outside the project brings in the covered
+// files under it whatever the scope: an explicit path wins.
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -14,20 +17,22 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 // siteFiles is the call's site files with covRun its coverage run (0:
-// none, the project's files only).
-func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun int64) ([]string, error) {
+// none, the project's files only), and the covered files of other
+// projects mutants.scope project left out (skipped).
+func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun int64) (files, skipped []string, err error) {
 	out := append([]string(nil), j.env.Module.Files...)
 	if covRun == 0 || s == nil {
-		return out, nil
+		return out, nil, nil
 	}
 	rows, err := s.Coverage(ctx, covRun)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ran := map[string]bool{}
 	for _, r := range rows {
@@ -36,12 +41,15 @@ func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun
 		}
 	}
 	if len(ran) == 0 {
-		return out, nil
+		return out, nil, nil
 	}
 	all, err := SelectFiles(opts.Root, opts.Positionals, opts.Config.Paths.Include, opts.Config.Paths.Exclude)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	// every file of all outside have lies outside the project dir; the
+	// positionals narrowed all, so with them each is a path the call named
+	covered := opts.mutantsScope(j.call.call.Project) == config.ScopeCovered || len(opts.Positionals) > 0
 	have := map[string]bool{}
 	for _, f := range out {
 		have[f] = true
@@ -50,38 +58,70 @@ func siteFiles(ctx context.Context, s *store.Store, opts Options, j *job, covRun
 		if have[f] || !ran[rel(opts.Root, f)] || j.env.Module.Lang != CommandLang && discover.LanguageOf(f) != j.env.Module.Lang {
 			continue
 		}
-		out = append(out, f)
+		if covered {
+			out = append(out, f)
+		} else {
+			skipped = append(skipped, f)
+		}
 	}
 	sort.Strings(out)
-	return out, nil
+	sort.Strings(skipped)
+	return out, skipped, nil
 }
 
-// scopeNote is the run note of a call whose site files include files outside
-// its project dir: the sites, those outside and their projects, and the
-// positional that narrows the call to its own files. The default scope
-// stays (§9.1); "" when every site is the project's, the call names its
-// paths already, or the sites cannot be listed.
-func scopeNote(opts Options, project string, files []string) string {
+// mutantsScope is the call's mutants scope: --mutants-scope, else
+// projects.<dir>.mutants.scope, else mutants.scope.
+func (o Options) mutantsScope(project string) string {
+	if o.MutantsScope != "" {
+		return o.MutantsScope
+	}
+	return o.Config.MutantsScope(project)
+}
+
+// scopeNote is the run note of a call whose covered sites reach outside
+// its project dir: under mutants.scope project, the covered sites of other
+// projects it skipped and the flag that includes them; under covered, its
+// sites, those outside and the positional that narrows the call to its own
+// files. Each names the sites outside per project. "" for the root
+// project, when nothing is outside, when the call names its paths, or when
+// the sites cannot be listed.
+func scopeNote(opts Options, project string, files, skipped []string) string {
 	if project == "." || project == "" || len(opts.Positionals) > 0 || opts.Sites == nil {
 		return ""
 	}
-	paths := make([]string, 0, len(files))
-	outsideFile := false
-	for _, f := range files {
-		p := rel(opts.Root, f)
-		paths = append(paths, p)
-		outsideFile = outsideFile || !underDir(p, project)
+	if opts.mutantsScope(project) == config.ScopeProject {
+		if len(skipped) == 0 {
+			return ""
+		}
+		_, outside, per, ok := sitesOutside(opts, project, skipped)
+		if !ok || outside == 0 {
+			return ""
+		}
+		return fmt.Sprintf("mutants: %s covered %s outside %s skipped (%s): pass --mutants-scope covered to mutate them too",
+			grouped(outside), plural(outside, "site", "sites"), project, per)
 	}
-	if !outsideFile {
+	total, outside, per, ok := sitesOutside(opts, project, files)
+	if !ok || outside == 0 {
 		return ""
+	}
+	return fmt.Sprintf("mutants: %s sites, %s outside %s (%s): pass %s to mutate this project's files only",
+		grouped(total), grouped(outside), project, per, project)
+}
+
+// sitesOutside lists the sites of files (absolute): how many, how many lie
+// outside project, and those per project ("crates/core 904, crates/raw
+// 900", most first); ok false when they cannot be listed.
+func sitesOutside(opts Options, project string, files []string) (total, outside int, per string, ok bool) {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, rel(opts.Root, f))
 	}
 	sites, err := opts.Sites(opts.Root, paths, !opts.Config.Mutants.React)
 	if err != nil {
-		return ""
+		return 0, 0, "", false
 	}
 	var counts []siteCount
 	index := map[string]int{}
-	outside := 0
 	for _, s := range sites {
 		if underDir(s.File, project) {
 			continue
@@ -94,9 +134,6 @@ func scopeNote(opts Options, project string, files []string) string {
 		}
 		counts[index[dir]].sites++
 	}
-	if outside == 0 {
-		return ""
-	}
 	sort.Slice(counts, func(i, k int) bool {
 		if counts[i].sites != counts[k].sites {
 			return counts[i].sites > counts[k].sites
@@ -107,8 +144,7 @@ func scopeNote(opts Options, project string, files []string) string {
 	for i, c := range counts {
 		parts[i] = c.project + " " + grouped(c.sites)
 	}
-	return fmt.Sprintf("mutants: %s sites, %s outside %s (%s): pass %s to mutate this project's files only",
-		grouped(len(sites)), grouped(outside), project, strings.Join(parts, ", "), project)
+	return len(sites), outside, strings.Join(parts, ", "), true
 }
 
 type siteCount struct {
@@ -148,19 +184,33 @@ func grouped(n int) string {
 
 // plannedSiteFiles is siteFiles for --mutants --plan, which runs nothing:
 // the coverage run is the suite's latest stored one.
-func plannedSiteFiles(ctx context.Context, s *store.Store, opts Options, j *job) ([]string, error) {
+func plannedSiteFiles(ctx context.Context, s *store.Store, opts Options, j *job) (files, skipped []string, err error) {
 	if s == nil {
-		return j.env.Module.Files, nil
+		return j.env.Module.Files, nil, nil
 	}
 	mod, ok, err := j.findSuite(ctx, s)
 	if err != nil || !ok {
-		return j.env.Module.Files, err
+		return j.env.Module.Files, nil, err
 	}
 	r, ok, err := s.LatestRun(ctx, mod.ID, j.suiteID(), store.Coverage)
 	if err != nil || !ok || r.Status == store.RunError {
-		return j.env.Module.Files, err
+		return j.env.Module.Files, nil, err
 	}
 	return siteFiles(ctx, s, opts, j, r.ID)
+}
+
+// ProjectScoped reports whether a stored mutants run of a project other
+// than the root mutated its project's files only (mutants.scope project,
+// "scope" in its key): it ran no site of the other projects its suite
+// covers, so it cannot have killed one (docs/design-monorepo.md §13.12).
+func ProjectScoped(r store.Run) bool {
+	var o struct {
+		Scope string `json:"scope"`
+	}
+	if r.Key.Layer != store.Mutants || r.Module.Dir == "." || json.Unmarshal([]byte(r.Key.Options), &o) != nil {
+		return false
+	}
+	return o.Scope == config.ScopeProject
 }
 
 // owners is mutants.attribution own-project-first's owners (design-monorepo

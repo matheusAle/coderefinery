@@ -96,54 +96,85 @@ func TestMutantsPlanListsSitesPerFileAndFunction(t *testing.T) {
 	}
 }
 
-// A call whose site files reach other projects (the files its coverage
-// ran, §9.1) gets a note: the sites, those outside the project per
-// project (the nearest manifest dir), and the positional that narrows it.
-func TestScopeNoteCountsTheSitesOutsideTheProject(t *testing.T) {
+// A call whose covered sites reach other projects gets a note naming those
+// outside the project per project (the nearest manifest dir): under
+// mutants.scope project the sites it skipped and the flag that includes
+// them (docs/design-monorepo.md §13.12); under covered its sites and the
+// positional that narrows it (§9.1).
+func TestScopeNoteCountsTheSitesOutsideTheProjectInBothScopes(t *testing.T) {
 	root := t.TempDir()
 	for _, f := range []string{"crates/cli/Cargo.toml", "crates/core/Cargo.toml", "crates/raw/Cargo.toml"} {
 		testutil.WriteFile(t, filepath.Join(root, f), "[package]\n")
 	}
-	sites := func(file string, n int) []PlannedSite {
-		out := make([]PlannedSite, n)
-		for i := range out {
-			out[i] = PlannedSite{File: file, Line: i + 1}
+	counts := map[string]int{"crates/cli/src/main.rs": 65, "crates/raw/src/lib.rs": 900, "crates/core/src/lib.rs": 600,
+		"crates/core/src/deep/x.rs": 304, "shared/gen.rs": 2}
+	var asked [][]string
+	lister := func(_ string, paths []string, _ bool) ([]PlannedSite, error) {
+		asked = append(asked, paths)
+		var out []PlannedSite
+		for _, p := range paths {
+			for i := 0; i < counts[p]; i++ {
+				out = append(out, PlannedSite{File: p, Line: i + 1})
+			}
+		}
+		return out, nil
+	}
+	abs := func(paths ...string) []string {
+		out := make([]string, len(paths))
+		for i, p := range paths {
+			out[i] = filepath.Join(root, p)
 		}
 		return out
 	}
-	var all []PlannedSite
-	for _, s := range [][]PlannedSite{sites("crates/cli/src/main.rs", 65), sites("crates/raw/src/lib.rs", 900),
-		sites("crates/core/src/lib.rs", 600), sites("crates/core/src/deep/x.rs", 304), sites("shared/gen.rs", 2)} {
-		all = append(all, s...)
+	own := abs("crates/cli/src/main.rs")
+	others := abs("crates/raw/src/lib.rs", "crates/core/src/lib.rs", "crates/core/src/deep/x.rs", "shared/gen.rs")
+	project := Options{Root: root, Config: config.Default(), Sites: lister}
+	covered := project
+	covered.MutantsScope = config.ScopeCovered
+
+	got := scopeNote(project, "crates/cli", own, others)
+	want := "mutants: 1,806 covered sites outside crates/cli skipped (crates/core 904, crates/raw 900, . 2): " +
+		"pass --mutants-scope covered to mutate them too"
+	if got != want {
+		t.Errorf("project note\n got %q\nwant %q", got, want)
 	}
-	var asked []string
-	opts := Options{Root: root, Sites: func(_ string, paths []string, _ bool) ([]PlannedSite, error) {
-		asked = paths
-		return all, nil
-	}}
-	files := []string{filepath.Join(root, "crates/cli/src/main.rs"), filepath.Join(root, "crates/raw/src/lib.rs"),
-		filepath.Join(root, "crates/core/src/lib.rs"), filepath.Join(root, "crates/core/src/deep/x.rs"), filepath.Join(root, "shared/gen.rs")}
-	want := "mutants: 1,871 sites, 1,806 outside crates/cli (crates/core 904, crates/raw 900, . 2): " +
+	if !reflect.DeepEqual(asked, [][]string{{"crates/raw/src/lib.rs", "crates/core/src/lib.rs", "crates/core/src/deep/x.rs", "shared/gen.rs"}}) {
+		t.Errorf("under project the lister is asked for the skipped files only, repo-relative: %q", asked)
+	}
+	asked = nil
+	got = scopeNote(covered, "crates/cli", append(append([]string{}, own...), others...), nil)
+	want = "mutants: 1,871 sites, 1,806 outside crates/cli (crates/core 904, crates/raw 900, . 2): " +
 		"pass crates/cli to mutate this project's files only"
-	if got := scopeNote(opts, "crates/cli", files); got != want {
-		t.Errorf("note\n got %q\nwant %q", got, want)
+	if got != want {
+		t.Errorf("covered note\n got %q\nwant %q", got, want)
 	}
-	if !reflect.DeepEqual(asked, []string{"crates/cli/src/main.rs", "crates/raw/src/lib.rs", "crates/core/src/lib.rs",
-		"crates/core/src/deep/x.rs", "shared/gen.rs"}) {
-		t.Errorf("the lister is asked for the site files, repo-relative: %q", asked)
+	if len(asked) != 1 || len(asked[0]) != 5 || asked[0][0] != "crates/cli/src/main.rs" {
+		t.Errorf("under covered the lister is asked for every site file: %q", asked)
 	}
-	// smoke: no note where there is nothing to narrow
+	if got := scopeNote(project, "crates/cli", own, abs("shared/gen.rs")[:1]); !strings.HasPrefix(got, "mutants: 2 covered sites outside crates/cli skipped (. 2)") {
+		t.Errorf("a small skip still names its project: %q", got)
+	}
+	if got := scopeNote(project, "crates/cli", nil, abs("crates/raw/src/lib.rs")); strings.Contains(got, "1,806") || !strings.Contains(got, "900 covered sites") {
+		t.Errorf("the note counts what was skipped: %q", got)
+	}
+	// smoke: no note where there is nothing to narrow or widen
+	perProject := Options{Root: root, Sites: lister, Config: config.Default()}
+	perProject.Config.Mutants.Scope = config.ScopeCovered
+	perProject.Config.Projects = map[string]config.Project{"crates/cli": {Mutants: config.ProjectMutants{Scope: config.ScopeProject}}}
 	for name, got := range map[string]string{
-		"the root project":    scopeNote(opts, ".", files),
-		"only the project's":  scopeNote(opts, "crates/cli", files[:1]),
-		"paths already named": scopeNote(Options{Root: root, Sites: opts.Sites, Positionals: []string{"crates"}}, "crates/cli", files),
-		"no site lister":      scopeNote(Options{Root: root}, "crates/cli", files),
+		"the root project":              scopeNote(project, ".", own, others),
+		"the root project, covered":     scopeNote(covered, ".", append(append([]string{}, own...), others...), nil),
+		"nothing skipped":               scopeNote(project, "crates/cli", own, nil),
+		"only the project's, covered":   scopeNote(covered, "crates/cli", own, nil),
+		"paths already named":           scopeNote(Options{Root: root, Config: config.Default(), Sites: lister, Positionals: []string{"crates"}}, "crates/cli", own, others),
+		"no site lister":                scopeNote(Options{Root: root, Config: config.Default()}, "crates/cli", own, others),
+		"the project's key wins, so no": scopeNote(perProject, "crates/cli", own, nil),
 	} {
 		if got != "" {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-	if got := scopeNote(opts, "crates/c", files[:1]); !strings.Contains(got, "1,871 outside crates/c (") {
+	if got := scopeNote(covered, "crates/c", own, nil); !strings.Contains(got, "65 outside crates/c (") {
 		t.Errorf("crates/cli is not under crates/c: %q", got)
 	}
 }

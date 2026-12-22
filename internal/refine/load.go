@@ -77,6 +77,7 @@ type data struct {
 	projects  []string                          // the project dirs the snapshot's suites name
 	kinds     map[string]string                 // test key (as read) -> its suite's declared kind
 	noMutants map[string]suiteRef               // test key -> its suite, for tests of a suite with no mutants run in the snapshot
+	scoped    map[string]suiteRef               // test key -> its suite, for tests of a suite whose mutants run mutated its project only (measure.ProjectScoped)
 	projectOf map[string]string                 // test key (as read) -> its suite's project dir
 	copyOf    map[string]string                 // test key (as read, " @<suite>") -> its project dir and bare key: one test's copies share it
 	has       map[store.Layer]bool              // some module has a usable run of the layer
@@ -124,7 +125,7 @@ func usable(r store.Run) bool { return r.Status != store.RunError }
 func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[string]string) (*data, error) {
 	d := &data{snap: snap, apart: map[string]apartTest{}, has: map[store.Layer]bool{}, partial: map[store.Layer][]string{},
 		stale: map[string]bool{}, runsOfMod: map[string]map[store.Layer]store.Run{}, failed: map[store.Layer]map[string]string{},
-		kinds: map[string]string{}, noMutants: map[string]suiteRef{}, projectOf: map[string]string{}, copyOf: map[string]string{}}
+		kinds: map[string]string{}, noMutants: map[string]suiteRef{}, scoped: map[string]suiteRef{}, projectOf: map[string]string{}, copyOf: map[string]string{}}
 	runs, err := s.Runs(ctx, snap.ID)
 	if err != nil {
 		return nil, err
@@ -187,8 +188,10 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 					if r.Suite.Kind != "" {
 						d.kinds[t.Key] = r.Suite.Kind
 					}
-					if _, ok := have[store.Mutants]; !ok {
+					if mr, ok := have[store.Mutants]; !ok {
 						d.noMutants[t.Key] = suiteRef{project: r.Module.Dir, suite: r.Suite.Name}
+					} else if measure.ProjectScoped(mr) {
+						d.scoped[t.Key] = suiteRef{project: r.Module.Dir, suite: r.Suite.Name}
 					}
 				}
 			}

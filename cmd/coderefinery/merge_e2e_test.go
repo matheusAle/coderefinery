@@ -270,7 +270,7 @@ func TestMergeRefusesStoresOfDifferentCommits(t *testing.T) {
 // PercentOf's line 27, which no suite runs, fails the union's
 // changed-lines.
 func TestMergeWithNoInputsJudgesOneStore(t *testing.T) {
-	root := monorepoGoBase(t)
+	root := monorepoGoBase(t, "")
 	single := store.DBPath(root)
 	editLine(t, root, "lib/lib.go", 10, "\t\treturn hi // the ceiling")
 	commitAll(t, root, "edit Clamp")
@@ -359,14 +359,16 @@ func TestNotRunByAnySuiteIsListedAndNeverGates(t *testing.T) {
 }
 
 // A survivor on a CHANGED body line is deferred as well (§13.3 G3): the
-// baseline has no counterpart for line 16, but web covered toCents there, so
-// the function is covered elsewhere.
+// baseline has no counterpart for line 16, but web covered toCents there,
+// and web's suite mutates core's covered sites (webCovered), so the
+// function is covered elsewhere.
 func TestCoreDefersASurvivorOnAnEditedBodyLine(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs vitest and mutants")
 	}
 	pinAsdfNode(t)
 	root := copyWorkspace(t, "monorepo-js")
+	webCovered(t, root)
 	gitRoot(t, root)
 	testutil.Git(t, root, "branch", "-M", "main")
 	core := []string{"--project", "packages/core", "--suite", "unit"}
@@ -401,9 +403,19 @@ func TestCoreDefersASurvivorOnAnEditedBodyLine(t *testing.T) {
 	eqCall(t, "nothing fails", g.v.Ratchet.Regressions, 0)
 }
 
+// webCovered commits a config under which apps/web's suite mutates the
+// covered files of other projects (projects.apps/web.mutants.scope
+// covered, design-monorepo §13.12): only such a suite can kill core's
+// mutants, so only to it is a core survivor deferred.
+func webCovered(t *testing.T, root string) {
+	t.Helper()
+	testutil.WriteFile(t, filepath.Join(root, ".coderefinery", "config.json"), `{"projects": {"apps/web": {"mutants": {"scope": "covered"}}}}`)
+}
+
 // §9.2: core's (lib's) unit suite on main leaves toCents' `n * 100 -> n /
 // 100` alive only because it never runs it (--include-uncovered makes it
-// run and survive); web's unit suite kills it. The pull request changes
+// run and survive); web's unit suite, which mutates core's covered sites
+// (webCovered), kills it. The pull request changes
 // toCents' signature line: core's call defers its survivor (the baseline
 // shows web covering toCents), web's call kills it, and the merge of the
 // two jobs' stores counts it killed and passes. Without web's store the
@@ -414,6 +426,7 @@ func TestMergeJudgesACoreSurvivorKilledByWeb(t *testing.T) {
 	}
 	pinAsdfNode(t)
 	root := copyWorkspace(t, "monorepo-js")
+	webCovered(t, root)
 	gitRoot(t, root)
 	testutil.Git(t, root, "branch", "-M", "main")
 	core := []string{"--project", "packages/core", "--suite", "unit"}
