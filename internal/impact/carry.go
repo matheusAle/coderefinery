@@ -28,6 +28,7 @@ type FileCov struct {
 	Units       []footprint.Unit // every arm, block, region or probe
 	Hit         []int            // lines executed
 	Taken       []string         // unit ids executed
+	Parsed      bool             // Lines are our parser's (store.FileCoverage.Parsed)
 }
 
 // Method is one JaCoCo method counter (Java's CRAP coverage).
@@ -452,7 +453,7 @@ func (c *carrier) coverage(carried map[string]bool) error {
 		if err != nil {
 			return err
 		}
-		fc := &FileCov{Granularity: row.Granularity, Lines: row.Exec.Ints()}
+		fc := &FileCov{Granularity: row.Granularity, Lines: row.Exec.Ints(), Parsed: row.Parsed}
 		for _, u := range all {
 			if row.Units.Has(u.Ord) {
 				fc.Units = append(fc.Units, toFootprint(u))
@@ -461,7 +462,7 @@ func (c *carrier) coverage(carried map[string]bool) error {
 		c.out.Files[head] = fc
 	}
 	for head, fc := range c.fresh.Files {
-		c.out.Files[head] = &FileCov{Granularity: fc.Granularity, Lines: fc.Lines, Units: fc.Units, Hit: fc.Hit, Taken: fc.Taken}
+		c.out.Files[head] = &FileCov{Granularity: fc.Granularity, Lines: fc.Lines, Units: fc.Units, Hit: fc.Hit, Taken: fc.Taken, Parsed: fc.Parsed}
 	}
 	for head, a := range extra {
 		fc := c.out.Files[head]

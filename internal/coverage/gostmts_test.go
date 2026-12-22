@@ -63,3 +63,28 @@ func TestGoBlockStatementsRejectsSourceThatDoesNotParse(t *testing.T) {
 		t.Fatal("want a parse error")
 	}
 }
+
+// A block's executable lines are the first lines of the statements it
+// counts: none of the blank or comment lines between them, nor a closing
+// brace, though the block spans them.
+func TestGoBlockLinesAreTheLinesItsStatementsStartOn(t *testing.T) {
+	got, err := GoBlockLines([]byte(goCoverSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]int{
+		"3.26-5.12": {4, 5}, "5.12-7.3": {6}, "7.8-7.18": {7}, "7.18-9.3": {8}, "9.8-11.3": {10}, "12.2-12.9": {12},
+		"13.14-15.6": {14, 15}, "18.2-18.18": {18}, "18.18-18.38": {18, 18}, "19.2-21.25": {19, 20, 21}, "21.25-22.13": {22},
+		"22.13-23.14": {23}, "26.2-27.11": {26, 27}, "29.2-30.12": {29, 30},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("lines:\n got %v\nwant %v", got, want)
+	}
+	// smoke: a line per statement, and the labeled for's header line besides
+	counts, _ := GoBlockStatements([]byte(goCoverSample))
+	for id, lines := range got {
+		if extra := map[bool]int{true: 1}[id == "19.2-21.25"]; len(lines) != counts[id]+extra {
+			t.Errorf("block %s has %d statements, %d lines", id, counts[id], len(lines))
+		}
+	}
+}

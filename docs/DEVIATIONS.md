@@ -63,6 +63,8 @@ DEVIATION, 0 FAIL):
 |---|---|---|---|
 | R1 | Files tree-sitter-rust itself cannot parse cleanly: `try!(…)` (`try` is a keyword), `$ x` (space after `$`) in `macro_rules!`, `~` in token trees, `\u{4_e}` escapes, `str![…]`, `Option<raw>`, attributes inside struct patterns, negative const arguments `T<-5>`, `S::<T> { .. }` patterns, `where (): Tr`, a bare top-level expression | partial tree with ERROR/MISSING nodes | the construct parsed as Rust means it (a `~` token, a macro, a `negative_literal`, ...) where that is unambiguous, otherwise a parse error (A2); crapper complexity can differ only inside such files |
 
+| R2 | Test-only code outside `mod tests`: a `#[cfg(test)]` item (`mod test`, a helper fn, an impl's `#[cfg(test)]` method) or a `#[test]` fn anywhere | crapper scores its functions (it skips `mod tests` only, spec-crapper §8 #8) | not scored (`testcode.RustTestNodes`): coverage leaves its lines out of every denominator (design-monorepo §13.4), so scoring it would read 0 %. No oracle case holds such code (`crap/rust-footprints/no-coverage` passes); mutation sites in it have no owner and are dropped, as in `mod tests` |
+
 ## TypeScript / TSX / JavaScript parser (affects every value on those files)
 
 | # | case | upstream tree | coderefinery |

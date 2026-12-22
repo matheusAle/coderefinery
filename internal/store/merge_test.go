@@ -79,6 +79,7 @@ func TestCopyRunCopiesEveryLayerAndRemapsUnits(t *testing.T) {
 	must(t, err)
 	eq(t, "coverage paths and lines", []any{cov[0].Path, cov[0].Exec, cov[0].Hit, cov[1].Path, cov[1].Exec},
 		[]any{"src/calc.py", BitsOf(1, 2, 3, 4, 6, 12, 14), BitsOf(1, 2, 3, 4), "src/util.py", BitsOf(1, 2)})
+	eq(t, "a parser row stays one", []bool{cov[0].Parsed, cov[1].Parsed}, []bool{false, true})
 	eq(t, "the reported units by id, on the target's ordinals", uidsOf(t, dst, cov[0].FileVersion, cov[0].Units),
 		[]string{"b27", "3->4", "3->6", "14.2,16.9"})
 	eq(t, "the taken unit", uidsOf(t, dst, cov[0].FileVersion, cov[0].Taken), []string{"3->4"})

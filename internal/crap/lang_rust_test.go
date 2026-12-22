@@ -162,8 +162,11 @@ func TestRustBranchPointsMatchUpstream(t *testing.T) {
 			[]rustRow{{"crate::x", "f", 5, 1, 1}}},
 		{"fn f() { struct S; impl S { fn m(&self) { if a {} } } }",
 			[]rustRow{{"crate::x", "f", 2, 1, 1}, {"crate::x::S", "m", 2, 1, 1}}},
+		// upstream scores h too (it skips `mod tests` only); coderefinery skips
+		// every test-only item, whose lines coverage leaves out (the deviation
+		// is listed in harness/README.md)
 		{"mod a { mod tests { fn t() {} } mod b { fn g() { if a {} else if b {} else {} } } }\n#[cfg(test)]\nmod test { fn h() {} }",
-			[]rustRow{{"crate::x::a::b", "g", 3, 1, 1}, {"crate::x::test", "h", 1, 3, 3}}},
+			[]rustRow{{"crate::x::a::b", "g", 3, 1, 1}}},
 		{"impl<T: Clone> fmt::Display for Wrapper<T> where T: X { fn fmt(&self) {} }\nimpl Foo for &Bar { fn a() {} }\nimpl dyn Tr { fn b() {} }\nimpl<T> Foo<T> { fn c() {} }\nimpl crate::a::B { fn d() {} }",
 			[]rustRow{{"crate::x::Wrapper", "fmt", 1, 1, 1}, {"crate::x", "a", 1, 2, 2}, {"crate::x", "b", 1, 3, 3}, {"crate::x::Foo", "c", 1, 4, 4}, {"crate::x::B", "d", 1, 5, 5}}},
 		{"fn f() { if (a && b) && let Some(x) = y {} while let P = a && b || c {} if let P = (a && b) {} }",
@@ -182,6 +185,38 @@ func TestRustBranchPointsMatchUpstream(t *testing.T) {
 			expectRust(t, rustRows(t, c.source, path, ""), c.want...)
 		})
 	}
+}
+
+// Test code is not scored, whatever names it: a #[cfg(test)] item, a test
+// function anywhere, an impl's test-only method, a `mod tests`.
+func TestRustTestCodeIsNotScored(t *testing.T) {
+	source := `pub fn count() -> i64 { if a { 1 } else { 2 } }
+
+#[cfg(test)]
+fn helper() -> i64 { if a { 0 } else { 1 } }
+
+#[test]
+fn top_level() { assert!(count() > 0); }
+
+pub struct C;
+
+impl C {
+    pub fn get(&self) -> i64 { 1 }
+
+    #[cfg(test)]
+    fn reset(&self) {}
+}
+
+#[cfg(all(test, feature = "x"))]
+mod support { pub fn fixture() {} }
+
+#[cfg(any(test, feature = "x"))]
+pub fn shared() {}
+
+mod tests { fn plain() {} }
+`
+	expectRust(t, rustRows(t, source, filepath.Join(t.TempDir(), "x.rs"), ""),
+		rustRow{"crate::x", "count", 2, 1, 1}, rustRow{"crate::x::C", "get", 1, 12, 12}, rustRow{"crate::x", "shared", 1, 22, 22})
 }
 
 func TestRustLinesStartAtTheQualifierNotTheAttribute(t *testing.T) {

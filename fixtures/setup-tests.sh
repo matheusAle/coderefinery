@@ -4,7 +4,7 @@
 # fixtures/python-footprints (docs/design-footprints.md) and fixtures/python-setup
 # (pytest fixtures: refine's setup-only rule), and
 # node_modules for the TS/JS ones (ts-footprints and js-footprints too) and
-# fixtures/react (assay --only react, measure --renders). fixtures/rust-footprints needs
+# fixtures/react (assay --only react, measure --renders). fixtures/rust-footprints (and rust-exec-lines) need
 # cargo, cargo-nextest and cargo-llvm-cov on PATH (nothing is installed here).
 # The harness fixtures (setup.sh) are untouched.
 # Installs stay under .local/ and the fixture dirs; deletes use literal paths only.
@@ -47,5 +47,6 @@ rm -rf ts-footprints/.metrics ts-footprints/target ts-footprints/coverage ts-foo
 rm -rf js-footprints/.metrics js-footprints/target js-footprints/coverage
 rm -rf rust-footprints/.metrics rust-footprints/target rust-footprints/Cargo.lock
 rm -rf monorepo-rust/.metrics monorepo-rust/target monorepo-rust/Cargo.lock
+rm -rf rust-exec-lines/.metrics rust-exec-lines/target rust-exec-lines/Cargo.lock
 rm -rf monorepo-java/target monorepo-java/core/target monorepo-java/app/target monorepo-java/.metrics monorepo-go/.metrics monorepo-go/cover.out
 echo "test fixtures ready"

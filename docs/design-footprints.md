@@ -511,10 +511,13 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
   keeps a file's regions beside its branch records (`ParseLlvmCov`, crap's reader, keeps only the
   branches of such a file). Code regions are `region` units; each branch record gives two `branch`
   units (`#t`, `#f`, type `condition`): `if`/`while` conditions and each `&&`/`||` operand. `match`
-  arms and `?` have regions only. Files outside the crate, test files and `mod tests` items are
-  left out; instantiations of a generic add up. The doc's granularity is `region`; a file with
-  branch records is `branch`, and the arm index labels its region units `region`. Lines are the lines
-  the regions span. A test's footprint is its export's regions with a count and outcomes taken.
+  arms and `?` have regions only. Files outside the crate, test files and test code (`#[cfg(test)]`
+  items, test functions, `mod tests`: `testcode.RustTestCode`) are left out; instantiations of a
+  generic add up; a stale binary's records (a crate instance the run did not execute whose
+  functions start where neither a run instance's nor the current source's do) are not read. The doc's granularity is `region`; a file with branch records is
+  `branch`, and the arm index labels its region units `region`. Lines are llvm-cov's own (its LCOV
+  `DA` lines, from the segments: `coverage.llvmLines`), not every line a region spans. A test's
+  footprint is its export's regions with a count, outcomes taken and lines with a count.
 - **Location** (`sourceFile.locateRust`): a region by `branch.BlockArm` (the arm holding its
   start), except the one-column region on the closing brace of an `if` without else, which llvm
   counts when the condition is false (arm `false`); a branch outcome by `branch.LlvmArm`, the

@@ -179,7 +179,7 @@ func writeFixture(t *testing.T, s *Store) fixture {
 		}
 		if err := rw.Coverage([]FileCoverage{
 			{FileVersion: fx.fvCalc, Granularity: "branch", Exec: BitsOf(1, 2, 3, 4, 6, 12, 14), Hit: BitsOf(1, 2, 3, 4), Units: BitsOf(0, 1, 2, 3), Taken: BitsOf(0)},
-			{FileVersion: fx.fvUtil, Exec: BitsOf(1, 2), Hit: BitsOf()},
+			{FileVersion: fx.fvUtil, Exec: BitsOf(1, 2), Hit: BitsOf(), Parsed: true}, // a file the tool never loaded
 		}); err != nil {
 			return err
 		}
@@ -289,7 +289,7 @@ func TestEveryLayerRoundTrips(t *testing.T) {
 	must(t, err)
 	eq(t, "coverage", cov, []FileCoverage{
 		{FileVersion: fx.fvCalc, Path: "src/calc.py", Granularity: "branch", Exec: BitsOf(1, 2, 3, 4, 6, 12, 14), Hit: BitsOf(1, 2, 3, 4), Units: BitsOf(0, 1, 2, 3), Taken: BitsOf(0)},
-		{FileVersion: fx.fvUtil, Path: "src/util.py", Granularity: "line", Exec: BitsOf(1, 2)}, // empty sets read back nil
+		{FileVersion: fx.fvUtil, Path: "src/util.py", Granularity: "line", Exec: BitsOf(1, 2), Parsed: true}, // empty sets read back nil
 	})
 	methods, err := s.Methods(ctx, fx.cover)
 	must(t, err)

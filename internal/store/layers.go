@@ -301,6 +301,10 @@ type FileCoverage struct {
 	Hit         Bits   // lines executed at least once
 	Units       Bits   // unit ordinals this tool reports for the file
 	Taken       Bits   // unit ordinals executed
+	// Parsed: Exec is coderefinery's parser's, not the tool's (a file the
+	// tool never loaded, no hit). ExecOf reads such a row's lines only when
+	// no tool row names its file version.
+	Parsed bool
 }
 
 // Coverage stores the run's per-file coverage.
@@ -310,8 +314,8 @@ func (w *RunWriter) Coverage(files []FileCoverage) error {
 		if gran == "" {
 			gran = "line"
 		}
-		if err := w.tx.execP(`INSERT INTO cov(run_id, fv_id, granularity, exec, hit, units, taken) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			w.id, c.FileVersion, gran, c.Exec.canon(), c.Hit.canon(), c.Units.canon(), c.Taken.canon()); err != nil {
+		if err := w.tx.execP(`INSERT INTO cov(run_id, fv_id, granularity, exec, hit, units, taken, parsed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.id, c.FileVersion, gran, c.Exec.canon(), c.Hit.canon(), c.Units.canon(), c.Taken.canon(), c.Parsed); err != nil {
 			return err
 		}
 	}
@@ -320,7 +324,7 @@ func (w *RunWriter) Coverage(files []FileCoverage) error {
 
 // Coverage is a run's per-file coverage, by path.
 func (s *Store) Coverage(ctx context.Context, runID int64) ([]FileCoverage, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT c.fv_id, f.path, c.granularity, c.exec, c.hit, c.units, c.taken
+	rows, err := s.r.QueryContext(ctx, `SELECT c.fv_id, f.path, c.granularity, c.exec, c.hit, c.units, c.taken, c.parsed
 		FROM cov c JOIN file_version v ON v.id = c.fv_id JOIN file f ON f.id = v.file_id WHERE c.run_id = ? ORDER BY f.path`, runID)
 	if err != nil {
 		return nil, err
@@ -330,12 +334,80 @@ func (s *Store) Coverage(ctx context.Context, runID int64) ([]FileCoverage, erro
 	for rows.Next() {
 		var c FileCoverage
 		if err := rows.Scan(&c.FileVersion, &c.Path, &c.Granularity, (*[]byte)(&c.Exec), (*[]byte)(&c.Hit),
-			(*[]byte)(&c.Units), (*[]byte)(&c.Taken)); err != nil {
+			(*[]byte)(&c.Units), (*[]byte)(&c.Taken), &c.Parsed); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// ToolExec is, per file version, the executable lines the coverage tools
+// reported for it (the rows that are not Parsed, OR'ed): a file version has
+// one set of executable lines, whichever suite reports it
+// (docs/design-monorepo.md §13.4). A version only the parser's rows name
+// is not in it.
+type ToolExec map[int64]Bits
+
+// Add adds a row's lines when a tool reported them.
+func (t ToolExec) Add(c FileCoverage) {
+	if !c.Parsed {
+		t[c.FileVersion] = Or(t[c.FileVersion], c.Exec)
+	}
+}
+
+// Exec is a row's executable lines: a tool's row keeps its own, a parser
+// row takes the tools' lines of its version when some tool reported it. A
+// tool's lines and the parser's are never OR'ed.
+func (t ToolExec) Exec(c FileCoverage) Bits {
+	if tool, ok := t[c.FileVersion]; ok && c.Parsed {
+		return tool
+	}
+	return c.Exec
+}
+
+// ExecOf is the executable lines of one file version over its rows: the
+// tool rows' OR'ed, the parser rows' only when there is no tool row.
+func ExecOf(rows []FileCoverage) Bits {
+	var tool, parsed Bits
+	fromTool := false
+	for _, r := range rows {
+		if r.Parsed {
+			parsed = Or(parsed, r.Exec)
+		} else {
+			tool, fromTool = Or(tool, r.Exec), true
+		}
+	}
+	if fromTool {
+		return tool
+	}
+	return parsed
+}
+
+// ToolExecOf is the ToolExec of the rows of runs (coverage runs).
+func (s *Store) ToolExecOf(ctx context.Context, runs []int64) (ToolExec, error) {
+	out := ToolExec{}
+	for _, run := range runs {
+		rows, err := s.r.QueryContext(ctx, `SELECT fv_id, exec FROM cov WHERE run_id = ? AND parsed = 0`, run)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c FileCoverage
+			if err := rows.Scan(&c.FileVersion, (*[]byte)(&c.Exec)); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out.Add(c)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Method is one method's instruction counters (JaCoCo; Cloverage forms).

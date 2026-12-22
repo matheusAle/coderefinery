@@ -11,61 +11,6 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
-func TestRustTestSpansAreTheTestOnlyItems(t *testing.T) {
-	src := `#[cfg(test)]
-fn helper() -> i64 {
-    0
-}
-
-/// doc
-#[derive(Debug)]
-#[cfg(all(test, feature = "x"))]
-struct Fixture;
-
-#[cfg(any(test, feature = "x"))]
-pub fn shared() {}
-
-#[cfg(not(test))]
-pub fn real() {}
-
-pub struct Counter;
-
-impl Counter {
-    pub fn count(&self) -> i64 {
-        1
-    }
-
-    #[cfg(test)]
-    fn reset(&self) {}
-}
-
-#[test]
-fn top_level() {}
-
-mod inner {
-    #![cfg(test)]
-    fn x() {}
-}
-
-#[cfg(test)]
-mod tests {
-    #[tokio::test]
-    async fn counts() {}
-}
-`
-	want := [][2]int{{1, 4}, {7, 9}, {24, 25}, {28, 29}, {31, 34}, {36, 40}}
-	if got := RustTestSpans(src); !reflect.DeepEqual(got, want) {
-		t.Fatalf("RustTestSpans = %v, want %v", got, want)
-	}
-	whole := "#![cfg(test)]\n\nfn a() {}\n\nfn b() {}\n"
-	if got := RustTestSpans(whole); !reflect.DeepEqual(got, [][2]int{{1, 5}}) {
-		t.Errorf("an inner #![cfg(test)] makes the file test code: %v", got)
-	}
-	if got := RustTestSpans("pub fn count() -> i64 {\n    1\n}\n"); got != nil {
-		t.Errorf("smoke: a file without test code has no spans: %v", got)
-	}
-}
-
 // rustLib is the final benchmark's bug 1 repro: a test-only helper first,
 // then count (lines 6-9) and one (11-13), then the tests module (15-28).
 const rustLib = `#[cfg(test)]

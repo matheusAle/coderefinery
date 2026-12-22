@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -13,13 +14,16 @@ import (
 	"github.com/matheusAle/coderefinery/internal/model"
 	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/matheusAle/coderefinery/internal/testcode"
 )
 
 // Rust entries (upstream crapper/languages/rust.py). Branch points are
 // if / if let, for, while / while let, loop, each match arm, `?`, and
 // && / ||. Free functions are namespaced by the module path
-// (crate::foo::bar), methods by the self type (crate::foo::Widget). Bodies
-// inside `mod tests` are test code and are not scored.
+// (crate::foo::bar), methods by the self type (crate::foo::Widget). Test
+// code is not scored: upstream skips the bodies inside `mod tests`; so does
+// this reader, and every other test-only item too (testcode.RustTestNodes:
+// `#[cfg(test)]` items and test functions), whose lines coverage leaves out.
 
 func init() { Readers["rust"] = RustFunctions }
 
@@ -54,15 +58,6 @@ func rustAncestorMods(src []byte, n *syntax.Node) []string {
 		names[i], names[j] = names[j], names[i]
 	}
 	return names
-}
-
-func rustInModNamed(src []byte, n *syntax.Node, name string) bool {
-	for _, m := range rustAncestorMods(src, n) {
-		if m == name {
-			return true
-		}
-	}
-	return false
 }
 
 // rustFirstTypeName is rust._first_type_name: the first type_identifier in
@@ -214,15 +209,17 @@ func rustImplOwner(src []byte, n *syntax.Node) string {
 	return rustImplType(src, owner)
 }
 
-func rustRecordFunction(src []byte, n *syntax.Node, modules []string, path string) (model.Function, bool) {
+func rustRecordFunction(src []byte, n *syntax.Node, modules []string, path string, tests []*syntax.Node) (model.Function, bool) {
 	if n.Type != "function_item" || !rustHasBlock(n) {
 		return model.Function{}, false
 	}
 	if n.Parent != nil && n.Parent.Type == "block" {
 		return model.Function{}, false
 	}
-	if rustInModNamed(src, n, "tests") {
-		return model.Function{}, false
+	for p := n; p != nil; p = p.Parent {
+		if slices.Contains(tests, p) {
+			return model.Function{}, false
+		}
 	}
 	ident := n.ChildOfType("identifier")
 	if ident == nil {
@@ -253,9 +250,10 @@ func RustFunctions(source, path, projectRoot string) ([]model.Function, error) {
 		return nil, err
 	}
 	modules := RustFileModules(located, crateName, crateRoot)
+	tests := testcode.RustTestNodes(tree.Root, tree.Source)
 	var found []model.Function
 	tree.Root.Descendants(func(n *syntax.Node) bool {
-		if f, ok := rustRecordFunction(tree.Source, n, modules, path); ok {
+		if f, ok := rustRecordFunction(tree.Source, n, modules, path, tests); ok {
 			found = append(found, f)
 		}
 		return true

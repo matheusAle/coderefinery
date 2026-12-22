@@ -24,6 +24,7 @@ type Snap struct {
 
 	tests map[int64][]store.Test // results runs' tests, read once
 	union *Union
+	tool  store.ToolExec // the tools' executable lines of every usable coverage run, read once
 }
 
 // Load reads a snapshot.
@@ -71,6 +72,26 @@ func (sn *Snap) Union(ctx context.Context, s *store.Store) (*Union, error) {
 		sn.union = &u
 	}
 	return sn.union, nil
+}
+
+// toolExec is the tools' executable lines of the snapshot's usable
+// coverage runs, by file version (read once): a suite's row of a file its
+// tool never loaded counts the lines another suite's tool reported.
+func (sn *Snap) toolExec(ctx context.Context, s *store.Store) (store.ToolExec, error) {
+	if sn.tool == nil {
+		var runs []int64
+		for _, r := range sn.Runs {
+			if r.Key.Layer == store.Coverage && r.Status != store.RunError {
+				runs = append(runs, r.ID)
+			}
+		}
+		tool, err := s.ToolExecOf(ctx, runs)
+		if err != nil {
+			return nil, err
+		}
+		sn.tool = tool
+	}
+	return sn.tool, nil
 }
 
 // testsOf is a results run's tests (read once).
@@ -126,7 +147,9 @@ func SplitSuite(spec string) (project, suite string) {
 // §11.3, §11.4): the per-call gates' metrics and a record line's, and the
 // layers its own runs hold.
 //   - coverage, arm_coverage: of the project's files by the suite's
-//     coverage run (executable lines and arms as the tool reports them);
+//     coverage run (executable lines and arms as the tool reports them; a
+//     file the tool never loaded counts the lines another suite's tool
+//     reported for its version, else our parser's);
 //   - mutants and their outcomes, mutation_score, kill_rate: the suite's
 //     mutants run (every project's sites it ran);
 //   - functions, crap_max, crap_over, dup_pairs: assay's rows and
@@ -161,11 +184,15 @@ func (sn *Snap) own(ctx context.Context, s *store.Store, project, suite string) 
 			if err != nil {
 				return t, nil, err
 			}
+			tool, err := sn.toolExec(ctx, s)
+			if err != nil {
+				return t, nil, err
+			}
 			for _, c := range cov {
 				if !InProject(c.Path, project) {
 					continue
 				}
-				t.Exec += c.Exec.Count()
+				t.Exec += tool.Exec(c).Count()
 				t.Hit += c.Hit.Count()
 				if armed(c) {
 					t.Armed = true

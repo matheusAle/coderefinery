@@ -1,6 +1,6 @@
 # Rust
 
-Files: `.rs`. Skipped: `target/`, test directories, and `mod tests` blocks.
+Files: `.rs`. Skipped: `target/`, test directories, and test-only code: `#[cfg(test)]` items (any module name) and `#[test]` functions.
 Namespace: `crate::module`; methods are `crate::module::Type`.
 
 ## Picking the calls
@@ -95,8 +95,11 @@ Namespace: `crate::module`; methods are `crate::module::Type`.
 
 ## Approximate or different
 
-- Only `mod tests` is skipped. Functions in `mod test` or other `#[cfg(test)]`
-  modules are scored like production code.
+- Test-only code is never scored nor counted as executable: `#[cfg(test)]`
+  items under any name, and `#[test]` functions. Upstream skips only `mod
+  tests` (docs/DEVIATIONS.md R2).
+- Executable lines are llvm-cov's own (its LCOV `DA` lines), so `#[derive]`
+  and type definitions are never uncovered code.
 - A `fn` directly inside a block is not an entry (charged to the enclosing
   function); a `fn` in an `impl` inside a block is.
 - Files tree-sitter-rust itself cannot parse cleanly (`try!(...)`, `~` in token

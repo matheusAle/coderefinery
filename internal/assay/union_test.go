@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,11 +42,13 @@ def percent_of(part, total):
 `
 
 // suiteCov is one suite's coverage run: its project, name, kind and, per
-// file, the executable and hit lines (status error when note is set).
+// file, the executable and hit lines (status error when note is set); the
+// rows of parsed are our parser's (a file the tool never loaded).
 type suiteCov struct {
 	project, name, kind string
 	files               map[string][2][]int
 	note                string
+	parsed              []string
 }
 
 // storeSuites writes one complete snapshot of root's tree with a coverage
@@ -102,7 +105,8 @@ func storeSuites(t *testing.T, root string, suites ...suiteCov) {
 				if err != nil {
 					return err
 				}
-				rows = append(rows, store.FileCoverage{FileVersion: fv, Granularity: "line", Exec: store.BitsOf(lines[0]...), Hit: store.BitsOf(lines[1]...)})
+				rows = append(rows, store.FileCoverage{FileVersion: fv, Granularity: "line", Exec: store.BitsOf(lines[0]...), Hit: store.BitsOf(lines[1]...),
+					Parsed: slices.Contains(sc.parsed, path)})
 			}
 			if err := rw.Coverage(rows); err != nil {
 				return err
@@ -211,6 +215,45 @@ func TestCrapOfOneSuiteIsThatSuitesCoverage(t *testing.T) {
 	got := crapCoverage(t, run(t, root, Options{Config: cfg, Only: []string{SectionCrap}}))
 	if got[coreFile+"#to_cents"] != "50" || got[coreFile+"#clamp"] != "83.3333" {
 		t.Errorf("one suite: %v", got)
+	}
+}
+
+// A suite whose tool never loaded core's file holds our parser's lines of
+// it, here more than the tool's (the def lines): the union reads core's
+// tool lines alone, so CRAP is core's suite's, as with core's suite alone.
+// OR'ed, clamp would read 4 of 6 lines and round2 1 of 2.
+func TestCrapReadsTheToolsExecutableLinesNeverTheParsers(t *testing.T) {
+	root := monoRoot(t)
+	toolExec := []int{2, 3, 4, 5, 6, 10, 14, 18}
+	hit := []int{2, 3, 4, 6, 10}
+	cfg := config.Default()
+	cfg.Thresholds.Crap = 0.5
+	storeSuites(t, root, suiteCov{project: "core", name: "unit", files: map[string][2][]int{coreFile: {toolExec, hit}}})
+	alone := crapCoverage(t, run(t, root, Options{Config: cfg, Only: []string{SectionCrap}}))
+	root = monoRoot(t)
+	storeSuites(t, root,
+		suiteCov{project: "core", name: "unit", files: map[string][2][]int{coreFile: {toolExec, hit}}},
+		suiteCov{project: "api", name: "unit", files: map[string][2][]int{coreFile: {coreExec, nil}}, parsed: []string{coreFile}},
+	)
+	got := crapCoverage(t, run(t, root, Options{Config: cfg, Only: []string{SectionCrap}}))
+	want := map[string]string{coreFile + "#clamp": "80", coreFile + "#round2": "100", coreFile + "#to_cents": "0",
+		coreFile + "#percent_of": "0", "core/src/mcore/extra.py#unloaded": "0", "scripts/tool.py#tool": "-"}
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(alone, want) {
+		t.Fatalf("coverage per function:\n got %v\nalone %v\nwant %v", got, alone, want)
+	}
+}
+
+func TestUnionOfReadsTheParsersLinesOnlyWithoutATool(t *testing.T) {
+	tool := store.FileCoverage{FileVersion: 7, Granularity: "region", Exec: store.BitsOf(2, 3), Hit: store.BitsOf(2), Units: store.BitsOf(0), Taken: store.BitsOf(0)}
+	parsed := store.FileCoverage{FileVersion: 7, Granularity: "line", Exec: store.BitsOf(1, 2, 3, 4), Parsed: true}
+	u := UnionOf([]store.FileCoverage{parsed, tool})
+	got := []any{u.Granularity, u.Exec.Ints(), u.Hit.Ints(), u.Units.Ints(), u.Parsed}
+	if want := []any{"region", []int{2, 3}, []int{2}, []int{0}, false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a tool and a parser row: %v, want %v", got, want)
+	}
+	only := UnionOf([]store.FileCoverage{parsed, {FileVersion: 7, Granularity: "line", Exec: store.BitsOf(9), Parsed: true}})
+	if got := []any{only.Exec.Ints(), only.Parsed}; !reflect.DeepEqual(got, []any{[]int{1, 2, 3, 4, 9}, true}) {
+		t.Errorf("parser rows only: %v", got)
 	}
 }
 

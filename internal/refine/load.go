@@ -87,8 +87,9 @@ type data struct {
 	modules   []string
 	notes     []string
 	runsOfMod map[string]map[store.Layer]store.Run
-	ids       store.TestIDs // how test keys read: " @<suite>" on a key two suites of a project share
-	call      report.Call   // the snapshot's one (project, suite), for the measure hints; zero when several
+	tool      store.ToolExec // the tools' executable lines of the coverage runs: a parser row takes them (store.ToolExec.Exec)
+	ids       store.TestIDs  // how test keys read: " @<suite>" on a key two suites of a project share
+	call      report.Call    // the snapshot's one (project, suite), for the measure hints; zero when several
 }
 
 // why is, per layer, why measure could not store it, from the error
@@ -160,6 +161,15 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 		}
 	}
 	sort.Strings(d.modules)
+	var covRuns []int64
+	for _, mod := range d.modules {
+		if r, ok := d.runsOfMod[mod][store.Coverage]; ok {
+			covRuns = append(covRuns, r.ID)
+		}
+	}
+	if d.tool, err = s.ToolExecOf(ctx, covRuns); err != nil {
+		return nil, err
+	}
 	for _, mod := range d.modules {
 		have := d.runsOfMod[mod]
 		for _, l := range []store.Layer{store.Results, store.Coverage, store.Footprints, store.Mutants} {
@@ -379,7 +389,7 @@ func (d *data) loadCoverage(ctx context.Context, s *store.Store, r store.Run, bl
 		if err != nil {
 			return nil, err
 		}
-		fc := fileCov{path: f.Path, lang: r.Module.Lang, gran: f.Granularity, exec: f.Exec, hit: f.Hit, taken: f.Taken}
+		fc := fileCov{path: f.Path, lang: r.Module.Lang, gran: f.Granularity, exec: d.tool.Exec(f), hit: f.Hit, taken: f.Taken}
 		for _, u := range units {
 			if f.Units.Has(u.Ord) {
 				fc.units = append(fc.units, u)

@@ -206,6 +206,7 @@ type judgement struct {
 	refined  bool
 	line     *store.HistoryLine // the history line no-drop falls back to
 	cov      map[int64]map[string]store.FileCoverage
+	tool     store.ToolExec    // the tools' executable lines of both sides' coverage runs (read once)
 	fns      map[string][]span // a head file's functions (crap's readers)
 	spans    map[string]span   // a mutated function's head span, by its Ref
 }
@@ -565,7 +566,9 @@ func (j *judgement) coveredBy(path string, lo, hi int, keep func(store.Run) bool
 	return ""
 }
 
-// coverage is a coverage run's rows by path (read once).
+// coverage is a coverage run's rows by path (read once). A row of a file
+// the suite's tool never loaded has the executable lines another suite's
+// tool reported for its version (store.ToolExec), else our parser's.
 func (j *judgement) coverage(run int64) (map[string]store.FileCoverage, error) {
 	if rows, ok := j.cov[run]; ok {
 		return rows, nil
@@ -574,8 +577,20 @@ func (j *judgement) coverage(run int64) (map[string]store.FileCoverage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if j.tool == nil {
+		var runs []int64
+		for _, r := range append(append([]store.Run(nil), j.headRuns...), j.baseRuns...) {
+			if r.Key.Layer == store.Coverage && r.Status != store.RunError {
+				runs = append(runs, r.ID)
+			}
+		}
+		if j.tool, err = j.s.ToolExecOf(context.Background(), runs); err != nil {
+			return nil, err
+		}
+	}
 	rows := map[string]store.FileCoverage{}
 	for _, c := range list {
+		c.Exec = j.tool.Exec(c)
 		rows[c.Path] = c
 	}
 	j.cov[run] = rows

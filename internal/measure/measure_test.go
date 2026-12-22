@@ -161,6 +161,19 @@ example.com/other/x.go:1.1,2.2 1 1
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("calc.go = %+v\nwant %+v", f, want)
 	}
+	// with the source at hand, a block's lines are those its statements
+	// start on: not the signature, the comment, the blank line or a brace
+	testutil.WriteFile(t, filepath.Join(root, "svc", "calc", "sign.go"),
+		"package calc\n\nfunc Sign(n int) int {\n\t// negative first\n\n\tif n < 0 {\n\t\treturn -1\n\t}\n\treturn 1\n}\n")
+	testutil.WriteFile(t, profile, "mode: count\nexample.com/svc/calc/sign.go:3.22,6.11 1 2\n"+
+		"example.com/svc/calc/sign.go:6.11,8.3 1 0\nexample.com/svc/calc/sign.go:9.2,9.10 1 2\n")
+	cov, err = LoadGoProfile(root, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sign := cov.Files["svc/calc/sign.go"]; sign == nil || !reflect.DeepEqual([][]int{sign.Lines, sign.Hit}, [][]int{{6, 7, 9}, {6, 9}}) {
+		t.Errorf("sign.go = %+v", sign)
+	}
 }
 
 func TestLoadCoverageDirReadsLcovRelativeToTheModuleAndNeedsAReport(t *testing.T) {

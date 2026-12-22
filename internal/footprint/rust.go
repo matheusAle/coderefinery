@@ -23,7 +23,10 @@ import (
 	"github.com/matheusAle/coderefinery/internal/branch"
 	"github.com/matheusAle/coderefinery/internal/coverage"
 	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/matheusAle/coderefinery/internal/lang"
+	"github.com/matheusAle/coderefinery/internal/source"
 	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/matheusAle/coderefinery/internal/testcode"
 	"github.com/matheusAle/coderefinery/internal/testresult"
 )
 
@@ -39,8 +42,9 @@ func regionID(s coverage.LlvmSpan) string {
 
 // rustUniverse is the measured units of one file.
 type rustUniverse struct {
-	file *File
-	ids  map[string]bool
+	file  *File
+	ids   map[string]bool
+	lines map[int]bool
 }
 
 // rustModule is a Cargo module's place in the repo.
@@ -85,7 +89,7 @@ func (m rustModule) testID(binary, name string) string {
 
 // BuildRust is the standard file of one Cargo module: the universe from
 // the run's merged report (every region and branch outcome of the module's
-// source files; test files and `mod tests` left out), each test's executed
+// source files; test files and test code left out), each test's executed
 // units from its own export, and its direct targets from its body
 // (rust_targets.go). The profiles are deleted once read.
 func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
@@ -95,7 +99,8 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := coverage.ReadLlvmUnits(in)
+	starts := rustStarts()
+	all, err := coverage.ReadLlvmUnits(in, starts)
 	in.Close()
 	if err != nil {
 		return nil, err
@@ -142,7 +147,7 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 	}
 	var mu sync.Mutex
 	err = eachProfile(profiles, func(p *rustProfile) error {
-		units, err := r.Tools.units(p, r.bins)
+		units, err := r.Tools.units(p, r.bins, starts)
 		if err != nil {
 			return err
 		}
@@ -178,15 +183,15 @@ func rustCrateRel(root, moduleRel, binary string) string {
 
 // RustCoverage reads a module's merged llvm-cov JSON export as the coverage
 // layer: per repo-relative source file its regions and branch outcomes (the
-// footprint collector's units and ids; test files and `mod tests` left
-// out) and what ran. The module may be a cargo workspace.
+// footprint collector's units and ids, the lines llvm-cov reports; test
+// files and test code left out) and what ran. The module may be a cargo workspace.
 func RustCoverage(root, moduleDir, report string) (map[string]*File, map[string]*Covered, error) {
 	m := newRustModule(root, moduleDir)
 	in, err := os.Open(report)
 	if err != nil {
 		return nil, nil, err
 	}
-	all, err := coverage.ReadLlvmUnits(in)
+	all, err := coverage.ReadLlvmUnits(in, rustStarts())
 	in.Close()
 	if err != nil {
 		return nil, nil, err
@@ -206,34 +211,24 @@ func RustCoverage(root, moduleDir, report string) (map[string]*File, map[string]
 	return files, rustCovered(m, universe, all), nil
 }
 
-// rustFileUniverse is a file's units: its regions, and both outcomes of
-// each branch record, minus those inside `mod tests` (test code, as crap
-// counts it). nil when nothing is left.
+// rustFileUniverse is a file's units and lines: its regions, both outcomes
+// of each branch record, and the lines llvm-cov reports (LlvmUnits.Lines),
+// minus its test code (testcode.RustTestCode: `#[cfg(test)]` items, test
+// functions and `mod tests`, which crap does not score either). nil when
+// nothing is left.
 func rustFileUniverse(root, rel string, units *coverage.LlvmUnits) *rustUniverse {
-	tests := rustTestMods(root, rel)
-	inTests := func(line int) bool {
-		for _, span := range tests {
-			if line >= span[0] && line <= span[1] {
-				return true
-			}
-		}
-		return false
-	}
-	u := &rustUniverse{file: &File{}, ids: map[string]bool{}}
-	lines := map[int]bool{}
+	tests := rustTestCode(root, rel)
+	u := &rustUniverse{file: &File{}, ids: map[string]bool{}, lines: map[int]bool{}}
 	for span := range units.Regions {
-		if inTests(span[0]) {
+		if testcode.In(tests, span[0]) {
 			continue
 		}
 		id := regionID(span)
 		u.ids[id] = true
 		u.file.Units = append(u.file.Units, Unit{ID: id, Kind: KindRegion, Line: span[0], Column: span[1], EndLine: span[2], EndColumn: span[3]})
-		for l := span[0]; l <= span[2]; l++ {
-			lines[l] = true
-		}
 	}
 	for span := range units.Branches {
-		if inTests(span[0]) {
+		if testcode.In(tests, span[0]) {
 			continue
 		}
 		for k, outcome := range []string{"t", "f"} {
@@ -244,35 +239,69 @@ func rustFileUniverse(root, rel string, units *coverage.LlvmUnits) *rustUniverse
 		}
 		u.file.Granularity = GranBranch
 	}
-	if len(u.file.Units) == 0 {
-		return nil
+	for l := range units.Lines {
+		if !testcode.In(tests, l) {
+			u.lines[l] = true
+			u.file.Lines = append(u.file.Lines, l)
+		}
 	}
-	for l := range lines {
-		u.file.Lines = append(u.file.Lines, l)
+	if len(u.file.Units) == 0 && len(u.file.Lines) == 0 {
+		return nil
 	}
 	sort.Ints(u.file.Lines)
 	sort.Slice(u.file.Units, func(i, j int) bool { return unitLess(u.file.Units[i], u.file.Units[j]) })
 	return u
 }
 
-// rustTestMods is the line spans of the `mod tests` items of a file.
-func rustTestMods(root, rel string) [][2]int {
-	file := parseRust(root, rel)
-	if file == nil {
+// rustStarts is coverage.LlvmStarts over the files on disk, each parsed
+// once (safe for concurrent use): where the current source can hold a
+// function record's entry, so a stale binary's records are told apart.
+func rustStarts() coverage.LlvmStarts {
+	var mu sync.Mutex
+	cache := map[string]map[[2]int]bool{}
+	return func(file string) map[[2]int]bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if got, ok := cache[file]; ok {
+			return got
+		}
+		var out map[[2]int]bool
+		if text, err := source.Read(file); err == nil {
+			if tree, err := lang.ParseText("rust", text); err == nil {
+				out = map[[2]int]bool{}
+				syntax.Walk(tree.Root, func(n *syntax.Node) bool {
+					switch n.Type {
+					case "function_item":
+						out[[2]int{n.StartPoint.Row + 1, n.StartPoint.Column + 1}] = true
+					case "closure_expression", "async_block":
+						for _, at := range []*syntax.Node{n, n.ChildByFieldName("body"), n.ChildOfType("block")} {
+							if at != nil {
+								out[[2]int{at.StartPoint.Row + 1, at.StartPoint.Column + 1}] = true
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+		cache[file] = out
+		return out
+	}
+}
+
+// rustTestCode is the test code of a file of the repo (nil when it cannot
+// be read).
+func rustTestCode(root, rel string) [][2]int {
+	text, err := source.Read(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
 		return nil
 	}
-	var spans [][2]int
-	file.root.Descendants(func(n *syntax.Node) bool {
-		if n.Type == "mod_item" && identText(n, file.src) == "tests" {
-			spans = append(spans, [2]int{n.StartLine(), n.EndLine()})
-		}
-		return true
-	})
-	return spans
+	return testcode.RustTestCode(text)
 }
 
 // rustCovered is what one export executed in the universe: the regions with
-// a count, the branch outcomes taken, and the lines of those regions.
+// a count, the branch outcomes taken, and the universe's lines llvm-cov
+// counts executed.
 func rustCovered(m rustModule, universe map[string]*rustUniverse, units map[string]*coverage.LlvmUnits) map[string]*Covered {
 	out := map[string]*Covered{}
 	for abs, file := range units {
@@ -282,13 +311,9 @@ func rustCovered(m rustModule, universe map[string]*rustUniverse, units map[stri
 		}
 		rel, _ := m.fileOf(abs)
 		c := &Covered{}
-		lines := map[int]bool{}
 		for span, n := range file.Regions {
 			if id := regionID(span); n > 0 && u.ids[id] {
 				c.Units = append(c.Units, id)
-				for l := span[0]; l <= span[2]; l++ {
-					lines[l] = true
-				}
 			}
 		}
 		for span, n := range file.Branches {
@@ -298,12 +323,14 @@ func rustCovered(m rustModule, universe map[string]*rustUniverse, units map[stri
 				}
 			}
 		}
-		for l := range lines {
-			c.Lines = append(c.Lines, l)
+		for l, n := range file.Lines {
+			if n > 0 && u.lines[l] {
+				c.Lines = append(c.Lines, l)
+			}
 		}
 		sort.Ints(c.Lines)
 		sort.Strings(c.Units)
-		if len(c.Units) > 0 {
+		if len(c.Units) > 0 || len(c.Lines) > 0 {
 			out[rel] = c
 		}
 	}

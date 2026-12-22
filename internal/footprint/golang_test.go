@@ -135,7 +135,9 @@ func TestBuildGoTakesTheUniverseFromTheMergedProfile(t *testing.T) {
 	if got := unitIDs(pricing.Units); !reflect.DeepEqual(got, want) {
 		t.Errorf("pricing units (blocks once, though both binaries list them, and the derived else arms):\n got %v\nwant %v", got, want)
 	}
-	if !reflect.DeepEqual(pricing.Lines, []int{13, 16, 17, 18, 19, 20, 21, 22, 23, 27, 28, 29, 30, 31}) {
+	// the lines statements start on, not every line a block spans (16's
+	// signature, 19's and 22's closing braces are no statement)
+	if !reflect.DeepEqual(pricing.Lines, []int{13, 17, 18, 20, 21, 23, 28, 29, 31}) {
 		t.Errorf("pricing lines: %v", pricing.Lines)
 	}
 	for _, u := range doc.Files[quoteGo].Units {
@@ -178,7 +180,7 @@ func TestBuildGoKeysTestsByGoTestJSONIDsWithTheirBlocksAndElses(t *testing.T) {
 		"27.2-28.16", "31.2-31.84", "20.2!else", "28.2!else"}) {
 		t.Errorf("quote units: %v", got)
 	}
-	if got := ship.Covered[quoteGo].Lines; !reflect.DeepEqual(got, []int{16, 19, 20, 23, 24, 25, 26, 27, 28, 31}) {
+	if got := ship.Covered[quoteGo].Lines; !reflect.DeepEqual(got, []int{16, 20, 23, 24, 25, 27, 28, 31}) {
 		t.Errorf("quote lines: %v", got)
 	}
 	big := doc.Tests[pricingID+"TestBigOrdersShipFree"]
@@ -522,7 +524,7 @@ func TestGoExecCreditsAChildProcessToTheTestThatRanIt(t *testing.T) {
 			covered[id] = c.Lines
 		}
 	}
-	want := map[string][]int{"example.com/spawn/hello::TestGreetsByName": {8, 9, 12, 15, 16, 17}}
+	want := map[string][]int{"example.com/spawn/hello::TestGreetsByName": {9, 12, 16}}
 	if !reflect.DeepEqual(covered, want) {
 		t.Errorf("main.go lines per test %v, want %v", covered, want)
 	}

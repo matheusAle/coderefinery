@@ -94,6 +94,24 @@ type goUniverse struct {
 	file   *File
 	blocks map[string]bool // block ids with statements
 	elses  []goElse
+	stmts  map[string][]int // block id -> the lines its statements start on (coverage.GoBlockLines; nil: the source did not parse)
+}
+
+// lines is the executable lines of blocks (coverage.GoBlockLinesOf): the
+// lines their statements start on.
+func (u *goUniverse) lines(blocks []Unit) []int {
+	set := map[int]bool{}
+	for _, b := range blocks {
+		for _, l := range coverage.GoBlockLinesOf(u.stmts, b.ID, b.Line, b.EndLine) {
+			set[l] = true
+		}
+	}
+	lines := make([]int, 0, len(set))
+	for l := range set {
+		lines = append(lines, l)
+	}
+	sort.Ints(lines)
+	return lines
 }
 
 // BuildGo is the standard file of one Go module: the universe from the
@@ -172,7 +190,10 @@ func goProfileUniverse(root, moduleDir, profile string) (goModule, goWorld, map[
 	ix := newIndex(root)
 	for rel, u := range universe {
 		sort.Slice(u.file.Units, func(i, j int) bool { return unitLess(u.file.Units[i], u.file.Units[j]) })
-		u.file.Lines = blockLines(u.file.Units)
+		if src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			u.stmts, _ = coverage.GoBlockLines(src)
+		}
+		u.file.Lines = u.lines(u.file.Units)
 		if sf := ix.file(rel); sf != nil {
 			u.elses = derivedElses(sf.decs, u.file.Units)
 			for _, e := range u.elses {
@@ -200,22 +221,6 @@ func GoCoverage(root, moduleDir, profile string) (map[string]*File, map[string]*
 		files[rel] = u.file
 	}
 	return files, goCovered(w, universe, blocks), nil
-}
-
-// blockLines is every line a block spans, ascending.
-func blockLines(units []Unit) []int {
-	set := map[int]bool{}
-	for _, u := range units {
-		for l := u.Line; l <= max(u.EndLine, u.Line); l++ {
-			set[l] = true
-		}
-	}
-	lines := make([]int, 0, len(set))
-	for l := range set {
-		lines = append(lines, l)
-	}
-	sort.Ints(lines)
-	return lines
 }
 
 // derivedElses: every `if` without an else whose condition block and then
@@ -291,7 +296,7 @@ func goCovered(w goWorld, universe map[string]*goUniverse, blocks []coverage.GoB
 				c.Units = append(c.Units, e.unit.ID)
 			}
 		}
-		c.Lines = blockLines(units)
+		c.Lines = u.lines(units)
 		if len(c.Units) > 0 {
 			out[rel] = c
 		}

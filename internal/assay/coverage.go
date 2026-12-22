@@ -38,6 +38,7 @@ type covSource struct {
 	runs     []CoverageRun
 	projects []string                 // the project dirs the snapshot's suites name
 	methods  map[int64][]store.Method // by run, loaded on demand
+	tool     store.ToolExec           // the tools' executable lines of every run's rows, e2e included
 }
 
 // loadCoverage picks the coverage snapshot and reads its coverage runs.
@@ -58,6 +59,12 @@ func loadCoverage(ctx context.Context, s *store.Store, tree *measure.Tree) (*cov
 		}
 		snap := snap
 		c.snap, c.runs, c.projects = &snap, runs, projects
+		c.tool = store.ToolExec{}
+		for _, r := range runs {
+			for _, row := range r.Files {
+				c.tool.Add(row)
+			}
+		}
 		return c, nil
 	}
 	return c, nil
@@ -148,6 +155,7 @@ func (c *covSource) file(ctx context.Context, rel, lang string) (covState, *file
 			return covStale, nil, named[0], nil
 		}
 		u.row = UnionOf(rows)
+		u.row.Exec = c.tool.Exec(u.row) // only parser rows: an e2e suite's tool may have reported the version
 		if branchCounted(rows) {
 			u.note = BranchCountMaxNote
 		}

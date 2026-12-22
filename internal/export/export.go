@@ -82,6 +82,7 @@ type Coverage struct {
 	Hit         []int  `json:"hit"`
 	Units       int    `json:"units"`
 	Taken       int    `json:"taken"`
+	Parsed      bool   `json:"parsed,omitempty"` // Lines are coderefinery's parser's: the tool never loaded the file
 }
 
 // Method is a JaCoCo / Cloverage method counter (coverage layer).
@@ -288,7 +289,7 @@ func addCoverage(ctx context.Context, s *store.Store, run int64, l *Layers) erro
 	}
 	for _, f := range files {
 		l.Coverage = append(l.Coverage, Coverage{Run: run, File: f.Path, Granularity: f.Granularity, Lines: list(f.Exec.Ints()),
-			Hit: list(f.Hit.Ints()), Units: f.Units.Count(), Taken: f.Taken.Count()})
+			Hit: list(f.Hit.Ints()), Units: f.Units.Count(), Taken: f.Taken.Count(), Parsed: f.Parsed})
 	}
 	methods, err := s.Methods(ctx, run)
 	if err != nil {
