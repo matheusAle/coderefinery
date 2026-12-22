@@ -20,7 +20,7 @@ import (
 const (
 	ProducerResults    = 1
 	ProducerCoverage   = 4 // 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java, Python); 4: Go -coverpkg at every level
-	ProducerFootprints = 2 // 2: setup-only lines and units (pytest fixtures)
+	ProducerFootprints = 3 // 2: setup-only lines and units (pytest fixtures); 3: a child process a test spawns is credited to it (Rust, Go, Python)
 )
 
 func producer(l store.Layer) int {
