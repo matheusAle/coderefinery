@@ -449,7 +449,7 @@ unit(id INTEGER PRIMARY KEY, fv_id INT, ord INT, uid TEXT, kind TEXT, line INT, 
 unit_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- line range -> units (trigger-maintained)
 test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, locator TEXT, file TEXT, suite TEXT /*json*/, name TEXT, base TEXT,
      parent INT, status TEXT, duration REAL, flaky INT, failure TEXT, UNIQUE(run_id, key))
-cov(run_id INT, fv_id INT, granularity TEXT, exec BLOB, hit BLOB, units BLOB, taken BLOB, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID
+cov(run_id INT, fv_id INT, granularity TEXT, exec BLOB, hit BLOB, units BLOB, taken BLOB, parsed INT /*schema 9: exec is our parser's*/, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID
 cov_method(run_id INT, fv_id INT, name TEXT, line INT, covered INT, missed INT)            -- JaCoCo instr.; Cloverage forms alike
 footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, setup_lines BLOB, setup_units BLOB /*schema 2*/, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID
 target(test_id INT, fv_id INT, line INT /*0 = whole file*/, name TEXT, func_id INT NULL, PRIMARY KEY(test_id, fv_id, line)) WITHOUT ROWID
