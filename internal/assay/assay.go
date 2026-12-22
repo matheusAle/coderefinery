@@ -132,6 +132,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	res := &Result{Sections: sections}
 	var fs []findings.Finding
 	var njs []report.NotJudged
+	var scored *sectionOut // the crap section's rows, nil when out of --only
 	analyzed := map[string]bool{}
 	for _, sec := range sections {
 		out, err := w.section(ctx, sec, res)
@@ -143,11 +144,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		for _, f := range out.files {
 			analyzed[f] = true
 		}
+		if sec == SectionCrap {
+			scored = &out
+		}
 	}
 	if err := fillAll(fs); err != nil {
 		return nil, err
 	}
-	if res.Snapshot, err = w.write(ctx, sections, fs, njs, analyzed); err != nil {
+	if res.Snapshot, err = w.write(ctx, sections, fs, njs, analyzed, scored); err != nil {
 		return nil, err
 	}
 	if res.decisions, err = decisions.Load(ctx, s, opts.Now()); err != nil {
@@ -242,6 +246,7 @@ type sectionOut struct {
 	findings  []findings.Finding
 	notJudged []report.NotJudged
 	files     []string
+	crap      []store.CrapRow // crap: every scored function (store.CrapRow), offenders or not
 }
 
 func (w *work) section(ctx context.Context, sec string, res *Result) (sectionOut, error) {
@@ -268,8 +273,12 @@ func fillAll(fs []findings.Finding) error {
 // write replaces assay's findings of the working tree's snapshot: the
 // in-scope sections' findings and not-judged rows are this run's; out of
 // scope ones, and in-scope findings that name no analyzed file, are kept.
+//
+// scored (nil when crap is out of scope) is the crap section's scored
+// functions: they replace the snapshot's rows of the files it analyzed,
+// every row when no positional narrowed the run.
 func (w *work) write(ctx context.Context, sections []string, fs []findings.Finding, njs []report.NotJudged,
-	analyzed map[string]bool) (store.Snapshot, error) {
+	analyzed map[string]bool, scored *sectionOut) (store.Snapshot, error) {
 	inScope := map[findings.Kind]bool{}
 	for _, sec := range sections {
 		inScope[sectionKinds[sec]] = true
@@ -302,6 +311,11 @@ func (w *work) write(ctx context.Context, sections []string, fs []findings.Findi
 		for _, nj := range oldNJ {
 			if nj.Layer == findings.Assay && !slices.Contains(sections, nj.Section) {
 				rows = append(rows, nj)
+			}
+		}
+		if scored != nil {
+			if err := tx.WriteCrapRows(snap.ID, scored.crap, scored.files, len(w.opts.Positionals) == 0); err != nil {
+				return err
 			}
 		}
 		return tx.WriteFindings(snap.ID, findings.Assay, all, rows)

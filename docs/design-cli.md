@@ -40,6 +40,8 @@ coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
 coderefinery assay   [--only crap,dry,jsx,react] [--changed | --base REF] [--top N] [--report-only] [path|filter ...]
 coderefinery refine  [--only gaps,kills,footprints,dups,levels] [--group] [--changed | --base REF] [--report-only] [path|filter ...]
 coderefinery store   merge [STORE ...] --into STORE [--base REF --gate [KEY=VALUE]]
+coderefinery stats   [--by repo|project|suite|file|function] [--project DIR] [--suite PROJECT/SUITE]
+                     [--base REF] [--changed] [--sort METRIC] [--top N] [path ...]
 coderefinery history [--limit N] [--metric NAME] [--since DATE] [--suite PROJECT/SUITE]
 coderefinery decide  accept KEY... --why TEXT [--who NAME] [--expires DATE] | revoke KEY... --why TEXT [--who NAME] | list [--stale] | prune [--who NAME]
 coderefinery export  --json [FILE|-] | --sqlite FILE | --bundle FILE|URL   [--snapshot ID]
@@ -206,7 +208,7 @@ prints the reason and exits 0 or 3). The hints name the flag to add (`run codere
 --mutants`), not the call: the suite and its command are the caller's. assay, refine and `store merge`
 also list the test files no stored suite ran (`Not run by any suite`, advice; design-monorepo §13.3 G1).
 
-### 2.6 store merge, history, decide, export, update, version (diff removed)
+### 2.6 store merge, stats, history, decide, export, update, version (diff removed)
 
 - `diff`: **removed** (design-monorepo R3, §13.11). It measured the head in impact mode against a base
   snapshot from the store, a bundle, a cache or a temporary checkout, then classified findings (§4.4).
@@ -221,10 +223,62 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
   the finding ratchet over the union (cross-suite kills) and every item a per-call gate deferred (§4.5).
   Without `--gate`, it is how main's parallel jobs build one baseline store. With no input stores it judges
   `--into` as it is. It writes no history and lists the test files no merged suite ran.
+- `stats` (owner decision 2026-12-22): the numbers of the latest measured snapshot (the working tree's when
+  measure stored it, else the newest complete one with runs), read from the store. **Read-only**: it runs no
+  tests and writes no snapshot, finding or history line (`measure --record` stays the only writer of history;
+  opening the store indexes the history files, as every command's open does). Every metric is defined once in
+  `internal/stats`, which the per-call gate (`stats.Own`), the merged gate (`stats.ReadUnion`,
+  `stats.TallyUnion`) and record lines read, so the three agree for one snapshot:
+
+  | key | text | what | layer |
+  |---|---|---|---|
+  | `coverage` | Cov% | hit ÷ executable lines, % | coverage |
+  | `arm_coverage` | Arms% | taken ÷ reported branch arms, % (granularity `branch` or `branch-count` only: Istanbul, coverage.py arcs, llvm-cov `--branch`, JaCoCo counts; Go blocks, JaCoCo probes, llvm regions and line-only reports have none) | coverage |
+  | `e2e_coverage` | E2E cov% | the e2e suites' line coverage, kept apart | coverage |
+  | `functions` | Fns | functions assay scored (React entries one each) | assay |
+  | `crap_max` | CRAP max | the highest CRAP of a function whose coverage was judged | assay |
+  | `crap_over` | CRAP≥ | functions at or over `thresholds.crap` (assay's findings) | assay |
+  | `dup_pairs` | Dups | duplicate pairs at or over `thresholds.dry`, counted at the pair's first file (file and function rows: at both) | assay |
+  | `mutants`, `killed`, `survived`, `uncovered` | Mutants, Killed, Survived, Uncov | sites by outcome; `killed` includes the sentinel kills | mutants |
+  | `timeout`, `memory`, `build` | `<timeout>`, `<memory>`, `<build>` | killed by that sentinel, no test (printed when some row has one) | mutants |
+  | `mutation_score` | Score% | killed ÷ every site, % | mutants |
+  | `kill_rate` | Kill% | killed ÷ (killed + survived), % | mutants |
+  | `tests`, `failed`, `flaky` | Tests, Failed, Flaky | test cases (no parents); failed printed when some row has one | results |
+  | `zero_kill`, `shadowed` | Zero-kill, Shadowed | refine's test findings | refine |
+  | `suite_s` | Suite s | the suites' results seconds | results |
+
+  Rows (`--by`, default `project`, or `repo` for a single-project repository, `suite` with `--suite`):
+  `repo`, `project`, `file` and `function` rows count the **union over suites** (a line covered, an arm taken or a
+  site killed when any suite that is not e2e did; sites named by `store.SiteKey`; e2e coverage apart in
+  `e2e_coverage`); `suite` rows count **each suite's own runs** (`stats.Own`: the coverage of its project's files,
+  every site its mutants run ran). The header says which. A project's tests, seconds and test findings are its
+  suites'; file and function rows have no test metrics; a function row is one of assay's scored functions (its
+  `crap_max` is its CRAP). Each row of `repo`, `project` and `suite` says when it was last measured: the commit and
+  age of its newest run. Filters: `--project DIR`, `--suite PROJECT/SUITE` (file and function rows from that suite's
+  own runs), positional repo-relative paths (the numbers keep to those files). `--sort METRIC` puts the worst first
+  (lowest coverage, highest CRAP; a size largest first); `--top N` prints N rows (default all; 40 for file and
+  function text). **Not judged**: a metric whose layer the scope lacks prints `–` with a footnote naming the
+  measure call (`run coderefinery measure --project apps/web --suite dom --mutants -- <command>`) or the command
+  (`not assayed: run coderefinery assay`) that adds it, never 0.
+  `--base REF` adds base and Δ columns (▲ up, ▼ down, `=` none) from the snapshot the gates use
+  (`impact.Baseline`: the merge base's, else the newest complete ancestor of it); base paths follow renames; a
+  function or file only the baseline has prints `(gone)`. Without a baseline snapshot it says so the gate's way:
+  `baseline: none · no baseline snapshot in the store (store cache missing): merge base <sha>`, and prints no base
+  columns. `--changed` keeps the files the change touched, the functions with a changed line and the projects,
+  suites or repository holding one (`internal/change`: since the baseline with `--base`, else since `HEAD`).
+  Text: a one-line summary of the repository's numbers, the numbers' label, the baseline, an aligned table (one
+  metric per line when there is one row), the footnotes. `--json`: `sections.stats` =
+  `{"by", "numbers": "union"|"suite", "suites": ["project suite"], "e2e_suites", "project", "suite", "paths",
+  "changed", "baseline": {"ref", "merge_base", "commit", "snapshot", "text"} | null, "summary": <row>, "metrics":
+  [{"key", "title", "unit", "better", "layer"}], "rows": [<row>], "shown", "notes"}`, a row being `{"key",
+  "project", "suite", "file", "namespace", "function", "line", "end_line", "metrics": {key: number}, "not_judged":
+  {key: reason}, "base": {…}, "delta": {…}, "base_only", "measured": {"commit", "at", "age_s"}}` (empty fields
+  left out; `findings` and `not_judged` of the envelope stay empty: stats judges nothing). Exit 0 on success
+  (stats never gates), 1 on a usage error, no store at the store path, or no measured snapshot in it.
 - `history`: one row per snapshot, newest first: commit, date, functions ≥ CRAP, dup pairs, mutation
   score (`mutation_score`: killed ÷ all sites), kill rate (`kill_rate`: killed ÷ (killed + survived)), survivors, offenders, suite seconds, layers. `--metric` prints one series; `--json` the lines;
   `--suite PROJECT/SUITE` prints one suite's own metrics (history schema 2, §4.1; a root project's suite is
-  just its name).
+  just its name). `--metric` plots any metric `stats` prints (schema 4 lines carry them all).
 - `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key, its
   8-char short id printed next to every finding (or 4+ leading digits), or a `*` pattern over the working
   tree's gate findings. `--why` is required; `--who` defaults to `git config user.email`. `list --stale`
@@ -246,7 +300,7 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
 | 3 | gate failed: an unaccepted finding at/over threshold; `measure --gate` / `store merge --gate`: a metric gate or the finding ratchet failed |
 | 4 | not judged: a layer listed in `gates.require` is missing or stale, or a section named in `--only` |
 
-The codes do not change with gates. Precedence when several apply: 2 over 3 (a failing suite is fixed
+`stats` exits 0 or 1 only: it never gates. The codes do not change with gates. Precedence when several apply: 2 over 3 (a failing suite is fixed
 first; its data is still stored and judged), 3 over 4. A deferred item (§4.5) never changes the code of
 the call that deferred it. The help of each command still says "other modules are still stored" on exit
 2; the call's runs are what is stored.
@@ -373,7 +427,7 @@ everything coderefinery owns; the only cost, a root file being easier to spot, d
   repo file the stored run's results or coverage name (coverage is repo-wide), `measure.inputs` and the
   runner's toolchain line; the manifest-named local path dependencies above are no longer needed.
 
-### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version 1)
+### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version, 8 since `stats`)
 
 Frozen on Day 0 in `internal/store/migrations/001_schema.sql` (summary and Go API: `internal/store/README.md`).
 Columns as built; `NOT NULL` defaults and CHECKs omitted here:
@@ -407,6 +461,8 @@ render(run_id INT, path TEXT, ns TEXT, component TEXT, renders INT, mounts INT, 
 finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, severity TEXT, file TEXT, line INT,
         value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
 not_judged(snapshot_id INT, layer TEXT, section TEXT, reason TEXT, PRIMARY KEY(snapshot_id, section))
+crap_row(snapshot_id INT, path TEXT, ns TEXT, name TEXT, start_line INT, end_line INT, cc INT, coverage REAL NULL, crap REAL NULL,
+         kind TEXT, PRIMARY KEY(snapshot_id, path, ns, name)) WITHOUT ROWID   -- schema 8: every function assay scored
 decision(seq INTEGER PRIMARY KEY, key TEXT, verdict TEXT, who TEXT, why TEXT, at TEXT, expires TEXT, commit_sha TEXT, src TEXT, line INT, UNIQUE(src, line))
 history(seq INTEGER PRIMARY KEY, at TEXT, commit_sha TEXT, tree_hash TEXT, branch TEXT, event TEXT, tool TEXT /*schema 3*/, layers TEXT, totals TEXT /*json*/,
         src TEXT, line INT, UNIQUE(src, line))
@@ -497,7 +553,7 @@ next open. Deleting the DB loses only measured data.
 
 ## 4. History, decisions, gates
 
-### 4.1 History line (schema 2; schema 1 still read)
+### 4.1 History line (schema 4; schemas 1 to 3 still read)
 
 **Who writes history.** Only explicit actions: `measure … --record` (one line per call) and the decision
 commands (`decide accept` etc., which write `.coderefinery/decisions/`). measure without `--record`,
@@ -514,6 +570,14 @@ A schema 2 line (design-monorepo §11.4), appended to `<YYYY-MM>.jsonl`:
 present when the suite declared one). `metrics` are the suite's own
 numbers (coverage of the project's files, score = killed / (killed + survived)); `crap_over` and
 `dup_pairs` are present only when assay ran before the call. `totals` are the repository's.
+
+**Schema 4** (2026-12-22, with `stats`): `metrics` and `totals` carry every metric `stats` defines (§2.6) that
+its layer measured: `metrics` are the suite's own row of `stats --by suite`, `totals` the repository's row of
+`stats --by repo` (the union over suites: a site two suites mutate counts once, and coverage is the union's;
+before schema 4 totals summed the runs and left coverage out). The suite's seconds are `suite_s` (`seconds`
+before); `crap_over` and `dup_pairs` are present once assay judged the snapshot, `functions` and `crap_max` once
+it stored its scored functions, `zero_kill` and `shadowed` once refine judged the kills. `history --metric NAME`
+plots any of them; older lines read as before (`seconds` reads as `suite_s` under `--suite`).
 
 Schema 1 lines (`"event":"measure|assay|refine|diff"`, `totals` only), which every measure, assay, refine
 and diff appended before R2, stay readable: `history` folds them with schema 2 lines to the latest line

@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
 	"github.com/matheusAle/coderefinery/internal/crap"
 	"github.com/matheusAle/coderefinery/internal/discover"
 	"github.com/matheusAle/coderefinery/internal/findings"
@@ -28,6 +27,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/model"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/source"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -102,7 +102,7 @@ func (j *judge) crossRows() (rows []gapRow, e2eOnly, depOnly int) {
 		if j.d.stale[p] && len(hit[p]) == 0 && len(e2eHit[p]) == 0 {
 			continue
 		}
-		project := assay.ProjectOf(p, j.d.projects)
+		project := stats.ProjectOf(p, j.d.projects)
 		var fns []fnLines
 		lazy := func() []fnLines {
 			if fns == nil {
@@ -212,7 +212,7 @@ func appendOnce(list []string, s string) []string {
 // project the finding is unchanged.
 func (j *judge) across(what, file, function, test string, finding any) (string, any) {
 	testFile := j.caseFile(test)
-	dep, own := assay.ProjectOf(file, j.d.projects), assay.ProjectOf(testFile, j.d.projects)
+	dep, own := stats.ProjectOf(file, j.d.projects), stats.ProjectOf(testFile, j.d.projects)
 	if dep == own || testFile == "" {
 		return what, finding
 	}

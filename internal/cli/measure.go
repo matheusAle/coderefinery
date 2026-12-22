@@ -60,7 +60,8 @@ repo's other suites, so assay and refine see the whole repo
                          findings.worsened=fail, projects.apps/web.mutation.min=85.
                          Without a baseline snapshot in the store, no-drop falls
                          back to the newest history line of the base branch
-  --record               append this call's history line
+  --record               append this call's history line: every metric stats prints, the suite's
+                         and the repository's (the only writer of history)
 
 Recognised runners (also behind npx, pnpm exec, yarn, bunx, uv run, poetry run,
 python -m and K=V assignments): vitest, jest, mocha, node --test, pytest, go test,

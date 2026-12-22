@@ -14,6 +14,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/model"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -97,7 +98,7 @@ type fileCov struct {
 // measure lang, not e2e: one that stored coverage when there is one, else
 // an error run (its note says why), else nil.
 func (c *covSource) own(rel, lang string) *CoverageRun {
-	project := ProjectOf(rel, c.projects)
+	project := stats.ProjectOf(rel, c.projects)
 	var failed *CoverageRun
 	for i := range c.runs {
 		r := &c.runs[i]

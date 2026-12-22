@@ -10,7 +10,6 @@ package assay
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/measure"
@@ -75,18 +74,6 @@ func SnapshotCoverage(ctx context.Context, s *store.Store, snapshot int64) (runs
 	}
 	sort.Strings(projects)
 	return runs, projects, results, nil
-}
-
-// ProjectOf is the project a file belongs to (design-monorepo §3 rule 4):
-// the deepest project dir that holds it, else ".".
-func ProjectOf(rel string, projects []string) string {
-	best := "."
-	for _, p := range projects {
-		if p != "." && strings.HasPrefix(rel, p+"/") && len(p) > len(best) {
-			best = p
-		}
-	}
-	return best
 }
 
 // UnionOf is the union of one file version's rows: executable and hit

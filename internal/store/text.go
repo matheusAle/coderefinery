@@ -27,9 +27,11 @@ import (
 const TextSchema = 1
 
 // HistorySchema is the schema history lines are written in (§11.4): one
-// line per (commit, project, suite). Lines of schema TextSchema (1) still
-// read and fold.
-const HistorySchema = 3
+// line per (commit, project, suite). Schema 4: metrics and totals carry
+// every metric internal/stats defines (totals the union over suites, the
+// suite's seconds named suite_s). Lines of schema TextSchema (1) to 3
+// still read and fold.
+const HistorySchema = 4
 
 // History totals keys (§4.1). Totals may carry others; these are indexed.
 const (

@@ -13,6 +13,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/measure"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
@@ -239,7 +240,7 @@ func TestUnionOfOrsLinesAndUnits(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("union %v, want %v", got, want)
 	}
-	if ProjectOf("apps/web/src/a.js", []string{".", "apps", "apps/web"}) != "apps/web" || ProjectOf("lib/a.py", []string{"apps/web"}) != "." {
+	if stats.ProjectOf("apps/web/src/a.js", []string{".", "apps", "apps/web"}) != "apps/web" || stats.ProjectOf("lib/a.py", []string{"apps/web"}) != "." {
 		t.Error("ProjectOf: the deepest project dir holding the file, else .")
 	}
 }

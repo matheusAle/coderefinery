@@ -95,11 +95,11 @@ func TestEveryRecordAppendsAHistoryLineAndHistoryFoldsThem(t *testing.T) {
 		t.Fatalf("lines = %+v", lines)
 	}
 	l := lines[0]
-	if l.Schema != 3 || l.Event != "record" || l.Commit != head || l.Branch != branch || l.Tool != "v0.0.0-test" || l.Project != "." ||
+	if l.Schema != 4 || l.Event != "record" || l.Commit != head || l.Branch != branch || l.Tool != "v0.0.0-test" || l.Project != "." ||
 		l.Suite != "test" || !reflect.DeepEqual(l.Layers, []string{"coverage", "results"}) {
 		t.Errorf("line = %+v", l)
 	}
-	if m := l.Metrics; m["tests"] < 3 || m["seconds"] <= 0 || m["failed"] != 0 || m["coverage"] <= 0 || m["crap_over"] < 1 {
+	if m := l.Metrics; m["tests"] < 3 || m["suite_s"] <= 0 || m["failed"] != 0 || m["coverage"] <= 0 || m["crap_over"] < 1 {
 		t.Errorf("metrics = %v", l.Metrics)
 	}
 	if a := l.Totals; a["tests"] < 3 || a["crap_over"] < 1 {
