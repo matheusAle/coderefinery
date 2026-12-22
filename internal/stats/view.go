@@ -353,14 +353,14 @@ func (sn *Snap) reasons(t Tally, numbers map[string]float64, call report.Call, b
 	out := map[string]string{}
 	coverage := ""
 	switch {
-	case !t.Covered:
+	case !t.Covered || !sn.ran(store.Coverage, call):
 		coverage = "no coverage layer: run " + call.Measure() + " without --no-coverage"
 	case t.Exec == 0:
 		coverage = "no suite's coverage names its files"
 	}
 	mutants := ""
 	switch {
-	case !t.Mutated:
+	case !t.Mutated || t.Mutants == 0 && !sn.ran(store.Mutants, call):
 		mutants = "no mutants layer: run " + call.Measure("--mutants")
 	case t.Mutants == 0:
 		mutants = "no mutation site in it"
@@ -436,6 +436,16 @@ func (sn *Snap) reasons(t Tally, numbers map[string]float64, call report.Call, b
 		}
 	}
 	return out
+}
+
+// ran is whether a usable run of the call's project (and suite, when it
+// names one; any project when it names none) stored the layer: what a hint
+// for the layer's absence is about.
+func (sn *Snap) ran(l store.Layer, call report.Call) bool {
+	return slices.ContainsFunc(sn.Runs, func(r store.Run) bool {
+		return r.Key.Layer == l && r.Status != store.RunError && (call.Project == "" || r.Module.Dir == call.Project) &&
+			(call.Suite == "" || r.Suite.Name == call.Suite)
+	})
 }
 
 // Compare sets each head row's Base and Delta from the baseline's rows

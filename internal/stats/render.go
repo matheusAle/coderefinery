@@ -278,9 +278,15 @@ func wide(w io.Writer, rep *Report, rows []Row, notes *footnotes) {
 	cols := columns(rep, rows)
 	head := titles(rep.By)
 	fixed := len(head)
+	paired := map[string]bool{} // metrics some row has on either side: their base and Δ columns
 	for _, d := range cols {
 		head = append(head, title(d, rep.By))
-		if rep.Baseline != nil {
+		for _, r := range rows {
+			_, a := r.Metrics[d.Key]
+			_, b := r.Base[d.Key]
+			paired[d.Key] = paired[d.Key] || rep.Baseline != nil && (a || b)
+		}
+		if paired[d.Key] {
 			head = append(head, "base", "Δ")
 		}
 	}
@@ -299,7 +305,7 @@ func wide(w io.Writer, rep *Report, rows []Row, notes *footnotes) {
 		cells := label(r, rep.By)
 		for _, d := range cols {
 			cells = append(cells, notes.cell(r, d.Key))
-			if rep.Baseline != nil {
+			if paired[d.Key] {
 				b, ok := r.Base[d.Key]
 				cells = append(cells, pickCell(ok, Value(d.Key, b)))
 				dv, ok := r.Delta[d.Key]

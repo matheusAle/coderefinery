@@ -98,7 +98,7 @@ func DefOf(key string) (Def, bool) {
 type Tally struct {
 	Covered    bool // a coverage run of the scope
 	Exec, Hit  int
-	Armed      bool // its coverage names branch arms
+	Armed      bool // its coverage's granularity names branch arms
 	Arms, Took int
 	E2E        bool // an e2e suite's coverage of the scope
 	E2EExec    int

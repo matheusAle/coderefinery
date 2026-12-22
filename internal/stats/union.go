@@ -31,7 +31,7 @@ type Union struct {
 type Lines struct {
 	Exec, Hit    store.Bits
 	Units, Taken store.Bits            // unit ordinals of the rows whose granularity names arms (Arms)
-	Arms         bool                  // some row's units are branch arms (footprint.GranBranch, GranBranchCount)
+	Arms         bool                  // some row's granularity names branch arms (footprint.GranBranch, GranBranchCount)
 	FileVersion  int64                 // the version the unit ordinals belong to
 	By           map[string]store.Bits // "project suite" -> its hit lines
 }
@@ -51,9 +51,10 @@ type Site struct {
 // Label is a run's suite as "project suite".
 func Label(r store.Run) string { return r.Module.Dir + " " + r.Suite.Name }
 
-// armed is whether a coverage row's units are branch arms.
+// armed is whether a coverage row's units are branch arms (a file without
+// a branch has none).
 func armed(c store.FileCoverage) bool {
-	return len(c.Units) > 0 && (c.Granularity == footprint.GranBranch || c.Granularity == footprint.GranBranchCount)
+	return c.Granularity == footprint.GranBranch || c.Granularity == footprint.GranBranchCount
 }
 
 // ReadUnion reads the union of a snapshot's usable runs (an error run is
@@ -107,8 +108,12 @@ func ReadUnion(ctx context.Context, s *store.Store, runs []store.Run, ch *change
 				}
 				l.Exec, l.Hit = store.Or(l.Exec, c.Exec), store.Or(l.Hit, c.Hit)
 				l.By[Label(r)] = store.Or(l.By[Label(r)], c.Hit)
-				if armed(c) && (l.FileVersion == 0 || l.FileVersion == c.FileVersion) {
-					l.Arms, l.FileVersion = true, c.FileVersion
+				if !armed(c) {
+					continue
+				}
+				l.Arms = true
+				if len(c.Units) > 0 && (l.FileVersion == 0 || l.FileVersion == c.FileVersion) {
+					l.FileVersion = c.FileVersion
 					l.Units, l.Taken = store.Or(l.Units, c.Units), store.Or(l.Taken, c.Taken)
 				}
 			}
