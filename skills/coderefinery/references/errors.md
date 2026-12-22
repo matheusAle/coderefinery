@@ -31,13 +31,14 @@ Exit codes are in SKILL.md (Quality Gates). Launcher messages (exit 127) and
 - Gates (`measure --gate`, `store merge --gate`)
 - store merge
 - decide
+- stats
 - history and export
 
 ## Every command
 
 | message | exit | meaning | do |
 |---|---|---|---|
-| `unknown command "<name>"` | 1 | Not one of measure, assay, refine, history, decide, store, export, update, version. | Fix the spelling; `coderefinery --help` lists them. |
+| `unknown command "<name>"` | 1 | Not one of measure, assay, refine, stats, history, decide, store, export, update, version. | Fix the spelling; `coderefinery --help` lists them. |
 | `unknown flag --<name>` / `unknown flag -<x>` | 1 | The command has no such flag. Short flags do not exist (only `-h`). | Read `coderefinery <command> --help`. A runner's own flag goes after `--`. |
 | `--<flag> takes no value` | 1 | A boolean flag got `=value` (`--fresh=1`). | Drop the value. |
 | `--<flag> needs a value` | 1 | The flag was last on the line. | Give the value. |
@@ -267,6 +268,32 @@ What each class means and what to do per class is in `gates.md`.
 | `<key>: not accepted (<state>)` | 1 | revoke of a key that is not accepted. | `decide list`. |
 | `decide: nothing judged on the working tree yet: run coderefinery assay and refine, then prune` | 0 | prune has nothing to compare. | Run them, then prune. |
 | `decide: no decisions` / `decide prune: no stale decisions` | 0 | | Nothing. |
+
+## stats
+
+stats never gates: it exits 0 whenever it prints, 1 on the errors below.
+
+| message | exit | meaning | do |
+|---|---|---|---|
+| `no store at <path>: run coderefinery measure first` | 1 | The store file does not exist. | Run each suite's call, or point `--store` at the store. |
+| `the store holds no measured snapshot: run coderefinery measure first` | 1 | The store has no snapshot with a complete run. | Run each suite's call. |
+| `--by "<v>": want repo, project, suite, file, function` | 1 | | Pick one. |
+| `--suite takes --by suite, file or function` | 1 | `--suite` with `--by repo` or `project`. | Drop one of them. |
+| `--sort "<v>": want one of <metrics>` | 1 | Not a metric name. | Use a name from the list (`coverage`, `crap_max`, `kill_rate`, ...). |
+| `path "<p>" is outside the root <root>` | 1 | A positional path leaves the repository. | Give a path inside the root. |
+| `git merge-base HEAD <ref>: ...` | 1 | `--base` names no commit. | Fetch the ref, or fix its name. |
+| `baseline: none · no baseline snapshot in the store (store cache missing): merge base <sha>` | 0 | `--base`: no complete snapshot of the merge base or an ancestor. No base or Δ columns. | Measure the base commit (each call, then assay and refine), or restore the CI store bundle. |
+| `–` and a footnote `no coverage layer: run coderefinery measure ... without --no-coverage` | 0 | The scope's suites stored no coverage. | Run the call without `--no-coverage`. |
+| footnote `no suite's coverage names its files` | 0 | Coverage is stored, but no suite loaded these files. | A suite that runs them; or they are dead. |
+| footnote `its coverage reports no branch arms (Go blocks, JaCoCo probes, llvm-cov regions or lines only)` | 0 | The coverage tool's granularity has no arms. | Nothing: arm coverage needs Istanbul, coverage.py arcs, llvm-cov `--branch` or JaCoCo counts. |
+| footnote `no branch arm in it` | 0 | The tool reports arms; the scope has no branch. | Nothing. |
+| footnote `no mutants layer: run coderefinery measure --project <dir> --suite <name> --mutants -- <command>` | 0 | No mutants run reached the scope. | Add `--mutants` to the call. |
+| footnote `no mutation site in it` / `no site ran a test (every site uncovered)` | 0 | Mutants ran; none here, or no test reached them (no kill rate). | Cover the code first. |
+| footnote `not assayed: run coderefinery assay` / `assayed before scored functions were stored: run coderefinery assay` | 0 | No CRAP or duplicate numbers for the snapshot (functions and CRAP max need an assay of this version). | Run assay after the calls. |
+| footnote `CRAP needs the coverage of its functions` | 0 | Functions were scored without coverage: CRAP N/A. | Measure coverage of them. |
+| footnote `not refined: run coderefinery refine` / `refine did not judge the kills: <reason>` | 0 | No zero-kill or shadowed numbers. | Run refine (after a call with `--mutants`). |
+| footnote `no results layer: run coderefinery measure ...` | 0 | No test results in the scope. | Run the call. |
+| `note: function rows are assay's scored functions: run coderefinery assay` | 0 | `--by function` on a snapshot assay never scored. | Run assay. |
 
 ## history and export
 

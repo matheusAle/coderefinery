@@ -112,6 +112,7 @@ coderefinery measure --suite unit --per-test --mutants -- npx vitest run   # one
 coderefinery assay                          # code quality; exit 3 when a finding is over its threshold
 coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test
 coderefinery measure --suite unit --base origin/main --affected --gate -- npx vitest run   # the gates: fail only on what this change made worse
+coderefinery stats --base origin/main --changed   # what this change moved: coverage, CRAP, mutants, tests (read-only)
 coderefinery history                        # how the totals evolved, one row per snapshot
 coderefinery decide accept <id> --why "..." # accept a finding on the record: it no longer gates
 ```
@@ -128,6 +129,7 @@ measure --mutants`) instead of guessing.
 | `assay` | CRAP per function, duplicate functions, duplicate JSX, React component and hook metrics | findings |
 | `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels | findings |
 | `store merge` | unions the stores of parallel jobs that measured one commit (`STORE... --into STORE`); `--base REF --gate` judges the union | the merged store |
+| `stats` | the latest snapshot's numbers by repo, project, suite, file or function (coverage, arms, CRAP, duplicates, mutants, tests, suite seconds); `--base REF` adds the baseline's and Δ, `--changed` keeps what the change touched; never gates | – |
 | `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`, `--suite PROJECT/SUITE`) | – |
 | `decide` | `accept` / `revoke` a finding with who and why (and `--expires`), `list [--stale]`, `prune` | `.coderefinery/decisions/decisions.jsonl` |
 | `export` | the snapshot as JSON (`--json [FILE\|-]`), a SQLite copy (`--sqlite FILE`), a single-snapshot bundle (`--bundle FILE\|URL`) | the export |
@@ -753,19 +755,69 @@ ancestor), gunzips it into the store, and runs `measure --base origin/<base>
 --affected --gate` with `--mutants` when a baseline was restored; the exit
 code is the job's.
 
+## Stats
+
+`coderefinery stats` prints the numbers of the latest measured snapshot,
+read from the store: it runs no tests, writes nothing and always exits 0
+(1 on a usage error or no store). Use it before a change to see where the
+code stands and after it to see what the change moved:
+
+```
+$ coderefinery stats --base main
+stats: 1 project · snapshot 5669b4fe1068 (14m) · coverage 62.8% ▲10.2 · CRAP≥ 2 ▼1 · dups 1 = · mutation score 30.6% ▲6.1 · kill rate 41.7% ▲1.7 · survived 21 ▲3 · tests 6 ▲1
+numbers: union over suites: coverage and mutants of 1 suite (. test)
+baseline: store (main b9644ca03068)
+
+.
+Metric                  Value  Base      Δ
+  Cov%                   62.8  52.6  ▲10.2
+  Arms%                    –¹     –      –
+  Fns                       9     9      =
+  CRAP max               12.0  12.0      =
+  CRAP≥                     2     3     ▼1
+  ...
+  Kill%                  41.7  40.0   ▲1.7
+  Tests                     6     5     ▲1
+  Suite s                0.69  1.52  ▼0.83
+  Measured   5669b4fe1068 14m
+
+–¹ its coverage reports no branch arms (Go blocks, JaCoCo probes, llvm-cov regions or lines only)
+```
+
+- `--by repo|project|suite|file|function` (default: project, or repo for a
+  single-project repository). Project, repository, file and function rows
+  count the union over suites (a line covered or a site killed when any suite
+  did; e2e coverage apart); suite rows count each suite's own runs, the
+  numbers the per-call gate judges. The `numbers:` line says which.
+- Metrics: line and arm coverage, functions, CRAP max, CRAP offenders,
+  duplicate pairs, mutants (killed, survived, uncovered, `<timeout>`,
+  `<memory>`, `<build>`), mutation score (killed ÷ all), kill rate (killed ÷
+  (killed + survived)), tests, failed, flaky, zero-kill, shadowed, suite
+  seconds, and when each scope was last measured (commit, age).
+- A `–` is a number whose layer was not measured, with a footnote naming the
+  call or command that adds it; never 0.
+- `--base REF` adds base and Δ columns (▲ up, ▼ down) from the snapshot the
+  gates use (the merge base's, else its newest stored ancestor), or says
+  `baseline: none` when the store has none. `--changed` keeps the files and
+  functions the change touched (and the projects and suites holding them).
+- `--project DIR`, `--suite PROJECT/SUITE`, paths, `--sort METRIC` (worst
+  first), `--top N`; `--json` gives every row with `metrics`, `not_judged`,
+  `base`, `delta` and `measured` (docs/design-cli.md §2.6).
+
 ## History
 
 History is written only on purpose: `measure ... --record` appends one line
 per call to `.coderefinery/history/<YYYY-MM>.jsonl` (commit, branch, project,
 suite, kind, layers, the suite's own numbers and the repository's totals),
-and nothing else does. Record locally, typically on the base branch after a
+and nothing else does: every metric `stats` prints, the suite's row as
+`metrics` and the repository's as `totals` (schema 4). Record locally, typically on the base branch after a
 full run of every suite, and commit the lines with a change of your own; CI
 never records or pushes. The `no-drop` gates read the committed lines when the
 store has no baseline. Run assay before `--record` so a line carries the CRAP
 and duplicate counts.
 
 ```
-{"schema":2,"at":"2026-11-15T17:36:38Z","commit":"6bfa39f4…","tree":"7ae0375c…","branch":"main","event":"record","tool":"…","project":"apps/web","suite":"dom","layers":["coverage","footprints","mutants","results"],"metrics":{"coverage":100,"crap_over":0,"dup_pairs":0,"failed":0,…},"totals":{…}}
+{"schema":4,"at":"2026-11-15T17:36:38Z","commit":"6bfa39f4…","tree":"7ae0375c…","branch":"main","event":"record","tool":"…","project":"apps/web","suite":"dom","layers":["coverage","footprints","mutants","results"],"metrics":{"coverage":100,"crap_over":0,"dup_pairs":0,"failed":0,…},"totals":{…}}
 ```
 
 `coderefinery history` folds the lines into one row per snapshot (commit and
@@ -781,16 +833,17 @@ When              Commit        Branch  Mutation score%  Survived  Tests  Suite 
 
 `--suite apps/web/dom` (project dir, slash, suite name; a root project's suite
 is just its name) prints one suite's own numbers; `--metric NAME` one value per
-snapshot with its change: a total the lines recorded (`mutation_score`, `survived`,
-`tests`, `suite_s`, `crap_over`, `dup_pairs`, ...), or with `--suite` one of the suite's numbers
-(`coverage`, `kill_rate`, ...). `mutation_score` is killed ÷ all sites
+snapshot with its change: any metric `stats` prints (`coverage`, `crap_max`,
+`mutation_score`, `survived`, `tests`, `suite_s`, `crap_over`, `dup_pairs`, ...), the
+repository's, or with `--suite` the suite's. `mutation_score` is killed ÷ all sites
 (uncovered included); `kill_rate` is killed ÷ (killed + survived), the number
 the `gates.mutation.*` rules judge. `--metric score` still reads as
 `mutation_score`; an unknown name exits 1 listing
 the recorded ones; `--since YYYY-MM-DD` and `--limit N`
 (default 20) narrow; `--json` gives the rows and the lines. Schema 1 lines,
 written by every measure, assay and refine before, stay readable (totals
-only).
+only), and so do schema 2 and 3 lines (their suite seconds `seconds` read as
+`suite_s`).
 
 ## Decisions
 
@@ -868,6 +921,9 @@ internal/cli        the command surface: global flags, flag parser, exit codes, 
 internal/runner     runner recognition, the env contract, the command hash
 internal/measure    measure: the call, runner families (wrap_*.go), input hashing, reuse, --affected
 internal/store      the SQLite store (schema, layers, bitsets, history/decision text, GC)
+internal/stats      every number once (coverage, CRAP, mutants, tests ...): the union over
+                    suites, a suite's own numbers, the stats command's rows; the gates and
+                    history read it
 internal/history    history lines (totals per run) and their fold; internal/decisions the
                     decision state (accept, revoke, expiry, stale) every gate reads
 internal/assay      assay; internal/refine refine; internal/report text tables and JSON;
