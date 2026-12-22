@@ -74,7 +74,10 @@ reads them as one repository:
   mutants` with the call that adds them (`apps/web dom ran no mutants:
   coderefinery measure --project apps/web --suite dom --mutants -- <command>`);
   they are never zero-kill or shadowed. Tests of e2e suites (never mutated)
-  are listed under `E2E tests`.
+  are listed under `E2E tests`. A test of a suite that mutated its own
+  project only (`mutants.scope: project`) and kills nothing there but runs
+  other projects' code is listed under `Tests judged only within their
+  project`, with the `--mutants-scope covered` call.
 - `--kind e2e`: its coverage is stored and shown apart (assay's `e2e reported
   apart: ...`), never lowers CRAP and never makes a gap. Gaps lists
   `only covered by e2e (<suites>): add a unit or integration test` for a
@@ -135,14 +138,30 @@ reads them as one repository:
   `<memory>` (its tests' processes outgrew their memory limit) or `<build>`
   (compile or collection error, no report). Many `<build>` kills mean
   mutants that do not compile, not good tests.
-- Sites: the functions of any project that this suite's coverage executes, so
-  web's call mutates core's functions its tests run. Paths after the flags
-  and `--lines <n,...>` narrow them.
-  When a call without paths has sites outside its project dir, measure says
-  how many and where:
-  `mutants: 1,869 sites, 1,804 outside crates/cli (crates/raw 900, crates/core 600, crates/render 304): pass crates/cli to mutate this project's files only`.
-  The scope stays as it is; pass the project dir (or its `src`) to mutate
-  its own files only.
+- Sites (`mutants.scope`, also `projects.<dir>.mutants.scope` and
+  `--mutants-scope`): `project` (default) mutates the functions of the
+  call's own project only; the root project (`--project .`) is the whole
+  repository. `covered` also mutates the functions of any project this
+  suite's coverage executes, so web's call mutates core's functions its
+  tests run. Paths after the flags and `--lines <n,...>` narrow either; a
+  path outside the project is mutated whatever the scope (an explicit path
+  wins), its files the suite's coverage ran. When a call without paths
+  leaves covered sites of other projects out, measure says how many and
+  where:
+  `mutants: 1,869 covered sites outside crates/cli skipped (crates/raw 900, crates/core 665, crates/render 304): pass --mutants-scope covered to mutate them too`.
+  Under `covered` it says how many of its sites are outside, and how to
+  narrow it:
+  `mutants: 1,934 sites, 1,869 outside crates/cli (crates/raw 900, crates/core 665, crates/render 304): pass crates/cli to mutate this project's files only`.
+  `--mutants --plan` prints the scope above the sites
+  (`mutant scope: project: crates/cli's files; 1,869 covered sites of other projects skipped (--mutants-scope covered mutates them)`).
+  Pick `covered` for a dependent suite when it is the only one that tests
+  an internal package; otherwise measure each project's own suite. A survivor
+  is deferred to another suite (Gates) only when that suite mutates its file:
+  its own project's, or a `covered` one. Under `project`, refine lists a test
+  that kills nothing in its project but runs other projects' code under
+  `Tests judged only within their project` with the `--mutants-scope covered`
+  call, never as killing nothing, and says that unique, shadowed, levels,
+  re-tested dependency and only guard across projects need `covered`.
 - Narrowing: with footprints, a mutant runs the call's command narrowed by the
   runner's own selection (pytest node ids, `go test -run`, Jest and Vitest test
   files, Maven `-Dtest=` / `-Dit.test=`, Gradle `--tests`, nextest filters,
@@ -180,8 +199,9 @@ reads them as one repository:
   more after the parallel runs, with a longer timeout; only one that times
   out again is a kill by timeout. When the timeout cannot get longer (a
   `--min-timeout` far above the mutants' runs) the kill stands as it is.
-- Attribution across projects (config `mutants.attribution`): `complete`
-  (default) runs every site with every suite that covers it, so a dependent's
+- Attribution across projects (config `mutants.attribution`; it acts only on
+  calls that mutate other projects' sites, under `mutants.scope: covered`):
+  `complete` (default) runs every site with every suite that covers it, so a dependent's
   test that kills a package's mutant is credited, and unique, shadowed and
   levels compare honestly across projects. `own-project-first` (opt-in, with
   `--base`): a call skips the sites of another project's functions that the

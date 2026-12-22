@@ -185,7 +185,8 @@ react.props=null`). Defaults: `thresholds.crap` 10 (a function offends at ≥),
 `jsx.min-elements`/`min-nodes` 4/40, `react.<metric>` (below),
 `refine.own-coverage`/`own-score`/`same-path` 0.8/0.8/0.9,
 `mutants.attribution` `"complete"` (or `"own-project-first"`),
-`mutants.engine` `"mirrors"` (or `"schemata"`), `mutants.confirm-kills` true,
+`mutants.engine` `"mirrors"` (or `"schemata"`), `mutants.scope` `"project"`
+(or `"covered"`), `mutants.confirm-kills` true,
 `mutants.canary-repeats` 1,
 `gates.findings.new`/`worsened`/`newly-judged` `"fail"`/`"warn"`/`"warn"`,
 `gates.require` `[]` (e.g. `["coverage","mutants"]` turns "not judged" into
@@ -262,7 +263,11 @@ re-runs. Other flags: `--repeat N` (status changes mark tests flaky),
 `footprints.json` under `.coderefinery/work/raw/`).
 
 `--mutants[=changed|all]` stores the kill matrix: sites in every function of
-any project the suite's coverage executes. Every mutant runs in a copy of the
+the call's project (the root project's are the whole repository). With
+`--mutants-scope covered` (or `mutants.scope: "covered"`, also
+`projects.<dir>.mutants.scope`) it also mutates every file of another project
+the suite's coverage executes; under the default, `project`, the run note says
+how many such covered sites it skipped. `--plan` prints the scope. Every mutant runs in a copy of the
 repository under `.coderefinery/work/workers/` (sources and tests copied,
 dependency dirs linked, workspace links pointed at the copy; removed when
 measure ends), after a canary run of the unmutated copy whose failing tests
@@ -274,7 +279,9 @@ outcomes equal a full-suite run. A test that fails at random is credited with
 no kill (`mutants.confirm-kills`), and a `<timeout>` kill is confirmed with a
 longer timeout. `changed` keeps the outcomes of functions unchanged since the
 suite's last mutants run (a kill is kept only while its killer test still
-exists); `all` re-runs every site. `--lines N,...` and paths limit the sites,
+exists); `all` re-runs every site. `--lines N,...` and paths limit the sites
+(a path outside the project is mutated whatever the scope: an explicit path
+wins),
 `--include-uncovered` also runs sites no test covers, `--max-workers`,
 `--timeout-factor` and `--min-timeout` tune the runs. Before the mutants the
 suite runs once more on unmutated code (`mutants.canary-repeats`, default 1)
@@ -326,13 +333,22 @@ coderefinery refine
 ```
 
 - Coverage crosses projects: web's tests count for core's files (assay prints
-  `coverage: apps/web dom, apps/web unit, packages/core unit`), and web's call
-  mutates the core functions its tests run. A file's coverage is the union of
-  every non-e2e suite; a mutant is killed when any suite killed it.
+  `coverage: apps/web dom, apps/web unit, packages/core unit`). A file's
+  coverage is the union of every non-e2e suite; a mutant is killed when any
+  suite killed it.
+- Mutation stays in the project: web's call mutates web's files only and notes
+  `mutants: 10 covered sites outside apps/web skipped (packages/core 10): pass
+  --mutants-scope covered to mutate them too`. With `--mutants-scope covered`
+  (or `projects.apps/web.mutants.scope: "covered"`) it also mutates the core
+  functions its tests run, so a core mutant only web's tests kill counts as
+  killed.
 - refine names the package a dependent covers: `tested by dependents only:
   packages/core toCents ← apps/web dom, apps/web unit: push a test down into
-  packages/core`, and `only guard: packages/core toCents ← apps/web
-  test/price.test.js`.
+  packages/core` (coverage alone, in every scope), and, when web's suite
+  mutates core (`covered`), `only guard: packages/core toCents ← apps/web
+  test/price.test.js`. Under `project`, a web test that kills nothing in web
+  but runs core's code is listed as not judged with the `--mutants-scope
+  covered` call, never as killing nothing.
 - `apps/web/test/price.test.js` runs in both web suites, so its ids get the
   suite: `apps/web/test/price.test.js::price applies a discount @dom`.
 - Only suites that ran mutants are judged in the kills table; the tests of a
@@ -345,7 +361,7 @@ coderefinery refine
   package dir prints a note saying so.
 - `mutants.attribution: "own-project-first"` (opt-in, with `--base`) skips a
   dependent's mutants of another project's unchanged functions that project's
-  own suites already kill in the baseline.
+  own suites already kill in the baseline: it matters only under `covered`.
 
 The fixtures `fixtures/monorepo-*` hold one small workspace per ecosystem
 (JS with Vitest, Jest, Python, Go, Java, Rust).

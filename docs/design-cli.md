@@ -33,7 +33,7 @@ Built surface (`coderefinery <command> --help` at `261dea9`; design-monorepo §4
 coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
                      [--base REF] [--affected] [--gate [KEY=VALUE]] [--record]
                      [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N] [--fresh] [--plan]
-                     [--no-coverage] [--include-uncovered] [--lines N,...]
+                     [--no-coverage] [--include-uncovered] [--lines N,...] [--mutants-scope project|covered]
                      [--max-workers N] [--timeout-factor X] [--min-timeout S] [--memory-factor X] [--min-memory-mb N]
                      [--keep-raw] [path|filter ...]
                      -- <command> [args...]
@@ -89,9 +89,10 @@ picks no command (design-monorepo §4–§6, §10, §11).
 | `--kind K` | inferred per file | `unit`, `integration` or `e2e`; overrides refine's level inference; `e2e` coverage is stored apart, never lowers CRAP, never mutated (`--kind e2e --mutants`: exit 1) |
 | (none) | – | level 0: the command, wrapped, once: results (JUnit / `go test -json`) and line + branch coverage |
 | `--per-test` | off | level 1: per-test footprints (lines, units, direct targets) instead of the plain run (pytest-cov, go test, Jest, Vitest, Maven, cargo; others: a note, level 0 data) |
-| `--mutants[=MODE]` | off; MODE `changed` | level 2: kill matrix, each mutant run with the call's own command narrowed to its covering tests. `changed`: sites in functions whose digest differs from the suite's last snapshot with mutants, plus carried outcomes whose killers changed (§3.5). `all`: every site. Sites are in any project the suite's coverage executes |
+| `--mutants[=MODE]` | off; MODE `changed` | level 2: kill matrix, each mutant run with the call's own command narrowed to its covering tests. `changed`: sites in functions whose digest differs from the suite's last snapshot with mutants, plus carried outcomes whose killers changed (§3.5). `all`: every site. Sites are in the call's project's files; under `--mutants-scope covered`, also in any project the suite's coverage executes |
 | `--lines N,...` | all | restrict mutants to these lines (implies `--mutants`) |
 | `--include-uncovered` | off | run sites on lines no test covers (old `mutate --no-coverage`) |
+| `--mutants-scope S` | `projects.<dir>.mutants.scope`, else `mutants.scope` (`project`) | `project`: mutate the files under `--project` only (the root project's are the whole repo); the run note counts the covered sites of other projects it skipped. `covered`: also every file of another project the suite's coverage ran (before 2026-12-22, the only behaviour; design-monorepo §13.12). Positionals narrow either; a positional outside the project brings in the covered files under it whatever the scope (an explicit path wins). `--plan` prints the scope |
 | `--renders` | off | React render profile: one extra Vitest/Jest run without coverage when the project depends on react (design-react §11); it runs its own profiled command from the project dir, not the call's arguments |
 | `--repeat N` | 1 | run level 0 N times; status changes mark tests flaky |
 | `--base REF` | off | the baseline: the store's snapshot of `merge-base(HEAD, REF)`, else its newest stored ancestor, else committed history; the head snapshot carries the other suites' runs from it. Alone it only carries |
@@ -273,6 +274,7 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs | `paths.include` / `exclude` | `[]` / crapper's skip list |
 | `store.keep` | 20 snapshots | `store.max-mb` / `work.max-mb` | 1024 / 4096 |
 | `store.path` | `.coderefinery/coderefinery.db` (§3.2; relative to the root) | `mutants.attribution` | `"complete"` (or `"own-project-first"`; design-monorepo §9.2). Top level only: the per-project form is not built |
+| `mutants.scope` | `"project"` (or `"covered"`: also mutate the other projects' files the suite's coverage ran; `--mutants-scope` beats it; design-monorepo §13.12) | `projects.<dir>.mutants.scope` | the same, for one project's calls; beats `mutants.scope` |
 | `mutants.engine` | `"mirrors"` (or `"schemata"`: Go `go test` calls only, one build with every mutant behind a switch and `-overlay`, no mirrors; other runners and calls with coverage flags stay on mirrors; docs/design-mutants-engine.md) | `projects.<dir>.mutants.engine` | the same, for one project's calls (e.g. a project whose tests write into the tree keeps `mirrors`) |
 | `gates.*` | see below | | |
 

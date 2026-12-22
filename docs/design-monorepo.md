@@ -5,7 +5,7 @@ wrapping, repo-wide coverage, kinds, gates, `--affected`, `store merge` and the 
 design was rewritten on 2026-11-10 after the owner's interview (§13): the version of 2026-11-09 designed
 automatic discovery of projects and suites, which the owner dropped. Every test run is an explicit call:
 the user (or the agent, taught by the skill) names the project, the suite and the test command, and
-measure wraps that command. Where this design and the code differ, the code is the truth; §13.5–§13.11
+measure wraps that command. Where this design and the code differ, the code is the truth; §13.5–§13.12
 record what the code decided, and the table below lists what is built and what is not. This document
 extends `docs/design-cli.md` (store, measure, impact, gates) and `docs/design-tests.md` /
 `docs/design-footprints.md` (runners, collectors).
@@ -409,7 +409,8 @@ cross-project footprints they produce the monorepo advice directly:
 
 1. **Sites.** `--mutants` (changed) or `=all`: sites in functions of **any project** that this suite's
    coverage executes (with footprints, the tests whose footprint covers the site; without, the suite's
-   coverage run). Never for `--kind e2e`.
+   coverage run). Never for `--kind e2e`. Since 2026-12-22 only under `mutants.scope: "covered"`; the
+   default, `project`, keeps a call to its own project's files (§13.12).
 2. **Running.** Per site, the suite's wrapped command narrowed to its covering tests, in a worker
    mirroring the repo root, run from the project dir inside the worker. Survivors confirmed with the
    un-narrowed command (`mutants.confirm-survivors`); kills confirmed (`mutants.confirm-kills`).
@@ -1080,6 +1081,42 @@ pull request that touched only `packages/core` got `1 new` shadowed finding (`..
 "each module" (`coderefinery --help`: "measure  run each module's tests once"; measure's exit line "other
 modules are still stored"), the top-level help's global flags omit `--store`, and the not-judged hints
 name `coderefinery measure --mutants` without `--suite` or the command.
+
+### 13.12 Mutation scope: a call mutates its own project (2026-12-22)
+
+**Decision (owner).** A call mutates only the files under its `--project` dir by default. pdfxray's `cli`
+unit suite, 2 tests, mutated 1,869 sites across other crates in 25 minutes: the covered-everywhere sites
+of §9.1 cost more than they told.
+- `mutants.scope: "project" | "covered"` (default `project`), per project as
+  `projects.<dir>.mutants.scope` (beats the top level, as `mutants.engine` does), and
+  `measure --mutants-scope project|covered` (beats both). `covered` is §9.1's behaviour before this.
+- The root project (`--project .`) covers the whole repo, as before.
+- Positionals narrow within the scope; one outside the project brings in the covered files under it
+  whatever the scope: an explicit path wins.
+- The run note: under `project`, `mutants: 1,869 covered sites outside crates/cli skipped (crates/raw
+  900, crates/core 665, crates/render 304): pass --mutants-scope covered to mutate them too`; under
+  `covered`, the note of `21bcf29` (`mutants: 1,934 sites, 1,869 outside crates/cli (...): pass crates/cli
+  to mutate this project's files only`).
+  `--plan` prints `mutant scope: project: crates/cli's files; ...` above the sites.
+- The mutants run's key holds `"scope":"project"`; a `covered` run has none, as every run before.
+
+**What depended on cross-project sites:**
+- **refine.** "Tested by dependents only" reads coverage, which every scope stores whole: unchanged. A
+  test of a project-scoped suite that kills nothing in its project but runs another project's code
+  (its footprint, else its suite's coverage) is not judged: listed under "Tests judged only within
+  their project" with the `--mutants-scope covered` call, never zero-kill. The kills and footprints
+  sections say that unique, shadowed, levels, re-tested dependency and only guard across projects are
+  judged only when the suite is measured with `--mutants-scope covered`.
+- **Deferral and `store merge`.** A survivor is deferred only to a suite that can kill it: one of its own
+  project, or one whose baseline mutants run (else its project's config) is `covered`. Uncovered changed
+  lines still defer to any covering suite. The union still credits cross-suite kills; under `project`
+  they come from the suites of the site's own project.
+- **own-project-first** only acts when a call mutates other projects' sites: under `covered`, or with a
+  positional outside the project.
+- **Tests.** The monorepo e2e tests that show a dependent's call killing an internal package's mutant
+  (`TestCoreMutantIsKilledByTheDependentsTestOnMonorepo*`, `TestCrossProjectFactsOnMonorepoGo`,
+  own-project-first, the engine per project) pass `--mutants-scope covered` or set it in their config;
+  the deferral tests set `projects.<dependent>.mutants.scope: "covered"`.
 
 ## 14. Implementation plan
 
