@@ -29,6 +29,8 @@ Commands (measure first; assay and refine read what it stored):
            (--per-test), the kill matrix (--mutants), React render counts (--renders)
   assay    judge the code: CRAP, duplicates, duplicate JSX, React metrics
   refine   judge the tests: gaps, kills, footprints, duplicated tests, levels
+  stats    the numbers of the latest snapshot, by repo, project, suite, file or function;
+           --base REF adds the baseline's and the change (read-only, never gates)
   history  how the totals evolved: one row per snapshot, newest first, and the trend
   decide   accept a finding on the record (who, why, until when), revoke, list, prune
   store    store merge: union parallel jobs' stores of one commit; --gate judges the union
