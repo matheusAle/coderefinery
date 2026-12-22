@@ -10,6 +10,7 @@ import (
 
 	"github.com/matheusAle/coderefinery/internal/findings"
 	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -182,24 +183,35 @@ func WriteSeries(w io.Writer, rows []Row, key string) error {
 // notRecorded is why a metric a line can record is absent from every row
 // shown; known is false for a name no line ever records.
 func notRecorded(key string) (why string, known bool) {
-	switch key {
-	case store.TotalMutationScore, store.TotalKillRate, store.TotalMutants, store.TotalKilled, store.TotalSurvived, TotalUncovered:
-		return "the mutants layer measures it; record a call with --mutants", true
-	case MetricCoverage:
-		return "the coverage layer measures it, per suite (--suite)", true
-	case store.TotalTests, store.TotalSuiteSeconds, MetricSeconds, MetricFailed:
-		return "no recorded call stored test results", true
+	if key == LegacySeconds {
+		key = stats.Seconds
+	}
+	if d, ok := stats.DefOf(key); ok {
+		switch d.Layer {
+		case string(store.Mutants):
+			return "the mutants layer measures it; record a call with --mutants", true
+		case string(store.Coverage):
+			if key == stats.ArmCoverage {
+				return "the coverage layer measures it where the tool reports branch arms; record a call without --no-coverage", true
+			}
+			return "the coverage layer measures it; record a call without --no-coverage", true
+		case string(store.Results):
+			return "no recorded call stored test results", true
+		}
 	}
 	for k, total := range totalKeys {
-		if total != key {
-			continue
+		if total == key {
+			key = string(k.Layer())
 		}
-		switch k.Layer() {
-		case findings.Assay:
-			return "assay judges it; run coderefinery assay before measure --record", true
-		case findings.Refine:
-			return "refine judges it; run coderefinery refine before measure --record", true
-		}
+	}
+	if d, ok := stats.DefOf(key); ok {
+		key = d.Layer
+	}
+	switch findings.Layer(key) {
+	case findings.Assay:
+		return "assay judges it; run coderefinery assay before measure --record", true
+	case findings.Refine:
+		return "refine judges it; run coderefinery refine before measure --record", true
 	}
 	return "", false
 }

@@ -32,9 +32,9 @@ import (
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/decisions"
 	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/history"
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -118,11 +118,11 @@ func JudgeUnion(ctx context.Context, o Options) (*UnionVerdict, error) {
 		return nil, err
 	}
 	u := &union{j: j}
-	if u.head, err = readUnion(ctx, s, j.headRuns, j.changes); err != nil {
+	if u.head, err = stats.ReadUnion(ctx, s, j.headRuns, j.changes); err != nil {
 		return nil, err
 	}
 	if j.base != nil {
-		if u.base, err = readUnion(ctx, s, j.baseRuns, nil); err != nil {
+		if u.base, err = stats.ReadUnion(ctx, s, j.baseRuns, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -137,7 +137,7 @@ func JudgeUnion(ctx context.Context, o Options) (*UnionVerdict, error) {
 		return nil, err
 	}
 	for _, l := range rules.Require {
-		if !slices.Contains(u.head.layers, l) {
+		if !slices.Contains(u.head.Layers, l) {
 			v.Missing = append(v.Missing, l)
 		}
 	}
@@ -149,200 +149,31 @@ func JudgeUnion(ctx context.Context, o Options) (*UnionVerdict, error) {
 // snapshot (project "", every path in scope) and both sides' unions.
 type union struct {
 	j    *judgement
-	head unionSide
-	base unionSide // empty without a baseline snapshot
+	head stats.Union
+	base stats.Union // empty without a baseline snapshot
 }
 
-// unionSide is one snapshot's union over its suites.
-type unionSide struct {
-	cov      map[string]*unionLines // by path: suites that are not e2e
-	sites    []*unionSite           // one per mutation site
-	suites   []string               // "project suite" of the coverage, results and mutants runs that are not e2e
-	projects []string               // project dirs of every run
-	layers   []string               // layers some usable run holds
-}
-
-// unionLines is one file's lines over the suites.
-type unionLines struct {
-	exec, hit store.Bits
-	by        map[string]store.Bits // "project suite" -> its hit lines
-}
-
-// unionSite is one mutation site over the suites' mutants runs.
-type unionSite struct {
-	path, mutation string
-	ref            string // its function (findings.Ref)
-	line           int    // in the snapshot's tree when a run of it mutated the file
-	own            bool   // line is the tree's
-	killed, ran    bool
-	killers        []string // "project suite" that killed it
-}
-
-func label(r store.Run) string { return r.Module.Dir + " " + r.Suite.Name }
-
-// readUnion reads the union of a snapshot's usable runs (an error run is
-// left out, as refine leaves it out). A run carried from an earlier tree
-// counts where it still describes the snapshot's (store.Current): its
-// coverage of a file the snapshot's own runs covered at another version
-// is left out, as assay and refine leave it out, its mutants are the sites
-// of the forms that did not change, and its rows of a file the tree
-// deleted are left out (ch, the change since the carried tree; a renamed
-// file's rows are the renamed path's; nil: the tree is the carried one).
-func readUnion(ctx context.Context, s *store.Store, runs []store.Run, ch *change.Changes) (unionSide, error) {
-	side := unionSide{cov: map[string]*unionLines{}}
-	cur, err := currentTree(ctx, s, runs, ch)
-	if err != nil {
-		return side, err
-	}
-	at := map[string]*unionSite{}
-	for _, r := range runs {
-		if !slices.Contains(side.projects, r.Module.Dir) {
-			side.projects = append(side.projects, r.Module.Dir)
-		}
-		if r.Status == store.RunError {
-			continue
-		}
-		if !slices.Contains(side.layers, string(r.Key.Layer)) {
-			side.layers = append(side.layers, string(r.Key.Layer))
-		}
-		e2e := r.Suite.Kind == store.KindE2E
-		if !e2e && r.Key.Layer != store.Renders && !slices.Contains(side.suites, label(r)) {
-			side.suites = append(side.suites, label(r))
-		}
-		switch {
-		case r.Key.Layer == store.Coverage && !e2e:
-			rows, err := s.Coverage(ctx, r.ID)
-			if err != nil {
-				return side, err
-			}
-			for _, c := range rows {
-				path, ok := cur.Covered(r.Carried, c.Path, c.FileVersion)
-				if !ok {
-					continue
-				}
-				u := side.cov[path]
-				if u == nil {
-					u = &unionLines{by: map[string]store.Bits{}}
-					side.cov[path] = u
-				}
-				u.exec, u.hit = store.Or(u.exec, c.Exec), store.Or(u.hit, c.Hit)
-				u.by[label(r)] = store.Or(u.by[label(r)], c.Hit)
-			}
-		case r.Key.Layer == store.Mutants:
-			if err := addSites(ctx, s, r, cur, at, &side.sites); err != nil {
-				return side, err
-			}
-		}
-	}
-	sort.Strings(side.suites)
-	sort.Strings(side.projects)
-	sort.Strings(side.layers)
-	return side, nil
-}
-
-// currentTree is the snapshot's tree as its runs measured it, following
-// the change set (ch may be nil) for the paths of carried runs.
-func currentTree(ctx context.Context, s *store.Store, runs []store.Run, ch *change.Changes) (*store.Current, error) {
-	cur, err := s.CurrentVersions(ctx, runs)
-	if err != nil {
-		return nil, err
-	}
-	if ch != nil {
-		cur.Follow(ch.Deleted, ch.Renames)
-	}
-	return cur, nil
-}
-
-// addSites adds a mutants run's sites of the tree to sites, once each
-// (at: by store.SiteKey): a site is killed when any run killed it.
-func addSites(ctx context.Context, s *store.Store, r store.Run, cur *store.Current, at map[string]*unionSite, sites *[]*unionSite) error {
-	ms, err := s.Mutants(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-	funcs, err := s.MutantFuncs(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-	for _, m := range ms {
-		f, ok := funcs[m.Func]
-		if !ok {
-			continue
-		}
-		if f, ok = cur.Site(r.Carried, f); !ok {
-			continue
-		}
-		k := store.SiteKey(f, m)
-		site := at[k]
-		if site == nil {
-			site = &unionSite{path: f.Path, ref: findings.Ref(f.Path, f.Namespace, f.Form), mutation: m.Original + " → " + m.Replacement}
-			at[k] = site
-			*sites = append(*sites, site)
-		}
-		if !site.own {
-			site.line, site.own = m.Line, cur.Own(f)
-		}
-		site.ran = site.ran || m.Outcome != store.Uncovered
-		if m.Outcome == store.Killed {
-			site.killed = true
-			if !slices.Contains(site.killers, label(r)) {
-				site.killers = append(site.killers, label(r))
-			}
-		}
-	}
-	return nil
-}
-
-// numbers is the union's numbers of a project's files ("" every file):
+// numbers is a union's numbers of a project's files ("" every file):
 // coverage, the kill rate (killed / (killed + survived)) and, when
-// assayed, the CRAP and duplicate counts of its findings.
-func (side unionSide) numbers(fs []findings.Finding, assayed bool, project string) map[string]float64 {
-	out := map[string]float64{}
-	exec, hit := 0, 0
-	for p, u := range side.cov {
-		if history.InProject(p, project) {
-			exec, hit = exec+u.exec.Count(), hit+store.And(u.exec, u.hit).Count()
-		}
-	}
-	if exec > 0 {
-		out[history.MetricCoverage] = round1(100 * float64(hit) / float64(exec))
-	}
-	killed, judged := 0, 0
-	for _, site := range side.sites {
-		if !history.InProject(site.path, project) || !site.ran {
-			continue
-		}
-		judged++
-		if site.killed {
-			killed++
-		}
-	}
-	if judged > 0 {
-		out[store.TotalKillRate] = round1(100 * float64(killed) / float64(judged))
-	}
-	if assayed {
-		out[store.TotalCrapOver], out[store.TotalDupPairs] = 0, 0
-		for _, f := range fs {
-			if f.Over && (f.Kind == findings.Crap || f.Kind == findings.Dup) && history.InProject(f.File, project) {
-				out[history.TotalKey(f.Kind)]++
-			}
-		}
-	}
-	return out
+// assayed, the CRAP and duplicate counts of its findings (stats.Tally,
+// the numbers stats prints for the project).
+func (u *union) numbers(sn *stats.Snap, side *stats.Union, project string) map[string]float64 {
+	t := stats.TallyUnion(sn, side, func(p string) bool { return stats.InProject(p, project) })
+	return t.Numbers()
 }
 
 // scoresOf is each function's mutation counts (findings.Ref) over sites,
 // the ratchet's per-function scores: a site counts once, killed when any
 // suite killed it.
-func scoresOf(sites []*unionSite) map[string]Score {
+func scoresOf(sites []*stats.Site) map[string]Score {
 	out := map[string]Score{}
 	for _, site := range sites {
-		sc := out[site.ref]
+		sc := out[site.Ref]
 		sc.Total++
-		if site.killed {
+		if site.Killed {
 			sc.Killed++
 		}
-		out[site.ref] = sc
+		out[site.Ref] = sc
 	}
 	return out
 }
@@ -395,12 +226,12 @@ func unmutatedTests(ctx context.Context, s *store.Store, runs []store.Run) (map[
 	mutated := map[string]bool{}
 	for _, r := range runs {
 		if r.Key.Layer == store.Mutants && r.Status != store.RunError {
-			mutated[label(r)] = true
+			mutated[stats.Label(r)] = true
 		}
 	}
 	out := map[string]bool{}
 	for _, r := range runs {
-		if r.Key.Layer != store.Results || mutated[label(r)] {
+		if r.Key.Layer != store.Results || mutated[stats.Label(r)] {
 			continue
 		}
 		tests, err := s.Tests(ctx, r.ID)
@@ -453,7 +284,7 @@ func firstJudgedTests(o *Outcome, unjudged map[string]bool, changes *change.Chan
 // repository and is judged once.
 func (u *union) scopes() ([]Scope, error) {
 	j := u.j
-	projects := u.head.projects
+	projects := u.head.Projects
 	var out []Scope
 	if len(projects) > 1 {
 		for _, p := range projects {
@@ -479,25 +310,25 @@ func (u *union) scopes() ([]Scope, error) {
 func (u *union) scope(name, project string, g config.GateRules) Scope {
 	j := u.j
 	sc := Scope{Project: name, Rules: g, Metrics: []Metric{}}
-	for _, l := range u.head.suites {
+	for _, l := range u.head.Suites {
 		if project == "" || strings.HasPrefix(l, project+" ") {
 			sc.Suites = append(sc.Suites, l)
 		}
 	}
-	after := u.head.numbers(j.headFs, true, project)
+	after := u.numbers(&stats.Snap{Runs: j.headRuns, Findings: j.headFs, Assayed: true}, &u.head, project)
 	before, beforeWhy := map[string]float64{}, "no baseline snapshot in the store: the merge's no-drop needs it (history lines hold one suite's numbers, not the union's)"
 	if j.base != nil {
-		before = u.base.numbers(j.baseFs, j.assayed, project)
+		before = u.numbers(&stats.Snap{Runs: j.baseRuns, Findings: j.baseFs, Assayed: j.assayed}, &u.base, project)
 		beforeWhy = "the baseline snapshot has no %s of " + name
 	}
 	pct := []struct {
 		gate, key, layer string
 		rule             config.MetricGate
-	}{{"coverage", history.MetricCoverage, string(store.Coverage), g.Coverage}, {KillRateGate, store.TotalKillRate, string(store.Mutants), g.Mutation}}
+	}{{"coverage", stats.Coverage, string(store.Coverage), g.Coverage}, {KillRateGate, store.TotalKillRate, string(store.Mutants), g.Mutation}}
 	for _, m := range pct {
 		a, hasA := after[m.key]
 		b, hasB := before[m.key]
-		missing := !slices.Contains(u.head.layers, m.layer)
+		missing := !slices.Contains(u.head.Layers, m.layer)
 		if m.rule.NoDrop != nil && *m.rule.NoDrop {
 			tol := opt(m.rule.Tolerance)
 			r := Metric{Gate: m.gate, Rule: "no-drop", Limit: tol, layer: m.layer}
@@ -585,15 +416,15 @@ func (r *Metric) judgeUnion(hasA, hasB bool, a, b float64, missing bool, beforeW
 // changedLines counts the executable lines of the project's files the
 // change added or edited and those any suite of the union ran.
 func (u *union) changedLines(project string) (hit, of int) {
-	for p, lines := range u.head.cov {
+	for p, lines := range u.head.Cov {
 		f := u.j.changes.Changed(p)
-		if f == nil || !history.InProject(p, project) {
+		if f == nil || !stats.InProject(p, project) {
 			continue
 		}
-		for _, l := range lines.exec.Ints() {
+		for _, l := range lines.Exec.Ints() {
 			if f.Touches(l, l) {
 				of++
-				if lines.hit.Has(l) {
+				if lines.Hit.Has(l) {
 					hit++
 				}
 			}
@@ -605,13 +436,13 @@ func (u *union) changedLines(project string) (hit, of int) {
 // changedSites counts the union's judged sites on changed lines of the
 // project's files and the killed ones.
 func (u *union) changedSites(project string) (hit, of int) {
-	for _, site := range u.head.sites {
-		f := u.j.changes.Changed(site.path)
-		if !site.ran || f == nil || !history.InProject(site.path, project) || !f.Touches(site.line, site.line) {
+	for _, site := range u.head.Sites {
+		f := u.j.changes.Changed(site.Path)
+		if !site.Ran || f == nil || !stats.InProject(site.Path, project) || !f.Touches(site.Line, site.Line) {
 			continue
 		}
 		of++
-		if site.killed {
+		if site.Killed {
 			hit++
 		}
 	}
@@ -697,9 +528,9 @@ func (u *union) deferredSurvivors(ctx context.Context, call *judgement, r store.
 		}
 		d := DeferredVerdict{Kind: DeferredKindSurvivor, Project: r.Module.Dir, Suite: r.Suite.Name, File: f.Path, Line: m.Line,
 			Mutant: m.Original + " → " + m.Replacement, Reason: why, By: []string{}}
-		for _, site := range u.head.sites {
-			if site.path == f.Path && site.line == m.Line && site.mutation == d.Mutant && site.killed {
-				d.By, d.Resolved = site.killers, true
+		for _, site := range u.head.Sites {
+			if site.Path == f.Path && site.Line == m.Line && site.Mutation == d.Mutant && site.Killed {
+				d.By, d.Resolved = site.Killers, true
 				break
 			}
 		}
@@ -735,9 +566,9 @@ func (u *union) deferredLines(call *judgement, r store.Run) ([]DeferredVerdict, 
 				continue
 			}
 			d := DeferredVerdict{Kind: DeferredKindLine, Project: r.Module.Dir, Suite: r.Suite.Name, File: p, Line: l, Reason: why, By: []string{}}
-			if lines := u.head.cov[p]; lines != nil {
-				for _, s := range sortedSuites(lines.by) {
-					if lines.by[s].Has(l) {
+			if lines := u.head.Cov[p]; lines != nil {
+				for _, s := range sortedSuites(lines.By) {
+					if lines.By[s].Has(l) {
 						d.By = append(d.By, s)
 					}
 				}

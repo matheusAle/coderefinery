@@ -28,24 +28,17 @@ func line(at, commit, event string, totals map[string]float64, layers ...string)
 	return store.HistoryLine{Schema: 1, At: at, Commit: commit, Tree: "t" + commit, Event: event, Layers: layers, Totals: totals}
 }
 
-// Counts names every judged kind, 0 when clean, and counts only findings
-// over their threshold, accepted ones included.
-func TestCountsAreOverThresholdFindingsOfJudgedKinds(t *testing.T) {
-	fs := []findings.Finding{
-		{Kind: findings.Crap, Over: true}, {Kind: findings.Crap, Over: true, Status: findings.Accepted},
-		{Kind: findings.Crap, Over: false}, {Kind: findings.Dup, Over: true}, {Kind: findings.Survivor, Over: true},
-	}
-	got := Counts(fs, map[findings.Kind]bool{findings.Crap: true, findings.JSX: true, findings.Dup: false})
-	eq(t, "totals", got, map[string]float64{"crap_over": 2, "jsx_pairs": 0})
-	eq(t, "every kind has a total key", func() []findings.Kind {
-		var missing []findings.Kind
-		for _, k := range findings.Kinds() {
-			if TotalKey(k) == "" {
-				missing = append(missing, k)
-			}
+// Every finding kind has a totals key.
+func TestEveryKindHasATotalKey(t *testing.T) {
+	var missing []findings.Kind
+	for _, k := range findings.Kinds() {
+		if TotalKey(k) == "" {
+			missing = append(missing, k)
 		}
-		return missing
-	}(), []findings.Kind(nil))
+	}
+	eq(t, "kinds without a total key", missing, []findings.Kind(nil))
+	// smoke: the CRAP offenders' key is the one stats and the gates count
+	eq(t, "crap", TotalKey(findings.Crap), "crap_over")
 }
 
 // Fold keeps one row per snapshot: each total from the latest line that
@@ -125,7 +118,7 @@ func TestRecordedWritesToolAndSuiteAndReimports(t *testing.T) {
 	}
 	s.Close()
 	raw, _ := os.ReadFile(filepath.Join(store.Dir(root), "history", "2026-11.jsonl"))
-	eq(t, "text", string(raw), `{"schema":3,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
+	eq(t, "text", string(raw), `{"schema":4,"at":"2026-11-08T12:00:00Z","commit":"c1","tree":"tree1","event":"record","tool":"v9","project":"apps/web","suite":"dom","kind":"unit","layers":[],"totals":{}}
 `)
 	if err := os.Remove(store.DBPath(root)); err != nil {
 		t.Fatal(err)
@@ -142,8 +135,8 @@ func TestRecordedWritesToolAndSuiteAndReimports(t *testing.T) {
 	eq(t, "re-imported", []any{lines[0].Event, lines[0].Tool, lines[0].Src, lines[0].Line},
 		[]any{"record", "v9", "history/2026-11.jsonl", 1})
 	eq(t, "the record line's suite", []any{lines[0].Schema, lines[0].Project, lines[0].Suite, lines[0].Kind},
-		[]any{3, "apps/web", "dom", "unit"})
-	if !strings.HasPrefix(string(raw), `{"schema":3,`) {
+		[]any{4, "apps/web", "dom", "unit"})
+	if !strings.HasPrefix(string(raw), `{"schema":4,`) {
 		t.Fatal("one JSON object per line")
 	}
 }
@@ -176,7 +169,7 @@ func TestSchemaOneLinesStillFold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eq(t, "schemas", []int{lines[0].Schema, lines[1].Schema, lines[2].Schema}, []int{1, 1, 3})
+	eq(t, "schemas", []int{lines[0].Schema, lines[1].Schema, lines[2].Schema}, []int{1, 1, 4})
 	rows := Fold(lines)
 	eq(t, "rows", []any{len(rows), rows[0].Commit, rows[0].Totals, rows[1].Commit, rows[1].Totals, rows[1].Events},
 		[]any{2, "new", map[string]float64{"tests": 12}, "old", map[string]float64{"crap_over": 7, "tests": 9, "suite_s": 1.5},

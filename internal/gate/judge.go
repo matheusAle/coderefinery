@@ -3,7 +3,7 @@ package gate
 // The per-call gate (design-monorepo §11.3, §11.4; design-cli §4.5):
 // `measure --base REF --gate` judges its own (project, suite) in the view
 // measure left, the baseline snapshot with this suite's runs replaced by
-// the call's. Metric gates use the suite's own numbers (history.Own); the
+// the call's. Metric gates use the suite's own numbers (stats.Own); the
 // finding ratchet covers the project's files and the suite's tests. A
 // survivor, or an uncovered changed line, in a function the baseline shows
 // another suite covering is deferred: listed, never failing the call.
@@ -37,6 +37,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/source"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -303,9 +304,9 @@ func baseBranch(root, ref string) string {
 }
 
 // own reports whether r is a run of the call's suite.
-func (j *judgement) own(r store.Run) bool { return history.OwnRun(r, j.o.Project, j.o.Suite) }
+func (j *judgement) own(r store.Run) bool { return stats.OwnRun(r, j.o.Project, j.o.Suite) }
 
-func (j *judgement) inProject(path string) bool { return history.InProject(path, j.o.Project) }
+func (j *judgement) inProject(path string) bool { return stats.InProject(path, j.o.Project) }
 
 // call is the judged (project, suite), for the measure hints.
 func (j *judgement) call() report.Call { return report.Call{Project: j.o.Project, Suite: j.o.Suite} }
@@ -424,7 +425,7 @@ func (j *judgement) inScope(f findings.Finding, tests map[string]bool) bool {
 // the union's sites).
 func (j *judgement) readSpans(ctx context.Context) error {
 	j.spans = map[string]span{}
-	cur, err := currentTree(ctx, j.s, j.headRuns, j.changes)
+	cur, err := stats.CurrentTree(ctx, j.s, j.headRuns, j.changes)
 	if err != nil {
 		return err
 	}
@@ -506,7 +507,7 @@ func (j *judgement) coveredElsewhere(path string, lo, hi int) string {
 // docs/design-monorepo.md §13.12).
 func (j *judgement) killableElsewhere(path string, lo, hi int) string {
 	return j.coveredBy(path, lo, hi, func(cov store.Run) bool {
-		return history.InProject(path, cov.Module.Dir) || !j.projectScoped(cov)
+		return stats.InProject(path, cov.Module.Dir) || !j.projectScoped(cov)
 	})
 }
 
@@ -606,14 +607,14 @@ func (j *judgement) functionAt(path string, line int) (span, bool) {
 
 // metrics judges every metric rule set for the call.
 func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, error) {
-	after, layers, err := history.Own(ctx, j.s, j.headRuns, j.headFs, true, j.o.Project, j.o.Suite)
+	after, layers, err := stats.Own(ctx, j.s, &stats.Snap{Runs: j.headRuns, Findings: j.headFs, Assayed: true}, j.o.Project, j.o.Suite)
 	if err != nil {
 		return nil, nil, err
 	}
 	before, beforeWhy := map[string]float64{}, ""
 	switch {
 	case j.base != nil:
-		if before, _, err = history.Own(ctx, j.s, j.baseRuns, j.baseFs, j.assayed, j.o.Project, j.o.Suite); err != nil {
+		if before, _, err = stats.Own(ctx, j.s, &stats.Snap{Runs: j.baseRuns, Findings: j.baseFs, Assayed: j.assayed}, j.o.Project, j.o.Suite); err != nil {
 			return nil, nil, err
 		}
 		beforeWhy = "the baseline snapshot has no %s of " + j.o.Project + " " + j.o.Suite
@@ -629,7 +630,7 @@ func (j *judgement) metrics(ctx context.Context) ([]Metric, []DeferredLine, erro
 	pct := []struct {
 		gate, key, layer string
 		rule             config.MetricGate
-	}{{"coverage", history.MetricCoverage, string(store.Coverage), g.Coverage}, {KillRateGate, store.TotalKillRate, string(store.Mutants), g.Mutation}}
+	}{{"coverage", stats.Coverage, string(store.Coverage), g.Coverage}, {KillRateGate, store.TotalKillRate, string(store.Mutants), g.Mutation}}
 	for _, m := range pct {
 		a, hasA := after[m.key]
 		b, hasB := before[m.key]

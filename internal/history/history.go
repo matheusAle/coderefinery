@@ -6,25 +6,26 @@
 // without --record, assay and refine write nothing.
 //
 // A line carries the suite's own numbers as metrics and the repository's
-// as totals. Lines of schema 1 (totals only) still fold.
+// as totals, every metric internal/stats defines (schema 4). Lines of
+// schema 1 (totals only) to 3 still fold.
 package history
 
 import (
 	"context"
 	"maps"
-	"math"
 	"os/exec"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
 // Events.
 const (
-	Record = "record" // `measure --record`: schema 2, one line per (commit, project, suite)
+	Record = "record" // `measure --record`: schema 2 and later, one line per (commit, project, suite)
 	Assay  = "assay"
 	Refine = "refine"
 )
@@ -71,25 +72,6 @@ var totalKeys = map[findings.Kind]string{
 // TotalKey is the totals key a finding kind is counted under.
 func TotalKey(k findings.Kind) string { return totalKeys[k] }
 
-// Counts is the totals of a judging run: for every judged kind, how many
-// of fs are over their threshold, accepted ones included (0: judged and
-// clean).
-func Counts(fs []findings.Finding, judged map[findings.Kind]bool) map[string]float64 {
-	out := map[string]float64{}
-	for k, ok := range judged {
-		if ok {
-			out[TotalKey(k)] = 0
-		}
-	}
-	for _, f := range fs {
-		if !f.Over || !judged[f.Kind] {
-			continue
-		}
-		out[TotalKey(f.Kind)]++
-	}
-	return out
-}
-
 func branch(root string) string {
 	out, err := exec.Command("git", "-C", root, "symbolic-ref", "--short", "-q", "HEAD").Output()
 	if err != nil {
@@ -107,234 +89,47 @@ type Recording struct {
 	Tool     string // coderefinery version
 }
 
-// Recorded appends the schema 2 line of rec (§11.4): the suite's own
-// numbers as metrics (Own) and the repository's as totals, both from the
-// snapshot's view. A number its layer did not measure is left out.
+// Recorded appends the line of rec (§11.4, schema 4): the suite's own
+// numbers as metrics (stats.Own) and the repository's as totals (the union
+// over every suite, as `coderefinery stats --by repo` prints them), each
+// every metric internal/stats defines that its layer measured.
 func Recorded(ctx context.Context, s *store.Store, rec Recording) error {
-	runs, err := s.Runs(ctx, rec.Snapshot.ID)
+	sn, err := stats.Load(ctx, s, rec.Snapshot)
 	if err != nil {
 		return err
 	}
-	fs, err := s.Findings(ctx, rec.Snapshot.ID)
+	metrics, layers, err := stats.Own(ctx, s, sn, rec.Project, rec.Suite)
 	if err != nil {
 		return err
 	}
-	judged, err := s.JudgedLayers(ctx, rec.Snapshot.ID)
+	repo, err := sn.Tally(ctx, s, stats.Repo())
 	if err != nil {
 		return err
 	}
-	metrics, layers, err := Own(ctx, s, runs, fs, judged[findings.Assay], rec.Project, rec.Suite)
-	if err != nil {
-		return err
-	}
-	var all acc
-	for _, r := range runs {
-		if err := all.add(ctx, s, r, ""); err != nil {
-			return err
-		}
-	}
-	totals := all.numbers(false)
-	if v, ok := totals[MetricSeconds]; ok { // the table's and --metric's name for it
-		totals[store.TotalSuiteSeconds] = v
-		delete(totals, MetricSeconds)
-	}
-	delete(totals, MetricCoverage) // coverage of a repository is the union's: assay's, not a sum of suites
-	notJudged, err := s.NotJudged(ctx, rec.Snapshot.ID)
-	if err != nil {
-		return err
-	}
-	maps.Copy(totals, Counts(fs, judgedKinds(judged, notJudged)))
 	return s.AppendHistory(ctx, store.HistoryLine{Commit: rec.Snapshot.Commit, Tree: rec.Snapshot.Tree, Branch: branch(s.Root()),
 		Event: Record, Tool: rec.Tool, Project: rec.Project, Suite: rec.Suite, Kind: rec.Kind, Layers: layers,
-		Metrics: metrics, Totals: totals})
+		Metrics: metrics, Totals: repo.Numbers()})
 }
 
-// totalSections is the kinds a record line's totals count, by the layer
-// and section that judge them.
-var totalSections = map[findings.Kind]store.NotJudged{
-	findings.Crap: {Layer: findings.Assay, Section: "crap"}, findings.Dup: {Layer: findings.Assay, Section: "dry"},
-	findings.ZeroKill: {Layer: findings.Refine, Section: "kills"}, findings.Shadowed: {Layer: findings.Refine, Section: "kills"},
-}
-
-// judgedKinds is the kinds of totalSections whose section judged the
-// snapshot: crap_over and dup_pairs once assay judged it, zero_kill and
-// shadowed once refine judged its kills (with a mutants layer), each 0
-// when clean.
-func judgedKinds(judged map[findings.Layer]bool, notJudged []store.NotJudged) map[findings.Kind]bool {
-	out := map[findings.Kind]bool{}
-	for k, sec := range totalSections {
-		out[k] = judged[sec.Layer] && !slices.ContainsFunc(notJudged, func(nj store.NotJudged) bool {
-			return nj.Layer == sec.Layer && nj.Section == sec.Section
-		})
-	}
-	return out
-}
-
-// Own is the numbers of (project, suite) in a snapshot's runs and
-// findings: the per-call gates' metrics and a record line's
-// (design-monorepo §11.3, §11.4), and the layers its own runs hold.
-//   - coverage: line coverage % of the project's files by the suite's
-//     coverage run (executable lines as the tool reports them);
-//   - kill_rate: killed / (killed + survived) % of the suite's mutants run
-//     (every project's sites it ran), with the counts of each outcome;
-//   - crap_over, dup_pairs: CRAP and duplicate findings over their
-//     threshold in the project's files (absent unless assayed: assay
-//     judged the snapshot);
-//   - tests, failed, seconds: its results run.
-func Own(ctx context.Context, s *store.Store, runs []store.Run, fs []findings.Finding, assayed bool, project, suite string) (map[string]float64, []string, error) {
-	var mine acc
-	var layers []string
-	for _, r := range runs {
-		if !OwnRun(r, project, suite) {
-			continue
-		}
-		if !slices.Contains(layers, string(r.Key.Layer)) {
-			layers = append(layers, string(r.Key.Layer))
-		}
-		if err := mine.add(ctx, s, r, project); err != nil {
-			return nil, nil, err
-		}
-	}
-	sort.Strings(layers)
-	metrics := mine.numbers(true)
-	if assayed {
-		metrics[store.TotalCrapOver], metrics[store.TotalDupPairs] = 0, 0
-	}
-	for _, f := range fs {
-		if f.Over && (f.Kind == findings.Crap || f.Kind == findings.Dup) && InProject(f.File, project) {
-			metrics[TotalKey(f.Kind)]++
-		}
-	}
-	return metrics, layers, nil
-}
-
-// OwnRun reports whether r is a run of (project, suite).
-func OwnRun(r store.Run, project, suite string) bool {
-	return r.Key.Suite != 0 && r.Suite.Name == suite && r.Module.Dir == project
-}
-
-// InProject reports whether the repo-relative path lies in the project dir
-// ("." holds every path).
-func InProject(path, project string) bool {
-	return project == "." || project == "" || path == project || strings.HasPrefix(path, project+"/")
-}
-
-// acc sums the numbers of runs.
-type acc struct {
-	tests, failed, mutants, killed, survived, uncovered int
-	seconds                                             float64
-	exec, hit                                           int
-	ranTests, ranMutants, ranCov                        bool
-}
-
-// add adds run r; project ("" for every file) narrows the coverage to the
-// project's files.
-func (a *acc) add(ctx context.Context, s *store.Store, r store.Run, project string) error {
-	switch r.Key.Layer {
-	case store.Results:
-		a.ranTests = true
-		tests, err := s.Tests(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		for _, c := range tests {
-			if c.Parent {
-				continue
-			}
-			a.tests++
-			if c.Status == store.TestFail || c.Status == store.TestError {
-				a.failed++
-			}
-		}
-		a.seconds += r.Seconds
-	case store.Coverage:
-		a.ranCov = true
-		cov, err := s.Coverage(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		for _, c := range cov {
-			if project != "" && !InProject(c.Path, project) {
-				continue
-			}
-			a.exec += c.Exec.Count()
-			a.hit += c.Hit.Count()
-		}
-	case store.Mutants:
-		a.ranMutants = true
-		ms, err := s.Mutants(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		for _, m := range ms {
-			a.mutants++
-			switch m.Outcome {
-			case store.Killed:
-				a.killed++
-			case store.Survived:
-				a.survived++
-			case store.Uncovered:
-				a.uncovered++
-			}
-		}
-	}
-	return nil
-}
-
-// Metric names of a record line beyond store's indexed keys.
-const (
-	MetricCoverage = "coverage"
-	MetricSeconds  = "seconds"
-	MetricFailed   = "failed"
-)
-
-func round1(v float64) float64 { return math.Round(10*v) / 10 }
-
-// numbers is a's numbers; own is the kill rate of the mutants as the
-// per-call gate judges it (killed / (killed + survived)), else the
-// mutation score as the repository's totals have it (killed / every
-// mutant).
-func (a *acc) numbers(own bool) map[string]float64 {
-	out := map[string]float64{}
-	if a.ranTests {
-		out[store.TotalTests] = float64(a.tests)
-		out[MetricFailed] = float64(a.failed)
-		out[MetricSeconds] = math.Round(100*a.seconds) / 100
-	}
-	if a.ranCov && a.exec > 0 {
-		out[MetricCoverage] = round1(100 * float64(a.hit) / float64(a.exec))
-	}
-	if judged := a.killed + a.survived; a.ranMutants && a.mutants > 0 && (!own || judged > 0) {
-		if own {
-			out[store.TotalKillRate] = round1(100 * float64(a.killed) / float64(judged))
-		} else {
-			out[store.TotalMutationScore] = round1(100 * float64(a.killed) / float64(a.mutants))
-		}
-		out[store.TotalMutants] = float64(a.mutants)
-		out[store.TotalKilled] = float64(a.killed)
-		out[store.TotalSurvived] = float64(a.survived)
-		out[TotalUncovered] = float64(a.uncovered)
-	}
-	return out
-}
+// LegacySeconds is the name a suite's seconds had in the metrics of lines
+// before schema 4 (stats.Seconds, suite_s, since).
+const LegacySeconds = "seconds"
 
 // OfSuite is lines narrowed to the (project, suite) a record line is for:
 // project/suite, e.g. "apps/web/dom" (a project dir is a path, so the last
 // slash splits). Lines of schema 1 and other suites drop out. Each kept
 // line's metrics stand in for its totals, so Fold shows the suite's numbers.
 func OfSuite(lines []store.HistoryLine, spec string) []store.HistoryLine {
-	project, suite := ".", spec
-	if i := strings.LastIndex(spec, "/"); i >= 0 {
-		project, suite = spec[:i], spec[i+1:]
-	}
+	project, suite := stats.SplitSuite(spec)
 	var out []store.HistoryLine
 	for _, l := range lines {
 		if l.Suite != suite || (l.Project != project && !(project == "." && l.Project == "")) {
 			continue
 		}
 		l.Totals = maps.Clone(l.Metrics)
-		if v, ok := l.Totals[MetricSeconds]; ok {
-			l.Totals[store.TotalSuiteSeconds] = v
+		if v, ok := l.Totals[LegacySeconds]; ok {
+			delete(l.Totals, LegacySeconds)
+			l.Totals[stats.Seconds] = v
 		}
 		out = append(out, l)
 	}

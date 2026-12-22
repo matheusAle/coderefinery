@@ -12,6 +12,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/change"
 	"github.com/matheusAle/coderefinery/internal/config"
 	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 )
 
@@ -164,26 +165,26 @@ func unionWorld(t *testing.T) (s *store.Store, base, head []store.Run) {
 
 // sitesOf is each union site as "path:line mutation killed|survived|not
 // run by [killers]", sorted.
-func sitesOf(side unionSide) []string {
+func sitesOf(side stats.Union) []string {
 	var out []string
-	for _, s := range side.sites {
+	for _, s := range side.Sites {
 		verdict := "not run"
 		switch {
-		case s.killed:
+		case s.Killed:
 			verdict = "killed"
-		case s.ran:
+		case s.Ran:
 			verdict = "survived"
 		}
-		killers := slices.Clone(s.killers)
+		killers := slices.Clone(s.Killers)
 		slices.Sort(killers)
-		out = append(out, fmt.Sprintf("%s:%d %s %s by %v", s.path, s.line, s.mutation, verdict, killers))
+		out = append(out, fmt.Sprintf("%s:%d %s %s by %v", s.Path, s.Line, s.Mutation, verdict, killers))
 	}
 	slices.Sort(out)
 	return out
 }
 
-func scoreTotal(base, head unionSide) string {
-	for _, tot := range totals(Input{Base: Side{Scores: scoresOf(base.sites)}, Head: Side{Scores: scoresOf(head.sites)}}) {
+func scoreTotal(base, head stats.Union) string {
+	for _, tot := range totals(Input{Base: Side{Scores: scoresOf(base.Sites)}, Head: Side{Scores: scoresOf(head.Sites)}}) {
 		if tot.Name == store.TotalMutationScore {
 			return fmt.Sprintf("%.1f → %.1f", *tot.Before, *tot.After)
 		}
@@ -201,9 +202,9 @@ func scoreTotal(base, head unionSide) string {
 func TestTheUnionReadsACarriedRunOnTheChangedTree(t *testing.T) {
 	ctx := context.Background()
 	s, baseRuns, headRuns := unionWorld(t)
-	base, err := readUnion(ctx, s, baseRuns, nil)
+	base, err := stats.ReadUnion(ctx, s, baseRuns, nil)
 	must(t, err)
-	head, err := readUnion(ctx, s, headRuns, nil)
+	head, err := stats.ReadUnion(ctx, s, headRuns, nil)
 	must(t, err)
 
 	wantBase := []string{
@@ -230,22 +231,23 @@ func TestTheUnionReadsACarriedRunOnTheChangedTree(t *testing.T) {
 	ref := func(form string) string { return findings.Ref(indexJS, "index", form) }
 	wantScores := map[string]Score{ref("defn/round2"): {Killed: 1, Total: 1}, ref("defn/toCents"): {Killed: 1, Total: 1},
 		ref("defn/percentOf"): {Total: 2}}
-	if got := scoresOf(head.sites); !reflect.DeepEqual(got, wantScores) {
+	if got := scoresOf(head.Sites); !reflect.DeepEqual(got, wantScores) {
 		t.Fatalf("per-function scores\n got %v\nwant %v", got, wantScores)
 	}
 	// dom's version-1 coverage of index.js is not the changed file's: the
 	// union's lines are version 2's (line 20 is no executable line there)
-	if got := fmt.Sprint(head.cov[indexJS].exec.Ints(), head.cov[indexJS].hit.Ints()); got != "[12 16 17 21] [12 16 17]" {
+	if got := fmt.Sprint(head.Cov[indexJS].Exec.Ints(), head.Cov[indexJS].Hit.Ints()); got != "[12 16 17 21] [12 16 17]" {
 		t.Fatalf("index.js lines (exec, hit): %s", got)
 	}
 
 	// smoke: the scope numbers of both sides
-	b, h := base.numbers(nil, false, ""), head.numbers(nil, false, "")
+	b := stats.TallyUnion(&stats.Snap{}, &base, func(string) bool { return true }).Numbers()
+	h := stats.TallyUnion(&stats.Snap{}, &head, func(string) bool { return true }).Numbers()
 	if got := fmt.Sprintf("%v %v · %v %v", b["coverage"], b[store.TotalKillRate], h["coverage"], h[store.TotalKillRate]); got != "66.7 100 · 75 100" {
 		t.Fatalf("coverage and score, base · head: %s", got)
 	}
-	if !strings.HasPrefix(sitesOf(head)[0], indexJS) || len(head.sites) != len(base.sites) {
-		t.Fatalf("site counts: base %d, head %d", len(base.sites), len(head.sites))
+	if !strings.HasPrefix(sitesOf(head)[0], indexJS) || len(head.Sites) != len(base.Sites) {
+		t.Fatalf("site counts: base %d, head %d", len(base.Sites), len(head.Sites))
 	}
 }
 
@@ -289,7 +291,7 @@ func TestTheUnionLeavesOutACarriedRunsRowsOfDeletedFilesAndFollowsRenames(t *tes
 
 	deleted := noChanges()
 	deleted.Deleted[indexJS] = true
-	head, err := readUnion(ctx, s, headRuns, deleted)
+	head, err := stats.ReadUnion(ctx, s, headRuns, deleted)
 	must(t, err)
 	wantKept := []string{
 		indexJS + ":12 * → / killed by [apps/web unit packages/core unit]",
@@ -298,11 +300,11 @@ func TestTheUnionLeavesOutACarriedRunsRowsOfDeletedFilesAndFollowsRenames(t *tes
 		indexJS + ":21 === → !== not run by []",
 	}
 	eq(t, "without the carried run's rows of the deleted file", sitesOf(head), wantKept)
-	eq(t, "web dom hits no line of the union", head.cov[indexJS].by["apps/web dom"].Ints(), []int(nil))
+	eq(t, "web dom hits no line of the union", head.Cov[indexJS].By["apps/web dom"].Ints(), []int(nil))
 
 	renamed := noChanges()
 	renamed.Renames[indexJS] = "packages/core/src/main.js"
-	head, err = readUnion(ctx, s, headRuns, renamed)
+	head, err = stats.ReadUnion(ctx, s, headRuns, renamed)
 	must(t, err)
 	const mainJS = "packages/core/src/main.js"
 	eq(t, "the carried run's sites sit on the renamed path", sitesOf(head), []string{
@@ -316,7 +318,7 @@ func TestTheUnionLeavesOutACarriedRunsRowsOfDeletedFilesAndFollowsRenames(t *tes
 		mainJS + ":20 === → !== not run by []",
 	})
 	// smoke: no change set is the old reading, the rows stay where they were
-	same, err := readUnion(ctx, s, headRuns, nil)
+	same, err := stats.ReadUnion(ctx, s, headRuns, nil)
 	must(t, err)
 	eq(t, "dom counted on index.js", sitesOf(same)[0], indexJS+":12 * → / killed by [apps/web dom apps/web unit packages/core unit]")
 }
@@ -357,7 +359,7 @@ func eq(t *testing.T, what string, got, want any) {
 func TestTheKillRateRuleIsAGateRowOfItsOwnName(t *testing.T) {
 	ctx := context.Background()
 	s, _, headRuns := unionWorld(t)
-	head, err := readUnion(ctx, s, headRuns, noChanges())
+	head, err := stats.ReadUnion(ctx, s, headRuns, noChanges())
 	must(t, err)
 	u := &union{j: &judgement{changes: noChanges()}, head: head}
 	min := 80.0
@@ -369,7 +371,7 @@ func TestTheKillRateRuleIsAGateRowOfItsOwnName(t *testing.T) {
 	eq(t, "rows", rows, []string{"kill-rate min 100.0 % min 80 % pass"})
 	// smoke: the same sites' mutation score counts the 2 uncovered ones as not killed
 	var score string
-	for _, tot := range totals(Input{Head: Side{Scores: scoresOf(head.sites)}}) {
+	for _, tot := range totals(Input{Head: Side{Scores: scoresOf(head.Sites)}}) {
 		score = fmt.Sprintf("%s %.1f", tot.Name, *tot.After)
 	}
 	eq(t, "mutation score", score, "mutation_score 50.0")
