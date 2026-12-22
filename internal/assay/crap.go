@@ -214,6 +214,8 @@ func (w *work) crap(ctx context.Context, res *Result) (sectionOut, error) {
 			if names[same]++; names[same] > 1 { // a second function of one name (Go init, Java overloads) in source order
 				name += "#" + strconv.Itoa(names[same])
 			}
+			out.crap = append(out.crap, store.CrapRow{Path: rel[i], NS: r.fn.Namespace, Name: name, StartLine: r.fn.StartLine,
+				EndLine: r.fn.EndLine, CC: e.Complexity, Coverage: e.Coverage, Crap: e.Crap, Kind: r.kind})
 			if value < threshold {
 				continue
 			}
