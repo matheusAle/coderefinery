@@ -291,7 +291,9 @@ go test -json -count=1 -covermode=count -coverprofile=<out>/coverage/coverage.ou
   binary back through the hidden command `coderefinery __go-exec <tests dir> <module dir> <binary>
   <flags>` (`footprint.GoExec`; not in the usage). It lists the binary's tests
   (`-test.list`; `Test`, `Example`, `Fuzz` names, not benchmarks) and runs each alone with
-  `-test.run '^T$'`, its own `-test.coverprofile` and its own covdata dir (deleted after the run).
+  `-test.run '^T$'`, its own `-test.coverprofile` and its own covdata dir (deleted after the run);
+  the process's peak resident size (`getrusage` `ru_maxrss`) follows the test's name in its
+  package's `.prof` file (`peak <bytes>`) and is stored on the footprints run's test row.
   The top-level runs' output is the normal `go test -json` stream (results.json keeps its ids);
   a test with subtests is run again per leaf subtest (`^T$/^sub$`, each level quoted), silently,
   so each leaf case has its own footprint, parent setup included. Parents get none: they are not
@@ -481,7 +483,7 @@ CARGO_TARGET_DIR=<target>/coderefinery-footprints RUSTC_BOOTSTRAP=1 \
 CARGO_TARGET_<HOST>_RUNNER=<out>/footprints/runner.sh \
   cargo nextest run --no-fail-fast --config-file <out>/coverage/nextest.toml --profile coderefinery
 # runner.sh: LLVM_PROFILE_FILE=<out>/coverage/prof/$NEXTEST_BINARY_ID/$NEXTEST_TEST_NAME-%p.profraw,
-#            the binary ($1) in <test>.bin; exec [the project's runner] "$@"
+#            the binary ($1) in <test>.bin; exec '<coderefinery>' __peak <test>.peak [the project's runner] "$@"
 llvm-profdata merge -sparse (every profile) + llvm-cov export -format=text|lcov (every binary)
                                                        # coverage/llvm-cov.json and lcov.info
 llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU workers, decoded from the pipe
@@ -490,7 +492,11 @@ llvm-profdata merge -sparse + llvm-cov export <its binary>   # per test, NumCPU 
 
 - **One process per test** (research §3): nextest runs every test alone; a cargo target runner
   (stable, no nextest experiment, no Cargo.toml edit) gives each process its own profile. The
-  list phase (no `NEXTEST_TEST_NAME`) writes to `/dev/null`. The run replaces `cargo llvm-cov
+  list phase (no `NEXTEST_TEST_NAME`) writes to `/dev/null`. Each test runs through the hidden
+  `coderefinery __peak <file> <command>` (`footprint.Peak`): it waits for the test, writes its
+  peak resident size (`getrusage` `ru_maxrss`) to `<test>.peak` and exits as the test did (128+N
+  for a signal N), so the footprints run's test row stores the peak (`test.peak`, schema 10; the
+  mutants engine sizes per-test memory limits from it, design-cli §2.2). The run replaces `cargo llvm-cov
   nextest`; the coverage report is the merge of every test's profile, exported over every test
   binary (`-ignore-filename-regex` for `rustc/`, registry/git, `.rustup`, `tests|examples|benches`).
 - **Build dir**: `--branch` instrumentation reaches rustc through `RUSTC_WRAPPER`'s environment,

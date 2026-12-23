@@ -35,7 +35,7 @@ coderefinery measure [--project DIR] --suite NAME [--kind unit|integration|e2e]
                      [--per-test] [--mutants[=changed|all]] [--renders] [--repeat N] [--fresh] [--plan]
                      [--no-coverage] [--include-uncovered] [--lines N,...] [--mutants-scope project|covered]
                      [--max-workers N] [--timeout-factor X] [--min-timeout S] [--memory-factor X] [--min-memory-mb N]
-                     [--keep-raw] [path|filter ...]
+                     [--limits per-test|suite] [--keep-raw] [path|filter ...]
                      -- <command> [args...]
 coderefinery assay   [--only crap,dry,jsx,react] [--changed | --base REF] [--top N] [--report-only] [path|filter ...]
 coderefinery refine  [--only gaps,kills,footprints,dups,levels] [--group] [--changed | --base REF] [--report-only] [path|filter ...]
@@ -107,6 +107,7 @@ picks no command (design-monorepo §4–§6, §10, §11).
 | `--max-workers N` | cores | parallel mutant workers per file; fewer when their memory limits do not fit 0.6 × RAM (noted) |
 | `--timeout-factor X` / `--min-timeout S` | 10 / 2 | mutant timeout = max(S, X × baseline) |
 | `--memory-factor X` / `--min-memory-mb N` | `mutants.memory-factor` / `mutants.min-memory-mb` (4 / 1024) | a mutant run's process tree may hold max(N MB, X × the canary's peak), capped by 0.6 × RAM / workers, or the mutant is a `<memory>` kill |
+| `--limits per-test\|suite` | `mutants.limits` (per-test) | per-test: a mutant run narrowed to its covering tests gets limits sized from those tests (below); suite: every run gets the whole suite's, as before per-test limits |
 | `--keep-raw` | off | keep raw tool reports under `.coderefinery/work/raw/` |
 | `--test-command`, `--changed`, `--base-bundle` | – | **removed** (unknown flags, exit 1): `-- <command>` replaces `--test-command`, `--base HEAD --affected` replaces `--changed`, `--store` replaces the bundle |
 
@@ -145,6 +146,32 @@ run (exit 2), with no mutant run. Before each run starts and on every tick the s
 the largest run is killed and run again alone (never the last run alive), where only its own limit can make it a
 `<memory>` kill (noted). Not confirmed otherwise: memory does not depend on load as time does. Resident memory
 leaves out what the compressor or swap took; the system guard is the backstop.
+**Per-test limits** (`mutants.limits`, `--limits`, default `per-test`; 2026-12-23): a run narrowed to a mutant's
+covering tests is often one to three tests of a few milliseconds, yet the limits above are the whole suite's, so a
+runaway mutant (an endless loop, an unbounded allocation) ran for up to 10 × the full suite's time, or grew to 4 × its
+memory, before it was killed. A narrowed run's timeout is max(`--min-timeout`, `--timeout-factor` × the sum of its
+tests' stored durations (the results run's JUnit `time` / `go test -json` elapsed) + 3 × the overhead), the overhead
+being what the canary took beyond its tests (its wall time minus the sum of its tests' durations, parents left out, at
+least 0: the runner starting, collecting, building), or `mutants.timeout-overhead-s` as given. Its memory limit is
+max(`mutants.min-memory-mb`, `mutants.memory-factor` × the largest stored peak of its tests + the runner's baseline),
+the baseline being the canary's peak minus the largest test's (at least 0), or `mutants.memory-overhead-mb`. Neither
+is ever above the suite's (the 0.6 × RAM / workers cap and the system guard stay). Peaks are stored where each test
+runs in a process of its own: the per-test footprint pass of `go test -exec` (`__go-exec`) and of cargo nextest (the
+runner runs each test through `coderefinery __peak`), as `getrusage`'s peak resident size of the test's process, on
+the footprints run's test rows (`test.peak`, schema 10); pytest, Jest, Vitest, Maven and kaocha run their tests in
+one process and store none. A selected test with no stored duration (peak) gives that run the suite's timeout (memory
+limit). Whole-suite runs (no footprints, an opaque command, a survivor's confirmation, the killers' runs of
+`confirm-kills`) keep the suite's limits. A kill at a per-test limit is confirmed: a `<memory>` kill runs again with the
+suite's limits and counts only if it outgrows them too; a `<timeout>` kill runs again with the suite's (raised) timeout
+unless its limit held 2 × what its run takes, both by the narrowed runs of the test command that ended (their time
+over their prediction: the load and the rebuilds they saw) and by its tests run once more on unmutated code with that
+timeout (their own time now, which a stored duration may under-report). A runaway thus costs its per-test timeout and
+one short unmutated run; a run the limit cut short for want of time is judged with the suite's limits. The run's note
+counts them: `limits: per-test for 381 narrowed run(s) (median 1.8s, 1200 MB), suite for 26 (no durations); memory:
+suite for 107 (no per-test peaks); kills at a per-test limit: …`. On go-footprints, python-footprints,
+rust-footprints and monorepo-js both settings store the same verdicts (`TestPerTestLimitsJudgeLikeTheSuites*`); on
+python-footprints with a 2 s test beside the mutated code and one endless-loop mutant, `--mutants=all --max-workers
+2` took 26.7 s under `suite` and 8.0 s under `per-test`.
 A suite whose per-test collector cannot be set up (a missing llvm-tools, Vitest without
 `ast-v8-to-istanbul`) is measured with the plain run instead, with one note; its footprints run is stored as
 an error carrying that reason (`Plan.Missing`), refine prints the reason where it cannot judge, and the call
@@ -323,6 +350,7 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `react.<metric>` | design-react §5 (props 7 … nested 0; elements, inline-* off) | `refine.own-coverage` / `own-score` / `same-path` | 0.8 / 0.8 / 0.9 |
 | `mutants.confirm-survivors` / `mutants.confirm-kills` | true / true | `mutants.react` | true |
 | `mutants.canary-repeats` | 1 (0–10: unmutated runs beside the canary; with confirm-kills) | `mutants.memory-factor` / `mutants.min-memory-mb` | 4 (≥ 1) / 1024 (≥ 1): a mutant run's process tree may hold max(min-memory-mb, factor × the canary's peak) MB, capped by 0.6 × RAM / workers, else `<memory>` (§2.2) |
+| `mutants.limits` | `"per-test"` (or `"suite"`: every run the whole suite's limits, the behaviour before per-test limits; `--limits` beats it; §2.2) | `mutants.timeout-overhead-s` / `mutants.memory-overhead-mb` | null / null (measured; ≥ 0 when set): the seconds a narrowed run's timeout adds to factor × its tests' durations (else 3 × the canary's time beyond its tests), the MB its memory limit adds to factor × its tests' largest peak (else the canary's peak beyond the largest test's) |
 | `react.split` | true (callbacks own CRAP rows) | | |
 | `measure.inputs` | root lock/build files (§3.3) | `impact.ignore` | `["**/*.md","docs/**"]` |
 | `impact.full-run-on` | build files, lockfiles, test config, fixtures dirs | `paths.include` / `exclude` | `[]` / crapper's skip list |
@@ -427,7 +455,7 @@ everything coderefinery owns; the only cost, a root file being easier to spot, d
   repo file the stored run's results or coverage name (coverage is repo-wide), `measure.inputs` and the
   runner's toolchain line; the manifest-named local path dependencies above are no longer needed.
 
-### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version, 8 since `stats`)
+### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version, 10 since per-test limits)
 
 Frozen on Day 0 in `internal/store/migrations/001_schema.sql` (summary and Go API: `internal/store/README.md`).
 Columns as built; `NOT NULL` defaults and CHECKs omitted here:
@@ -448,7 +476,7 @@ unit(id INTEGER PRIMARY KEY, fv_id INT, ord INT, uid TEXT, kind TEXT, line INT, 
      arm INT, arms INT, type TEXT, UNIQUE(fv_id, ord), UNIQUE(fv_id, uid))   -- ord append-only per file version
 unit_span USING rtree_i32(id, fv_lo, fv_hi, line_lo, line_hi)        -- line range -> units (trigger-maintained)
 test(id INTEGER PRIMARY KEY, run_id INT, key TEXT /*testresult id*/, locator TEXT, file TEXT, suite TEXT /*json*/, name TEXT, base TEXT,
-     parent INT, status TEXT, duration REAL, flaky INT, failure TEXT, UNIQUE(run_id, key))
+     parent INT, status TEXT, duration REAL, flaky INT, failure TEXT, peak INT /*schema 10: resident bytes, 0 = not measured*/, UNIQUE(run_id, key))
 cov(run_id INT, fv_id INT, granularity TEXT, exec BLOB, hit BLOB, units BLOB, taken BLOB, parsed INT /*schema 9: exec is our parser's*/, PRIMARY KEY(run_id, fv_id)) WITHOUT ROWID
 cov_method(run_id INT, fv_id INT, name TEXT, line INT, covered INT, missed INT)            -- JaCoCo instr.; Cloverage forms alike
 footprint(test_id INT, fv_id INT, lines BLOB, units BLOB, setup_lines BLOB, setup_units BLOB /*schema 2*/, PRIMARY KEY(test_id, fv_id)) WITHOUT ROWID

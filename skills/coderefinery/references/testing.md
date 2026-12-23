@@ -239,6 +239,25 @@ reads them as one repository:
   `--min-memory-mb` when a suite whose mutants legitimately use more memory
   than its canary gets `<memory>` kills; close other programs, or lower
   `--max-workers`, when runs keep waiting.
+- Limits: a run narrowed to a mutant's covering tests gets limits sized from
+  those tests (`mutants.limits`, default `per-test`): a timeout of
+  `max(--min-timeout, --timeout-factor × their stored durations + 3 × the
+  canary's time beyond its tests)` and, where the runner gave each test its own
+  process (the Go and cargo nextest footprints store each test's peak), a
+  memory limit of `max(--min-memory-mb, --memory-factor × their largest peak +
+  the canary's peak beyond it)`; never above the suite's limits above. A test
+  with no stored duration or peak keeps the suite's (`suite for <n> (no
+  durations)`, `memory: suite for <n> (no per-test peaks)` in the run's note).
+  A mutant that loops forever is killed at its per-test timeout, seconds,
+  instead of 10 × the whole suite's time. A kill at a per-test limit is
+  confirmed before it counts: a `<memory>` kill runs again with the suite's
+  limits; a `<timeout>` kill too, unless the same tests on unmutated code, and
+  the call's other narrowed runs, take at most half its limit. So the verdicts
+  are the suite's. `--limits suite` (or `mutants.limits: "suite"`) gives
+  every run the suite's limits, as before per-test limits; use it to compare.
+  `mutants.timeout-overhead-s` and `mutants.memory-overhead-mb` replace the
+  measured overheads (seconds, MB) when the canary misjudges them, for example
+  a runner that builds more for a mutant than for the canary.
 - Exit 2: the suite's tests fail before mutation, its canary could not run, its
   canary alone outgrew 0.6 × RAM, or a tool is missing. Fix the tests first.
 

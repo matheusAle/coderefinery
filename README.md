@@ -293,7 +293,18 @@ mutant whose process tree outgrows max(`mutants.min-memory-mb` 1024,
 is killed as `<memory>` (`--memory-factor`, `--min-memory-mb`); the workers
 are cut to what 0.6 × RAM holds, and when the system's available memory falls
 under 10% of RAM new runs wait and the largest is killed and run again alone.
-A canary over 0.6 × RAM stops the call (exit 2).
+A canary over 0.6 × RAM stops the call (exit 2). A run narrowed to a mutant's
+covering tests gets limits sized from those tests (`mutants.limits`
+`per-test`, the default): a timeout of max(`--min-timeout`, factor × their
+stored durations + 3 × the canary's time beyond its tests), and, where each
+test ran in a process of its own (the Go and cargo nextest footprints store
+its peak), a memory limit of max(`min-memory-mb`, factor × their largest peak
++ the canary's peak beyond it), never above the suite's; so a mutant that
+loops forever is killed in seconds, not at 10 × the whole suite's time. A
+kill at a per-test limit is confirmed before it counts, and the verdicts are
+the suite's. `--limits suite` (or `mutants.limits: "suite"`) gives every run
+the whole suite's limits, as before; `mutants.timeout-overhead-s` and
+`mutants.memory-overhead-mb` replace the measured overheads.
 
 For Go and Rust, `mutants.engine: "schemata"` (opt-in; also
 `projects.<dir>.mutants.engine`) replaces the copies: one build holds every
@@ -916,7 +927,7 @@ tree-sitter grammars ([docs/PARSERS.md](docs/PARSERS.md)):
 skills/coderefinery/ the skill: SKILL.md, LICENSE (upstream MIT), references/ (per-language,
                     testing, react, install details), scripts/coderefinery (launcher)
 go.mod, Makefile    Go module github.com/matheusAle/coderefinery
-cmd/coderefinery    the binary: dispatch, the hidden __go-exec route, end-to-end tests
+cmd/coderefinery    the binary: dispatch, the hidden __go-exec and __peak routes, end-to-end tests
 internal/cli        the command surface: global flags, flag parser, exit codes, commands
 internal/runner     runner recognition, the env contract, the command hash
 internal/measure    measure: the call, runner families (wrap_*.go), input hashing, reuse, --affected

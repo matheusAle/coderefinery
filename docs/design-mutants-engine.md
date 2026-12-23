@@ -36,7 +36,7 @@ Related: design-cli §3.5 (carry), §3.7 (workers), design-monorepo §9 (mutatio
   each other's workers at start. (Until 2026-11-16 a `kill -9` also left every running test process behind;
   both engines now record them and the next run kills them, §9.)
 
-What must not change (§11): the canary (bug 5), timeouts and `confirmTimeouts`, `confirmKills` and
+What must not change (§11): the canary (bug 5), timeouts and `confirmLimits`, `confirmKills` and
 `uncredit` (flaky killers), confirm-survivors, the process-tree kill and `Reap`, per-test narrowing by
 footprints, own-project-first, carry, and the stored identities and verdicts.
 
@@ -78,7 +78,7 @@ engine. Verdicts, killers and identities are computed by the same code from the 
 ```
 measure.go (unchanged decisions)          pool interface (workdir.go)
   runCanary / runSites / decide   ──once──▶  workerPool: mirror, rewrite, run in mirror      (mirrors)
-  confirmTimeouts / confirmKills  ──mutated▶ goSchemata: switch id or fallback overlay,
+  confirmLimits / confirmKills    ──mutated▶ goSchemata: switch id or fallback overlay,
   uncredit / covering / carry                run binaries or go test from the real tree     (schemata)
                                              rustSchemata: switch id or fallback slot,
                                              the call's cargo command from the real tree     (schemata)
@@ -434,7 +434,7 @@ copy's). A call that runs a build made elsewhere (`--archive-file`, `--binaries-
   textual build (`unconditional_panic` through the local) but panics at run time under the switch (a kill by
   tests where mirrors store `<build>`; literals next to their operator are covered, §6.2). Not seen on the
   fixtures or the ripgrep sample.
-- **Timeouts**: binaries are faster than `go test`, so the canary-derived timeout is tighter; `confirmTimeouts`
+- **Timeouts**: binaries are faster than `go test`, so the canary-derived timeout is tighter; `confirmLimits`
   still re-runs every `<timeout>` kill with the raised timeout.
 - **Overhead in the off state**: every switched expression is a call; Go inlines the small generic helpers,
   but a hot loop may slow down (not measured separately in the spike; the canary runs the instrumented
