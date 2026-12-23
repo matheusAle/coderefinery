@@ -179,7 +179,7 @@ func TestPythonLineFootprintsWhenArcsAreUnreadable(t *testing.T) {
 		}
 	}
 	// the mutants run and refine work on line footprints (old mutate --attribute, tests)
-	if m := measureRun(t, r.root, "--per-test", "--mutants", "--min-timeout", "300"); m.code != 0 || mutantsNote(m) != "6 killed, 1 survived, 0 uncovered (7 run, 0 carried)" {
+	if m := measureRun(t, r.root, "--per-test", "--mutants", "--min-timeout", "300"); m.code != 0 || mutantsNote(m) != mutantsSummary {
 		t.Fatalf("measure --mutants exit %d, note %q:\n%s", m.code, mutantsNote(m), m.stderr)
 	}
 	ref := refineRun(t, r.root)

@@ -160,3 +160,35 @@ func TestMeasureCallValidation(t *testing.T) {
 		}
 	}
 }
+
+// --limits beats mutants.limits (per-test by default); anything but
+// per-test or suite is a usage error.
+func TestLimitsFlagBeatsTheConfig(t *testing.T) {
+	options := func(cfg config.Config, args string) (measure.Options, error) {
+		p, err := parse(strings.Fields("measure --suite test " + args + " -- go test ./..."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return measureOptions(&Context{Globals: Globals{Root: "/repo"}, Config: cfg, Flags: p.flags, Lists: p.lists, Command: p.argv})
+	}
+	suite := config.Default()
+	suite.Mutants.Limits = config.LimitsSuite
+	for _, c := range []struct {
+		cfg  config.Config
+		args string
+		want string
+	}{
+		{config.Default(), "", "per-test"},
+		{suite, "", "suite"},
+		{config.Default(), "--limits suite", "suite"},
+		{suite, "--limits per-test", "per-test"},
+	} {
+		opts, err := options(c.cfg, c.args)
+		if err != nil || opts.Limits != c.want {
+			t.Errorf("config %q, %q: limits %q (%v), want %q", c.cfg.Mutants.Limits, c.args, opts.Limits, err, c.want)
+		}
+	}
+	if _, err := options(config.Default(), "--limits tight"); err == nil || err.Error() != `--limits needs per-test or suite, got "tight"` {
+		t.Errorf("a bad --limits: %v", err)
+	}
+}

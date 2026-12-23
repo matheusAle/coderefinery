@@ -51,6 +51,10 @@ type Options struct {
 	// --min-memory-mb; 0 = the mutate engine's defaults).
 	MemoryFactor float64
 	MinMemoryMB  int
+	// Limits is how a narrowed mutant run is bounded (config
+	// mutants.limits, --limits): config.LimitsPerTest or config.LimitsSuite;
+	// "" = per-test.
+	Limits string
 	// MutantsScope is --mutants-scope (config.ScopeProject or
 	// config.ScopeCovered); "" = the project's mutants.scope.
 	MutantsScope   string
@@ -144,10 +148,16 @@ type MutantsRequest struct {
 	TimeoutFactor, MinTimeout     float64
 	MemoryFactor                  float64
 	MinMemoryMB                   int
-	WorkMaxMB                     int
-	Command                       *MutateCommand
-	Stderr                        io.Writer
-	Verbose                       bool // --verbose: print each command and mutant
+	// Limits, TimeoutOverhead and MemoryOverheadMB are mutants.limits
+	// (--limits), mutants.timeout-overhead-s and mutants.memory-overhead-mb
+	// (nil = measured): mutate.Request's.
+	Limits           string
+	TimeoutOverhead  *float64
+	MemoryOverheadMB *int
+	WorkMaxMB        int
+	Command          *MutateCommand
+	Stderr           io.Writer
+	Verbose          bool // --verbose: print each command and mutant
 	// Impact mode (--base, --mutants=changed): only functions Changed
 	// (head lines lo..hi of a file changed since the base) are mutated;
 	// every other site carries its outcome from the baseline's mutants run
@@ -820,7 +830,8 @@ func mutants(ctx context.Context, s *store.Store, tree *Tree, opts Options, rep 
 			InputHash: j.hash, ModuleDir: j.env.Module.Dir, Mode: opts.Mutants, Lines: opts.Lines, IncludeUncovered: opts.IncludeUncovered,
 			NoReact: !opts.Config.Mutants.React, NoConfirmSurvivors: !opts.Config.Mutants.ConfirmSurvivors,
 			NoConfirmKills: !opts.Config.Mutants.ConfirmKills, CanaryRepeats: opts.Config.Mutants.CanaryRepeats, MaxWorkers: opts.MaxWorkers, TimeoutFactor: opts.TimeoutFactor, MinTimeout: opts.MinTimeout,
-			MemoryFactor: opts.MemoryFactor, MinMemoryMB: opts.MinMemoryMB, WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
+			MemoryFactor: opts.MemoryFactor, MinMemoryMB: opts.MinMemoryMB, Limits: opts.Limits, TimeoutOverhead: opts.Config.Mutants.TimeoutOverheadS,
+			MemoryOverheadMB: opts.Config.Mutants.MemoryOverheadMB, WorkMaxMB: opts.Config.Work.MaxMB, Command: j.plan.Mutate, Stderr: stderr, Verbose: opts.Verbose}
 		req.SuiteName, req.CommandSHA = j.call.call.Suite, j.call.sha
 		req.Engine = opts.Config.MutantsEngine(j.call.call.Project)
 		if opts.mutantsScope(j.call.call.Project) == config.ScopeProject {

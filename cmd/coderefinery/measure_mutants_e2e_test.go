@@ -18,6 +18,11 @@ import (
 	"github.com/matheusAle/coderefinery/internal/testutil"
 )
 
+// mutantsSummary is python-footprints' mutants note at --min-timeout 300:
+// the counts, then the narrowed runs' limits (pytest stores no peaks).
+const mutantsSummary = "6 killed, 1 survived, 0 uncovered (7 run, 0 carried); limits: per-test for 7 narrowed run(s) (median 5m0s); " +
+	"memory: suite for 7 (no per-test peaks)"
+
 func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs pytest and mutants")
@@ -36,7 +41,7 @@ func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 	s := openStore(t, root)
 	ctx := context.Background()
 	run := runOf(t, s, first.doc.Snapshot.ID, ".", store.Mutants)
-	if note := mutantsNote(first); run.Status != store.RunOK || note != "6 killed, 1 survived, 0 uncovered (7 run, 0 carried)" {
+	if note := mutantsNote(first); run.Status != store.RunOK || note != mutantsSummary {
 		t.Fatalf("mutants run %+v, layer note %q", run, note)
 	}
 	ms, err := s.Mutants(ctx, run.ID)
@@ -88,7 +93,7 @@ func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 		t.Fatalf("mutants run %d, want the stored %d", r.ID, run.ID)
 	}
 	if got := again.layers("."); !reflect.DeepEqual(got, []string{"results:ok", "coverage:ok", "footprints:ok", "mutants:ok"}) ||
-		mutantsNote(again) != "6 killed, 1 survived, 0 uncovered (7 run, 0 carried)" || strings.Contains(again.stderr, "test session starts") {
+		mutantsNote(again) != mutantsSummary || strings.Contains(again.stderr, "test session starts") {
 		t.Logf("layers %v note %q", got, mutantsNote(again))
 		t.Fatalf("a carried measure runs no test:\n%s", again.stderr)
 	}
@@ -99,7 +104,7 @@ func TestMeasureMutantsWritesMutantsAndKillsThenCarriesThem(t *testing.T) {
 		t.Fatalf("exit %d\n%s", all.code, all.stderr)
 	}
 	rerun := runOf(t, s, all.doc.Snapshot.ID, ".", store.Mutants)
-	if note := mutantsNote(all); note != "6 killed, 1 survived, 0 uncovered (7 run, 0 carried)" {
+	if note := mutantsNote(all); note != mutantsSummary {
 		t.Fatalf("--mutants=all run %+v, layer note %q", rerun, note)
 	}
 }

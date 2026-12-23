@@ -21,7 +21,7 @@ func init() {
 		{Name: "repeat", Kind: Value}, {Name: "base", Kind: Value},
 		{Name: "fresh", Kind: Bool}, {Name: "plan", Kind: Bool}, {Name: "no-coverage", Kind: Bool},
 		{Name: "max-workers", Kind: Value}, {Name: "timeout-factor", Kind: Value}, {Name: "min-timeout", Kind: Value},
-		{Name: "memory-factor", Kind: Value}, {Name: "min-memory-mb", Kind: Value}, {Name: "mutants-scope", Kind: Value},
+		{Name: "memory-factor", Kind: Value}, {Name: "min-memory-mb", Kind: Value}, {Name: "limits", Kind: Value}, {Name: "mutants-scope", Kind: Value},
 		{Name: "keep-raw", Kind: Bool},
 		{Name: "project", Kind: Value}, {Name: "suite", Kind: Value}, {Name: "kind", Kind: Value}, {Name: "affected", Kind: Bool},
 		{Name: "gate", Kind: OptionalList}, {Name: "record", Kind: Bool}}})
@@ -106,6 +106,15 @@ Flags:
                          the baseline's peak), capped by 0.6 × RAM / workers, or the
                          mutant is a <memory> kill (default: mutants.memory-factor, 4)
   --min-memory-mb N      (default: mutants.min-memory-mb, 1024)
+  --limits per-test|suite
+                         per-test: a mutant run narrowed to its covering tests gets a
+                         timeout of max(min-timeout, X × their durations + 3 × the
+                         canary's time beyond its tests) and a memory limit of
+                         max(min-memory-mb, X × their largest peak + the canary's
+                         peak beyond it), never above the suite's; a test with no
+                         stored duration or peak keeps the suite's. suite: every
+                         run gets the whole suite's, as before per-test limits
+                         (default: mutants.limits, per-test)
   --keep-raw             keep the raw tool reports under .coderefinery/work/raw/
 `
 
@@ -197,7 +206,7 @@ func measureOptions(c *Context) (measure.Options, error) {
 		Fresh: f["fresh"] == "true", PlanOnly: f["plan"] == "true", NoCoverage: f["no-coverage"] == "true",
 		KeepRaw: f["keep-raw"] == "true", Verbose: c.Verbose, Quiet: c.Quiet, Tool: c.Env.Version, Store: c.Store, Stderr: c.Stderr,
 		Mutator: c.Env.Mutator, Sites: c.Env.Sites, Repeat: 1, TimeoutFactor: 10, MinTimeout: 2,
-		MemoryFactor: c.Config.Mutants.MemoryFactor, MinMemoryMB: c.Config.Mutants.MinMemoryMB}
+		MemoryFactor: c.Config.Mutants.MemoryFactor, MinMemoryMB: c.Config.Mutants.MinMemoryMB, Limits: c.Config.Mutants.Limits}
 	call, err := measureCall(c)
 	if err != nil {
 		return opts, err
@@ -254,6 +263,12 @@ func measureOptions(c *Context) (measure.Options, error) {
 		return opts, e
 	} else if ok {
 		opts.MinMemoryMB = n
+	}
+	if v, ok := f["limits"]; ok {
+		if v != config.LimitsPerTest && v != config.LimitsSuite {
+			return opts, &usageError{fmt.Sprintf("--limits needs %s or %s, got %q", config.LimitsPerTest, config.LimitsSuite, v)}
+		}
+		opts.Limits = v
 	}
 	return opts, nil
 }

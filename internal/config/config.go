@@ -110,6 +110,20 @@ type Mutants struct {
 	// (measure --memory-factor and --min-memory-mb beat them).
 	MemoryFactor float64 `json:"memory-factor"`
 	MinMemoryMB  int     `json:"min-memory-mb"`
+	// Limits is how a mutant run narrowed to its covering tests is bounded
+	// (internal/mutate limits.go; measure --limits beats it): LimitsPerTest
+	// sizes its timeout and memory limit from the stored durations and peaks
+	// of the tests it runs; LimitsSuite gives it the whole suite's, as every
+	// run had before per-test limits.
+	Limits string `json:"limits"`
+	// TimeoutOverheadS and MemoryOverheadMB replace the per-run overheads
+	// per-test limits measure (null = measured): the seconds a narrowed
+	// run's timeout adds to factor x its tests' durations (else 3 x the
+	// canary's time beyond its tests), and the MB its memory limit adds to
+	// factor x its tests' largest peak (else the canary's peak beyond the
+	// largest test's).
+	TimeoutOverheadS *float64 `json:"timeout-overhead-s"`
+	MemoryOverheadMB *int     `json:"memory-overhead-mb"`
 }
 
 // mutants.attribution values.
@@ -122,6 +136,12 @@ const (
 const (
 	EngineMirrors  = "mirrors"
 	EngineSchemata = "schemata"
+)
+
+// mutants.limits values.
+const (
+	LimitsPerTest = "per-test"
+	LimitsSuite   = "suite"
 )
 
 // mutants.scope values.
@@ -206,7 +226,7 @@ func Default() Config {
 			Deps: intp(6), SetterEffects: intp(0), JSXDepth: intp(6), Nested: intp(0)},
 		Refine: Refine{OwnCoverage: 0.8, OwnScore: 0.8, SamePath: 0.9},
 		Mutants: Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: AttributionComplete, Engine: EngineMirrors, Scope: ScopeProject,
-			MemoryFactor: 4, MinMemoryMB: 1024},
+			MemoryFactor: 4, MinMemoryMB: 1024, Limits: LimitsPerTest},
 		Measure: Measure{Inputs: []string{"go.work", "go.work.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
 			"pnpm-workspace.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock"}},
 		Impact: Impact{Ignore: []string{"**/*.md", "docs/**"},
@@ -527,6 +547,13 @@ func (c Config) Validate() error {
 	if f := c.Mutants.MemoryFactor; f < 1 {
 		bad("mutants.memory-factor must be ≥ 1, got %v", f)
 	}
+	oneOf("mutants.limits", c.Mutants.Limits, false, bad, LimitsPerTest, LimitsSuite)
+	if v := c.Mutants.TimeoutOverheadS; v != nil && *v < 0 {
+		bad("mutants.timeout-overhead-s must be ≥ 0 or null (measured), got %v", *v)
+	}
+	if v := c.Mutants.MemoryOverheadMB; v != nil && *v < 0 {
+		bad("mutants.memory-overhead-mb must be ≥ 0 or null (measured), got %d", *v)
+	}
 	for dir, p := range c.Projects {
 		if !IsProjectDir(dir) {
 			bad("projects: %q must be a clean dir relative to the root", dir)
@@ -549,7 +576,7 @@ func (c Config) Validate() error {
 	return errors.New(strings.Join(errs, "; "))
 }
 
-// oneOf checks a two-valued mutants key (engine, scope); unset is allowed
+// oneOf checks a two-valued mutants key (engine, scope, limits); unset is allowed
 // below the top level (the top level's applies).
 func oneOf(key, v string, unset bool, bad func(string, ...any), a, b string) {
 	if v != a && v != b && (!unset || v != "") {

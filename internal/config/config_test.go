@@ -24,7 +24,7 @@ func TestDefaultsAreTheDesignTable(t *testing.T) {
 	}
 	if c.Refine != (Refine{0.8, 0.8, 0.9}) || len(c.Gates.Require) != 0 ||
 		c.Mutants != (Mutants{ConfirmSurvivors: true, ConfirmKills: true, CanaryRepeats: 1, React: true, Attribution: "complete", Engine: "mirrors", Scope: "project",
-			MemoryFactor: 4, MinMemoryMB: 1024}) {
+			MemoryFactor: 4, MinMemoryMB: 1024, Limits: "per-test"}) {
 		t.Fatalf("refine/mutants/gates = %+v %+v %+v", c.Refine, c.Mutants, c.Gates.Require)
 	}
 	if !reflect.DeepEqual(c.Impact.Ignore, []string{"**/*.md", "docs/**"}) {
@@ -90,6 +90,32 @@ func TestSetParsesJSONValuesAndPlainStrings(t *testing.T) {
 	}
 }
 
+// mutants.limits is per-test unless set to suite; the overheads are
+// measured (null) unless set, and set back to measured with null.
+func TestMutantsLimitsAndTheirOverheads(t *testing.T) {
+	c := Default()
+	if c.Mutants.Limits != LimitsPerTest || c.Mutants.TimeoutOverheadS != nil || c.Mutants.MemoryOverheadMB != nil {
+		t.Fatalf("defaults: %q %v %v", c.Mutants.Limits, c.Mutants.TimeoutOverheadS, c.Mutants.MemoryOverheadMB)
+	}
+	for _, kv := range []string{"mutants.limits=suite", "mutants.timeout-overhead-s=1.5", "mutants.memory-overhead-mb=256"} {
+		if err := c.Set(kv); err != nil {
+			t.Fatalf("%s: %v", kv, err)
+		}
+	}
+	if c.Mutants.Limits != LimitsSuite || c.Mutants.TimeoutOverheadS == nil || *c.Mutants.TimeoutOverheadS != 1.5 ||
+		c.Mutants.MemoryOverheadMB == nil || *c.Mutants.MemoryOverheadMB != 256 || c.Validate() != nil {
+		t.Fatalf("set: %+v", c.Mutants)
+	}
+	path := testutil.WriteFile(t, filepath.Join(t.TempDir(), "config.json"), `{"mutants": {"timeout-overhead-s": 0, "memory-overhead-mb": 0}}`)
+	f, err := Load(path, true, []string{"mutants.timeout-overhead-s=null"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Mutants.Limits != LimitsPerTest || f.Mutants.TimeoutOverheadS != nil || f.Mutants.MemoryOverheadMB == nil || *f.Mutants.MemoryOverheadMB != 0 {
+		t.Fatalf("the file's 0 is an override, --set null measures again: %+v", f.Mutants)
+	}
+}
+
 func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 	cases := []struct {
 		file string
@@ -114,6 +140,10 @@ func TestErrorsNameTheKeyAndTheSource(t *testing.T) {
 		{`{}`, []string{"mutants.memory-factor=0.5"}, `config: mutants.memory-factor must be ≥ 1, got 0.5`},
 		{`{"mutants": {"min-memory-mb": 0}}`, nil, `config: mutants.min-memory-mb must be ≥ 1, got 0`},
 		{`{"mutants": {"engine": ""}}`, nil, `config: mutants.engine must be "mirrors" or "schemata", got ""`},
+		{`{}`, []string{"mutants.limits=tight"}, `config: mutants.limits must be "per-test" or "suite", got "tight"`},
+		{`{"mutants": {"timeout-overhead-s": -1}}`, nil, `config: mutants.timeout-overhead-s must be ≥ 0 or null (measured), got -1`},
+		{`{}`, []string{"mutants.memory-overhead-mb=-5"}, `config: mutants.memory-overhead-mb must be ≥ 0 or null (measured), got -5`},
+		{`{"mutants": {"memory-overhead-mb": 1.5}}`, nil, `config.json: mutants.memory-overhead-mb: want a number, got number 1.5`},
 		{`{}`, []string{"projects.svc.mutants.engine=fast"}, `config: projects.svc.mutants.engine must be "mirrors" or "schemata", got "fast"`},
 		{`{}`, []string{"mutants.scope=repo"}, `config: mutants.scope must be "project" or "covered", got "repo"`},
 		{`{"mutants": {"scope": ""}}`, nil, `config: mutants.scope must be "project" or "covered", got ""`},
