@@ -237,6 +237,11 @@ type Test struct {
 	Duration float64 // seconds
 	Flaky    bool    // status changed across --repeat runs
 	Failure  string
+	// Peak is the test's own process tree at its largest, resident bytes
+	// (schema 10): measured where each test runs in a process of its own
+	// (the per-test footprint pass of go test and cargo nextest); 0 = not
+	// measured.
+	Peak int64
 }
 
 // Tests stores the run's test cases. Footprints and Targets name tests by
@@ -247,9 +252,9 @@ func (w *RunWriter) Tests(tests []Test) error {
 		if err != nil {
 			return err
 		}
-		id, err := w.tx.idP(`INSERT INTO test(run_id, key, locator, file, suite, name, base, parent, status, duration, flaky, failure)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, w.id, t.Key, t.Locator, t.File, string(suite), t.Name,
-			t.Base, t.Parent, t.Status, t.Duration, t.Flaky, t.Failure)
+		id, err := w.tx.idP(`INSERT INTO test(run_id, key, locator, file, suite, name, base, parent, status, duration, flaky, failure, peak)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, w.id, t.Key, t.Locator, t.File, string(suite), t.Name,
+			t.Base, t.Parent, t.Status, t.Duration, t.Flaky, t.Failure, t.Peak)
 		if err != nil {
 			return fmt.Errorf("test %q: %w", t.Key, err)
 		}
@@ -267,7 +272,7 @@ func nonNil[T any](list []T) []T {
 
 // Tests is a run's test cases, by key.
 func (s *Store) Tests(ctx context.Context, runID int64) ([]Test, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT key, locator, file, suite, name, base, parent, status, duration, flaky, failure
+	rows, err := s.r.QueryContext(ctx, `SELECT key, locator, file, suite, name, base, parent, status, duration, flaky, failure, peak
 		FROM test WHERE run_id = ? ORDER BY key`, runID)
 	if err != nil {
 		return nil, err
@@ -278,7 +283,7 @@ func (s *Store) Tests(ctx context.Context, runID int64) ([]Test, error) {
 		var t Test
 		var suite string
 		if err := rows.Scan(&t.Key, &t.Locator, &t.File, &suite, &t.Name, &t.Base, &t.Parent, &t.Status, &t.Duration,
-			&t.Flaky, &t.Failure); err != nil {
+			&t.Flaky, &t.Failure, &t.Peak); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(suite), &t.Suite); err != nil {

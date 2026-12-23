@@ -91,7 +91,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 | `file`, `file_version` | path; (file, blob) | `lines` |
 | `func` (+ `func_span` R*Tree) | (fv, ns, name, start_line) | `form`, lines, bytes, `cc`, `digest` |
 | `unit` (+ `unit_span` R*Tree) | (fv, uid) and (fv, ord) | `kind`, `line`, `col`, `end_line`, `end_col`, `to_line`, `arm`, `arms`, `type` |
-| `test` | (run, key) | testresult.Case fields + `flaky` |
+| `test` | (run, key) | testresult.Case fields + `flaky`; `peak` (schema 10) the test's own process tree at its largest, resident bytes, where each test runs in a process of its own (0 = not measured) |
 | `cov` | (run, fv) | `granularity`, bitsets `exec`, `hit` (lines), `units`, `taken` (unit ordinals) |
 | `cov_method` | method counter | JaCoCo / Cloverage `covered`, `missed` |
 | `footprint` | (test, fv) | bitsets `lines`, `units`; `setup_lines`, `setup_units` (schema 2): the subsets only fixtures (pytest setup/teardown) executed |

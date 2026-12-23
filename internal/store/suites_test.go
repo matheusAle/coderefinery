@@ -374,12 +374,13 @@ func TestMigrationSevenTakesMemoryKills(t *testing.T) {
 	root := t.TempDir()
 	old, err := openWith(t, root, atSchema(6))
 	must(t, err)
-	// the fixture's writers are today's: cov's parsed column (schema 9) is
-	// there while they write, then gone, as a schema-6 store had it
-	_, err = old.w.Exec(`ALTER TABLE cov ADD COLUMN parsed INTEGER NOT NULL DEFAULT 0`)
+	// the fixture's writers are today's: cov's parsed column (schema 9) and
+	// test's peak (schema 10) are there while they write, then gone, as a
+	// schema-6 store had them
+	_, err = old.w.Exec(`ALTER TABLE cov ADD COLUMN parsed INTEGER NOT NULL DEFAULT 0; ALTER TABLE test ADD COLUMN peak INTEGER NOT NULL DEFAULT 0`)
 	must(t, err)
 	fx := writeFixture(t, old)
-	_, err = old.w.Exec(`ALTER TABLE cov DROP COLUMN parsed`)
+	_, err = old.w.Exec(`ALTER TABLE cov DROP COLUMN parsed; ALTER TABLE test DROP COLUMN peak`)
 	must(t, err)
 	before, err := old.Mutants(ctx, fx.mu)
 	must(t, err)
@@ -447,4 +448,49 @@ func TestMigrationNineMarksTheParsersRows(t *testing.T) {
 	must(t, err)
 	eq(t, "read back", []bool{rows[0].Parsed, rows[1].Parsed, rows[2].Parsed}, []bool{true, true, false})
 	eq(t, "smoke: the rows keep their lines", rows[2].Exec.Ints(), []int{1, 2, 3})
+}
+
+// Schema 9 -> 10 (010_test_peak.sql): test gains peak, 0 (not measured)
+// on every row stored before; new rows store and read it back, and a
+// negative peak is refused.
+func TestMigrationTenAddsATestsPeak(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	old, err := openWith(t, root, atSchema(9))
+	must(t, err)
+	_, err = old.w.Exec(`INSERT INTO module(dir, lang, tool) VALUES ('.', 'go', 'go test');
+		INSERT INTO run(module_id, layer, input_hash, producer, options, tool, status, created, complete)
+			VALUES (1, 'footprints', 'h', 4, '{}', 'v0.2.0', 'ok', '2026-12-22T12:00:00Z', 1);
+		INSERT INTO test(run_id, key, status, duration) VALUES (1, 'p::TestOld', 'pass', 0.25);`)
+	must(t, err)
+	must(t, old.Close())
+
+	s, err := openWith(t, root, embedded)
+	must(t, err)
+	eq(t, "migrated in place, not rebuilt", s.Rebuilt(), "")
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		snap, err := tx.Snapshot("c1", "tree2", false)
+		if err != nil {
+			return err
+		}
+		rw, err := tx.NewRun(snap.ID, RunKey{Module: 1, Layer: Footprints, InputHash: "h2", Producer: 4, Options: "{}"})
+		if err != nil {
+			return err
+		}
+		if err := rw.Tests([]Test{{Key: "p::TestNew", Status: TestPass, Duration: 0.5, Peak: 48 << 20}}); err != nil {
+			return err
+		}
+		return rw.Finish(RunOK, "", 0)
+	}))
+	before, err := s.Tests(ctx, 1)
+	must(t, err)
+	eq(t, "the row stored before: not measured, its duration kept", []any{len(before), before[0].Key, before[0].Peak, before[0].Duration},
+		[]any{1, "p::TestOld", int64(0), 0.25})
+	after, err := s.Tests(ctx, 2)
+	must(t, err)
+	eq(t, "a new row reads its peak back", []any{len(after), after[0].Key, after[0].Peak}, []any{1, "p::TestNew", int64(48 << 20)})
+	eq(t, "smoke: the column", strs(t, s, "SELECT key || ' ' || peak FROM test ORDER BY key"), []string{"p::TestNew 50331648", "p::TestOld 0"})
+	if _, err := s.w.Exec(`UPDATE test SET peak = -1`); err == nil {
+		t.Fatal("a negative peak is refused")
+	}
 }
