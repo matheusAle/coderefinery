@@ -7,8 +7,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -288,5 +290,85 @@ func TestTestsOfASuiteWithoutMutantsAreNotJudged(t *testing.T) {
 				t.Errorf("a not-judged test %s has a finding %s", id, f.Key)
 			}
 		}
+	}
+}
+
+// --limits per-test (the default) and --limits suite store the same
+// verdicts on web's unit call, core's sites included: every outcome,
+// sentinel and killer; only the per-test call's run note counts narrowed
+// runs with per-test limits (vitest runs its tests in one process: no
+// peaks, so their memory limits are the suite's).
+func TestPerTestLimitsJudgeLikeTheSuitesOnMonorepoJS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs vitest and mutants twice")
+	}
+	pinAsdfNode(t)
+	root := copyWorkspace(t, "monorepo-js")
+	gitRoot(t, root)
+	type mutant struct {
+		Run                                            int64
+		File, Original, Replacement, Outcome, Sentinel string
+		Line                                           int
+		KilledBy                                       []string `json:"killed_by"`
+	}
+	latest := func() (map[string]string, string) {
+		t.Helper()
+		code, stdout, stderr := runCapture([]string{"export", "--root", root, "--json", "-"}, "v0.0.0-test")
+		if code != 0 {
+			t.Fatalf("export: %s", stderr)
+		}
+		var doc struct {
+			Sections struct {
+				Runs []struct {
+					ID    int64  `json:"id"`
+					Layer string `json:"layer"`
+					Note  string `json:"note"`
+				} `json:"runs"`
+				Layers struct {
+					Mutants []mutant `json:"mutants"`
+				} `json:"layers"`
+			} `json:"sections"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatal(err)
+		}
+		var last int64
+		note := ""
+		for _, r := range doc.Sections.Runs {
+			if r.Layer == "mutants" && r.ID > last {
+				last, note = r.ID, r.Note
+			}
+		}
+		out := map[string]string{}
+		for _, m := range doc.Sections.Layers.Mutants {
+			if m.Run == last {
+				v := m.Outcome
+				for _, part := range []string{m.Sentinel, strings.Join(m.KilledBy, ",")} {
+					if part != "" {
+						v += " " + part
+					}
+				}
+				out[fmt.Sprintf("%s:%d %s->%s", m.File, m.Line, m.Original, m.Replacement)] = v
+			}
+		}
+		return out, note
+	}
+	call := func(limits string) (map[string]string, string) {
+		m := measureRun(t, root, "--project", "apps/web", "--suite", "unit", "--per-test", "--mutants=all", "--mutants-scope", "covered",
+			"--max-workers", "2", "--limits", limits, "--", "npx", "vitest", "run", "--project", "unit")
+		if m.code != 0 && m.code != 3 {
+			t.Fatalf("--limits %s: exit %d\n%s", limits, m.code, m.stderr)
+		}
+		return latest()
+	}
+	suite, suiteNote := call("suite")
+	perTest, perTestNote := call("per-test")
+	eqCall(t, "the same verdicts", perTest, suite)
+	if len(suite) == 0 || suite["packages/core/src/index.js:16 *->/"] != "killed apps/web/test/price.test.js::priceInCents converts the price" {
+		t.Errorf("smoke: core's toCents mutant is web's test's kill: %v", suite)
+	}
+	if !regexp.MustCompile(`limits: per-test for [1-9]\d* narrowed run\(s\) \(median [^,)]+\); memory: suite for [1-9]\d* \(no per-test peaks\)`).MatchString(perTestNote) ||
+		strings.Contains(suiteNote, "limits:") {
+		t.Errorf("notes: per-test %q, suite %q", perTestNote, suiteNote)
 	}
 }

@@ -898,3 +898,85 @@ func writeTestFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Per-test limits (mutants.limits per-test, internal/mutate limits.go)
+// store what the suite's limits store: every site's outcome, sentinel,
+// killers and narrowing, with the default --min-timeout (2 s) so the
+// narrowed runs' timeouts are their own, on two workers. The footprints
+// runs of the collectors that run a process per test (go test -exec,
+// cargo nextest) store each test's peak, which sizes the runs' memory
+// limits; pytest's runs one process, so its runs keep the suite's.
+func TestPerTestLimitsJudgeLikeTheSuitesOnTheFixtures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs each fixture's suite and its mutants twice")
+	}
+	for _, c := range []struct {
+		fixture string
+		passed  int
+		peaks   bool // the footprints run stores a peak per test
+		skip    func(t *testing.T, root string)
+	}{
+		{fixture: "go-footprints", passed: 8, peaks: true},
+		{fixture: "python-footprints", passed: 8, skip: needPython},
+		{fixture: "rust-footprints", passed: 8, peaks: true, skip: func(t *testing.T, _ string) {
+			if missing := rustToolchainMissing(); missing != "" {
+				t.Skip("the Rust footprint collector needs " + missing)
+			}
+			if shared, ok := os.LookupEnv("CARGO_TARGET_DIR"); ok {
+				_ = os.Unsetenv("CARGO_TARGET_DIR")
+				t.Cleanup(func() { _ = os.Setenv("CARGO_TARGET_DIR", shared) })
+			}
+		}},
+	} {
+		t.Run(c.fixture, func(t *testing.T) {
+			root := copyFixture(t, c.fixture)
+			if c.skip != nil {
+				c.skip(t, root)
+			}
+			f := storeLayers(t, root, c.passed)
+			ctx := context.Background()
+			tests, err := f.s.Tests(ctx, f.req.Footprints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peaked := 0
+			for _, tc := range tests {
+				if tc.Peak > 0 {
+					peaked++
+				}
+			}
+			if c.peaks && peaked != len(tests) || !c.peaks && peaked != 0 || len(tests) == 0 {
+				t.Fatalf("%d of %d footprints test rows have a peak, want all: %v", peaked, len(tests), c.peaks)
+			}
+			req := f.req
+			req.MinTimeout, req.MaxWorkers = 0, 2
+			reports := map[string]mutate.Report{}
+			for _, limits := range []string{mutate.LimitsSuite, mutate.LimitsPerTest} {
+				req.Limits, req.Key.Options = limits, `{"limits":"`+limits+`"}`
+				rep, err := mutate.Measure(ctx, f.s, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reports[limits] = rep
+				t.Logf("%s: %.1f s; %s", limits, rep.Seconds, rep.Note)
+			}
+			pv, sv := verdicts(reports[mutate.LimitsPerTest]), verdicts(reports[mutate.LimitsSuite])
+			if !reflect.DeepEqual(pv, sv) {
+				for k := range sv {
+					if pv[k] != sv[k] {
+						t.Errorf("%s: per-test %q suite %q", k, pv[k], sv[k])
+					}
+				}
+				t.Fatalf("the limits judge differently (%d vs %d sites)", len(pv), len(sv))
+			}
+			pt := reports[mutate.LimitsPerTest]
+			if len(pv) == 0 || pt.Killed == 0 || narrowedCount(pt) != narrowedCount(reports[mutate.LimitsSuite]) || narrowedCount(pt) == 0 {
+				t.Fatalf("killed %d, narrowed %d/%d of %d sites", pt.Killed, narrowedCount(pt), narrowedCount(reports[mutate.LimitsSuite]), len(pv))
+			}
+			head := regexp.MustCompile(`limits: per-test for (\d+) narrowed run\(s\) \(median [^,)]+(, \d+ MB)?\)`).FindStringSubmatch(pt.Note)
+			if head == nil || head[1] == "0" || c.peaks != (head[2] != "") || strings.Contains(reports[mutate.LimitsSuite].Note, "limits:") {
+				t.Errorf("notes: per-test %q, suite %q", pt.Note, reports[mutate.LimitsSuite].Note)
+			}
+		})
+	}
+}
