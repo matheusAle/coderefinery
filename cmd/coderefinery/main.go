@@ -92,8 +92,9 @@ func run(args []string, bin selfupdate.Binary, stdout, stderr io.Writer) int {
 		return 0
 	case "update":
 		return selfupdate.Main(args[1:], stdout, stderr, selfupdate.Options{Binary: bin})
-	case footprint.GoExecCommand: // hidden: the Go per-test collector's go test -exec wrapper calls it
-		return footprint.GoExec(args[1:], stdout, stderr)
+	}
+	if code, ok := footprint.Hidden(args, stdout, stderr); ok { // the per-test collectors' wrappers call these back
+		return code
 	}
 	if !cli.Handles(args) {
 		fmt.Fprintf(stderr, "coderefinery: unknown command %q\n\n%s", args[0], usage)

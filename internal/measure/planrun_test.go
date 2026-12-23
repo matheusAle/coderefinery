@@ -211,11 +211,12 @@ func requireTools(t *testing.T, names ...string) {
 	}
 }
 
-// TestMain lets the test binary stand in for coderefinery as the Go
-// footprint collector's `go test -exec` wrapper (`<exe> __go-exec`).
+// TestMain lets the test binary stand in for coderefinery as the
+// footprint collectors' wrappers call it back (`<exe> __go-exec`, the Go
+// collector's go test -exec; `<exe> __peak`, the Rust runner).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == footprint.GoExecCommand {
-		os.Exit(footprint.GoExec(os.Args[2:], os.Stdout, os.Stderr))
+	if code, ok := footprint.Hidden(os.Args[1:], os.Stdout, os.Stderr); ok {
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }

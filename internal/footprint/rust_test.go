@@ -105,7 +105,7 @@ func rustshopRun(t *testing.T) (string, *RustRun, string) {
 	tools, log := fakeLLVM(t, universe)
 	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
 	files := NewRustFiles(out)
-	if err := files.Install(nil); err != nil {
+	if err := files.Install("", nil); err != nil {
 		t.Fatal(err)
 	}
 	unit := filepath.Join(files.Prof, "shop")
@@ -113,6 +113,8 @@ func rustshopRun(t *testing.T) (string, *RustRun, string) {
 		pricingRs: {{8, 5, 8, 25, 1}, {22, 5, 22, 46, 1}, {23, 12, 23, 26, 1}, {24, 20, 24, 23, 1}, {25, 9, 25, 10, 0}, {36, 5, 36, 30, 1}},
 	}, map[string][][]int{pricingRs: {{23, 12, 23, 26, 1, 0}}}), 0o666)
 	writeFile(t, filepath.Join(unit, "pricing::tests::big_orders_ship_free.bin"), "/bin/shop-lib\n", 0o666)
+	writeFile(t, filepath.Join(unit, "pricing::tests::big_orders_ship_free.peak"), "33554432\n", 0o666)
+	writeFile(t, filepath.Join(unit, "pricing::tests::lost.peak"), "1024\n", 0o666)    // a peak alone: no footprint
 	writeFile(t, filepath.Join(unit, "pricing::tests::lost-42.profraw"), "{}", 0o666)  // no .bin: no footprint
 	writeFile(t, filepath.Join(unit, "pricing::tests::killed-44.profraw"), "{", 0o666) // a torn profile: no footprint
 	writeFile(t, filepath.Join(unit, "pricing::tests::killed.bin"), "/bin/shop-lib\n", 0o666)
@@ -168,6 +170,9 @@ func TestBuildRustTurnsEachTestsExportIntoTheStandardFile(t *testing.T) {
 		!reflect.DeepEqual(vip.Covered[quoteRs], covered([]int{19, 20}, "19:5-19:67", "20:12-20:17")) {
 		t.Errorf("vip_quote_total covered %+v %+v", vip.Covered[pricingRs], vip.Covered[quoteRs])
 	}
+	if big.Peak != 32<<20 || vip.Peak != 0 {
+		t.Errorf("peaks: big_orders_ship_free %d (its .peak), vip_quote_total %d (none)", big.Peak, vip.Peak)
+	}
 	if !reflect.DeepEqual(big.Targets, []Target{{File: pricingRs, Line: 8, Name: "new"}, {File: pricingRs, Line: 22, Name: "shipping"}}) ||
 		!reflect.DeepEqual(vip.Targets, []Target{{File: quoteRs, Line: 15, Name: "new"}, {File: pricingRs, Line: 8, Name: "new"}, {File: quoteRs, Line: 19, Name: "quote"}}) {
 		t.Errorf("targets %v %v", big.Targets, vip.Targets)
@@ -185,24 +190,32 @@ func TestBuildRustTurnsEachTestsExportIntoTheStandardFile(t *testing.T) {
 	if err := Write(path, doc); err != nil {
 		t.Fatal(err)
 	}
-	if back, err := Read(path); err != nil || len(back.Tests) != 2 || back.Files[pricingRs].Granularity != GranBranch {
+	if back, err := Read(path); err != nil || len(back.Tests) != 2 || back.Files[pricingRs].Granularity != GranBranch ||
+		back.Tests[shopUnit+"big_orders_ship_free"].Peak != 32<<20 {
 		t.Errorf("round trip %v %v", back, err)
 	}
 }
 
+// The runner gives each test its profile and, through this test binary
+// standing in for coderefinery (TestMain: footprint.Hidden), its peak.
 func TestRustFilesInstallARunnerThatGivesEachTestItsProfile(t *testing.T) {
 	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
 	f := NewRustFiles(out)
 	writeFile(t, filepath.Join(f.Prof, "shop", "stale-1.profraw"), "x", 0o666)
-	if err := f.Install([]string{"env", "QEMU LD=/x y"}); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Install(exe, []string{"env", "QEMU LD=/x y"}); err != nil {
 		t.Fatal(err)
 	}
 	if discover.Exists(filepath.Join(f.Prof, "shop")) || !discover.IsDir(f.Prof) {
 		t.Error("Install clears the previous profiles")
 	}
 	script, _ := os.ReadFile(f.Runner)
-	if !strings.HasSuffix(string(script), "\nexec 'env' 'QEMU LD=/x y' \"$@\"\n") {
-		t.Errorf("the project's runner is chained:\n%s", script)
+	if !strings.HasSuffix(string(script), "\nexec "+shellQuote(exe)+" __peak \"$d/$NEXTEST_TEST_NAME.peak\" 'env' 'QEMU LD=/x y' \"$@\"\n") ||
+		!strings.Contains(string(script), "\n  exec 'env' 'QEMU LD=/x y' \"$@\"\nfi\n") {
+		t.Errorf("the project's runner is chained, behind the peak in the test phase:\n%s", script)
 	}
 	run := func(env ...string) string {
 		cmd := exec.Command(f.Runner, "/bin/sh", "-c", `printf %s "$LLVM_PROFILE_FILE $QEMU"`)
@@ -219,8 +232,11 @@ func TestRustFilesInstallARunnerThatGivesEachTestItsProfile(t *testing.T) {
 	if bin, _ := os.ReadFile(filepath.Join(f.Prof, "shop::quote", "mod_a::vip.bin")); string(bin) != "/bin/sh\n" {
 		t.Errorf(".bin names the binary: %q", bin)
 	}
-	if got := run("NEXTEST_BINARY_ID=shop"); got != "/dev/null " {
-		t.Errorf("the list phase writes no profile: %q", got)
+	if peak := readPeak(filepath.Join(f.Prof, "shop::quote", "mod_a::vip.peak")); peak < 64<<10 || peak > 1<<30 {
+		t.Errorf(".peak holds the test process's peak, a few MB: %d", peak)
+	}
+	if got := run("NEXTEST_BINARY_ID=shop"); got != "/dev/null " || discover.Exists(filepath.Join(f.Prof, "shop")) {
+		t.Errorf("the list phase writes no profile and no peak: %q", got)
 	}
 }
 
@@ -516,7 +532,7 @@ func TestBuildRustAcceptsAReportOfTheModulesTestFilesOnly(t *testing.T) {
 	root, _ := filepath.Abs(rustshop)
 	out := filepath.Join(discover.Resolve(t.TempDir()), ".coderefinery", "work", "raw", "rust")
 	files := NewRustFiles(out)
-	if err := files.Install(nil); err != nil {
+	if err := files.Install("", nil); err != nil {
 		t.Fatal(err)
 	}
 	report := filepath.Join(out, "llvm-cov.json")

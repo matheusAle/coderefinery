@@ -3,7 +3,9 @@ package testrun
 // The Rust footprint collector's plan (docs/design-footprints.md §6e): the
 // instrumented build goes to its own target dir, the runner and the
 // profiles live under the module's .coderefinery/work/raw/<slug>/, the project is never
-// edited.
+// edited. The runner calls this executable back for each test's peak memory
+// (footprint.PeakCommand): a test binary that runs the collector must stand
+// in for coderefinery (footprint.Hidden in its TestMain).
 
 import (
 	"fmt"
@@ -53,7 +55,11 @@ func newRustCollector(dir, out string) (*rustCollector, error) {
 	files := footprint.NewRustFiles(out)
 	c := &rustCollector{run: &footprint.RustRun{Files: files, Tools: tools, Dir: dir, Env: env}}
 	chain, cfg := footprint.RustRunner(dir, host, os.Getenv)
-	c.install = func() error { return files.Install(chain) }
+	exe, err := os.Executable() // the runner calls it back for each test's peak memory (footprint.PeakCommand)
+	if err != nil {
+		exe = "" // no peaks: the tests run as they would without it
+	}
+	c.install = func() error { return files.Install(exe, chain) }
 	if cfg != "" {
 		c.run.PerBinary = "the cargo config sets a runner in " + cfg
 		c.install = files.Reset

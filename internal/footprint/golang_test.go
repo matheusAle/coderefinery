@@ -14,11 +14,11 @@ import (
 	"github.com/matheusAle/coderefinery/internal/lang"
 )
 
-// TestMain lets this test binary stand in for coderefinery when the Go
-// collector's wrapper calls it back (`<exe> __go-exec ...`).
+// TestMain lets this test binary stand in for coderefinery when a
+// collector's wrapper calls it back (`<exe> __go-exec ...`, `<exe> __peak ...`).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == GoExecCommand {
-		os.Exit(GoExec(os.Args[2:], os.Stdout, os.Stderr))
+	if code, ok := Hidden(os.Args[1:], os.Stdout, os.Stderr); ok {
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }
@@ -414,6 +414,11 @@ func TestGoExecRunsEachTestAloneUnderGoTest(t *testing.T) {
 	one, two := doc.Tests[quoteID+"TestItemsAreCounted/one_item"], doc.Tests[quoteID+"TestItemsAreCounted/two_items"]
 	if !reflect.DeepEqual(one.Covered, two.Covered) || len(one.Covered[pricingGo].Units) == 0 {
 		t.Errorf("both subtests run quote and pricing the same way: %+v %+v", one.Covered, two.Covered)
+	}
+	for _, id := range leaves { // each leaf ran in a process of its own: a test binary of a few MB
+		if p := doc.Tests[id].Peak; p < 256<<10 || p > 1<<30 {
+			t.Errorf("%s: peak %d, want its process's resident peak", id, p)
+		}
 	}
 	entries, _ := os.ReadDir(files.Tests)
 	var names []string

@@ -15,6 +15,9 @@ package footprint
 // code is in another binary, though: a test with more than one profile is
 // exported with the bin targets cargo built beside the test binaries as
 // objects too (rustBins), and so is the run's report when any test was.
+//
+// The runner runs each test through `coderefinery __peak` (peak.go), which
+// writes the test process's peak memory to <test>.peak beside its profiles.
 
 import (
 	"bytes"
@@ -38,7 +41,7 @@ import (
 type RustFiles struct {
 	Dir    string // footprints/: the runner
 	Runner string // the cargo target runner script
-	Prof   string // coverage/prof: <binary id>/<test>-<pid>.profraw and <test>.bin (the binary that ran it)
+	Prof   string // coverage/prof: <binary id>/<test>-<pid>.profraw, <test>.bin (the binary that ran it) and <test>.peak
 }
 
 // NewRustFiles lays the files out under out (the module's .coderefinery/work/raw/<slug>).
@@ -61,24 +64,30 @@ func (f RustFiles) Reset() error {
 }
 
 // Install resets the profiles and writes the runner. chain is the
-// project's own target runner, which the runner execs the test with.
-func (f RustFiles) Install(chain []string) error {
+// project's own target runner, which the runner execs the test with; exe
+// (coderefinery, "" = none) runs each test through PeakCommand, its peak
+// memory to <test>.peak.
+func (f RustFiles) Install(exe string, chain []string) error {
 	if err := f.Reset(); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(f.Dir, 0o777); err != nil {
 		return err
 	}
-	exec := "exec"
+	run := ""
 	for _, a := range chain {
-		exec += " " + shellQuote(a)
+		run += shellQuote(a) + " "
 	}
-	script := "#!/bin/sh\n# cargo target runner of coderefinery measure --per-test: one profile per test process.\n" +
+	test := run
+	if exe != "" {
+		test = shellQuote(exe) + " " + PeakCommand + " \"$d/$NEXTEST_TEST_NAME.peak\" " + run
+	}
+	script := "#!/bin/sh\n# cargo target runner of coderefinery measure --per-test: one profile per test process, and its peak memory.\n" +
 		"# nextest lists tests through the runner too (no NEXTEST_TEST_NAME): that profile is dropped.\n" +
-		"if [ -z \"$NEXTEST_TEST_NAME\" ]; then\n  export LLVM_PROFILE_FILE=/dev/null\nelse\n" +
-		"  d=" + shellQuote(f.Prof) + "/\"$NEXTEST_BINARY_ID\"\n  mkdir -p \"$d\"\n" +
-		"  printf '%s\\n' \"$1\" > \"$d/$NEXTEST_TEST_NAME.bin\"\n" +
-		"  export LLVM_PROFILE_FILE=\"$d/$NEXTEST_TEST_NAME-%p.profraw\"\nfi\n" + exec + " \"$@\"\n"
+		"if [ -z \"$NEXTEST_TEST_NAME\" ]; then\n  export LLVM_PROFILE_FILE=/dev/null\n  exec " + run + "\"$@\"\nfi\n" +
+		"d=" + shellQuote(f.Prof) + "/\"$NEXTEST_BINARY_ID\"\nmkdir -p \"$d\"\n" +
+		"printf '%s\\n' \"$1\" > \"$d/$NEXTEST_TEST_NAME.bin\"\n" +
+		"export LLVM_PROFILE_FILE=\"$d/$NEXTEST_TEST_NAME-%p.profraw\"\nexec " + test + "\"$@\"\n"
 	return os.WriteFile(f.Runner, []byte(script), 0o777)
 }
 
@@ -148,11 +157,12 @@ type rustProfile struct {
 	tests        []string // per binary: the binary's tests
 	object       string
 	profraws     []string
+	peak         int64 // the test process's peak memory (<test>.peak), 0 = none
 }
 
 // readRustProfiles walks the runner's tree: <binary id>/<test>-<pid>.profraw
-// with <test>.bin naming the binary. A test with a profile but no .bin, or
-// the reverse, has no footprint.
+// with <test>.bin naming the binary and <test>.peak its peak memory. A test
+// with a profile but no .bin, or the reverse, has no footprint.
 func readRustProfiles(prof string) []*rustProfile {
 	byKey := map[string]*rustProfile{}
 	_ = filepath.WalkDir(prof, func(path string, d fs.DirEntry, err error) error {
@@ -174,6 +184,8 @@ func readRustProfiles(prof string) []*rustProfile {
 			}
 		case strings.HasSuffix(base, ".bin"):
 			name = strings.TrimSuffix(base, ".bin")
+		case strings.HasSuffix(base, ".peak"):
+			name = strings.TrimSuffix(base, ".peak")
 		default:
 			return nil
 		}
@@ -186,10 +198,13 @@ func readRustProfiles(prof string) []*rustProfile {
 			p = &rustProfile{binary: binary, name: name}
 			byKey[k] = p
 		}
-		if strings.HasSuffix(base, ".bin") {
+		switch {
+		case strings.HasSuffix(base, ".bin"):
 			raw, _ := os.ReadFile(path)
 			p.object = strings.TrimSpace(string(raw))
-		} else {
+		case strings.HasSuffix(base, ".peak"):
+			p.peak = readPeak(path)
+		default:
 			p.profraws = append(p.profraws, path)
 		}
 		return nil

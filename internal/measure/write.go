@@ -193,12 +193,16 @@ func storeUnits(us []footprint.Unit) []store.Unit {
 }
 
 // writeFootprints stores a footprint doc: the tests (results rows, plus
-// any test only the collector saw), each file's universe as units, each
-// test's lines and units per file version, and its direct targets.
+// any test only the collector saw) with the peak memory the collector
+// measured, each file's universe as units, each test's lines and units per
+// file version, and its direct targets.
 func writeFootprints(tx *store.Tx, rw *store.RunWriter, fs *files, doc *footprint.Doc, tests []store.Test) error {
 	have := map[string]bool{}
-	for _, t := range tests {
+	for i, t := range tests {
 		have[t.Key] = true
+		if ft := doc.Tests[t.Key]; ft != nil {
+			tests[i].Peak = ft.Peak
+		}
 	}
 	ids := make([]string, 0, len(doc.Tests))
 	for id := range doc.Tests {
@@ -207,7 +211,7 @@ func writeFootprints(tx *store.Tx, rw *store.RunWriter, fs *files, doc *footprin
 	sort.Strings(ids)
 	for _, id := range ids {
 		if !have[id] && !strings.HasPrefix(id, ".coderefinery/") {
-			tests = append(tests, store.Test{Key: id, Status: store.TestPass})
+			tests = append(tests, store.Test{Key: id, Status: store.TestPass, Peak: doc.Tests[id].Peak})
 			have[id] = true
 		}
 	}

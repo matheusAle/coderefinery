@@ -326,6 +326,10 @@ func TestWrapRustPerTestFootprintsOfTheMonorepoFixture(t *testing.T) {
 	targets := map[string][]footprint.Target{}
 	for id, test := range doc.Tests {
 		targets[id] = test.Targets
+		// each test ran in its own process, through this test binary as `coderefinery __peak` (TestMain)
+		if test.Peak < 256<<10 || test.Peak > 1<<30 {
+			t.Errorf("%s: peak %d, want its test process's resident peak", id, test.Peak)
+		}
 	}
 	want := map[string][]footprint.Target{
 		"app/tests/price.rs::price_applies_a_discount":              {{File: "app/src/lib.rs", Line: 3, Name: "price"}},

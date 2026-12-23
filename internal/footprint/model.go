@@ -76,6 +76,10 @@ type Unit struct {
 type Test struct {
 	Covered map[string]*Covered `json:"covered"` // source file -> what the test executed there
 	Targets []Target            `json:"targets"` // functions (or files) the test's body calls directly
+	// Peak is the test's process at its largest, resident bytes (peak.go),
+	// where the collector runs each test in a process of its own; 0 = not
+	// measured.
+	Peak int64 `json:"peak,omitempty"`
 }
 
 // Covered is what one test executed in one file: units by ID.

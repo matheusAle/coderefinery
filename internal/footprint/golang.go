@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/branch"
@@ -140,7 +141,7 @@ func BuildGo(root, moduleDir, profile string, f GoFiles) (*Doc, error) {
 	for _, run := range runs {
 		pkg := w.importPath(run.dir)
 		for _, t := range run.tests {
-			test := &Test{Covered: goCovered(w, universe, t.blocks)}
+			test := &Test{Covered: goCovered(w, universe, t.blocks), Peak: t.peak}
 			test.Targets = targets.of(run.dir, t.name)
 			doc.Tests[pkg+"::"+t.name] = test
 		}
@@ -304,10 +305,11 @@ func goCovered(w goWorld, universe map[string]*goUniverse, blocks []coverage.GoB
 	return out
 }
 
-// goTestRun is one test's sparse profile.
+// goTestRun is one test's sparse profile and peak memory (0 = none).
 type goTestRun struct {
 	name   string
 	blocks []coverage.GoBlock
+	peak   int64
 }
 
 // goPackageRun is one test binary's .prof file.
@@ -317,7 +319,8 @@ type goPackageRun struct {
 }
 
 // readGoRuns reads every <package>.prof the wrapper wrote: "dir <package
-// dir>", then per test "test <name>" and its executed blocks.
+// dir>", then per test "test <name>", "peak <bytes>" when measured, and its
+// executed blocks.
 func readGoRuns(dir string) ([]goPackageRun, error) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.prof"))
 	sort.Strings(matches)
@@ -335,6 +338,14 @@ func readGoRuns(dir string) ([]goPackageRun, error) {
 			}
 			if name, ok := strings.CutPrefix(line, "test "); ok {
 				run.tests = append(run.tests, goTestRun{name: name})
+				continue
+			}
+			if peak, ok := strings.CutPrefix(line, "peak "); ok && len(run.tests) > 0 {
+				n, err := strconv.ParseInt(peak, 10, 64)
+				if err != nil || n < 0 {
+					return nil, fmt.Errorf("%s: line %d is not a peak", path, i+1)
+				}
+				run.tests[len(run.tests)-1].peak = n
 				continue
 			}
 			b, ok, err := coverage.ParseGoBlockLine(line, i+1)

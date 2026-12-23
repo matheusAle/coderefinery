@@ -159,7 +159,7 @@ func BuildRust(root string, r *RustRun, report string) (*Doc, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, name := range names {
-			doc.Tests[m.testID(p.binary, name)] = &Test{Covered: covered, Targets: targetsOf(p.binary, name)}
+			doc.Tests[m.testID(p.binary, name)] = &Test{Covered: covered, Targets: targetsOf(p.binary, name), Peak: p.peak}
 		}
 		return nil
 	})

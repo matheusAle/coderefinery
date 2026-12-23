@@ -79,7 +79,12 @@ func TestRustFootprintsRunNextestThroughTheRunnerUnderShowEnv(t *testing.T) {
 		"CARGO_TARGET_X86_64_UNKNOWN_FAKE_RUNNER=" + files.Runner}; !reflect.DeepEqual(w.Env, want) {
 		t.Errorf("env %q", w.Env)
 	}
-	if script, err := os.ReadFile(files.Runner); err != nil || !strings.HasSuffix(string(script), "\nexec \"$@\"\n") ||
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if script, err := os.ReadFile(files.Runner); err != nil || !strings.Contains(string(script), "\n  exec \"$@\"\nfi\n") ||
+		!strings.HasSuffix(string(script), "\nexec '"+exe+"' __peak \"$d/$NEXTEST_TEST_NAME.peak\" \"$@\"\n") ||
 		!strings.HasPrefix(files.Runner, cov+string(filepath.Separator)) {
 		t.Errorf("the runner is written under the call's coverage dir: %v\n%s", err, script)
 	}
@@ -113,7 +118,8 @@ func TestRustFootprintsFallBackPerBinaryUnderACfgRunner(t *testing.T) {
 	if _, _, err := perTestWrap(t, root, dir); err != nil {
 		t.Fatal(err)
 	}
-	if script, _ := os.ReadFile(files.Runner); !strings.HasSuffix(string(script), "\nexec 'valgrind' '-q' \"$@\"\n") {
+	if script, _ := os.ReadFile(files.Runner); !strings.HasSuffix(string(script), " __peak \"$d/$NEXTEST_TEST_NAME.peak\" 'valgrind' '-q' \"$@\"\n") ||
+		!strings.Contains(string(script), "\n  exec 'valgrind' '-q' \"$@\"\nfi\n") {
 		t.Errorf("the host's own runner is chained instead:\n%s", script)
 	}
 }

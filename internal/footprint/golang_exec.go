@@ -10,6 +10,9 @@ package footprint
 // run again per leaf subtest, silently, for the leaves' footprints. The
 // profile go test asked for is the sum of the top-level runs.
 //
+// Each test's process reports its peak memory as it ends (peak.go): the
+// .prof file records it after the test's name.
+//
 // Each test process gets GOCOVERDIR too, its own covdata dir: a binary built
 // with -cover that the test runs (exec.Command, environment inherited)
 // writes its pod there, and that pod's counts join the test's profile
@@ -198,7 +201,7 @@ func (r *goRunner) test(name string, stdout io.Writer) int {
 			}
 		}
 	})
-	code, blocks, err := r.run(name, scan)
+	code, blocks, peak, err := r.run(name, scan)
 	scan.Close()
 	if err != nil {
 		fmt.Fprintf(r.stderr, "footprint of %s: %v\n", name, err)
@@ -207,12 +210,12 @@ func (r *goRunner) test(name string, stdout io.Writer) int {
 	r.merge(blocks)
 	leaves := leafNames(subtests)
 	if len(leaves) == 0 {
-		r.record(name, blocks)
+		r.record(name, blocks, peak)
 		return code
 	}
 	for _, leaf := range leaves {
-		if _, sub, err := r.run(leaf, io.Discard); err == nil {
-			r.record(leaf, sub)
+		if _, sub, peak, err := r.run(leaf, io.Discard); err == nil {
+			r.record(leaf, sub, peak)
 		}
 	}
 	return code
@@ -232,16 +235,17 @@ func leafNames(names []string) []string {
 }
 
 // run runs the binary for one test with a fresh coverprofile and covdata
-// dir under the tests dir, and returns its exit code and profile.
-func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, error) {
+// dir under the tests dir, and returns its exit code, profile and peak
+// memory (peakOf).
+func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, int64, error) {
 	scratch, err := os.MkdirTemp(r.tests, "run-")
 	if err != nil {
-		return 1, nil, err
+		return 1, nil, 0, err
 	}
 	defer removeFlat(scratch)
 	covdir := filepath.Join(scratch, "covdata")
 	if err := os.Mkdir(covdir, 0o777); err != nil {
-		return 1, nil, err
+		return 1, nil, 0, err
 	}
 	defer removeFlat(covdir)
 	profile := filepath.Join(scratch, "profile.out")
@@ -253,18 +257,19 @@ func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, 
 		cmd.Stderr = r.stderr
 	}
 	code := exitCode(cmd.Run())
+	peak := peakOf(cmd.ProcessState)
 	raw, err := os.ReadFile(profile)
 	if err != nil {
-		return code, nil, err
+		return code, nil, peak, err
 	}
 	blocks, err := r.parse(string(raw))
 	if err != nil {
-		return code, nil, err
+		return code, nil, peak, err
 	}
 	if cmd.ProcessState != nil {
 		addChildBlocks(blocks, childBlocks(covdir, cmd.ProcessState.Pid()))
 	}
-	return code, blocks, nil
+	return code, blocks, peak, nil
 }
 
 // parse reads a coverprofile's blocks (the first mode line is the run's).
@@ -399,9 +404,13 @@ func (r *goRunner) merge(blocks []coverage.GoBlock) {
 	}
 }
 
-// record writes one test's sparse profile (executed blocks only).
-func (r *goRunner) record(name string, blocks []coverage.GoBlock) {
+// record writes one test's sparse profile (executed blocks only), after its
+// peak memory when the OS reported one.
+func (r *goRunner) record(name string, blocks []coverage.GoBlock, peak int64) {
 	fmt.Fprintf(r.prof, "test %s\n", name)
+	if peak > 0 {
+		fmt.Fprintf(r.prof, "peak %d\n", peak)
+	}
 	for _, b := range blocks {
 		if b.Hits > 0 {
 			fmt.Fprintf(r.prof, "%s %d\n", blockKey(b), b.Hits)
