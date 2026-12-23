@@ -43,6 +43,7 @@ const (
 	Flaky         = "flaky"
 	ZeroKill      = store.TotalZeroKill
 	Shadowed      = store.TotalShadowed
+	LostGuards    = "lost_guards" // sites the baseline killed that no test runs now (refine's lost-guard findings)
 	Seconds       = store.TotalSuiteSeconds
 )
 
@@ -80,6 +81,7 @@ var Defs = []Def{
 	{Flaky, "Flaky", "", "down", string(store.Results)},
 	{ZeroKill, "Zero-kill", "", "down", "refine"},
 	{Shadowed, "Shadowed", "", "down", "refine"},
+	{LostGuards, "Lost guards", "", "down", "refine"},
 	{Seconds, "Suite s", "s", "down", string(store.Results)},
 }
 
@@ -119,6 +121,8 @@ type Tally struct {
 	Seconds                              float64
 	KillsJudged                          bool // refine judged the kills
 	ZeroKill, Shadowed                   int
+	LostJudged                           bool // refine judged the lost guards against a baseline
+	LostGuards                           int
 }
 
 func round1(v float64) float64 { return math.Round(10*v) / 10 }
@@ -166,6 +170,9 @@ func (t Tally) Numbers() map[string]float64 {
 	}
 	if t.KillsJudged {
 		out[ZeroKill], out[Shadowed] = float64(t.ZeroKill), float64(t.Shadowed)
+	}
+	if t.LostJudged {
+		out[LostGuards] = float64(t.LostGuards)
 	}
 	return out
 }

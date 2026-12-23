@@ -380,6 +380,17 @@ func (sn *Snap) reasons(t Tally, numbers map[string]float64, call report.Call, b
 	case !sn.KillsJudged:
 		kills = "refine did not judge the kills: " + sn.notJudged(findings.Refine, "kills")
 	}
+	lost := ""
+	switch {
+	case !sn.Refined:
+		lost = hintRefine
+	case !sn.mutated():
+		lost = "no mutants layer: run " + call.Measure("--mutants")
+	case sn.notJudged(findings.Refine, "gaps") != "":
+		lost = "refine did not judge the gaps: " + sn.notJudged(findings.Refine, "gaps")
+	case !sn.LostJudged:
+		lost = "refine had no baseline: run coderefinery refine --base REF, or a gate"
+	}
 	for _, d := range Defs {
 		if _, ok := numbers[d.Key]; ok || !applies(d.Key, by) {
 			continue
@@ -426,6 +437,8 @@ func (sn *Snap) reasons(t Tally, numbers map[string]float64, call report.Call, b
 			why = "no results layer: run " + call.Measure()
 		case ZeroKill, Shadowed:
 			why = kills
+		case LostGuards:
+			why = lost
 		default:
 			if d.Layer == string(store.Mutants) {
 				why = mutants

@@ -34,7 +34,9 @@ and never fails a gate (assay, refine, measure --gate); an expired one gates aga
 
 KEY is a finding key (crap:src/cart.py#cart.Cart/total), the 8-character id printed
 next to every finding (or 4+ of its leading digits), or a pattern with * that
-matches the keys of the working tree's gate findings (crap:src/legacy/*).
+matches the keys of the working tree's gate findings (crap:src/legacy/*). A lost
+guard's id resolves after a gate run or refine --base REF; after a plain refine,
+give its full key (lost-guard:<file>#...).
 
   accept   accept the findings: --why is required, --who defaults to
            git config user.email, --expires is the last day it holds (UTC)
@@ -42,7 +44,8 @@ matches the keys of the working tree's gate findings (crap:src/legacy/*).
   list     every decided key with its state: accepted, expired or revoked;
            --stale: accepted or expired keys that match no current finding
   prune    revoke the stale decisions. Only kinds assay or refine judged on the
-           working tree count: run them first, nothing else is pruned
+           working tree count: run them first, nothing else is pruned (lost
+           guards only after a refine with a baseline)
 
 Accept only what a human agreed to, with their name and reason on the record.
 `

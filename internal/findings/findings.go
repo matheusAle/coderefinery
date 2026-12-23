@@ -36,6 +36,7 @@ const (
 	React         Kind = "react"          // a React component or hook metric over its limit
 	Survivor      Kind = "survivor"       // a mutant no test killed
 	Uncovered     Kind = "uncovered"      // a mutant on a line no test executes
+	LostGuard     Kind = "lost-guard"     // a mutant the baseline killed on a line no test executes now
 	ZeroKill      Kind = "zero-kill"      // a test that kills no mutant
 	Shadowed      Kind = "shadowed"       // a test whose every kill the kept tests also make
 	Retested      Kind = "retested"       // advice: a test re-tests a dependency
@@ -86,6 +87,7 @@ var kinds = map[Kind]kindInfo{
 	DupTest:       {Refine, Gate, true},
 	Survivor:      {Refine, Gate, false},
 	Uncovered:     {Refine, Advice, false},
+	LostGuard:     {Refine, Gate, false},
 	ZeroKill:      {Refine, Gate, false},
 	Shadowed:      {Refine, Gate, false},
 	Retested:      {Refine, Advice, false},
@@ -230,8 +232,9 @@ func ReactKey(file, unit, metric string) Key {
 }
 
 // MutantKey is "<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>",
-// kind Survivor or Uncovered; n is the 0-based ordinal of this site among
-// the identical (op, original, replacement) sites of the form, in source order.
+// kind Survivor, Uncovered or LostGuard; n is the 0-based ordinal of this
+// site among the identical (op, original, replacement) sites of the form,
+// in source order.
 func MutantKey(kind Kind, file, ns, form, op, original, replacement string, n int) Key {
 	return Key(string(kind) + ":" + Ref(file, ns, form) + "#" + op + ":" + original + "→" + replacement + "#" + strconv.Itoa(n))
 }

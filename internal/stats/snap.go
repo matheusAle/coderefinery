@@ -20,6 +20,7 @@ type Snap struct {
 	Assayed     bool // assay judged the snapshot
 	Refined     bool // refine judged the snapshot
 	KillsJudged bool // ... and its kills section (zero-kill, shadowed)
+	LostJudged  bool // ... and the lost guards, against a baseline, over a mutants layer (LostGuardsSection)
 	NotJudged   []store.NotJudged
 
 	tests map[int64][]store.Test // results runs' tests, read once
@@ -49,7 +50,15 @@ func Load(ctx context.Context, s *store.Store, snap store.Snapshot) (*Snap, erro
 	}
 	sn.Assayed, sn.Refined = judged[findings.Assay], judged[findings.Refine]
 	sn.KillsJudged = sn.Refined && sn.notJudged(findings.Refine, "kills") == ""
+	sn.LostJudged = sn.Refined && sn.mutated() && sn.notJudged(findings.Refine, "gaps") == "" &&
+		sn.notJudged(findings.Refine, LostGuardsSection) == ""
 	return sn, nil
+}
+
+// mutated is whether a usable mutants run is in the snapshot: refine judges
+// lost guards only then.
+func (sn *Snap) mutated() bool {
+	return slices.ContainsFunc(sn.Runs, func(r store.Run) bool { return r.Key.Layer == store.Mutants && r.Status != store.RunError })
 }
 
 // notJudged is the stored reason a section was not judged ("" when it was).
@@ -215,6 +224,7 @@ func (sn *Snap) own(ctx context.Context, s *store.Store, project, suite string) 
 	in := func(path string) bool { return InProject(path, project) }
 	sn.assayed(&t, in, nil)
 	sn.kills(&t, tests)
+	sn.lostGuards(&t, in)
 	return t, layers, nil
 }
 
@@ -278,6 +288,24 @@ func (sn *Snap) assayed(t *Tally, in func(string) bool, fn *Span) {
 
 // PairRefs is the two functions (findings.Ref) of a pair finding's key.
 func PairRefs(k findings.Key) []string { return strings.SplitN(k.Subject(), "|", 2) }
+
+// LostGuardsSection is the name of refine's not-judged row of the lost
+// guards: stored when it computed no baseline (refine --base REF, a gate
+// run), so their number is unknown, not 0.
+const LostGuardsSection = "lost-guards"
+
+// lostGuards adds refine's lost guards in the files in scope.
+func (sn *Snap) lostGuards(t *Tally, in func(string) bool) {
+	t.LostJudged = sn.LostJudged
+	if !sn.LostJudged {
+		return
+	}
+	for _, f := range sn.Findings {
+		if f.Over && f.Kind == findings.LostGuard && in(f.File) {
+			t.LostGuards++
+		}
+	}
+}
 
 // kills adds refine's zero-kill and shadowed tests among tests (nil:
 // every test).

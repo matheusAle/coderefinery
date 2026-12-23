@@ -33,6 +33,7 @@ const (
 // Totals beyond store's indexed keys: the finding kinds without a §4.1 name.
 const (
 	TotalUncovered     = "uncovered"
+	TotalLostGuards    = stats.LostGuards
 	TotalDupTestPairs  = "dup_test_pairs"
 	TotalUntestedArms  = "untested_arms"
 	TotalRetested      = "retested"
@@ -56,6 +57,7 @@ var totalKeys = map[findings.Kind]string{
 	findings.ZeroKill:      store.TotalZeroKill,
 	findings.Shadowed:      store.TotalShadowed,
 	findings.Uncovered:     TotalUncovered,
+	findings.LostGuard:     TotalLostGuards,
 	findings.DupTest:       TotalDupTestPairs,
 	findings.Arm:           TotalUntestedArms,
 	findings.Retested:      TotalRetested,
