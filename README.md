@@ -436,7 +436,7 @@ coderefinery refine --changed               # list findings in changed files onl
 
 | section | what it judges | layers | gates |
 |---|---|---|---|
-| `gaps` | surviving mutants; uncovered mutants and untested arms of decisions a test reached (`if total >= 100 · false arm never taken`, `block 13-15 never executed`) | coverage, mutants | survivors |
+| `gaps` | surviving mutants; lost guards (with `--base REF`: mutants the base killed on lines no test runs now); uncovered mutants and untested arms of decisions a test reached (`if total >= 100 · false arm never taken`, `block 13-15 never executed`) | coverage, mutants | survivors, lost guards |
 | `kills` | kills, unique kills, the greedy covering set; tests that kill nothing and tests shadowed by the ones the suite keeps | results, mutants | zero-kill, shadowed |
 | `footprints` | re-tested dependency, only guard, same path, same assertion (`docs/design-footprints.md`) | footprints (+ mutants) | advice |
 | `dups` | test functions with the same structure (empty and `@Disabled`/`#[ignore]`/skipped stubs left out) | none | pairs at `thresholds.dry` |
@@ -594,9 +594,18 @@ coderefinery measure --project packages/core --suite unit --base origin/main --a
   (warns) on a line the change did not touch and new on one it did;
   fixed, improved and unchanged findings pass, and accepted findings never
   gate. Renamed files and moved functions keep their findings.
+- **Lost guards**: a mutant the base killed on a line no test runs now (the
+  change deleted the only test that ran it) is a new `lost-guard` finding and
+  fails like a new survivor: `lost-guard:calc.go#…#arithmetic:+→-#0 · killed
+  on the base by example.com/proj::TestAdd; no test runs this line now`. Only
+  sites the base killed count, so old uncovered code never blocks; a renamed
+  file keeps its guards, a deleted file has none. Restore a test that runs the
+  line, or accept it on the record (`decide accept <id> --why ...`; the id
+  resolves after a gate run or `refine --base REF`).
 - **Deferred**: a survivor, or an uncovered changed line, in a function the
   baseline shows another suite covering is listed and never fails the call;
-  `store merge --gate` judges it over the union of the suites.
+  so is a lost guard another suite kills or covers in the baseline.
+  `store merge --gate` judges them over the union of the suites.
 - Overrides per project and per suite: `gates.projects.<dir>` and
   `gates.projects.<dir>.suites.<name>`; `--gate KEY=VALUE` beats every level
   (`--gate coverage.min=80`).

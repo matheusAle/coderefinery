@@ -290,7 +290,7 @@ A test can be too weak and still pass. Break the code it targets on purpose: the
 
 A gate passes when the code and the tests are right, never by changing what is measured. Never pass a gate by:
 
-* deleting or weakening a test that kills mutants no other test kills (Unique > 0 in Kills);
+* deleting or weakening a test that kills mutants no other test kills (Unique > 0 in Kills): the gates now fail on it, a `lost-guard` finding when no test runs the line any more, a new survivor when another test still runs it;
 * adding a coverage-ignore pragma (`# pragma: no cover`, `/* istanbul ignore ... */`, `/* v8 ignore ... */`, `/* c8 ignore ... */`): on a changed line it is a `coverage-ignore` finding;
 * `decide accept` without the user asking for that finding (see Decisions);
 * widening `paths.exclude`, or declaring `--kind e2e`, to keep code out of CRAP or mutants;

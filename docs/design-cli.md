@@ -197,8 +197,8 @@ collection differs by design"); the formula is proven on crapper's own report (�
 
 ### 2.4 refine (test relevance; results + footprints + mutants layers)
 
-`--only` sections, default all: `gaps` (survivors, uncovered mutants, untested branch arms with the
-arm text of design-tests §6), `kills` (zero-kill, shadowed, unique, covering set), `footprints`
+`--only` sections, default all: `gaps` (survivors, lost guards, uncovered mutants, untested branch arms
+with the arm text of design-tests §6), `kills` (zero-kill, shadowed, unique, covering set), `footprints`
 (re-tested dependency, only guard, same path, same assertion), `dups` (dryer pairs where both sides
 are test files), `levels` (same function at several levels, keep-lower). `--group` = one row per
 parametrized test. Covering set, unique and shadowing are always computed over the whole matrix.
@@ -213,6 +213,23 @@ every covering test id, with ` @<suite>` when two suites share the key, and is n
 footprints. `hint` holds the hint text. Whether a mutant is equivalent cannot be known
 statically, so no row claims it. Instead the section ends once with the way to record one:
 `coderefinery decide accept ID --why "equivalent: <reason>"`.
+
+A **lost guard** (kind `lost-guard`, a gate finding, 2026-12-23) is a mutation site the baseline killed
+that no test runs now: the change deleted (or stopped running) the only tests that ran its line, so the
+mutant is uncovered on the head, which alone is advice. Refine judges it when it has a baseline: the
+gates' (`measure --base REF --gate`, `store merge --gate`) or `refine --base REF`'s (`impact.Baseline`: the
+merge base's snapshot, else the newest stored ancestor). The site is the same site (`store.SiteKey`, the
+union's identity: file, form, form digest, mutation, its place in the form), killed by any suite of the
+baseline (`stats.Kills`). A renamed file's sites follow the rename (`store.Current.Follow`), so a rename
+cannot escape the check; a deleted file has no guard to lose; only sites the baseline killed count, so
+old uncovered code never blocks. The row reads `lost guard: <op> · killed on the base by <tests>, no test
+runs this line now`, with the survivor's `hint:` under it (and `covered by:` when a per-test footprint
+still runs the line); `--json` detail: `killed_by` (the base's killers, or the sentinel of a kill no test
+made), `covered_by`, `hint`. The section ends with what fixes one: restore a test that runs the line and
+kills it, or `decide accept ID --why "<reason>"`. A lost guard is listed whatever file `--base` or
+`--changed` keep (the tests it lost are elsewhere). Without a baseline refine judges none and stores a
+`not_judged` row `lost-guards` (never printed) instead, so `decide prune` keeps lost-guard decisions and
+`stats` has no `lost_guards` number.
 
 ### 2.5 Degradation: what cannot be judged without a layer
 
@@ -272,6 +289,7 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
   | `kill_rate` | Kill% | killed ÷ (killed + survived), % | mutants |
   | `tests`, `failed`, `flaky` | Tests, Failed, Flaky | test cases (no parents); failed printed when some row has one | results |
   | `zero_kill`, `shadowed` | Zero-kill, Shadowed | refine's test findings | refine |
+  | `lost_guards` | Lost guards | refine's lost guards (§2.4): sites the baseline killed that no test runs now, in the scope's files; only once refine judged them against a baseline (printed when some row has one) | refine |
   | `suite_s` | Suite s | the suites' results seconds | results |
 
   Rows (`--by`, default `project`, or `repo` for a single-project repository, `suite` with `--suite`):
@@ -308,9 +326,12 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
   just its name). `--metric` plots any metric `stats` prints (schema 4 lines carry them all).
 - `decide`: appends events to `.coderefinery/decisions/decisions.jsonl` (§4.2). KEY = a finding key, its
   8-char short id printed next to every finding (or 4+ leading digits), or a `*` pattern over the working
-  tree's gate findings. `--why` is required; `--who` defaults to `git config user.email`. `list --stale`
-  shows decisions whose key matches no current finding; `prune` revokes them (only kinds assay or refine
-  judged on the working tree count).
+  tree's gate findings. A short id resolves among the findings stored on the working tree's snapshot: a
+  lost guard's only after a run that judged it against a baseline (a gate run, or `refine --base REF`);
+  after a plain `refine` take its full key (`lost-guard:<file>#…`). `--why` is required; `--who` defaults
+  to `git config user.email`. `list --stale` shows decisions whose key matches no current finding; `prune`
+  revokes them (only kinds assay or refine judged on the working tree count: a refine with no baseline
+  judged no lost guard, so it never prunes a lost-guard decision).
 - `export`: `--json` the snapshot (runs with their project, suite, runner and kind; layers; findings) as one
   document; `--sqlite` a compacted copy (`VACUUM INTO`) for ad-hoc SQL; `--bundle` a single-snapshot SQLite
   file, gzip, to a path or an HTTP `PUT` URL (the users' contract: any file or URL their CI moves;
@@ -624,7 +645,7 @@ Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict
 | `crap` | `crap:<file>#<ns>/<name>` (React entries: `<unit>#useEffect#1`, `<unit>.onX`) |
 | `dup`, `jsx`, `dup-test` | `<kind>:<a>|<b>`, a/b = `<file>#<ns>/<name>` (jsx: `<file>#<unit>>tag path`), sorted |
 | `react` | `react:<file>#<unit>#<metric>` |
-| `survivor`, `uncovered` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form, every site of the file counted: `mutant.nth` - 1, schema 4; rows before it are numbered from the stored ones) |
+| `survivor`, `uncovered`, `lost-guard` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form, every site of the file counted: `mutant.nth` - 1, schema 4; rows before it are numbered from the stored ones) |
 | `zero-kill`, `shadowed` | `<kind>:<test key>` |
 | advice kinds | `retested:…`, `only-guard:…`, `same-path:…`, `same-assertion:…`, `arm:…`, `level:…` |
 
@@ -726,6 +747,17 @@ design-monorepo §11.3.
 - **Deferred**: a survivor, or an uncovered changed line, in a function the baseline shows another suite
   covering, is listed and never fails the call; `store merge --gate` judges it over the union of suites
   (a core mutant core's unit suite misses and web's suite kills).
+- **Lost guards** (§2.4): a site the baseline killed that the head has uncovered is a **new** gate
+  finding, kind `lost-guard`, under `gates.findings.new` (no config of its own): it fails like a new
+  survivor, even when the baseline was never refined (it is judged against the baseline's kills, not its
+  findings). The row: `new  <id>  calc.go:4  lost-guard:calc.go#…#arithmetic:+→-#0 … killed on the base by
+  <tests>; no test runs this line now`; the totals line `lost guards (killed on the base, no test runs them
+  now)`. Per call it is deferred when another suite of the baseline killed the site (`killed by svc unit in
+  the baseline`) or covers its line and can kill it (`covered by svc unit in the baseline`; the mutants-scope
+  rule of a deferred survivor: a suite of another project counts only when it mutates covered files).
+  `store merge --gate` judges it on the union: a lost guard there is one no suite of the union runs, and it
+  fails. The key is stable (line-free), so `decide accept` accepts it; restoring a test that runs the line
+  ends it.
 - **Merged**: `store merge … --into head.db --base REF --gate` judges repo-wide totals, per-project union
   metrics, cross-suite kills and the deferred items (each with its verdict: covered or killed by which
   suite, or by none); the finding ratchet over the union defers nothing.
