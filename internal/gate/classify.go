@@ -10,7 +10,10 @@ package gate
 // only on a line the change wrote; elsewhere it is newly judged (warn).
 // What each class does is gates.findings (new fails, worsened and newly
 // judged warn by default); a new survivor the baseline shows another suite
-// covering is deferred (design-monorepo §9.2) and never fails.
+// covering is deferred (design-monorepo §9.2) and never fails. A lost guard
+// (a site the baseline killed that no test runs now) is judged against
+// the baseline's kills, not its findings: it is new, or deferred when
+// another suite of the baseline covers or kills the site.
 
 import (
 	"encoding/json"
@@ -82,15 +85,17 @@ type Input struct {
 	// elsewhere. Without it such a section blocks and only the head
 	// findings in changed code are compared.
 	Lenient bool
-	// Defer says why a new survivor is deferred ("" when it is not): the
-	// baseline shows another suite covering its function, so this call
-	// cannot judge it (design-monorepo §9.2). nil defers nothing.
+	// Defer says why a new survivor or lost guard is deferred ("" when it
+	// is not): the baseline shows another suite covering its function (a
+	// lost guard: covering or killing the site), so this call cannot judge
+	// it (design-monorepo §9.2). nil defers nothing.
 	Defer  func(Entry) string
 	Labels map[findings.Kind]string // totals labels; DefaultLabels when nil
 }
 
-// Deferred is the class of a new survivor another suite may kill: listed,
-// never gating, judged by store merge (design-monorepo §9.2, §11.3).
+// Deferred is the class of a new survivor another suite may kill, or of a
+// new lost guard another suite may still guard: listed, never gating,
+// judged by store merge (design-monorepo §9.2, §11.3).
 const Deferred findings.Status = "deferred"
 
 // rules is r with every unset class at its default.
@@ -185,7 +190,7 @@ func (o *Outcome) Count(c findings.Status) int {
 // sectionOf is the assay/refine section each gate kind belongs to.
 var sectionOf = map[findings.Kind]string{
 	findings.Crap: "crap", findings.Dup: "dry", findings.JSX: "jsx", findings.React: "react",
-	findings.Survivor: "gaps", findings.ZeroKill: "kills", findings.Shadowed: "kills", findings.DupTest: "dups",
+	findings.Survivor: "gaps", findings.LostGuard: "gaps", findings.ZeroKill: "kills", findings.Shadowed: "kills", findings.DupTest: "dups",
 }
 
 // GateSections are the sections that hold gate kinds, in report order.
@@ -193,19 +198,20 @@ var GateSections = []string{"crap", "dry", "jsx", "react", "gaps", "kills", "dup
 
 // gateKinds are the ratcheted kinds, in report order.
 var gateKinds = []findings.Kind{findings.Crap, findings.Dup, findings.JSX, findings.React, findings.Survivor,
-	findings.ZeroKill, findings.Shadowed, findings.DupTest}
+	findings.LostGuard, findings.ZeroKill, findings.Shadowed, findings.DupTest}
 
 // DefaultLabels are the totals labels at the default thresholds.
 func DefaultLabels(crap, dry, jsx float64) map[findings.Kind]string {
 	return map[findings.Kind]string{
-		findings.Crap:     fmt.Sprintf("CRAP ≥ %g functions", crap),
-		findings.Dup:      fmt.Sprintf("duplicate pairs ≥ %.2f", dry),
-		findings.JSX:      fmt.Sprintf("JSX duplicate pairs ≥ %.2f", jsx),
-		findings.React:    "React metrics over their limit",
-		findings.Survivor: "surviving mutants",
-		findings.ZeroKill: "zero-kill tests",
-		findings.Shadowed: "shadowed tests",
-		findings.DupTest:  fmt.Sprintf("duplicated test pairs ≥ %.2f", dry),
+		findings.Crap:      fmt.Sprintf("CRAP ≥ %g functions", crap),
+		findings.Dup:       fmt.Sprintf("duplicate pairs ≥ %.2f", dry),
+		findings.JSX:       fmt.Sprintf("JSX duplicate pairs ≥ %.2f", jsx),
+		findings.React:     "React metrics over their limit",
+		findings.Survivor:  "surviving mutants",
+		findings.LostGuard: "lost guards (killed on the base, no test runs them now)",
+		findings.ZeroKill:  "zero-kill tests",
+		findings.Shadowed:  "shadowed tests",
+		findings.DupTest:   fmt.Sprintf("duplicated test pairs ≥ %.2f", dry),
 	}
 }
 
@@ -258,7 +264,9 @@ func Classify(in Input) *Outcome {
 			h = &f
 		}
 		e := Entry{Key: k, Kind: kind, From: from[k], Head: h, Base: b}
-		if !in.Base.judged(sec) {
+		// a lost guard is judged against the baseline's kills (its mutants
+		// runs), whatever the baseline's own findings
+		if !in.Base.judged(sec) && kind != findings.LostGuard {
 			switch {
 			case h == nil:
 				continue
@@ -281,7 +289,10 @@ func Classify(in Input) *Outcome {
 				e.Class, e.Note = findings.Worsened, "newly shadowed: the test exists on the base"
 			}
 		}
-		if e.Class == findings.New && kind == findings.Survivor && in.Defer != nil {
+		if e.Class == findings.New && kind == findings.LostGuard {
+			e.Note = lostNote(*h)
+		}
+		if e.Class == findings.New && (kind == findings.Survivor || kind == findings.LostGuard) && in.Defer != nil {
 			if why := in.Defer(e); why != "" {
 				e.Class, e.Note = Deferred, why
 			}
@@ -309,6 +320,21 @@ func Classify(in Input) *Outcome {
 		out.Exit = report.ExitOK
 	}
 	return out
+}
+
+// lostNote is a new lost guard's note: who killed it on the base.
+func lostNote(f findings.Finding) string {
+	var d struct {
+		KilledBy []string `json:"killed_by"`
+	}
+	by := ""
+	if decodeDetail(f, &d) && len(d.KilledBy) > 0 {
+		by = " by " + strings.Join(d.KilledBy[:min(3, len(d.KilledBy))], ", ")
+		if len(d.KilledBy) > 3 {
+			by += fmt.Sprintf(" +%d more", len(d.KilledBy)-3)
+		}
+	}
+	return "killed on the base" + by + "; no test runs this line now"
 }
 
 // overGates is the gate findings over their threshold, by key.

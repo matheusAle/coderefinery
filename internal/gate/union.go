@@ -105,7 +105,7 @@ func JudgeUnion(ctx context.Context, o Options) (*UnionVerdict, error) {
 		return nil, fmt.Errorf("gates: assay: %w", err)
 	}
 	if _, err := refine.Run(ctx, refine.Options{Root: o.Root, Config: o.Config, Tool: o.Tool, Store: o.Store, Now: o.Now,
-		Stderr: o.Stderr}); err != nil {
+		Stderr: o.Stderr, Baseline: o.BaseSnapshot}); err != nil {
 		return nil, fmt.Errorf("gates: refine: %w", err)
 	}
 	s, err := store.Open(ctx, o.Root, store.Options{Tool: o.Tool, Now: o.Now, Path: o.Store})
