@@ -6,7 +6,8 @@ package gate
 // the call's. Metric gates use the suite's own numbers (stats.Own); the
 // finding ratchet covers the project's files and the suite's tests. A
 // survivor, or an uncovered changed line, in a function the baseline shows
-// another suite covering is deferred: listed, never failing the call.
+// another suite covering is deferred: listed, never failing the call. So is
+// a lost guard whose site another suite covers or kills in the baseline.
 //
 // With no baseline snapshot in the store (the cache is missing), no-drop
 // compares with the newest history line of the (project, suite) recorded
@@ -163,7 +164,7 @@ func Judge(ctx context.Context, o Options) (*Verdict, error) {
 		return nil, fmt.Errorf("gates: assay: %w", err)
 	}
 	if _, err := refine.Run(ctx, refine.Options{Root: o.Root, Config: o.Config, Tool: o.Tool, Store: o.Store, Now: o.Now,
-		Stderr: o.Stderr}); err != nil {
+		Stderr: o.Stderr, Baseline: o.BaseSnapshot}); err != nil {
 		return nil, fmt.Errorf("gates: refine: %w", err)
 	}
 	s, err := store.Open(ctx, o.Root, store.Options{Tool: o.Tool, Now: o.Now, Path: o.Store})
@@ -206,9 +207,10 @@ type judgement struct {
 	refined  bool
 	line     *store.HistoryLine // the history line no-drop falls back to
 	cov      map[int64]map[string]store.FileCoverage
-	tool     store.ToolExec    // the tools' executable lines of both sides' coverage runs (read once)
-	fns      map[string][]span // a head file's functions (crap's readers)
-	spans    map[string]span   // a mutated function's head span, by its Ref
+	tool     store.ToolExec               // the tools' executable lines of both sides' coverage runs (read once)
+	fns      map[string][]span            // a head file's functions (crap's readers)
+	spans    map[string]span              // a mutated function's head span, by its Ref
+	kills    map[findings.Key]*stats.Kill // the baseline's kills by their lost-guard key on the head (read once)
 }
 
 // read locates the baseline and reads both sides' runs and findings.
@@ -353,7 +355,7 @@ func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
 	}
 	th := j.o.Config.Thresholds
 	return Classify(Input{Base: base, Head: head, Changes: j.changes, Decisions: set, Rules: j.rules.Findings,
-		Require: j.rules.Require, Lenient: true, Defer: j.deferSurvivor, Labels: DefaultLabels(th.Crap, th.Dry, th.JSX)}), nil
+		Require: j.rules.Require, Lenient: true, Defer: j.deferEntry, Labels: DefaultLabels(th.Crap, th.Dry, th.JSX)}), nil
 }
 
 // notJudged is a not-judged row per section, for a side with no findings.
@@ -477,9 +479,13 @@ func (j *judgement) headSpan(cur *store.Current, carried bool, f store.Func) (sp
 	return sp, okLo && okHi
 }
 
-// deferSurvivor is Input.Defer: a new survivor whose function another
-// suite that mutates it covers in the baseline.
-func (j *judgement) deferSurvivor(e Entry) string {
+// deferEntry is Input.Defer: a new survivor whose function another suite
+// that mutates it covers in the baseline, or a new lost guard whose site
+// another suite kills or covers there (deferLostGuard).
+func (j *judgement) deferEntry(e Entry) string {
+	if e.Kind == findings.LostGuard {
+		return j.deferLostGuard(e)
+	}
 	best := ""
 	for ref := range j.spans {
 		if len(ref) > len(best) && strings.HasPrefix(e.Key.Subject(), ref+"#") {
@@ -491,6 +497,35 @@ func (j *judgement) deferSurvivor(e Entry) string {
 	}
 	sp := j.spans[best]
 	return j.killableElsewhere(sp.file, sp.lo, sp.hi)
+}
+
+// deferLostGuard is why a new lost guard is deferred: another suite killed
+// its site in the baseline ("killed by svc unit in the baseline"), or covers
+// its line there and can kill it (killableElsewhere: its mutants scope
+// reaches the file). "" when no other suite guards it, or the baseline
+// cannot be read.
+func (j *judgement) deferLostGuard(e Entry) string {
+	if j.base == nil || e.Head == nil {
+		return ""
+	}
+	if j.kills == nil {
+		kills, err := stats.Kills(context.Background(), j.s, j.base.ID, j.changes)
+		if err != nil {
+			return ""
+		}
+		j.kills = map[findings.Key]*stats.Kill{}
+		for _, k := range kills {
+			j.kills[k.Key(findings.LostGuard)] = k
+		}
+	}
+	if k := j.kills[e.Key]; k != nil {
+		for _, label := range k.Suites {
+			if label != j.o.Project+" "+j.o.Suite {
+				return "killed by " + label + " in the baseline"
+			}
+		}
+	}
+	return j.killableElsewhere(e.Head.File, e.Head.Line, e.Head.Line)
 }
 
 // coveredElsewhere names the first other non-e2e suite whose baseline

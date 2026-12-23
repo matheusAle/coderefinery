@@ -19,7 +19,8 @@ const refineUsage = `Usage: coderefinery refine [flags] [path|filter ...]
 
 Judge the tests from what coderefinery measure stored (it runs no test):
 
-  gaps        surviving and uncovered mutants, untested branch arms     (coverage, mutants)
+  gaps        surviving and uncovered mutants, lost guards (--base),
+              untested branch arms                                       (coverage, mutants)
   kills       tests that kill no mutant, tests shadowed by the ones the
               suite keeps (greedy covering set over the kill matrix)     (results, mutants)
   footprints  re-tested dependency, only guard, same path, same
@@ -39,11 +40,13 @@ Flags:
   --group           one row per parametrized test (cases fold onto their base)
   --changed         list only findings in added, modified or untracked files (a test
                     also when it kills a mutant in one); the math covers every test
-  --base REF        the same for the files changed since the merge base with REF
+  --base REF        the same for the files changed since the merge base with REF, and
+                    judge lost guards against its stored baseline: a mutant the base
+                    killed on a line no test runs now (listed whatever its file)
   --report-only     exit 0 even with findings
 
-Exit status: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed test,
-or a duplicated test pair; 4 (when nothing gates) a section named in --only or a
+Exit status: 0 no unaccepted gate finding; 3 a survivor, a lost guard, a zero-kill or
+shadowed test, or a duplicated test pair; 4 (when nothing gates) a section named in --only or a
 gates.require layer was not judged.
 `
 

@@ -23,6 +23,7 @@ type column struct{ title, key string }
 var columns = []column{
 	{"CRAP≥", store.TotalCrapOver}, {"Dups", store.TotalDupPairs}, {"JSX", store.TotalJSXPairs},
 	{"React", store.TotalReactViolations}, {"Mutation score%", store.TotalMutationScore}, {"Kill rate%", store.TotalKillRate}, {"Survived", store.TotalSurvived},
+	{"Lost guards", TotalLostGuards},
 	{"Zero-kill", store.TotalZeroKill}, {"Shadowed", store.TotalShadowed}, {"Dup tests", TotalDupTestPairs},
 	{"Tests", store.TotalTests}, {"Suite s", store.TotalSuiteSeconds}, {"Regressions", store.TotalRegressions},
 }

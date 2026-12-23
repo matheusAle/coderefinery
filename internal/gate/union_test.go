@@ -436,3 +436,30 @@ func TestAPerCallGateReadsTheToolsLinesOfAFileItsToolNeverLoaded(t *testing.T) {
 	slices.Sort(got)
 	eq(t, "each suite's rows", got, []string{"apps/web [12 16] []", "packages/core [12 16] [12]"})
 }
+
+// A call defers a lost guard another suite of the baseline still guards:
+// one that killed its site there (round2: every suite killed it), else one
+// that covers its line and may mutate the file (toCents, which web unit
+// lost: dom covers line 16). A site no other suite killed or covered
+// (percentOf) is not deferred.
+func TestALostGuardDefersToTheSuiteThatKilledOrCoversItsSite(t *testing.T) {
+	ctx := context.Background()
+	s, baseRuns, _ := unionWorld(t)
+	snaps, err := s.Snapshots(ctx)
+	must(t, err)
+	i := slices.IndexFunc(snaps, func(sn store.Snapshot) bool { return sn.Commit == "c1" })
+	base := snaps[i] // main's
+	call := func(project, suite string) *judgement {
+		return &judgement{o: Options{Project: project, Suite: suite, Config: config.Default()}, s: s, base: &base, baseRuns: baseRuns,
+			changes: noChanges(), cov: map[int64]map[string]store.FileCoverage{}}
+	}
+	lost := func(site jsSite, line int) Entry {
+		k := findings.MutantKey(findings.LostGuard, indexJS, "index", site.form, "arithmetic", site.original, site.replacement, 0)
+		return Entry{Key: k, Kind: findings.LostGuard, Head: &findings.Finding{Key: k, File: indexJS, Line: line}}
+	}
+	eq(t, "core's round2: killed by another suite", call("packages/core", "unit").deferEntry(lost(round2, 12)),
+		"killed by apps/web dom in the baseline")
+	eq(t, "web unit's toCents: only web unit killed it, dom covers it", call("apps/web", "unit").deferEntry(lost(toCents, 16)),
+		"covered by apps/web dom in the baseline")
+	eq(t, "core's percentOf: no other suite guards it", call("packages/core", "unit").deferEntry(lost(percent2, 21)), "")
+}

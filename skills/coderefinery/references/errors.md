@@ -204,6 +204,7 @@ cannot judge what was not measured.
 | `CRAP: <n> of <m> functions at CC (no coverage) ≥ <t>` | 3 when n > 0 | No coverage: a function offends at CC ≥ the threshold. | Measure first. |
 | `not measured (no suite covers it): <files>; add a measure call for it: coderefinery measure --project DIR --suite NAME -- <command>` | unchanged | Source no stored suite covers. | Add the missing call (SKILL.md, Picking the calls). |
 | `Not run by any suite` | unchanged | Test files no stored suite ran. Advice. | Add the call, or tell the user. |
+| `lost guard: <op> · killed on the base by <tests>, no test runs this line now` (Gaps, `refine --base REF` or a gate run) | 3 | A mutant the base killed is uncovered now: the change deleted or stopped running the only tests that ran its line. A gate finding (`lost-guard`). | Restore a test that runs the line and kills it (`hint:` under the row says what to assert). Accept it only when the user says the line is guarded on purpose elsewhere: `decide accept <id> --why "<reason>"`. |
 | `refine: reading snapshot <n> (tree <hash>): the working tree was not measured; files changed since are left out` | unchanged | refine read an older snapshot. | Re-run the calls before you act. |
 | `refine: <n> files changed since measure: their arms and footprints are left out` | unchanged | | Re-run the calls before you act. |
 | `refine: unattributed kills: <n> <timeout>, <m> <build>` (`, <k> <memory>` when there are any) | unchanged | Kills credited to no test. | Not offenders. Many `<build>`: mutants that do not compile; `<memory>`: mutants whose tests outgrew their memory limit (`testing.md`). |
@@ -238,6 +239,8 @@ What each class means and what to do per class is in `gates.md`.
 | `deferred ... no suite covers it: judged by changed-lines` | | | Write the test. |
 | `coverage-ignore  <n> pragmas on changed lines  <file>:<n>  warn` / `FAIL` | 0 / 3 | An ignore pragma on a changed line. | Remove the pragma; test the code. |
 | `base not judged (<section>); in changed code` / `not mutation-tested on the base; on a changed line` | 3 | A `New` row the base never judged, on a line the change touched. | Fix it like any new finding. |
+| `lost-guard:<file>#...  killed on the base by <tests>; no test runs this line now` (a `New` row) | 3 | A lost guard: a mutant the base killed, on a line no test runs now. A renamed file keeps it; a deleted file has none. | Restore a test that runs the line and kills it, or (with the user's reason) `decide accept <id> --why "<reason>"`. Never delete more tests to hide it. |
+| `deferred  lost guard <id> in <file>:<n>  (covered by <project> <suite> in the baseline)` / `(killed by <project> <suite> in the baseline)  judged by store merge` | 0 | Another suite of the baseline guards the site. | Run `store merge --gate`: it fails while no suite of the union runs the line. |
 | `newly shadowed: the test exists on the base` | 0 (warn) | A `Worsened` test. | `gates.md`, What to do per class. |
 | `no merged suite stored <layer>` / `the union has no <gate> number` / `no baseline snapshot in the store: the merge's no-drop needs it (history lines hold one suite's numbers, not the union's)` | | Merge-only `not judged` reasons. | Measure the layer, or build the baseline store. |
 
@@ -266,7 +269,7 @@ What each class means and what to do per class is in `gates.md`.
 | `--<flag> does not apply to decide <action>` | 1 | accept: `--why --who --expires`; revoke: `--why --who`; list: `--stale`; prune: `--who`. | |
 | `a reason is required: --why TEXT` | 1 | | The user's reason, in their words. |
 | `who decides is required: --who NAME (default: git config user.email)` | 1 | No `--who` and no git email. | `--who <the user>`. |
-| `no finding matches: "<arg>"` | 1 | No current finding has that id, key or pattern. | Run assay and refine, then copy the ID from the row. |
+| `no finding matches: "<arg>"` | 1 | No current finding has that id, key or pattern. | Run assay and refine, then copy the ID from the row. A lost guard's id resolves only after a gate run or `refine --base REF`; else pass its full key (`lost-guard:<file>#...`). |
 | `ambiguous finding id: "<prefix>" matches <n> findings` | 1 | | Use all 8 characters. |
 | `--expires "<v>": want YYYY-MM-DD` / `--expires <date> is in the past` | 1 | | |
 | `<key>: not accepted (<state>)` | 1 | revoke of a key that is not accepted. | `decide list`. |

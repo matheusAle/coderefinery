@@ -138,6 +138,7 @@ func tallyUnion(sn *Snap, u *Union, sc Scope) Tally {
 		}
 	}
 	sn.assayed(&t, sc.file, sc.Fn)
+	sn.lostGuards(&t, sc.file)
 	return t
 }
 

@@ -2,7 +2,9 @@
 // relevance over the store. It reads one snapshot's results, coverage,
 // per-test footprints and mutants (it never runs a test) and judges:
 //
-//   - gaps: surviving and uncovered mutants, untested branch arms;
+//   - gaps: surviving and uncovered mutants, lost guards (a site the
+//     baseline killed that no test runs now: Options.Baseline, --base;
+//     lostguard.go), untested branch arms;
 //   - kills: zero-kill and shadowed tests over the kill matrix (unique
 //     kills, the greedy covering set; internal/testreport);
 //   - footprints: re-tested dependency, only guard, same path, same
@@ -33,6 +35,7 @@ import (
 	"github.com/matheusAle/coderefinery/internal/footprint"
 	"github.com/matheusAle/coderefinery/internal/measure"
 	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testreport"
 	"github.com/matheusAle/coderefinery/internal/testresult"
@@ -66,12 +69,16 @@ type Options struct {
 	Only        map[string]bool // nil = every section; named sections are required (report.Exit)
 	Group       bool            // one row per parametrized test (cases fold onto their base)
 	Changed     bool            // list only findings in changed files (math over everything)
-	Base        string          // --base REF: list only findings in files changed since merge-base(HEAD, REF)
-	ReportOnly  bool
-	Tool        string
-	Store       string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
-	Stderr      io.Writer
-	Now         func() time.Time
+	Base        string          // --base REF: list only findings in files changed since merge-base(HEAD, REF), and lost guards against its baseline
+	// Baseline is the snapshot whose kills make lost guards (the gates'
+	// baseline); 0: with Base, the store's snapshot of the merge base or of
+	// an ancestor (impact.Baseline), else none.
+	Baseline   int64
+	ReportOnly bool
+	Tool       string
+	Store      string // the store's file (--store resolved); "" = <root>/.coderefinery/coderefinery.db
+	Stderr     io.Writer
+	Now        func() time.Time
 }
 
 func (o Options) wants(section string) bool { return o.Only == nil || o.Only[section] }
@@ -117,6 +124,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	j := &judge{opts: opts, root: opts.Root, d: d, res: res, byKey: map[findings.Key]bool{}, extraFiles: map[findings.Key][]string{},
 		tableRows: map[*report.Table][]rowRef{}}
+	if d != nil && opts.wants(Gaps) && d.has[store.Mutants] {
+		if j.lost, j.lostJudged, err = baseKills(ctx, s, opts, d.snap); err != nil {
+			return nil, err
+		}
+	}
 	if err := j.all(); err != nil {
 		return nil, err
 	}
@@ -141,7 +153,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			if res.Snapshot == nil {
 				res.Snapshot = report.SnapshotOf(snap)
 			}
-			return tx.WriteFindings(snap.ID, findings.Refine, res.Findings, report.ToStore(res.NotJudged))
+			njs := report.ToStore(res.NotJudged)
+			if !j.lostJudged {
+				njs = append(njs, lostNotJudged())
+			}
+			return tx.WriteFindings(snap.ID, findings.Refine, res.Findings, njs)
 		}); err != nil {
 			return nil, err
 		}
@@ -230,6 +246,11 @@ type judge struct {
 	tableRows map[*report.Table][]rowRef
 	testFile  map[string]string // row/case id -> its file
 	rowKills  map[string][]int
+	// lost is the sites the baseline killed (store.SiteKey on the working
+	// tree); lostJudged: refine computed them (a baseline, the gaps judged
+	// with mutants).
+	lost       map[string]*stats.Kill
+	lostJudged bool
 }
 
 // rowRef is what a table row is about: a finding, or files (a kept test).
@@ -248,7 +269,7 @@ func (j *judge) row(tb *report.Table, key findings.Key, files []string, cells ..
 }
 
 // narrow drops the rows whose subject keep refuses.
-func (j *judge) narrow(keep func(files []string) bool) {
+func (j *judge) narrow(keep func(files []string, kind findings.Kind) bool) {
 	index := findings.Index(j.res.Findings)
 	for tb, refs := range j.tableRows {
 		var rows, notes [][]string
@@ -257,7 +278,7 @@ func (j *judge) narrow(keep func(files []string) bool) {
 			if r.key != "" {
 				files = j.filesOf(index[r.key])
 			}
-			if keep(files) {
+			if keep(files, r.key.Kind()) {
 				rows, notes = append(rows, tb.Rows[i]), append(notes, tb.NotesOf(i))
 			}
 		}
@@ -567,15 +588,17 @@ func (j *judge) footprintReport() {
 
 // sectionKinds is the finding kinds each section reports.
 var sectionKinds = map[string][]findings.Kind{
-	Gaps:       {findings.Survivor, findings.Uncovered, findings.Arm, findings.E2EOnly, findings.DependentsOnly, findings.CoverageIgnore},
-	Kills:      {findings.ZeroKill, findings.Shadowed},
-	Footprints: {findings.Retested, findings.OnlyGuard, findings.SamePath, findings.SameAssertion},
-	Dups:       {findings.DupTest},
-	Levels:     {findings.Level},
+	Gaps:                    {findings.Survivor, findings.LostGuard, findings.Uncovered, findings.Arm, findings.E2EOnly, findings.DependentsOnly, findings.CoverageIgnore},
+	Kills:                   {findings.ZeroKill, findings.Shadowed},
+	Footprints:              {findings.Retested, findings.OnlyGuard, findings.SamePath, findings.SameAssertion},
+	Dups:                    {findings.DupTest},
+	Levels:                  {findings.Level},
+	stats.LostGuardsSection: {findings.LostGuard}, // no section: its not-judged row says refine computed no baseline
 }
 
 // SectionKinds is the finding kinds each refine section writes, by
-// section name.
+// section name, and the lost guards' not-judged name
+// (stats.LostGuardsSection).
 func SectionKinds() map[string][]findings.Kind {
 	out := make(map[string][]findings.Kind, len(sectionKinds))
 	for name, kinds := range sectionKinds {
@@ -633,15 +656,17 @@ func (j *judge) shown() ([]findings.Finding, error) {
 			}
 		}
 	}
-	keep := func(files []string) bool {
-		if changed != nil && !anyIn(files, func(p string) bool { return changed[p] }) {
+	// a lost guard is the change's in whatever file it is: the tests it
+	// lost are elsewhere, often in a deleted file
+	keep := func(files []string, kind findings.Kind) bool {
+		if changed != nil && kind != findings.LostGuard && !anyIn(files, func(p string) bool { return changed[p] }) {
 			return false
 		}
 		return len(j.opts.Positionals) == 0 || anyIn(files, j.matches)
 	}
 	var out []findings.Finding
 	for _, f := range j.res.Findings {
-		if keep(j.filesOf(f)) {
+		if keep(j.filesOf(f), f.Kind) {
 			out = append(out, f)
 		}
 	}

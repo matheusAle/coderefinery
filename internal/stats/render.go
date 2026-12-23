@@ -134,7 +134,7 @@ func columns(rep *Report, rows []Row) []Def {
 			why = why || ok || r.NotJudged[d.Key] != ""
 		}
 		switch d.Key {
-		case Timeout, Memory, Build, Failed, E2ECoverage:
+		case Timeout, Memory, Build, Failed, E2ECoverage, LostGuards:
 			if !some {
 				continue
 			}

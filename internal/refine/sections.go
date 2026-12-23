@@ -403,7 +403,7 @@ func (j *judge) gaps() error {
 		j.missing(Gaps, lacks...)
 	}
 	tb := report.NewTable("ID", "Where", "Function", "Gap")
-	survived, uncovered, arms := 0, 0, 0
+	survived, uncovered, lost, arms := 0, 0, 0, 0
 	var rows []gapRow
 	if j.d.has[store.Mutants] {
 		cov := j.coveringTests()
@@ -423,11 +423,15 @@ func (j *judge) gaps() error {
 				n = mu.Nth - 1
 			}
 			var kind findings.Kind
-			switch mu.Outcome {
-			case store.Survived:
+			kill := j.lost[mu.key]
+			switch {
+			case mu.Outcome == store.Survived:
 				kind = findings.Survivor
 				survived++
-			case store.Uncovered:
+			case mu.Outcome == store.Uncovered && kill != nil:
+				kind = findings.LostGuard
+				lost++
+			case mu.Outcome == store.Uncovered:
 				kind = findings.Uncovered
 				uncovered++
 			default:
@@ -436,12 +440,22 @@ func (j *judge) gaps() error {
 			d := map[string]any{"function": mu.Namespace + "/" + mu.Name, "op": mu.Op, "original": mu.Original,
 				"replacement": mu.Replacement, "label": mu.Label}
 			r := gapRow{where: report.Loc(mu.Path, mu.Line), fn: mu.Namespace + "/" + mu.Name, text: "survived: " + change(mu)}
-			if kind == findings.Survivor {
+			switch kind {
+			case findings.Survivor:
 				ids, ok := cov.of(mu.Path, mu.Line)
 				h := hint(mu)
 				d["covered_by"], d["hint"] = ids, h // covered_by null: no footprint names the file
 				r.notes = []string{coveringText(ids, ok, mu.Line), "hint: " + h}
-			} else {
+			case findings.LostGuard:
+				ids, _ := cov.of(mu.Path, mu.Line)
+				h := hint(mu)
+				d["killed_by"], d["covered_by"], d["hint"] = kill.Tests, ids, h
+				r.text = lostText(mu, kill.Tests)
+				if len(ids) > 0 { // a per-test footprint runs the line though no coverage run did
+					r.notes = append(r.notes, coveringText(ids, true, mu.Line))
+				}
+				r.notes = append(r.notes, "hint: "+h)
+			default:
 				r.text = "uncovered: " + change(mu) + " · line never executed"
 			}
 			r.f = findings.Finding{Key: findings.MutantKey(kind, mu.Path, mu.Namespace, mu.Form, mu.Op, mu.Original, mu.Replacement, n),
@@ -467,11 +481,11 @@ func (j *judge) gaps() error {
 			return err
 		}
 	}
-	// gate first (survivors), then advice; by key within each (findings.Sort)
+	// gate first (survivors, lost guards), then advice; by file and line within each
 	sort.SliceStable(rows, func(a, b int) bool {
 		x, y := rows[a].f, rows[b].f
-		if (x.Key.Kind() == findings.Survivor) != (y.Key.Kind() == findings.Survivor) {
-			return x.Key.Kind() == findings.Survivor
+		if gx, gy := x.Key.Kind().Severity() == findings.Gate, y.Key.Kind().Severity() == findings.Gate; gx != gy {
+			return gx
 		}
 		if x.File != y.File {
 			return x.File < y.File
@@ -486,8 +500,11 @@ func (j *judge) gaps() error {
 	}
 	var parts []string
 	if j.d.has[store.Mutants] {
-		parts = append(parts, fmt.Sprintf("%d %s", survived, plural(survived, "survivor", "survivors")),
-			fmt.Sprintf("%d uncovered", uncovered))
+		parts = append(parts, fmt.Sprintf("%d %s", survived, plural(survived, "survivor", "survivors")))
+		if lost > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", lost, plural(lost, "lost guard", "lost guards")))
+		}
+		parts = append(parts, fmt.Sprintf("%d uncovered", uncovered))
 	}
 	if j.d.has[store.Coverage] {
 		parts = append(parts, fmt.Sprintf("%d untested %s (%s)", arms, plural(arms, "arm", "arms"), granText(gran)))
@@ -500,11 +517,14 @@ func (j *judge) gaps() error {
 			}
 		}
 	}
-	j.res.Sections[Gaps] = map[string]any{"survived": survived, "uncovered": uncovered, "arms": arms, "granularity": gran,
+	j.res.Sections[Gaps] = map[string]any{"survived": survived, "lost_guards": lost, "uncovered": uncovered, "arms": arms, "granularity": gran,
 		"e2e_only": e2eOnly, "dependents_only": depOnly, "coverage_ignore": ignores}
 	sec := report.Section{Name: Gaps, Title: "Gaps", Summary: strings.Join(parts, ", "), Table: tb}
 	if survived > 0 {
 		sec.Lines = []string{equivalentNote}
+	}
+	if lost > 0 {
+		sec.Lines = append(sec.Lines, lostNote)
 	}
 	j.res.Text = append(j.res.Text, sec)
 	return nil

@@ -58,7 +58,7 @@ func TestKindTableMatchesDesignGates(t *testing.T) {
 			gates[k] = true
 		}
 	}
-	want := map[Kind]bool{Crap: true, Dup: true, JSX: true, React: true, DupTest: true, Survivor: true, ZeroKill: true, Shadowed: true}
+	want := map[Kind]bool{Crap: true, Dup: true, JSX: true, React: true, DupTest: true, Survivor: true, LostGuard: true, ZeroKill: true, Shadowed: true}
 	if !reflect.DeepEqual(gates, want) {
 		t.Fatalf("gate kinds = %v, want %v", gates, want)
 	}

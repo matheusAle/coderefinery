@@ -268,7 +268,11 @@ func (v *Verdict) WriteText(w io.Writer, verbose bool) {
 			strings.Join(where, ", "), word)
 	}
 	for _, e := range o.Class(Deferred) {
-		tb.Add("  deferred", "survivor "+string(e.Short)+" in "+report.Loc(e.File, e.Line), "("+e.Note+")", "judged by store merge")
+		what := "survivor "
+		if e.Kind == findings.LostGuard {
+			what = "lost guard "
+		}
+		tb.Add("  deferred", what+string(e.Short)+" in "+report.Loc(e.File, e.Line), "("+e.Note+")", "judged by store merge")
 	}
 	for _, d := range v.Deferred {
 		tb.Add("  deferred", "uncovered line "+report.Loc(d.File, d.Line), "("+d.Reason+")", "judged by store merge")

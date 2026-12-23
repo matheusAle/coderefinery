@@ -95,7 +95,7 @@ Unchanged: old debt, not this change's (5)
 
 | class | meaning | exit | do |
 |---|---|---|---|
-| new | over a threshold here, absent or under on the base | 3 | Fix it: split or test the function, merge the pair, kill the survivor, delete or sharpen the test. Accept it only with the user's say-so (`decide accept <id> --why ...`). |
+| new | over a threshold here, absent or under on the base | 3 | Fix it: split or test the function, merge the pair, kill the survivor, delete or sharpen the test. Accept it only with the user's say-so (`decide accept <id> --why ...`). A lost guard: see below. |
 | newly judged | a finding in a function the base never judged (a survivor where the base never mutation-tested the function), on a line this change did not add or edit; on a changed line it is new | 0 (`gates.findings.newly-judged: fail` makes it 3) | Not this change's debt, but you are in that function: add the missing assertion when it is cheap; otherwise report it. |
 | worsened | over on both, worse here: CRAP, similarity or a React metric up, a function's mutation score down, a test the base had now shadowed | 0 (`gates.findings.worsened: fail` makes it 3) | If the change touched it, bring it back to at least the base value. Otherwise report it. |
 | fixed | over on the base, gone here | 0 | Report it. It is the new floor once merged. |
@@ -105,10 +105,50 @@ Unchanged: old debt, not this change's (5)
 
 A metric gate under its rule is exit 3 too. Advice findings (footprints,
 untested arms, uncovered mutants, levels, `Not run by any suite`) are never
-gated. An ignore pragma added on a changed line (`# pragma: no cover`,
+gated, except an uncovered mutant the base killed: that is a lost guard. An ignore pragma added on a changed line (`# pragma: no cover`,
 `/* istanbul ignore ... */`, `/* v8 ignore ... */`, `/* c8 ignore ... */`) is
 a `coverage-ignore` finding: it warns by default, `gates.findings.coverage-ignore:
 fail` makes it fail.
+
+### Lost guards
+
+A **lost guard** (kind `lost-guard`) is a mutant the baseline killed on a line
+no test runs now: the change deleted, skipped or narrowed the only tests that
+ran it. It is a new finding and fails like a new survivor, on both gate paths
+(`gates.findings.new`, no config of its own):
+
+```
+Totals (base → head)
+  lost guards (killed on the base, no test runs them now)         0 → 1  (+1)
+
+New: fails the ratchet (1)
+ID        Where      Finding                                                        Before  After  Note
+f8c60387  calc.go:4  lost-guard:calc.go#example.com/proj/defn/Add#arithmetic:+→-#0       -      -  killed on the base by example.com/proj::TestAdd; no test runs this line now
+```
+
+`refine --base REF` lists it in Gaps, with what a killing test must observe:
+
+```
+Gaps: 0 survivors, 1 lost guard, 0 uncovered, 0 untested arms (go block)
+ID        Where      Function              Gap
+f8c60387  calc.go:4  example.com/proj/Add  lost guard: + -> - · killed on the base by example.com/proj::TestAdd, no test runs this line now
+          hint: assert the computed value, not only that it ran
+```
+
+- Only sites the base killed count, matched as the same site (file, function,
+  its text, the mutation); a renamed file keeps its guards, a deleted file
+  has none to lose. Old uncovered code never blocks.
+- Do: restore a test that runs the line and kills the mutant (bring the deleted
+  test back, or move its assertion to the test that replaced it). When the
+  line is guarded elsewhere on purpose (another suite now, or the code is about
+  to go), only the user can accept it: `decide accept <id> --why "<reason>"`.
+- Per call, it is deferred when another suite of the baseline kills the site,
+  or covers its line and may mutate the file; `store merge --gate` then judges
+  it on the union and fails it if no suite runs the line.
+- Short ids: `decide accept <id>` finds a lost guard only after a run that
+  judged it against a baseline (a gate run, or `refine --base REF`). After a
+  plain `refine`, pass the full key (`lost-guard:<file>#…`). `decide prune`
+  never revokes a lost-guard decision on a run without a baseline.
 
 ## Config: `gates.*`
 
@@ -156,7 +196,9 @@ name their replacement (`gates.findings.worsened`, `gates.require`, `measure
 One call cannot see what another suite does. A survivor, or a changed line its
 own suite leaves uncovered, in a function the baseline shows another suite
 covering is **deferred**: listed with the suite that covered it, never failing
-the call.
+the call. So is a lost guard whose site another suite kills, or whose line it
+covers, in the baseline (`deferred  lost guard <id> in lib/lib.go:16  (covered
+by svc unit in the baseline)  judged by store merge`).
 
 ```
 deferred  uncovered line packages/core/src/index.js:16  (covered by apps/web dom in the baseline)  judged by store merge

@@ -342,3 +342,54 @@ func TestInChangedCodeUsesSpansAndPairSides(t *testing.T) {
 		}
 	}
 }
+
+// A lost guard (a site the baseline killed that no test runs now) is new
+// and fails like a new survivor, named with the tests that killed it on the
+// base; it is judged against the baseline's kills, so a baseline that was
+// never refined does not make it newly judged. Deferred when another suite
+// guards it, accepted by a decision, unchanged when the base has it too.
+func TestClassifyLostGuards(t *testing.T) {
+	key := findings.MutantKey(findings.LostGuard, "a.go", "pkg", "Add", "arithmetic", "+", "-", 0)
+	lost := finding(t, key, 0, "a.go", 4, `{"killed_by":["pkg::TestAdd"],"covered_by":[],"hint":"assert the computed value, not only that it ran"}`)
+	uncovered := finding(t, findings.MutantKey(findings.Uncovered, "a.go", "pkg", "Old", "arithmetic", "+", "-", 0), 0, "a.go", 9, "")
+	head := Side{Findings: []findings.Finding{lost, uncovered}}
+	lostGuards := func(o *Outcome) string {
+		for _, tot := range o.Totals {
+			if tot.Name == string(findings.LostGuard) {
+				return report.Opt(tot.Before, 0) + " → " + report.Opt(tot.After, 0) + " " + tot.Label
+			}
+		}
+		return "absent"
+	}
+
+	o := Classify(Input{Base: Side{}, Head: head})
+	want(t, o, report.ExitGate, "new "+string(key)+" gates") // the uncovered mutant is advice: no entry
+	if e := o.Entries[0]; e.Note != "killed on the base by pkg::TestAdd; no test runs this line now" || e.File != "a.go" || e.Line != 4 {
+		t.Fatalf("lost guard entry %+v", e)
+	}
+	if got := lostGuards(o); got != "0 → 1 lost guards (killed on the base, no test runs them now)" {
+		t.Fatalf("totals line %q", got)
+	}
+
+	neverRefined := Side{NotJudged: []report.NotJudged{{Section: "gaps", Reason: "the baseline snapshot was never refined"}}}
+	o = Classify(Input{Base: neverRefined, Head: head, Lenient: true})
+	want(t, o, report.ExitGate, "new "+string(key)+" gates")
+
+	var asked []findings.Kind
+	o = Classify(Input{Base: Side{}, Head: head, Defer: func(e Entry) string {
+		asked = append(asked, e.Kind)
+		return "covered by svc unit in the baseline"
+	}})
+	want(t, o, report.ExitOK, "deferred "+string(key))
+	if e := o.Entries[0]; e.Gates || e.Note != "covered by svc unit in the baseline" || !slices.Equal(asked, []findings.Kind{findings.LostGuard}) {
+		t.Fatalf("deferred entry %+v, asked about %q", e, asked)
+	}
+
+	set := decisions.New([]store.Decision{{Key: key, Verdict: store.Accept, Who: "ann", Why: "the test moved to the e2e suite"}},
+		time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC))
+	o = Classify(Input{Base: Side{}, Head: head, Decisions: set})
+	want(t, o, report.ExitOK, "new "+string(key)+" accepted")
+
+	o = Classify(Input{Base: head, Head: head})
+	want(t, o, report.ExitOK, "unchanged "+string(key))
+}
