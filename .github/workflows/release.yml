@@ -166,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15]  # macos-15: the macos-latest pool went unassigned (2026-12-23)
     runs-on: ${{ matrix.os }}
     env:
       LATEST: ${{ needs.release.outputs.latest }}

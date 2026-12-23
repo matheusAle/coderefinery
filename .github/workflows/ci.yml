@@ -44,7 +44,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macos-15, not macos-latest: GitHub's macos-latest arm64 pool went
+        # unassigned for whole runs ("not acquired… capacity constraints").
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,8 +155,10 @@ jobs:
     # duplicate scores, mutant outcomes) with harness/values, recorded from
     # upstream. No upstream checkout needed; formats and banners are not
     # compared, so only the tools' versions are pinned. Listed deviations:
-    # harness/oracle-deviations.txt.
-    runs-on: macos-latest
+    # harness/oracle-deviations.txt. It compares stored values, so it runs on
+    # Linux (macOS runners went unassigned for whole runs, 2026-12-23), on
+    # ubuntu-24.04 for its Python 3.12.3 build (as python-footprints).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
