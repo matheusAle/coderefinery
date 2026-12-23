@@ -36,6 +36,9 @@ type demoSuite struct {
 	// whether it outlasts its timeout (called under mu, so it may count);
 	// the report of a run cut short fails every test it ran.
 	timing func(lines []string, timeout time.Duration) (seconds float64, timedOut bool)
+	// timed, when set, is timing given the run's selected tests (nil = all)
+	// too; it wins over timing.
+	timed func(tests, lines []string, timeout time.Duration) (seconds float64, timedOut bool)
 	// memory, when set, is what the memory guard did to a run of the
 	// source lines with these limits (called under mu, so it may count): a
 	// run killed over its limit or for the system's sake reports nothing.
@@ -71,7 +74,10 @@ func (d *demoSuite) Run(_ context.Context, c Command, cwd string, lim Limits) Co
 		flaky = d.flaky(lines, len(selected) > 0)
 	}
 	seconds, timedOut := 0.01, false
-	if d.timing != nil {
+	switch {
+	case d.timed != nil:
+		seconds, timedOut = d.timed(c.Argv[2:], lines, lim.Timeout)
+	case d.timing != nil:
 		seconds, timedOut = d.timing(lines, lim.Timeout)
 	}
 	over, evicted := false, false
@@ -126,13 +132,20 @@ type demoStore struct {
 	snap              int64
 	mod               int64
 	results, cov, fps int64
-	extra             []store.Test // results rows beside the demo's three
+	extra             []store.Test     // results rows beside the demo's three
+	peaks             map[string]int64 // the footprints run's peak of each test (none = not measured)
 }
 
 // newDemoStore writes the project and the level 0/1 layers measure would
-// have stored: every test passes in the real tree, lines 1-4 covered,
-// footprints per test.
+// have stored: every test passes in the real tree in 0.01 s, lines 1-4
+// covered, footprints per test.
 func newDemoStore(t *testing.T, footprints bool, extra ...store.Test) *demoStore {
+	t.Helper()
+	return newPeakedDemoStore(t, footprints, nil, extra...)
+}
+
+// newPeakedDemoStore is newDemoStore whose footprints run stores peaks.
+func newPeakedDemoStore(t *testing.T, footprints bool, peaks map[string]int64, extra ...store.Test) *demoStore {
 	t.Helper()
 	root := tempRoot(t)
 	writeFile(t, filepath.Join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n")
@@ -143,7 +156,7 @@ func newDemoStore(t *testing.T, footprints bool, extra ...store.Test) *demoStore
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	d := &demoStore{s: s, root: root, extra: extra}
+	d := &demoStore{s: s, root: root, extra: extra, peaks: peaks}
 	d.layers(t, addSource, footprints)
 	return d
 }
@@ -158,7 +171,8 @@ func (d *demoStore) layers(t *testing.T, source string, footprints bool) {
 	lines := strings.Count(source, "\n")
 	var tests []store.Test
 	for _, name := range []string{"test_neg", "test_path", "test_pos"} {
-		tests = append(tests, store.Test{Key: demoID(name), Locator: demoFile, File: demoFile, Name: name, Base: demoID(name), Status: store.TestPass})
+		tests = append(tests, store.Test{Key: demoID(name), Locator: demoFile, File: demoFile, Name: name, Base: demoID(name), Status: store.TestPass,
+			Duration: 0.01})
 	}
 	tests = append(tests, d.extra...)
 	err := d.s.Update(ctx, func(tx *store.Tx) error {
@@ -204,8 +218,12 @@ func (d *demoStore) layers(t *testing.T, source string, footprints bool) {
 		if !footprints {
 			return nil
 		}
+		peaked := slices.Clone(tests)
+		for i := range peaked {
+			peaked[i].Peak = d.peaks[peaked[i].Key]
+		}
 		if rw, err = tx.NewRun(snap.ID, key(store.Footprints)); err == nil {
-			err = rw.Tests(tests)
+			err = rw.Tests(peaked)
 		}
 		if err == nil {
 			err = rw.Footprints([]store.Footprint{
@@ -353,12 +371,12 @@ func TestWithoutTheCanaryAWorkerOnlyFailureKillsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.ClearWork(d.root, store.Workers)
-	if o := e.decide(g, worker, nil, Limits{Timeout: time.Second}, nil); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
+	if o := e.decide(g, worker, nil, runLimits{suite: Limits{Timeout: time.Second}}, nil); o.status != store.Killed || !reflect.DeepEqual(o.by, []string{demoID("test_path")}) {
 		t.Fatalf("unmutated worker: %+v", o)
 	}
 	g.canary.excluded[demoID("test_path")] = true
 	g.canary.clean = false
-	if o := e.decide(g, worker, nil, Limits{Timeout: time.Second}, nil); o.status != store.Survived {
+	if o := e.decide(g, worker, nil, runLimits{suite: Limits{Timeout: time.Second}}, nil); o.status != store.Survived {
 		t.Fatalf("excluded: %+v", o)
 	}
 }

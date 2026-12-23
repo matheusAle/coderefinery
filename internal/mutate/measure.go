@@ -50,11 +50,12 @@ const (
 // Nth (schema 4), numbered over every site of the file. 4: kills are
 // confirmed (confirmKills): a test failing at random is credited with none
 // and stored as a flaky row. 5: a <timeout> kill is confirmed
-// (confirmTimeouts): a mutant that ends when run again is not one. 6: kills
+// (confirmLimits): a mutant that ends when run again is not one. 6: kills
 // are confirmed where doubted, and a kill that does not happen again costs
 // its killer that kill only (a flaky test is one that fails on unmutated
 // code). 7: a run whose process tree outgrows its memory limit is a
-// <memory> kill (memguard.go).
+// <memory> kill (memguard.go). Per-test limits (limits.go) store the
+// verdicts the suite's limits store: no bump.
 const Producer = 7
 
 // File is one source file of the module.
@@ -115,17 +116,27 @@ type Request struct {
 	Coverage, Footprints, Results int64
 	Command                       *TestCommand // the call's command, wrapped by its family; nil = nothing can run
 	MaxWorkers                    int          // 0 = cores
-	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds); a <timeout> kill is confirmed (confirmTimeouts)
+	TimeoutFactor, MinTimeout     float64      // 0 = 10 and 2: timeout = max(MinTimeout, factor x canary seconds); a <timeout> kill is confirmed (confirmLimits); per-test limits: limits.go
 	// MemoryFactor and MinMemoryMB (config mutants.memory-factor and
 	// mutants.min-memory-mb; 0 = 4 and 1024): a run's process tree may hold
 	// max(MinMemoryMB, factor x the canary's peak), capped by 0.6 x RAM /
 	// workers, or it is a <memory> kill (memoryLimits).
 	MemoryFactor float64
 	MinMemoryMB  int
-	WorkMaxMB    int       // work.max-mb: workers' copies cap; 0 = none
-	Runner       Runner    // nil = CommandRunner
-	Stderr       io.Writer // nil = io.Discard
-	Verbose      bool      // print each command and mutant
+	// Limits is mutants.limits (limits.go): LimitsPerTest ("" too) sizes a
+	// narrowed run's timeout and memory limit from the tests it runs;
+	// LimitsSuite gives every run the whole suite's. TimeoutOverhead and
+	// MemoryOverheadMB (mutants.timeout-overhead-s and
+	// mutants.memory-overhead-mb; nil = measured) replace the measured
+	// per-run overheads per-test limits add. Not part of the run's key:
+	// both store the same verdicts.
+	Limits           string
+	TimeoutOverhead  *float64
+	MemoryOverheadMB *int
+	WorkMaxMB        int       // work.max-mb: workers' copies cap; 0 = none
+	Runner           Runner    // nil = CommandRunner
+	Stderr           io.Writer // nil = io.Discard
+	Verbose          bool      // print each command and mutant
 	// Engine is mutants.engine: EngineMirrors ("" too) or EngineSchemata
 	// (go test calls without coverage flags, cargo test and cargo nextest
 	// calls without coverage instrumentation; any other call runs on
@@ -223,6 +234,9 @@ func Measure(ctx context.Context, s *store.Store, req Request) (Report, error) {
 	if e.sch != nil {
 		e.note("%s", e.sch.stats())
 	}
+	if line := e.limits.note(); line != "" {
+		e.note("%s", line)
+	}
 	if e.guard != nil {
 		if line := e.guard.summary(); line != "" {
 			e.note("%s", line)
@@ -260,6 +274,13 @@ type siteOutcome struct {
 	reused   bool  // carried from a previous run
 	owned    bool  // carried from an owner's kill (Request.Owners)
 	set      bool
+	// lim and tests are the limits and the tests (nil = all) of the run that
+	// decided it, predicted that run's predicted seconds when its timeout was
+	// per-test (0 otherwise): confirmLimits judges a kill at a per-test
+	// limit by them.
+	lim       Limits
+	tests     []string
+	predicted float64
 }
 
 // groupPlan is one test command: the files it tests share a canary.
@@ -270,14 +291,16 @@ type groupPlan struct {
 	moduleRel string
 	canary    *canary
 	failed    string    // the canary could not run: why
-	ended     []float64 // seconds of each mutant run that ended by itself (confirmTimeouts)
+	ended     []float64 // seconds of each mutant run that ended by itself (confirmLimits)
+	sizing    sizing    // what per-test limits are sized from (limits.go)
 }
 
 type canary struct {
-	seconds  float64
-	peak     int64           // the unmutated runs' largest tree, resident bytes (memoryLimits)
-	clean    bool            // exit 0: a failing exit with no failing test is a build failure
-	excluded map[string]bool // every canary failure: never credited with a kill
+	seconds     float64
+	testSeconds float64         // the sum of its tests' durations, parents left out (sizeGroup)
+	peak        int64           // the unmutated runs' largest tree, resident bytes (memoryLimits)
+	clean       bool            // exit 0: a failing exit with no failing test is a build failure
+	excluded    map[string]bool // every canary failure: never credited with a kill
 }
 
 type siteRef struct{ file, site int }
@@ -293,6 +316,8 @@ type engine struct {
 	covered  map[string]bool // paths whose coverage row matches the file's blob
 	fps      map[string][]store.Footprint
 	results  map[string]store.Test
+	peaks    map[string]int64 // each test's stored peak memory (the footprints run's rows; per-test limits)
+	limits   limitStats       // the narrowed runs' limits, for the note
 	prev     map[identity]store.Mutant
 	prevForm map[identity]string // the previous digest of the site's form
 	prevKeys map[siteKey]int     // how many previous sites share each key
@@ -350,9 +375,15 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 	if req.MinMemoryMB == 0 {
 		req.MinMemoryMB = 1024
 	}
+	if req.Limits == "" {
+		req.Limits = LimitsPerTest
+	}
+	if req.Limits != LimitsPerTest && req.Limits != LimitsSuite {
+		return nil, fmt.Errorf("mutate: unknown limits %q", req.Limits)
+	}
 	e := &engine{ctx: ctx, s: s, req: req, root: discover.Resolve(req.Root), stderr: req.Stderr, runner: req.Runner,
 		cov: map[string]store.FileCoverage{}, covered: map[string]bool{}, fps: map[string][]store.Footprint{},
-		results: map[string]store.Test{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
+		results: map[string]store.Test{}, peaks: map[string]int64{}, prev: map[identity]store.Mutant{}, prevForm: map[identity]string{}, prevKeys: map[siteKey]int{},
 		owned: map[identity]store.Mutant{}, ownedForm: map[identity]string{}, ownedKeys: map[siteKey]int{},
 		out: map[siteRef]*siteOutcome{}, groups: map[string]*groupPlan{}, unstable: map[string]testresult.Case{},
 		failing: map[string]bool{}, flaky: map[string]testresult.Case{}, suspects: map[string]bool{}, unconfirmed: map[siteRef]map[string]bool{},
@@ -391,6 +422,15 @@ func newEngine(ctx context.Context, s *store.Store, req Request) (*engine, error
 		}
 		for _, fp := range rows {
 			e.fps[fp.Path] = append(e.fps[fp.Path], fp)
+		}
+		tests, err := s.Tests(ctx, req.Footprints)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tests {
+			if t.Peak > 0 {
+				e.peaks[t.Key] = t.Peak
+			}
 		}
 	}
 	if req.Results != 0 {
@@ -1073,6 +1113,11 @@ func (e *engine) runCanary(g *groupPlan) error {
 		return nil
 	}
 	c := &canary{seconds: res.Seconds, clean: res.Code == 0, excluded: map[string]bool{}}
+	for _, tc := range run.Cases {
+		if !tc.Parent {
+			c.testSeconds += tc.Duration
+		}
+	}
 	for _, r := range runs {
 		if !r.res.CutShort() {
 			c.peak = max(c.peak, r.res.Peak)
@@ -1154,15 +1199,18 @@ func failed(s testresult.Status) bool { return s == testresult.Fail || s == test
 // judged reports whether a case ran to a verdict (passed or failed).
 func judged(s testresult.Status) bool { return s == testresult.Pass || failed(s) }
 
-// runGroup runs one group's sites on the pool's workers in parallel, then
-// confirms their timeouts (confirmTimeouts) and kills (confirmKills).
+// runGroup runs one group's sites on the pool's workers in parallel, a
+// narrowed run with per-test limits (limits.go) unless mutants.limits is
+// suite, then confirms their timeouts and memory kills (confirmLimits) and
+// kills (confirmKills).
 func (e *engine) runGroup(ctx context.Context, g *groupPlan, refs []siteRef) error {
 	lim := Limits{Timeout: time.Duration(max(e.req.MinTimeout, g.canary.seconds*e.req.TimeoutFactor) * float64(time.Second))}
 	lim.Memory, lim.Build = e.memoryLimits(g)
-	if err := e.runSites(ctx, g, refs, lim); err != nil {
+	e.sizeGroup(g)
+	if err := e.runSites(ctx, g, refs, runLimits{suite: lim, sized: e.req.Limits == LimitsPerTest}); err != nil {
 		return err
 	}
-	lim, err := e.confirmTimeouts(ctx, g, refs, lim)
+	lim, err := e.confirmLimits(ctx, g, refs, lim)
 	if err != nil || e.req.NoConfirmKills {
 		return err
 	}
@@ -1209,9 +1257,9 @@ func (e *engine) size() int {
 
 // runSites runs each site (runSite) on the pool's workers in parallel and
 // keeps its outcome.
-func (e *engine) runSites(ctx context.Context, g *groupPlan, refs []siteRef, lim Limits) error {
+func (e *engine) runSites(ctx context.Context, g *groupPlan, refs []siteRef, rl runLimits) error {
 	return e.parallel(ctx, len(refs), func(worker string, i int) error {
-		o, err := e.runSite(g, worker, refs[i], lim)
+		o, err := e.runSite(g, worker, refs[i], rl)
 		if err != nil {
 			return err
 		}
@@ -1222,53 +1270,92 @@ func (e *engine) runSites(ctx context.Context, g *groupPlan, refs []siteRef, lim
 	})
 }
 
-// confirmTimeouts never kills a mutant by timeout because the machine was
-// slow. The timeout is a multiple of the canary, one unmutated run alone
-// (its build possibly cached), while every mutant rebuilds the code and runs
-// beside the other workers: under load, a mutant whose tests end can outlast
-// it, and a survivor became a <timeout> kill at random (diff's e2e of
-// never-judged survivors failed so under load 10-17). After the group's
-// sites ran, each <timeout> kill runs again, once, beside the other
-// timed-out mutants only, with the timeout raised to the factor times the
-// median run of the group that ended by itself (the mutants' own baseline
-// under this load; never below the first timeout). Only a mutant that times
-// out again is a kill by timeout; one that ends takes the outcome of that
-// run. A group whose timeout is already at least the raised one (the
-// minimum timeout dominates: --min-timeout 300 against mutant runs of a few
-// seconds) confirms its <timeout> kills as they are: running them again
-// would wait for the same timeout, so a mutant that hangs cost it twice
-// (benchmark v0.2.0: flask's and bytes' two hanging mutants added a second
-// 300 s round to each run, most of the doubling first put on
-// confirmKills). It returns the raised timeout, which the confirmation runs
-// after it use too. Cost: one run per <timeout> kill, up to the raised
-// timeout, when the timeout is raised; none otherwise, and none for a group
-// with no timeout.
-func (e *engine) confirmTimeouts(ctx context.Context, g *groupPlan, refs []siteRef, lim Limits) (Limits, error) {
-	raised := lim.Timeout
+// confirmLimits never kills a mutant by timeout because the machine was
+// slow, nor by a per-test limit (limits.go) that was too tight. The timeout
+// is a multiple of the canary, one unmutated run alone (its build possibly
+// cached), while every mutant rebuilds the code and runs beside the other
+// workers: under load, a mutant whose tests end can outlast it, and a
+// survivor became a <timeout> kill at random (diff's e2e of never-judged
+// survivors failed so under load 10-17). After the group's sites ran, each
+// <timeout> kill runs again, once, beside the other kills it runs again
+// only, with the timeout raised to the factor times the median run of the
+// group that ended by itself (the mutants' own baseline under this load;
+// never below the suite's timeout). Only a mutant that times out again is a
+// kill by timeout; one that ends takes the outcome of that run. A kill whose
+// timeout is already at least the raised one (the minimum timeout
+// dominates: --min-timeout 300 against mutant runs of a few seconds) is
+// confirmed as it is: running it again would wait for the same timeout, so
+// a mutant that hangs cost it twice (benchmark v0.2.0: flask's and bytes'
+// two hanging mutants added a second 300 s round to each run, most of the
+// doubling first put on confirmKills).
+//
+// A kill at a per-test limit (limits.go): a <memory> kill runs again with
+// the suite's limits, and so does a <timeout> kill unless its limit held
+// heldMargin x what its run takes, by the group's narrowed runs that ended
+// (held: the load, the rebuilds) and by its tests run again on unmutated
+// code (fits: the tests' own time, which their stored durations may
+// under-report). A runaway costs its per-test timeout and that short
+// unmutated run; a run the limit cut short for want of time is judged with
+// the suite's limits, as under mutants.limits suite.
+//
+// It returns the suite's limits with the raised timeout, which the
+// confirmation runs after it use too. Cost: one run per kill run again, up
+// to the raised timeout (the suite's memory limit), and one unmutated run of
+// the covering tests per <timeout> kill at a per-test limit that held; none
+// for a group whose kills are confirmed as they are.
+func (e *engine) confirmLimits(ctx context.Context, g *groupPlan, refs []siteRef, lim Limits) (Limits, error) {
 	if s := median(g.ended); s > 0 {
-		raised = max(lim.Timeout, time.Duration(s*e.req.TimeoutFactor*float64(time.Second)))
+		lim.Timeout = max(lim.Timeout, time.Duration(s*e.req.TimeoutFactor*float64(time.Second)))
 	}
-	if raised == lim.Timeout {
-		return lim, nil // the same timeout again would decide nothing new
-	}
-	lim.Timeout = raised
-	var again []siteRef
+	var again, held []siteRef
 	for _, ref := range refs {
-		if e.out[ref].sentinel == store.SentinelTimeout {
+		o := e.out[ref]
+		switch {
+		case o.sentinel == store.SentinelMemory && o.lim.Memory < lim.Memory:
+			e.limits.memoryAgain++
+		case o.sentinel != store.SentinelTimeout || o.lim.Timeout >= lim.Timeout:
+			continue // no kill by timeout, or the same timeout again would decide nothing new
+		case o.predicted > 0 && g.held(o):
+			held = append(held, ref)
+			continue
+		case o.predicted > 0:
+			e.limits.timeoutsAgain++
+		}
+		again = append(again, ref)
+	}
+	fit, err := e.fits(ctx, g, held, lim)
+	if err != nil {
+		return lim, err
+	}
+	for i, ref := range held {
+		if fit[i] {
+			e.limits.keptTimeouts++
+		} else {
+			e.limits.timeoutsAgain++
 			again = append(again, ref)
 		}
 	}
-	if err := e.runSites(ctx, g, again, lim); err != nil {
+	before := map[siteRef]string{}
+	for _, ref := range again {
+		before[ref] = e.out[ref].sentinel
+	}
+	if err := e.runSites(ctx, g, again, runLimits{suite: lim}); err != nil {
 		return lim, err
 	}
-	ended := 0
+	ended, fitted := 0, 0
 	for _, ref := range again {
-		if e.out[ref].sentinel != store.SentinelTimeout {
+		switch was, now := before[ref], e.out[ref].sentinel; {
+		case was == store.SentinelTimeout && now != store.SentinelTimeout:
 			ended++
+		case was == store.SentinelMemory && now != store.SentinelMemory:
+			fitted++
 		}
 	}
 	if ended > 0 {
 		e.note("%d <timeout> kill(s) not confirmed: the mutant ended when run again with a %s timeout", ended, lim.Timeout.Round(time.Millisecond))
+	}
+	if fitted > 0 {
+		e.note("%d <memory> kill(s) not confirmed: the run fit the suite's %d MB limit when run again", fitted, lim.Memory>>20)
 	}
 	return lim, nil
 }
@@ -1361,7 +1448,7 @@ func (e *engine) parallel(ctx context.Context, n int, fn func(worker string, i i
 //     kill of the run from them (benchmark v0.2.0, finding 2). A killer the
 //     run does not report (not run, skipped) is no verdict either. A race
 //     that fails a test under the load of the first run rarely fails it
-//     twice. A <timeout> kill has no killer: confirmTimeouts confirmed it;
+//     twice. A <timeout> kill has no killer: confirmLimits confirmed it;
 //  3. flaky tests lose every kill of the run and are never credited after
 //     it, unconfirmed killers lose their mutant; a mutant left with no
 //     killer runs once more without them (its covering tests, a survivor
@@ -1489,7 +1576,7 @@ func (e *engine) uncredit(ctx context.Context, g *groupPlan, refs []siteRef, lim
 			orphans = append(orphans, ref)
 		}
 	}
-	return e.runSites(ctx, g, orphans, lim)
+	return e.runSites(ctx, g, orphans, runLimits{suite: lim})
 }
 
 // anyCovers reports whether a footprint says one of tests runs the site.
@@ -1541,7 +1628,7 @@ func (e *engine) covering(g *groupPlan, f *fileSites, s Site, skip map[string]bo
 
 // runSite applies one mutant in the worker's copy, runs its covering tests
 // (a survivor is confirmed with the full suite) and puts the file back.
-func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, lim Limits) (*siteOutcome, error) {
+func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, rl runLimits) (*siteOutcome, error) {
 	f := e.files[ref.file]
 	s := f.sites[ref.site]
 	if !bytes.Equal(f.data[s.Start:s.End], []byte(s.Original)) {
@@ -1557,12 +1644,12 @@ func (e *engine) runSite(g *groupPlan, worker string, ref siteRef, lim Limits) (
 	skip := e.unconfirmed[ref] // set between the group's phases, read-only during one
 	err := e.mutated(worker, ref, func() {
 		tests := e.covering(g, f, s, skip)
-		o = e.decide(g, worker, tests, lim, skip)
+		o = e.decide(g, worker, tests, rl, skip)
 		if tests != nil {
 			if o.status == store.Killed || e.req.NoConfirmSurvivors {
 				o.narrowed = true
 			} else {
-				o = e.decide(g, worker, nil, lim, skip)
+				o = e.decide(g, worker, nil, rl, skip)
 			}
 		}
 	})
@@ -1586,25 +1673,43 @@ func (e *engine) mutated(worker string, ref siteRef, fn func()) error {
 	return nil
 }
 
-// decide runs once and classifies: a tree that outgrew its memory limit
-// kills (<memory>: the mutant changed what the tests allocate, the
-// 2026-12-20 kernel panics); a timeout kills (<timeout>); exit 0
-// survives; failing tests outside the canary's kill; a run with no report or
-// a build failure kills (<build>), and so does a failing exit with no test
-// failing when the canary was clean; a failing exit whose failing tests are
-// all excluded (the canary's failures, flaky ones, and skip: the site's
-// unconfirmed killers) survives (bug 5).
-func (e *engine) decide(g *groupPlan, worker string, tests []string, lim Limits, skip map[string]bool) *siteOutcome {
+// decide runs tests (nil = all) once, with the limits of rl (a narrowed
+// run's per-test ones when sized: perTest), and classifies (judge); a run
+// that ended by itself counts in the group's baselines (confirmLimits).
+func (e *engine) decide(g *groupPlan, worker string, tests []string, rl runLimits, skip map[string]bool) *siteOutcome {
+	lim, predicted := rl.suite, 0.0
+	if rl.sized && tests != nil {
+		lim, predicted = e.perTest(g, tests, rl.suite)
+	}
 	res, run, err := e.once(g, worker, tests, lim)
+	o := e.judge(g, res, run, err, skip)
+	o.lim, o.tests, o.predicted = lim, tests, predicted
+	if !res.CutShort() {
+		e.lock.Lock()
+		g.ended = append(g.ended, res.Seconds)
+		if predicted > 0 {
+			g.sizing.ratios = append(g.sizing.ratios, res.Seconds/predicted)
+		}
+		e.lock.Unlock()
+	}
+	return o
+}
+
+// judge classifies a run: a tree that outgrew its memory limit kills
+// (<memory>: the mutant changed what the tests allocate, the 2026-12-20
+// kernel panics); a timeout kills (<timeout>); exit 0 survives; failing
+// tests outside the canary's kill; a run with no report or a build failure
+// kills (<build>), and so does a failing exit with no test failing when the
+// canary was clean; a failing exit whose failing tests are all excluded
+// (the canary's failures, flaky ones, and skip: the site's unconfirmed
+// killers) survives (bug 5).
+func (e *engine) judge(g *groupPlan, res CommandResult, run *testresult.Run, err error, skip map[string]bool) *siteOutcome {
 	if res.OverMemory {
 		return &siteOutcome{status: store.Killed, sentinel: store.SentinelMemory, set: true}
 	}
 	if res.TimedOut {
 		return &siteOutcome{status: store.Killed, sentinel: store.SentinelTimeout, set: true}
 	}
-	e.lock.Lock()
-	g.ended = append(g.ended, res.Seconds)
-	e.lock.Unlock()
 	switch {
 	case res.Code == 0:
 		return &siteOutcome{status: store.Survived, set: true}

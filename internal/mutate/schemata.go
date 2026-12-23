@@ -27,7 +27,7 @@ package mutate
 // (kill -9, a crash) is removed by the next run's reaper, with the test
 // processes it left.
 //
-// The decisions of measure.go (canary, decide, confirmTimeouts,
+// The decisions of measure.go (canary, decide, confirmLimits,
 // confirmKills, uncredit, confirm-survivors, narrowing, carry and
 // own-project-first) are untouched: only once and mutated dispatch here.
 

@@ -18,9 +18,10 @@ import (
 
 // allocEnv makes this test binary a test that allocates: allocEnv MB in 8
 // MB steps every 25 ms, then exits 0, after holding it 20 s with holdEnv
-// set (a guard that samples late under load still finds it there). Never
-// more than the MB asked for: a test asks for twice the limit it checks,
-// so a guard that fails exhausts nothing.
+// set (a guard that samples late under load still finds it there; a
+// duration, e.g. 1s, holds it that long). Never more than the MB asked for:
+// a test asks for twice the limit it checks, so a guard that fails
+// exhausts nothing.
 const (
 	allocEnv = "CODEREFINERY_TEST_ALLOC_MB"
 	holdEnv  = "CODEREFINERY_TEST_ALLOC_HOLD"
@@ -28,13 +29,17 @@ const (
 
 func TestMain(m *testing.M) {
 	if mb, _ := strconv.Atoi(os.Getenv(allocEnv)); mb > 0 {
-		allocate(mb, os.Getenv(holdEnv) != "")
+		hold, err := time.ParseDuration(os.Getenv(holdEnv))
+		if err != nil && os.Getenv(holdEnv) != "" {
+			hold = 20 * time.Second
+		}
+		allocate(mb, hold)
 		return
 	}
 	os.Exit(m.Run())
 }
 
-func allocate(mb int, hold bool) {
+func allocate(mb int, hold time.Duration) {
 	var keep [][]byte
 	for total := 0; total < mb; total += 8 {
 		b := make([]byte, 8<<20)
@@ -44,9 +49,7 @@ func allocate(mb int, hold bool) {
 		keep = append(keep, b)
 		time.Sleep(25 * time.Millisecond)
 	}
-	if hold {
-		time.Sleep(20 * time.Second)
-	}
+	time.Sleep(hold)
 	runtime.KeepAlive(keep)
 	os.Exit(0)
 }
