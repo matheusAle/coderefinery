@@ -55,21 +55,39 @@ private to CI:
 stores/<commit>.bundle   export --bundle of main at <commit> (gzipped single-snapshot store, application/gzip)
 stores/main/latest       the newest main commit with a bundle (40 hex + newline); only moves forward
 stores/main/index        the kept commits, newest first, one per line
-stores/main/weekly       the commit the weekly schedule measured (next week's base)
+stores/main/weekly       the commit of the last weekly mutants run (next week's base; its bundle is never deleted while named here)
 stores/_dryrun/…         the same layout, written by manual runs off main and deleted by them
 ```
 
+- **Push to main**: `measure --per-test` (`MEASURE_FLAGS`; results, coverage,
+  footprints, **no mutants**), `assay` and `refine` (`--report-only`), then
+  `.github/stores-publish.sh`: `export --bundle`, size check, upload
+  `stores/<sha>.bundle` and read it back, `main/index`, `main/latest`, delete the
+  bundles that fell out of the index. A push always publishes. (It used to add
+  `--mutants`, which mutated every function changed since the last *published*
+  bundle; once pushes timed out at 90 min nothing was published, the backlog
+  grew with every push, and 8 pushes in a row were cancelled.)
 - **Weekly** (cron Monday 03:17 UTC, this repository only, never a fork; the
-  other jobs skip it): the push path with `mutants.confirm-survivors` on,
-  against the bundle of `main/weekly` (else `main/latest`), so every function
-  changed during the week is mutated again with each survivor confirmed by the
-  full suite; it then writes `main/weekly`. Timeout 350 min (GitHub's job
-  limit is 6 h). A full `--fresh --mutants=all` does not fit: 14,340 sites at
-  ~35 s each is ~35 h on the runner's 4 workers.
-- **Push to main**: `measure --per-test` (`MEASURE_FLAGS`), `assay` and `refine`
-  (`--report-only`), `export --bundle`, size check, upload `stores/<sha>.bundle`
-  and read it back, then `main/index`, then `main/latest`, then delete the
-  bundles that fell out of the index.
+  other jobs skip it; concurrency group `…-publish-mutants`, so it neither blocks
+  nor is replaced by a push): the job limit is 350 min (GitHub's is 6 h).
+  1. If HEAD has no bundle yet, the push path above runs and publishes it, so a
+     cut-off mutants step still leaves main with a fresh per-test bundle.
+  2. *Mutants base*: the bundle of `main/weekly` (an ancestor of HEAD), else, once,
+     the oldest kept main bundle that is an ancestor, else the step is skipped
+     with a warning.
+  3. *Mutants step* (`timeout-minutes: 320`, under the job's): the base is
+     gunzipped into a store of its own and `measure --per-test --mutants --set
+     mutants.confirm-survivors=true --base <base> --affected` runs, then `assay`,
+     `refine`. Impact mode mutates only the functions changed since the base
+     commit and carries every other outcome from the base's mutants run; each
+     survivor is confirmed with the whole suite.
+  4. Publish again (`WEEKLY=true`): the same `stores/<sha>.bundle` key now holds the
+     mutants, `main/latest` only moves forward, `main/weekly` becomes HEAD. The
+     previous weekly bundle is deleted when the index no longer lists it.
+  A mutants run is stored whole or not at all, so a run cut off by its timeout
+  stores nothing and publishes nothing more; the first bundle stays. A full
+  `--fresh --mutants=all` does not fit: 14,340 sites at ~35 s each is ~35 h on the
+  runner's 4 workers.
 - **Pull request**: the bundle of the merge base, else that of `main/latest`
   when it is an ancestor of HEAD, else none. A bundle is one snapshot's store, so
   the job gunzips it into a store file (`--store`) and runs
@@ -82,18 +100,20 @@ stores/_dryrun/…         the same layout, written by manual runs off main and 
   warning annotation (`gates.findings.worsened` `warn`). Pull requests from forks
   get no secrets: no baseline, the suite runs whole without mutants, and the
   no-drop gates fall back to the committed history. A pull request never uploads.
-- **Manual** (`workflow_dispatch`, input `ratchet: publish|gate`): on main it is
+- **Manual** (`workflow_dispatch`, input `ratchet: publish|gate`; for `publish`, the
+  boolean `mutants` runs the weekly mutants step too, with the 350 min limit and the
+  `main/weekly` move): on main it is
   the real path; on any other branch every key is under `stores/_dryrun/`. The
   dry-run publish seeds its index with the parent commit's bundle and keeps 1,
   checks retention deleted it and that `/dl` answers 404 for its keys, then
-  deletes its keys (input `keep`, publish off main only, leaves them for a later
+  deletes its keys, `main/weekly` included when a mutants run wrote it (input `keep`, publish off main only, leaves them for a later
   `gate` run, which reads `stores/_dryrun/` too; `base` names that run's base,
   default `origin/main`; delete the kept keys by exact key afterwards).
 
 **Retention**: the last `KEEP_BUNDLES` (30) main bundles. R2 has no wildcard
 delete and the job never lists the bucket: it deletes the exact keys that fell
 out of `stores/main/index`. `.github/stores.sh` (the only R2 writer of the job)
-refuses any key outside `stores/[_dryrun/]{<40 hex>.bundle,main/latest,main/index}`.
+refuses any key outside `stores/[_dryrun/]{<40 hex>.bundle,main/latest,main/index,main/weekly}`.
 A bundle that is not in the index (e.g. after a manual `keep`) is deleted by hand:
 
 ```bash
@@ -104,21 +124,23 @@ npx --yes wrangler@4.158.0 r2 object delete coderefinery-releases/stores/_dryrun
 fails over `BUNDLE_MAX_MB` (50) rather than upload it. 30 bundles stay under
 100 MB of R2.
 
-**Levels**: `--per-test`, and `--mutants` when main's previous bundle exists:
-the step "Previous main bundle" fetches `stores/main/latest` and its bundle (it
-must be an ancestor of HEAD), gunzips it into the store file, and main is
-measured with `measure --store <file> --per-test --mutants --set
-mutants.confirm-survivors=false --project . --suite test -- go test -timeout 60m ./...`
-(per-test runs one top-level test at a time, past go test's default 10 min):
-the store already holds the previous run, so only the functions changed since
-its mutants run are mutated, every other outcome is carried, and a survivor of
-the tests covering it is kept without re-running the whole suite (a
-one-function change spent ~40 min on that locally; pull requests set the same;
-the weekly run confirms). Main runs the whole suite (no `--affected`): it builds
-the footprints pull requests select with. A plain `--mutants` would run all
-14,340 sites of the root module (~35 s each) with no previous outcomes, so the
-first publish (no previous bundle) measures without mutants; the mutants layer
-then grows with the functions each push changes.
+**Levels**: pushes run `--per-test` and no mutants. The weekly mutants step adds
+`--mutants` in impact mode (`--base <last weekly commit> --affected`): the base
+bundle holds the last mutants run, so only the functions changed since it are
+mutated and every other outcome carries. That is why the weekly run restores
+`main/weekly`'s bundle and not `main/latest`: a push bundle holds no mutants run
+(`export --bundle` keeps one snapshot, and a snapshot made without `--mutants`
+carries none), so a non-impact `--mutants` on it would mutate all 14,340 sites.
+Pull requests keep `measure --base ... --affected --gate` with `--mutants` when a
+baseline was restored (survivors unconfirmed); they mutate their own changed
+functions only. Main's merge-base bundle is usually a push bundle without
+mutants, so a pull request's mutation numbers come from its own changed
+functions alone, not from carried ones. Main runs the whole suite (no
+`--affected`) on a push: it builds the footprints pull requests select with. The
+first weekly run, with no `main/weekly`, takes the oldest kept main bundle as its
+base and so mutates everything changed since it; if that does not fit the
+timeout, the run is cut off and the same backlog meets the next one, so
+dispatch it by hand after a day with few pushes, or until a run completes.
 
 **What is measured**: `.coderefinery/config.json` limits the plan to the root Go
 module (`cmd/`, `internal/`, `tools/`, without the embedded Java, JS and Python

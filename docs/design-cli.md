@@ -694,18 +694,19 @@ history, `ratchet.worsened` reads `gates.findings.worsened` and `gate.require` r
 
 CI (coderefinery's own, built: `ci.yml` job `ratchet`, docs/release.md "Store bundles"; since R3,
 design-monorepo §13.11): main runs its one suite, `measure --store $STORE --per-test --project . --suite test
--- go test ./...` (with main's previous bundle gunzipped into `$STORE` first, and `--mutants`: only changed
-functions are mutated), then `assay` and `refine` with `--report-only`, and `export --bundle`; wrangler (API
+-- go test ./...` (with main's previous bundle gunzipped into `$STORE` first; no mutants on a push), then `assay` and `refine` with `--report-only`, and `export --bundle`; wrangler (API
 token) uploads it to `coderefinery-releases` at `stores/<commit>.bundle` (+ `stores/main/latest`,
 `stores/main/index`, last 30 kept). A pull request gunzips the bundle of its merge base (else
 `main/latest` when it is an ancestor of HEAD) into its store and runs `measure --store $STORE --base
 origin/<base> --affected --gate` on the same call, adding `--mutants` when a baseline was restored; its
 exit is the job's. Without a bundle the suite runs whole and `no-drop` falls back to committed history.
-Pull requests never upload. Mutants run only in functions a push or pull request changed (a first
-publish without a previous bundle has none: all 14k sites would run), with `mutants.confirm-survivors=false`;
-a weekly schedule re-measures against last week's bundle (`main/weekly`) with survivors confirmed. The
-planned weekly `--fresh --mutants=all` does not fit GitHub's 6 h job limit (14,340 sites × ~35 s on 4
-workers ≈ 35 h). The users' shape (a job per suite, a cache instead of R2, `store merge --gate`):
+Pull requests never upload. A push runs no mutants (mutating everything changed since the last published
+bundle outran the job limit and, unpublished, only grew); a pull request mutates its own changed functions,
+with `mutants.confirm-survivors=false`. The weekly schedule restores the bundle of `main/weekly` (the last
+mutants run; else once the oldest kept main bundle) and runs `measure --per-test --mutants --base <it>
+--affected` with survivors confirmed, so only functions changed since then are mutated, then publishes with
+the mutants and moves `main/weekly`; a push bundle holds no mutants run to carry from. The planned weekly
+`--fresh --mutants=all` does not fit GitHub's 6 h job limit (14,340 sites × ~35 s on 4 workers ≈ 35 h). The users' shape (a job per suite, a cache instead of R2, `store merge --gate`):
 product-direction §13.
 **Guard**: the public Pages Function `site/functions/dl/[[path]].ts` serves that bucket; an explicit
 `stores/` check and its `KEY` allowlist (`latest.json`, `vX.Y.Z/<file>`) 404 `stores/…` without a bucket

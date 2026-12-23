@@ -5,13 +5,14 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Weekly: the ratchet job republishes main with survivors confirmed by
-    # the full suite (the other jobs skip schedules).
+    # Weekly: the ratchet job runs the mutants of the functions changed since
+    # the last weekly run, survivors confirmed by the full suite, and
+    # republishes main with them (the other jobs skip schedules).
     - cron: '17 3 * * 1'
   workflow_dispatch:
     inputs:
       ratchet:
-        description: 'ratchet job: publish (the main path: measure and upload the bundle) or gate (the pull-request path: measure --base --affected --gate). Off main, bundles go to stores/_dryrun/.'
+        description: 'ratchet job: publish (the main path: measure --per-test and upload the bundle) or gate (the pull-request path: measure --base --affected --gate). Off main, bundles go to stores/_dryrun/.'
         type: choice
         options: [publish, gate]
         default: publish
@@ -19,6 +20,10 @@ on:
         description: 'gate: the base ref or commit (default origin/main)'
         type: string
         default: ''
+      mutants:
+        description: 'publish: also run the weekly mutants step (functions changed since the last weekly run, survivors confirmed; timeout 350 min) and move main/weekly'
+        type: boolean
+        default: false
       keep:
         description: 'publish off main: keep the stores/_dryrun/ keys (for a later gate run; delete them by exact key)'
         type: boolean
@@ -178,11 +183,23 @@ jobs:
     # A schedule runs only in this repository, never on a fork.
     if: github.event_name != 'schedule' || !github.event.repository.fork
     # coderefinery on itself (docs/release.md, "Store bundles"; product
-    # direction §13). Main: measure + assay + refine into a store at
-    # $STORE (--store), then `export --bundle` to R2 at
-    # stores/<commit>.bundle with stores/main/latest (the newest commit) and
-    # stores/main/index (the kept commits, newest first; older bundles are
-    # deleted by exact key). Pull requests: the bundle of the merge base
+    # direction §13).
+    # Push to main: measure --per-test (results, coverage, footprints; NO
+    # mutants) + assay + refine into a store at $STORE (--store), then
+    # `export --bundle` to R2 at stores/<commit>.bundle with
+    # stores/main/latest (the newest commit) and stores/main/index (the kept
+    # commits, newest first; older bundles are deleted by exact key). A push
+    # always publishes: mutating the functions changed since the last
+    # published bundle outran the 90-minute limit, a cancelled run published
+    # nothing and the backlog only grew.
+    # Weekly (and a manual publish with `mutants`): the push path when HEAD
+    # has no bundle yet, then the mutants step: restore the bundle of
+    # stores/main/weekly (the last mutants run; else the oldest kept main
+    # bundle, once) into a store of its own and run `measure --per-test
+    # --mutants --base <that commit> --affected` with survivors confirmed:
+    # only the functions changed since it are mutated, every other outcome
+    # carries. Then publish again (with main/weekly moved to HEAD).
+    # Pull requests: the bundle of the merge base
     # (else of main/latest when that is an ancestor, else none), gunzipped:
     # a bundle is one snapshot's store, so it is the baseline store as is
     # (coderefinery has no import command; none is needed). Then one call
@@ -195,45 +212,46 @@ jobs:
     # the public /dl function 404s stores/ (tests/dl_test.mjs). Manual runs
     # off main write and read stores/_dryrun/ and delete what they wrote.
     runs-on: ubuntu-latest
-    # The weekly run confirms every survivor of the functions changed in a
-    # week with the full suite: up to GitHub's 6 h job limit. A push
-    # measures the whole suite --per-test (cmd/coderefinery alone: ~14 min
-    # on a 10-core laptop, over go test's default 10 min on this runner).
-    timeout-minutes: ${{ github.event_name == 'schedule' && 350 || 90 }}
+    # The weekly run (and a manual one with `mutants`) mutates and confirms
+    # every survivor of the functions changed since the last weekly run with
+    # the full suite: up to GitHub's 6 h job limit (the mutants step has its
+    # own, shorter timeout). A push measures the whole suite --per-test
+    # (cmd/coderefinery alone: ~14 min on a 10-core laptop, over go test's
+    # default 10 min on this runner) and runs no mutants.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.mutants) && 350 || 90 }}
     concurrency:
       # Publishes run one at a time (a newer pending run replaces an older
-      # pending one); a pull request's newer push cancels its older run.
-      group: ratchet-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}-${{ github.event_name == 'pull_request' && 'gate' || inputs.ratchet || 'publish' }}
+      # pending one); a pull request's newer push cancels its older run. The
+      # mutants runs have a group of their own: a weekly run lasting hours
+      # must neither hold up the pushes' publishes nor be replaced by one.
+      group: ratchet-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}-${{ github.event_name == 'pull_request' && 'gate' || inputs.ratchet || 'publish' }}${{ (github.event_name == 'schedule' || inputs.mutants) && '-mutants' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       R2_BUCKET: coderefinery-releases
       WRANGLER: wrangler@4.158.0
-      # Levels measured on main (a pull request's call is raised to
-      # --per-test when its baseline holds footprints). This repository has
-      # one suite: the root project's `test`, `go test ./...`
-      # (docs/design-monorepo.md §4); the fixtures', harness's and bench's
-      # nested Go modules are not measured. Each suite is one call, on main
-      # and on pull requests alike. With main's previous bundle (one
-      # snapshot's store), main is measured into it and --mutants is added:
-      # only the functions changed since its mutants run are mutated, every
-      # other outcome is carried. Without one, --mutants stays out: there is
-      # nothing to carry and all 14k sites of the root module would run (~35 s
-      # each). Main runs the full suite (no --affected): it builds the
-      # footprints the pull requests select with.
+      # Levels measured on main: --per-test only (a pull request's call is
+      # raised to --per-test when its baseline holds footprints, and adds
+      # --mutants when it has one: that mutates the PR's changed functions
+      # only). This repository has one suite: the root project's `test`,
+      # `go test ./...` (docs/design-monorepo.md §4); the fixtures',
+      # harness's and bench's nested Go modules are not measured. Each suite
+      # is one call, on main and on pull requests alike. Main runs the full
+      # suite (no --affected): it builds the footprints the pull requests
+      # select with. Mutants run only in the weekly step, which adds
+      # --mutants to this.
       MEASURE_FLAGS: --per-test
       # -timeout as `make test` gives it, raised: --per-test runs each
       # top-level test in a process of its own, one after another, so a
       # package's t.Parallel tests no longer overlap.
       MEASURE_CALL: --project . --suite test -- go test -timeout 60m ./...
-      # Pushes and pull requests keep a narrowed run's survivor without
-      # re-running the whole suite (a one-function change on this repo spent
-      # ~40 min confirming 6 survivors locally); a kill only a test outside
-      # the footprint makes is then missed. The weekly schedule confirms them:
-      # it measures against last week's bundle with confirmation on, so every
-      # function changed during the week is re-judged. A full
-      # --fresh --mutants=all (14,340 sites, ~35 s each, ~35 h on 4 workers)
-      # does not fit the 6 h job limit.
-      CONFIRM: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+      # The weekly mutants run (schedule, or a manual publish with `mutants`).
+      # It confirms survivors with the whole suite (a one-function change on
+      # this repo spent ~40 min confirming 6 survivors locally), so every
+      # function changed since the last weekly run is re-judged; pull requests
+      # keep a narrowed run's survivor unconfirmed (a kill only a test outside
+      # the footprint makes is then missed). A full --fresh --mutants=all
+      # (14,340 sites, ~35 s each, ~35 h on 4 workers) does not fit.
+      MUTANTS: ${{ (github.event_name == 'schedule' || inputs.mutants) && 'true' || 'false' }}
       BUNDLE_MAX_MB: 50 # a bundle is ~3 MB at --per-test
       KEEP_BUNDLES: 30 # main bundles kept in R2 (stores/main/index)
       SITE_URL: ${{ vars.CODEREFINERY_SITE_URL || 'https://coderefinery.dev' }}
@@ -264,7 +282,7 @@ jobs:
           case $EVENT in
             pull_request) path='gate' ;;
             workflow_dispatch) path=$INPUT_RATCHET ;;
-            *) path=publish ;; # push to main, and the weekly schedule
+            *) path=publish ;; # push to main, and the weekly schedule (its mutants step is MUTANTS)
           esac
           prefix=stores/
           if [ "$EVENT" != pull_request ] && [ "$GITHUB_REF" != refs/heads/main ]; then prefix=stores/_dryrun/; fi
@@ -283,7 +301,10 @@ jobs:
           # (--store): restored from a bundle, never committed or cached.
           echo "STORE=$RUNNER_TEMP/coderefinery.db" >> "$GITHUB_ENV"
 
-      # Main path.
+      # Main path. Every push measures --per-test without mutants and always
+      # publishes. The weekly run (and a manual publish with `mutants`) first
+      # makes sure HEAD has a bundle, then runs the mutants in a store of its
+      # own under a step timeout, and publishes again with them.
       - name: Previous main bundle
         if: steps.path.outputs.path == 'publish'
         id: previous
@@ -298,45 +319,38 @@ jobs:
             if [ "$rc" -gt 1 ]; then echo "::warning::could not read $1 from R2 (exit $rc)"; fi
             return $(( rc != 0 ))
           }
-          # The weekly run measures against last week's (the functions changed
-          # since then are re-judged with survivors confirmed); a push, and a
-          # weekly run without one, against main's latest bundle.
-          keys=("${PREFIX}main/latest")
-          if [ "$CONFIRM" = true ]; then keys=("${PREFIX}main/weekly" "${PREFIX}main/latest"); fi
-          found=false
-          for k in "${keys[@]}"; do
-            if get "$k" "$RUNNER_TEMP/latest" &&
-              latest=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest") &&
-              [[ $latest =~ ^[0-9a-f]{40}$ ]] && [ "$latest" != "$GITHUB_SHA" ] &&
-              git merge-base --is-ancestor "$latest" HEAD &&
-              get "$PREFIX$latest.bundle" "$RUNNER_TEMP/previous.bundle"; then
-              found=true
-              break
-            fi
-          done
-          if [ "$found" = true ]; then
+          # The measure below restores main's latest bundle: it only seeds the
+          # store (unchanged calls are reused); no mutants are carried through it.
+          if get "${PREFIX}main/latest" "$RUNNER_TEMP/latest" &&
+            latest=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest") &&
+            [[ $latest =~ ^[0-9a-f]{40}$ ]] && [ "$latest" != "$GITHUB_SHA" ] &&
+            git merge-base --is-ancestor "$latest" HEAD &&
+            get "$PREFIX$latest.bundle" "$RUNNER_TEMP/previous.bundle"; then
             echo "previous main bundle: ${latest::12}"
             { echo "sha=$latest"; echo "bundle=$RUNNER_TEMP/previous.bundle"; } >> "$GITHUB_OUTPUT"
           else
-            echo "no previous main bundle: measuring everything, without mutants"
+            echo "no previous main bundle: measuring everything"
           fi
+          # A mutants run publishes the per-test bundle first, unless this
+          # commit's push already did (a cut-off run then leaves it in place).
+          head=false
+          if [ "$MUTANTS" = true ] && [ "$PREFIX" = stores/ ] && get "$PREFIX$GITHUB_SHA.bundle" "$RUNNER_TEMP/head.bundle"; then head=true; fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
       - name: Measure, assay and refine coderefinery
-        if: steps.path.outputs.path == 'publish'
+        # Per-test, never mutants: a push mutating every function changed since
+        # the last published bundle outran the job limit (8 cancelled pushes).
+        if: steps.path.outputs.path == 'publish' && steps.previous.outputs.head != 'true'
         env:
           PREVIOUS: ${{ steps.previous.outputs.sha }}
           PREVIOUS_BUNDLE: ${{ steps.previous.outputs.bundle }}
         run: |
           source harness/env.sh
-          previous=()
           if [ -n "$PREVIOUS" ]; then
-            # the previous main store (a bundle is one snapshot's store, gzipped) becomes this run's
-            # store: its mutants run is what --mutants carries from; only changed functions are mutated
+            # a bundle is one snapshot's store, gzipped: gunzipped, it is this run's store
             gunzip -c "$PREVIOUS_BUNDLE" > "$STORE"
-            previous=(--set "mutants.confirm-survivors=$CONFIRM")
-            MEASURE_FLAGS="$MEASURE_FLAGS --mutants"
           fi
           # shellcheck disable=SC2086 # MEASURE_FLAGS and MEASURE_CALL are word lists
-          if ! bin/coderefinery measure --store "$STORE" $MEASURE_FLAGS "${previous[@]}" $MEASURE_CALL > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
+          if ! bin/coderefinery measure --store "$STORE" $MEASURE_FLAGS $MEASURE_CALL > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.log"; then
             tail -n 80 "$RUNNER_TEMP/measure.log"
             cat "$RUNNER_TEMP/measure.txt"
             echo "::error::coderefinery measure failed on its own repository"
@@ -347,23 +361,12 @@ jobs:
           bin/coderefinery assay --store "$STORE" --report-only > "$RUNNER_TEMP/assay.txt"
           bin/coderefinery refine --store "$STORE" --report-only > "$RUNNER_TEMP/refine.txt"
           {
-            echo "### coderefinery on itself ($MEASURE_FLAGS, survivors confirmed: $CONFIRM)"
+            echo "### coderefinery on itself ($MEASURE_FLAGS, no mutants)"
             echo '```text'
             cat "$RUNNER_TEMP/measure.txt"
             grep -E '^[A-Z][A-Za-z ]+: ' "$RUNNER_TEMP/assay.txt" "$RUNNER_TEMP/refine.txt" | sed 's/^[^:]*txt://'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Export the bundle and check its size
-        if: steps.path.outputs.path == 'publish'
-        run: |
-          bin/coderefinery export --store "$STORE" --bundle "$RUNNER_TEMP/store.bundle"
-          size=$(wc -c < "$RUNNER_TEMP/store.bundle")
-          echo "bundle: $size bytes (limit ${BUNDLE_MAX_MB} MB)"
-          if [ "$size" -gt $((BUNDLE_MAX_MB * 1024 * 1024)) ]; then
-            echo "::error::the store bundle is $size bytes, over BUNDLE_MAX_MB=${BUNDLE_MAX_MB} MB: find what grew (coderefinery export --sqlite, then sqlite3 dbstat) before raising the limit"
-            exit 1
-          fi
-          echo "BUNDLE_BYTES=$size" >> "$GITHUB_ENV"
       - name: Retention self-test (off main)
         # A dry run starts the stores/_dryrun/ index with the parent commit's
         # bundle and keeps 1, so the upload below must delete it by name.
@@ -374,60 +377,111 @@ jobs:
           PREFIX: ${{ steps.path.outputs.prefix }}
         run: |
           parent=$(git rev-parse HEAD^)
-          .github/stores.sh put "$RUNNER_TEMP/store.bundle" "$PREFIX$parent.bundle" application/gzip
           git rev-parse HEAD^ > "$RUNNER_TEMP/index.seed"
+          # any bytes do: the parent's bundle only has to exist for retention to delete it
+          .github/stores.sh put "$RUNNER_TEMP/index.seed" "$PREFIX$parent.bundle" application/gzip
           .github/stores.sh put "$RUNNER_TEMP/index.seed" "${PREFIX}main/index" 'text/plain; charset=utf-8'
           echo "KEEP_BUNDLES=1" >> "$GITHUB_ENV"
           echo "DRYRUN_PARENT=$parent" >> "$GITHUB_ENV"
-      - name: Upload the bundle to R2, move main/latest, drop old bundles
-        if: steps.path.outputs.path == 'publish'
+      - name: Export, upload the bundle to R2, move main/latest, drop old bundles
+        if: steps.path.outputs.path == 'publish' && steps.previous.outputs.head != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+          WEEKLY: 'false'
+        run: .github/stores-publish.sh
+
+      # Mutants (the weekly run, a manual publish with `mutants`).
+      - name: Mutants base bundle
+        if: steps.path.outputs.path == 'publish' && env.MUTANTS == 'true'
+        id: mbase
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREFIX: ${{ steps.path.outputs.prefix }}
         run: |
-          sha=$GITHUB_SHA
-          key=$PREFIX$sha.bundle
-          .github/stores.sh put "$RUNNER_TEMP/store.bundle" "$key" application/gzip
-          .github/stores.sh get "$key" "$RUNNER_TEMP/check.bundle"
-          cmp "$RUNNER_TEMP/store.bundle" "$RUNNER_TEMP/check.bundle" || { echo "::error::$key does not read back as uploaded"; exit 1; }
-          maybe() { # maybe KEY FILE: 0 found, 1 missing (FILE emptied), else fail the step
+          get() { # get KEY FILE: 0 found, 1 missing; anything else warns and counts as missing
             local rc=0
             .github/stores.sh get "$1" "$2" || rc=$?
-            if [ "$rc" = 1 ]; then : > "$2"; fi
-            if [ "$rc" -gt 1 ]; then exit "$rc"; fi
-            return "$rc"
+            if [ "$rc" -gt 1 ]; then echo "::warning::could not read $1 from R2 (exit $rc)"; fi
+            return $(( rc != 0 ))
           }
-          # The index: this commit first, then the kept older ones; the rest are deleted below.
-          maybe "${PREFIX}main/index" "$RUNNER_TEMP/index.old" || true
-          { echo "$sha"; grep -Ex '[0-9a-f]{40}' "$RUNNER_TEMP/index.old" | grep -vx "$sha" || true; } > "$RUNNER_TEMP/index.all"
-          head -n "$KEEP_BUNDLES" "$RUNNER_TEMP/index.all" > "$RUNNER_TEMP/index.new"
-          tail -n +$((KEEP_BUNDLES + 1)) "$RUNNER_TEMP/index.all" > "$RUNNER_TEMP/index.drop"
-          .github/stores.sh put "$RUNNER_TEMP/index.new" "${PREFIX}main/index" 'text/plain; charset=utf-8'
-          # main/latest only moves forward (a re-run of an older commit leaves it).
-          move=true
-          if maybe "${PREFIX}main/latest" "$RUNNER_TEMP/latest.old"; then
-            old=$(tr -d '[:space:]' < "$RUNNER_TEMP/latest.old")
-            if [ "$old" != "$sha" ] && git merge-base --is-ancestor "$sha" "$old" 2>/dev/null; then move=false; fi
+          usable() { # usable SHA: an ancestor of HEAD (the bundle is fetched by the caller)
+            [[ $1 =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$1" HEAD
+          }
+          # The base is the bundle that holds the last mutants run: main/weekly's.
+          # Mutants are mutated for the functions changed since that commit
+          # (measure --base ... --affected); every other outcome carries from it.
+          # A push bundle has none, so the push bundles never serve as the base,
+          # except once: with no weekly bundle yet (first run, an evicted key) the
+          # oldest kept main bundle is, which bounds the work to what changed
+          # since it. The job's own timeout covers a backlog that is still too big.
+          base=; why=
+          if get "${PREFIX}main/weekly" "$RUNNER_TEMP/weekly.sha" &&
+            w=$(tr -d '[:space:]' < "$RUNNER_TEMP/weekly.sha") && usable "$w" &&
+            get "$PREFIX$w.bundle" "$RUNNER_TEMP/mbase.bundle"; then
+            base=$w; why="the last weekly mutants run"
+          elif get "${PREFIX}main/index" "$RUNNER_TEMP/mindex"; then
+            while read -r c; do # the index is newest first: the oldest usable one wins
+              [[ $c =~ ^[0-9a-f]{40}$ ]] || continue
+              if [ "$c" != "$GITHUB_SHA" ] && usable "$c" && get "$PREFIX$c.bundle" "$RUNNER_TEMP/mbase.bundle"; then
+                base=$c; why="no weekly mutants run yet: the oldest kept main bundle"
+              fi
+            done < <(grep -Ex '[0-9a-f]{40}' "$RUNNER_TEMP/mindex" | tac)
           fi
-          if [ "$move" = true ]; then
-            echo "$sha" > "$RUNNER_TEMP/latest"
-            .github/stores.sh put "$RUNNER_TEMP/latest" "${PREFIX}main/latest" 'text/plain; charset=utf-8'
-          else
-            echo "::notice::${PREFIX}main/latest stays at $old (newer than $sha)"
+          if [ -z "$base" ]; then
+            echo "::warning::no base bundle for the mutants run (no main/weekly, no usable main bundle): the mutants step is skipped"
+            exit 0
           fi
-          while read -r old; do
-            .github/stores.sh delete "$PREFIX$old.bundle"
-            echo "deleted $PREFIX$old.bundle (older than the last $KEEP_BUNDLES)"
-          done < "$RUNNER_TEMP/index.drop"
-          if [ "$CONFIRM" = true ]; then # next week's base
-            echo "$sha" > "$RUNNER_TEMP/weekly"
-            .github/stores.sh put "$RUNNER_TEMP/weekly" "${PREFIX}main/weekly" 'text/plain; charset=utf-8'
+          echo "mutants base: ${base::12} ($why)"
+          { echo "sha=$base"; echo "bundle=$RUNNER_TEMP/mbase.bundle"; echo "why=$why"; } >> "$GITHUB_OUTPUT"
+      - name: Mutants, assay and refine coderefinery
+        # Its own timeout, under the job's, so a backlog that does not fit ends
+        # the run at a known point. A cut-off run stores no mutants (a mutants
+        # run is stored whole or not at all) and publishes nothing more, but
+        # the per-test bundle of this commit is already in R2: main is never
+        # left without a fresh one.
+        if: steps.path.outputs.path == 'publish' && steps.mbase.outputs.sha != ''
+        timeout-minutes: 320
+        env:
+          MBASE: ${{ steps.mbase.outputs.sha }}
+          MBUNDLE: ${{ steps.mbase.outputs.bundle }}
+          WHY: ${{ steps.mbase.outputs.why }}
+        run: |
+          source harness/env.sh
+          # The store of this step: the base's snapshot, whose mutants run is what
+          # --base carries from. Its own file: the per-test store above is not it.
+          MSTORE=$RUNNER_TEMP/coderefinery-mutants.db
+          gunzip -c "$MBUNDLE" > "$MSTORE"
+          echo "MSTORE=$MSTORE" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086 # MEASURE_FLAGS and MEASURE_CALL are word lists
+          if ! bin/coderefinery measure --store "$MSTORE" $MEASURE_FLAGS --mutants --set mutants.confirm-survivors=true \
+            --base "$MBASE" --affected $MEASURE_CALL > "$RUNNER_TEMP/mutants.txt" 2> "$RUNNER_TEMP/mutants.log"; then
+            tail -n 80 "$RUNNER_TEMP/mutants.log"
+            cat "$RUNNER_TEMP/mutants.txt"
+            echo "::error::coderefinery measure --mutants failed on its own repository"
+            exit 1
           fi
+          cat "$RUNNER_TEMP/mutants.txt"
+          bin/coderefinery assay --store "$MSTORE" --report-only > "$RUNNER_TEMP/assay.txt"
+          bin/coderefinery refine --store "$MSTORE" --report-only > "$RUNNER_TEMP/refine.txt"
           {
-            echo "bundle \`$key\` ($BUNDLE_BYTES bytes); \`${PREFIX}main/latest\` → ${sha::12} (moved: $move)"
-            echo "kept $(wc -l < "$RUNNER_TEMP/index.new"), deleted $(wc -l < "$RUNNER_TEMP/index.drop") older bundle(s)"
+            echo "### coderefinery on itself ($MEASURE_FLAGS --mutants since ${MBASE::12}: $WHY; survivors confirmed)"
+            echo '```text'
+            cat "$RUNNER_TEMP/mutants.txt"
+            grep -E '^[A-Z][A-Za-z ]+: ' "$RUNNER_TEMP/assay.txt" "$RUNNER_TEMP/refine.txt" | sed 's/^[^:]*txt://'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Export the mutants bundle, upload it, point main/weekly at it
+        if: steps.path.outputs.path == 'publish' && steps.mbase.outputs.sha != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREFIX: ${{ steps.path.outputs.prefix }}
+          WEEKLY: 'true'
+        run: STORE=$MSTORE .github/stores-publish.sh
+
       - name: Check the dry run, then delete its keys
         if: steps.path.outputs.path == 'publish' && steps.path.outputs.prefix == 'stores/_dryrun/'
         env:
@@ -435,6 +489,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREFIX: ${{ steps.path.outputs.prefix }}
           KEEP: ${{ inputs.keep }}
+          MUTANTS_RAN: ${{ steps.mbase.outputs.sha != '' }}
         run: |
           rc=0
           .github/stores.sh get "$PREFIX$DRYRUN_PARENT.bundle" "$RUNNER_TEMP/parent.bundle" || rc=$?
@@ -444,18 +499,19 @@ jobs:
           fi
           .github/stores.sh get "${PREFIX}main/index" "$RUNNER_TEMP/index.check"
           test "$(tr -d '[:space:]' < "$RUNNER_TEMP/index.check")" = "$GITHUB_SHA" || { echo "::error::the dry-run index is not just $GITHUB_SHA"; exit 1; }
-          for k in "$PREFIX$GITHUB_SHA.bundle" "${PREFIX}main/latest" "${PREFIX}main/index"; do
+          for k in "$PREFIX$GITHUB_SHA.bundle" "${PREFIX}main/latest" "${PREFIX}main/index" "${PREFIX}main/weekly"; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE_URL/dl/$k")
             test "$code" = 404 || { echo "::error::$SITE_URL/dl/$k answered $code, not 404"; exit 1; }
           done
           echo "retention deleted the parent's bundle; /dl answers 404 for the dry run's keys"
           if [ "$KEEP" = true ]; then
-            echo "::notice::kept $PREFIX$GITHUB_SHA.bundle, ${PREFIX}main/latest, ${PREFIX}main/index"
+            echo "::notice::kept $PREFIX$GITHUB_SHA.bundle, ${PREFIX}main/latest, ${PREFIX}main/index (and ${PREFIX}main/weekly after a mutants run)"
             exit 0
           fi
           for k in "$PREFIX$GITHUB_SHA.bundle" "${PREFIX}main/latest" "${PREFIX}main/index"; do
             .github/stores.sh delete "$k"
           done
+          if [ "$MUTANTS_RAN" = true ]; then .github/stores.sh delete "${PREFIX}main/weekly"; fi
           echo "deleted the dry run's keys"
 
       # Pull-request path.
@@ -509,7 +565,7 @@ jobs:
           RESTORED: ${{ steps.base.outputs.restored }}
         run: |
           source harness/env.sh
-          flags=(--set "mutants.confirm-survivors=$CONFIRM")
+          flags=(--set mutants.confirm-survivors=false)
           if [ "$RESTORED" = true ]; then
             # mutate only the functions the change edits that the suite runs; the rest carry
             flags+=(--mutants)
