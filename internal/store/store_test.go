@@ -72,7 +72,7 @@ func TestOpenCreatesTheCurrentSchema(t *testing.T) {
 	eq(t, "pragmas journal_mode/foreign_keys/auto_vacuum/user_version", []any{jm, fk, av, uv}, []any{"wal", 1, 2, SchemaVersion})
 
 	wantTables := []string{"cov", "cov_method", "crap_row", "decision", "file", "file_version", "finding", "footprint", "func", "history", "judged_layer",
-		"kill", "meta", "module", "mutant", "not_judged", "render", "run", "search_doc", "snapshot", "snapshot_run",
+		"kill", "log", "meta", "module", "mutant", "not_judged", "render", "run", "search_doc", "snapshot", "snapshot_run",
 		"suite", "target", "test", "text_import", "unit"}
 	eq(t, "STRICT tables", strs(t, s, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND strict = 1 ORDER BY name"), wantTables)
 	eq(t, "non-STRICT regular tables (only SQLite's and virtual tables' shadows)",
@@ -115,6 +115,14 @@ type fixture struct {
 	results, cover, fp, mu, re int64
 	fvCalc, fvUtil             int64
 	funcs                      []Func
+}
+
+// fixtureLogs are what writeFixture's results run logged.
+var fixtureLogs = []Log{
+	{Test: "(suite)", Kind: "warning", Signature: "setup is slow", Sample: "setup is slow", Count: 1},
+	{Test: "tests/test_calc.py::test_add", Kind: "error", Signature: "rate <n> missing", Sample: "rate 7 missing", File: "src/calc.py",
+		Line: 12, Count: 3},
+	{Test: "tests/test_calc.py::test_add", Kind: "swallowed", Signature: "panic: boom", Count: 1},
 }
 
 func writeFixture(t *testing.T, s *Store) fixture {
@@ -166,6 +174,9 @@ func writeFixture(t *testing.T, s *Store) fixture {
 			return err
 		}
 		if err := rw.Tests(tests); err != nil {
+			return err
+		}
+		if err := rw.Logs(fixtureLogs); err != nil {
 			return err
 		}
 		if err := rw.Finish(RunFailed, "", 2.5); err != nil {
