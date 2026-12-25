@@ -419,3 +419,56 @@ func TestNodeTestJunitNestsDescribes(t *testing.T) {
 	expectIDs(t, r, "test/calc.test.js::grade::big", "test/calc.test.js::grade::nested::mid $' x", "test/calc.test.js::top")
 	expectCase(t, get(t, r, "test/calc.test.js::grade::nested::mid $' x"), "test/calc.test.js", []string{"grade", "nested"}, "mid $' x", "test/calc.test.js::grade::nested::mid $' x", Pass)
 }
+
+// The *-logs samples were written by the real tools on the logged-*
+// fixtures (vitest 3.2.7, pytest 9.2 with -o junit_logging=all, nextest
+// 0.9 with store-success-output, go 1.26; go-logs.json has one package
+// output line added by hand, as a TestMain would print it), except
+// surefire-logs.xml (hand-written).
+func TestCapturedOutputIsKeptPerCaseAndPerSuite(t *testing.T) {
+	vitest := load(t, "vitest-logs.xml", "", "vitest")
+	eq := func(what string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got  %q\n want %q", what, got, want)
+		}
+	}
+	eq("vitest: a passing test's console.error is its stderr",
+		get(t, vitest, "test/inventory.test.js::reserve::gives nothing past the stock").Stderr, "cannot reserve 7 items: only 3 left")
+	eq("vitest: a quiet test has none", []string{get(t, vitest, "test/inventory.test.js::reserve::gives what is in stock").Stdout,
+		get(t, vitest, "test/inventory.test.js::reserve::gives what is in stock").Stderr}, []string{"", ""})
+
+	pytest := load(t, "pytest-logs.xml", "", "pytest")
+	out := get(t, pytest, "tests/test_accounts.py::test_withdraw_past_balance_keeps_it").Stdout
+	if !strings.Contains(out, "Captured Log") || !strings.Contains(out, "ERROR    ledger:accounts.py:11 withdrawal of 30 refused: balance is 10") {
+		t.Errorf("pytest: junit_logging=all puts the log records in system-out: %q", out)
+	}
+	if err := get(t, pytest, "tests/test_accounts.py::TestParse::test_bad_amount_is_zero").Stdout; !strings.Contains(err, "Traceback (most recent call last):") {
+		t.Errorf("pytest: a logged exception keeps its traceback: %q", err)
+	}
+
+	nextest := load(t, "nextest-logs.xml", "", "nextest")
+	eq("nextest: a passing test's stderr (store-success-output)", get(t, nextest, "ledger::tests::withdraw_past_balance_keeps_it").Stderr,
+		"error: withdrawal of 3 refused, balance is 1")
+
+	surefire := load(t, "surefire-logs.xml", "", "surefire")
+	eq("surefire: per test and per class", []string{get(t, surefire, "com.shop.CartTest::refusesWhenFull").Stderr, surefire.Stderr},
+		[]string{"Dec 25, 2026 9:00:00 AM com.shop.Cart add\nSEVERE: cart 42 is full", "SLF4J: No SLF4J providers were found."})
+
+	gorun := load(t, "go-logs.json", "", "go")
+	eq("go: a test's output without the framing", get(t, gorun, "example.com/loggedgo/orders::TestDiscount").Stdout,
+		"    orders_test.go:18: note: rounding down\nwarning: Discount is deprecated, use Promo")
+	eq("go: the package's own output is the run's", gorun.Stdout, "2026/12/25 12:28:00 init: config missing, using defaults")
+}
+
+func TestMergedOutputIsCapped(t *testing.T) {
+	big := strings.Repeat("é", MaxOutput)
+	r := Merge(&Run{Tool: "junit", Cases: []Case{{ID: "a", Status: Pass, Stderr: "x"}}, Stdout: big},
+		&Run{Tool: "junit", Cases: []Case{{ID: "a", Status: Pass, Stderr: "y"}}, Stdout: "tail"})
+	if len(r.Stdout) > MaxOutput || !strings.HasPrefix(big, r.Stdout) {
+		t.Errorf("the run's output is capped at %d bytes, whole runes: %d bytes", MaxOutput, len(r.Stdout))
+	}
+	if r.Cases[0].Stderr != "x\ny" {
+		t.Errorf("a case reported twice keeps both outputs: %q", r.Cases[0].Stderr)
+	}
+}

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="3" skipped="0" failures="0" errors="0" uuid="b140e113-79c2-46cf-8310-005ef8339139" timestamp="2026-12-25T12:21:11.708+00:00" time="0.008">
+    <testsuite name="ledger" tests="3" skipped="0" errors="0" failures="0">
+        <testcase name="tests::withdraw_within_balance" classname="ledger" timestamp="2026-12-25T12:21:11.709+00:00" time="0.007">
+            <system-out>
+running 1 test
+test tests::withdraw_within_balance ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err></system-err>
+        </testcase>
+        <testcase name="tests::withdraw_past_balance_keeps_it" classname="ledger" timestamp="2026-12-25T12:21:11.709+00:00" time="0.007">
+            <system-out>
+running 1 test
+test tests::withdraw_past_balance_keeps_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>error: withdrawal of 3 refused, balance is 1
+</system-err>
+        </testcase>
+        <testcase name="tests::bad_amount_is_zero" classname="ledger" timestamp="2026-12-25T12:21:11.709+00:00" time="0.007">
+            <system-out>
+running 1 test
+test tests::bad_amount_is_zero ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::bad_amount_is_zero&apos; (72332758) panicked at src/lib.rs:18:18:
+not an amount: ParseIntError { kind: InvalidDigit }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+    </testsuite>
+</testsuites>

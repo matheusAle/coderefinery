@@ -190,6 +190,7 @@ func ParseJUnit(r io.Reader, root, toolHint string) (*Run, error) {
 	}
 	p := &junitParser{root: root, tool: tool, res: newResolver(root)}
 	run := &Run{Tool: tool}
+	run.Stdout, run.Stderr = suiteOutput(doc)
 	repeats := map[string]int{}
 	for _, tc := range cases {
 		c, buildFailure := p.convert(tc)
@@ -235,7 +236,8 @@ var (
 func (p *junitParser) convert(tc testcase) (Case, bool) {
 	n := tc.n
 	status, failure := outcome(n)
-	c := Case{Status: status, Failure: failure, Duration: seconds(n.attr("time"))}
+	c := Case{Status: status, Failure: failure, Duration: seconds(n.attr("time")), Stdout: output(n, "system-out"),
+		Stderr: output(n, "system-err")}
 	name, classname := n.attr("name"), n.attr("classname")
 	baseName := "" // Name minus the tool's parameter part; "" = Name
 	switch p.tool {
@@ -375,6 +377,34 @@ func (p *junitParser) convert(tc testcase) (Case, bool) {
 	}
 	c.finish(baseName)
 	return c, false
+}
+
+// output is the text of a testcase's (or a suite's) <system-out> or
+// <system-err> children, trimmed, at most MaxOutput bytes.
+func output(n *node, tag string) string {
+	s := ""
+	for _, c := range n.Children {
+		if c.Name == tag {
+			s = joinOutput(s, strings.TrimSpace(c.Text.String()))
+		}
+	}
+	return s
+}
+
+// suiteOutput is the <system-out> and <system-err> of every <testsuite>
+// (and of the <testsuites> root): the output of the run no case owns.
+func suiteOutput(doc *node) (stdout, stderr string) {
+	var walk func(n *node)
+	walk = func(n *node) {
+		stdout, stderr = joinOutput(stdout, output(n, "system-out")), joinOutput(stderr, output(n, "system-err"))
+		for _, c := range n.Children {
+			if c.Name == "testsuite" {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+	return stdout, stderr
 }
 
 // pytestSuite is the classname minus the module's dotted path: the longest

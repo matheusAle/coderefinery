@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="com.shop.CartTest" time="0.05" tests="2" errors="0" skipped="0" failures="0">
+  <testcase name="adds" classname="com.shop.CartTest" time="0.01"/>
+  <testcase name="refusesWhenFull" classname="com.shop.CartTest" time="0.02">
+    <system-out><![CDATA[adding 3 items
+]]></system-out>
+    <system-err><![CDATA[Dec 25, 2026 9:00:00 AM com.shop.Cart add
+SEVERE: cart 42 is full
+]]></system-err>
+  </testcase>
+  <system-err><![CDATA[SLF4J: No SLF4J providers were found.
+]]></system-err>
+</testsuite>
