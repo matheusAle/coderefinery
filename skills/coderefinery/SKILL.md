@@ -147,7 +147,7 @@ Every time you are asked to make a change follow:
 Paths are relative to this skill's directory (`${CLAUDE_SKILL_DIR}` in Claude Code). Open a file when its trigger applies; do not load them all.
 
 * `references/python.md`, `references/typescript-javascript.md`, `references/go.md`, `references/java.md`, `references/rust.md`, `references/clojure.md`: before you pick the calls for a project, for each language it contains; and whenever measure exits 2, a layer shows `error` or `failed`, a file is not measured, or a result looks wrong. Each covers where suites hide in that ecosystem, the commands you pass and what measure adds, coverage and per-test tools with install hints, how mutants run, arm granularity, and what is approximate.
-* `references/testing.md`: before `measure --per-test` or `--mutants`, before acting on refine output, before deleting or merging a test, and when mutants time out or are killed by `<build>` for no visible reason.
+* `references/testing.md`: before `measure --per-test` or `--mutants`, before acting on refine output (logged errors included), before deleting or merging a test, and when mutants time out or are killed by `<build>` for no visible reason.
 * `references/react.md`: before acting on assay's `React` or `Duplicate JSX` sections, `Runtime renders` (`measure --renders`), or React operators in refine's gaps (`drop render`, `noop onClick`, `drop dep`, ...).
 * `references/gates.md`: before acting on a gates block (`measure --gate`, `store merge --gate`), when one exits 3 or 4, when an item is deferred, when you set `gates.*`, and when you set up CI.
 * `references/install.md`: the launcher exits 127, the version is not the expected one, or a command finds no files.
@@ -227,7 +227,7 @@ Nothing discovers suites: measure runs exactly the calls you give it. Before the
 
 ## Refine
 
-* Run `coderefinery refine` after every suite's call with `--per-test --mutants`. It runs no test. Sections: `Gaps`, `Kills`, `Footprints`, `Duplicated tests`, `Same function, different levels` (`--only gaps,kills,footprints,dups,levels`).
+* Run `coderefinery refine` after every suite's call with `--per-test --mutants`. It runs no test. Sections: `Gaps`, `Kills`, `Footprints`, `Duplicated tests`, `Same function, different levels`, `Logged errors` (`--only gaps,kills,footprints,dups,levels,logs`).
 * Gaps, one row per gap: `survived: + -> -`, `uncovered: 0 -> 1 · line never executed`, or an untested arm of a branch point some test reached (`if not items · true arm never taken`, Go `block 21-23 never executed`). A row is a gap only when every suite misses it: a mutant any suite kills is killed.
 * Cover the uncovered: an `uncovered:` row is code no test executes. Write a test for it.
 * Kill the survivors: a `survived:` row is a change the tests did not notice. Add or sharpen the assertion that would fail.
@@ -246,7 +246,14 @@ Nothing discovers suites: measure runs exactly the calls you give it. Before the
 * `refine: unattributed kills: N <timeout>, M <build>` on stderr counts kills credited to no test. They are not offenders.
 * Deleting every shadowed test keeps every killed mutant killed. Prove it: after deleting, re-run each affected suite's call with `--per-test --mutants=all`, then `refine`; no mutant that was killed may now survive.
 * `--group` gives one row per parametrized test instead of one per case.
-* Exit 0: no gate finding. Exit 3: a survivor, a test that kills nothing or is shadowed, or a duplicated test pair. Exit 4: a section named with `--only` was not judged (`refine --only kills` before any call with `--mutants`).
+* Exit 0: no gate finding. Exit 3: a survivor, a test that kills nothing or is shadowed, a duplicated test pair, or a logged error or swallowed failure. Exit 4: a section named with `--only` was not judged (`refine --only kills` before any call with `--mutants`).
+
+## Logged errors
+
+* A green test can hide a problem: the code it runs logged an error, a warning, or swallowed a failure, and the test asserted nothing about it. Every measure call keeps what its passing tests logged and prints `. unit: logged in passing tests: 1 error, 1 warning, 1 swallowed (3 messages)`. `refine --only logs` lists them by signature (the message with its numbers, paths and ids stripped): kind, count, the message as logged, where the output says it was raised (`lib/inventory.js:5`, `-` when it names no place), and the tests that logged it (`(suite)` for output no single test owns).
+* `error`: anything a test wrote to stderr, and ERROR/FATAL log lines. `warning`: `console.warn`, Python warnings, deprecations, WARN lines. `swallowed`: an unhandled rejection, a caught panic, an exception logged with its stack trace and ignored, a leaked handle.
+* For each row, in this order: fix the code that logs it (the test exercised an error path: a refused input, a rejection nobody awaits, an exception dropped); or, when the test means to provoke it, assert on the log in the test and silence it there (capture the logger or stderr, `expect(console.error).toHaveBeenCalledWith(...)`, `caplog`, `pytest.warns`, `#[should_panic]` or a checked `catch_unwind`); or, only with the user's say-so, accept it with the reason: `coderefinery decide accept <id> --why "..."` (see Decisions).
+* A new error or swallowed signature fails the gates like a new survivor; a new warning warns (`gates.findings.logged-warning: fail` makes it fail). A signature the base already logged never fails. `references/testing.md` has what each runner can and cannot capture.
 
 ## Prove a test catches a break
 
@@ -310,7 +317,7 @@ If a finding cannot be fixed honestly, leave it open and tell the user its ID, w
 
 ## Stats
 
-* `coderefinery stats` prints the numbers of the latest measured snapshot from the store: line and arm coverage, functions, CRAP max and offenders, duplicate pairs, mutants by outcome with the mutation score and the kill rate, tests, zero-kill, shadowed and flaky tests, suite seconds, and when each was last measured. It is read-only: it runs no tests, writes nothing, never gates (exit 0; 1 on a usage error or no store).
+* `coderefinery stats` prints the numbers of the latest measured snapshot from the store: line and arm coverage, functions, CRAP max and offenders, duplicate pairs, mutants by outcome with the mutation score and the kill rate, tests, zero-kill, shadowed and flaky tests, suite seconds, logged errors, warnings and swallowed failures (signatures), and when each was last measured. It is read-only: it runs no tests, writes nothing, never gates (exit 0; 1 on a usage error or no store).
 * Use it before a change, to see where the code stands, and after, to see what the change moved: `coderefinery stats --base origin/main --changed` (base and Δ columns against the snapshot the gates use; `--changed` keeps the projects, files or functions the change touched). Add `--by file` or `--by function` for detail, `--sort crap_max` or `--sort coverage` with `--top 10` to find the worst first. Run each touched suite's call (and assay, refine) before it: stats only reads what was measured.
 * `--by repo|project|suite|file|function` (default project, or repo for one project). Project, repository, file and function rows count the union over suites (a line covered or a site killed by any suite; e2e coverage apart); suite rows each suite's own runs. The header says which.
 * A `–` is a number whose layer was not measured; its footnote names the call or command that adds it (`no mutants layer: run coderefinery measure --project apps/web --suite dom --mutants -- <command>`, `not assayed: run coderefinery assay`). Never read a `–` as 0. Without a baseline snapshot, `--base` says `baseline: none · no baseline snapshot in the store (store cache missing)` and prints no Δ.

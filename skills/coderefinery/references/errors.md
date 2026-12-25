@@ -149,6 +149,10 @@ cannot judge what was not measured.
 | `footprints: no footprints: <why>` | 0 | The collector ran but read nothing (no pytest contexts, no JaCoCo sessions, the hook wrote nothing). | Language reference, `measure --per-test`. |
 | `footprints: no tests ran: nothing is covered` | 0 | The selection or the suite ran no test. | Check the command's filters. |
 | `jest covers only files under <dir>: run it from the workspace root with --selectProjects to cover other projects` | 0 | | SKILL.md, Picking the calls. |
+| `<project> <suite>: logged in passing tests: <e> errors, <w> warnings, <s> swallowed (<m> messages)` | 0 | What the call's passing tests logged (signatures per kind, every message). | `coderefinery refine --only logs` lists them (SKILL.md, Logged errors). |
+| `results: logs: <n> messages past 100 entries per test not stored` | 0 | A test logged more distinct messages than are kept. | Read the test's output; it logs too much. |
+| `logs: pytest <v> captures none (6.0+ does)` | 0 | Old pytest: no log capture. | Upgrade pytest to read logged errors. |
+| `results: the runner exited 1 with no failing test: ... Errors  1 error ...` (Vitest) | 2 | Vitest failed the run for an unhandled error; `refine --only logs` shows it as `swallowed`. | Fix the rejection or error the test leaves unhandled. |
 | `the project binds JaCoCo's prepare-agent: its agent is reused` | 0 | Information. | Nothing. |
 | `renders need Vitest or Jest (the suite runs <tool>)` | 2 | `--renders` on another runner. | Drop `--renders` (`react.md`). |
 | `the profiled test run failed (exit <n>)` | 2 | The `--renders` run failed. | Fix the tests, or drop `--renders`. |
@@ -195,7 +199,7 @@ cannot judge what was not measured.
 | message | exit | meaning | do |
 |---|---|---|---|
 | `--only: unknown section "<v>" (one of crap,dry,jsx,react)` / `--only needs a section: crap,dry,jsx,react` | 1 | assay. | |
-| `--only <v>: want gaps,kills,footprints,dups,levels` | 1 | refine. | |
+| `--only <v>: want gaps,kills,footprints,dups,levels,logs` | 1 | refine. | |
 | `--changed and --base exclude each other` | 1 | | Use one. |
 | `--base needs a ref` | 1 | `--base ""`. | |
 | `not judged: missing <layers>: run coderefinery measure --project DIR --suite NAME [--per-test] [--mutants] -- <command>` | 4 with `--only` or `gates.require`, else unchanged | The section needs layers no stored call has. | Add the flags to every suite's call and run them again. Never read it as clean. |
@@ -205,6 +209,9 @@ cannot judge what was not measured.
 | `not measured (no suite covers it): <files>; add a measure call for it: coderefinery measure --project DIR --suite NAME -- <command>` | unchanged | Source no stored suite covers. | Add the missing call (SKILL.md, Picking the calls). |
 | `Not run by any suite` | unchanged | Test files no stored suite ran. Advice. | Add the call, or tell the user. |
 | `lost guard: <op> · killed on the base by <tests>, no test runs this line now` (Gaps, `refine --base REF` or a gate run) | 3 | A mutant the base killed is uncovered now: the change deleted or stopped running the only tests that ran its line. A gate finding (`lost-guard`). | Restore a test that runs the line and kills it (`hint:` under the row says what to assert). Accept it only when the user says the line is guarded on purpose elsewhere: `decide accept <id> --why "<reason>"`. |
+| `Logged errors: <n> signatures in passing tests: <e> errors, <s> swallowed, <w> warnings (<m> messages)` and its rows | 3 on an error or swallowed row (a warning only with `gates.findings.logged-warning: fail`) | Passing tests logged them: a stderr line or ERROR log (`error`), a warning or deprecation (`warning`), an unhandled rejection, a caught panic, an exception logged with its stack, a leak (`swallowed`). `(suite)` under Tests: output no single test owns. | Fix the code that logs it; or assert on the log in the test and silence it there; or, with the user's reason, `decide accept <id> --why "<reason>"`. |
+| `not judged: stale results (measured before log capture): run coderefinery measure ...` | 4 with `--only logs`, else unchanged | The suites' results were stored by an earlier version, which captured no logs. | Re-run the suites' calls. |
+| `refine: logs: <modules> measured before log capture: their tests' logs are not judged (measure them again)` | unchanged | Some suites captured logs, these did not. | Re-run those calls. |
 | `refine: reading snapshot <n> (tree <hash>): the working tree was not measured; files changed since are left out` | unchanged | refine read an older snapshot. | Re-run the calls before you act. |
 | `refine: <n> files changed since measure: their arms and footprints are left out` | unchanged | | Re-run the calls before you act. |
 | `refine: unattributed kills: <n> <timeout>, <m> <build>` (`, <k> <memory>` when there are any) | unchanged | Kills credited to no test. | Not offenders. Many `<build>`: mutants that do not compile; `<memory>`: mutants whose tests outgrew their memory limit (`testing.md`). |
@@ -242,6 +249,9 @@ What each class means and what to do per class is in `gates.md`.
 | `lost-guard:<file>#...  killed on the base by <tests>; no test runs this line now` (a `New` row) | 3 | A lost guard: a mutant the base killed, on a line no test runs now. A renamed file keeps it; a deleted file has none. | Restore a test that runs the line and kills it, or (with the user's reason) `decide accept <id> --why "<reason>"`. Never delete more tests to hide it. |
 | `deferred  lost guard <id> in <file>:<n>  (covered by <project> <suite> in the baseline)` / `(killed by <project> <suite> in the baseline)  judged by store merge` | 0 | Another suite of the baseline guards the site. | Run `store merge --gate`: it fails while no suite of the union runs the line. |
 | `newly shadowed: the test exists on the base` | 0 (warn) | A `Worsened` test. | `gates.md`, What to do per class. |
+| `logged-error:<project>#<signature>` / `swallowed:...` (a `New` row) | 3 | A signature the project's passing tests log that the base's did not. | `gates.md`, Logged errors: fix the code that logs it, or assert on the log and silence it, or accept it with the user's reason. |
+| `logged-warning:<project>#<signature>` (a `New` row) | 0 (warn; 3 with `gates.findings.logged-warning: fail`) | A new warning in passing tests. | Fix it when the change caused it; otherwise report it. |
+| `logs (base): measured before log capture: <project> <suite>; head findings first-judged: ...` | 0 | The baseline's results captured no logs. | Measure the base again with this version. |
 | `no merged suite stored <layer>` / `the union has no <gate> number` / `no baseline snapshot in the store: the merge's no-drop needs it (history lines hold one suite's numbers, not the union's)` | | Merge-only `not judged` reasons. | Measure the layer, or build the baseline store. |
 
 ## store merge
@@ -300,6 +310,7 @@ stats never gates: it exits 0 whenever it prints, 1 on the errors below.
 | footnote `CRAP needs the coverage of its functions` | 0 | Functions were scored without coverage: CRAP N/A. | Measure coverage of them. |
 | footnote `not refined: run coderefinery refine` / `refine did not judge the kills: <reason>` | 0 | No zero-kill or shadowed numbers. | Run refine (after a call with `--mutants`). |
 | footnote `no results layer: run coderefinery measure ...` | 0 | No test results in the scope. | Run the call. |
+| footnote `results measured before log capture: run coderefinery measure ...` (logged_errors, logged_warnings, swallowed) | 0 | A suite in scope was measured by an earlier version. | Re-run its call. |
 | `note: function rows are assay's scored functions: run coderefinery assay` | 0 | `--by function` on a snapshot assay never scored. | Run assay. |
 
 ## history and export

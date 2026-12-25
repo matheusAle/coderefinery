@@ -15,6 +15,7 @@ functions keep their findings too.
 - The calls and the baseline
 - The gates block
 - What to do per class
+- Logged errors
 - Config: `gates.*`
 - Deferred items and `store merge`
 - No baseline in the store
@@ -150,11 +151,49 @@ f8c60387  calc.go:4  example.com/proj/Add  lost guard: + -> - · killed on the b
   plain `refine`, pass the full key (`lost-guard:<file>#…`). `decide prune`
   never revokes a lost-guard decision on a run without a baseline.
 
+### Logged errors
+
+A signature the project's passing tests log that the base's did not (refine's
+`logs` section) is a new finding of its kind: `logged-error`, `logged-warning`
+or `swallowed`. It gates when `gates.findings.new` and its kind's rule both
+fail. Defaults: a new error or swallowed failure fails, on both gate paths; a
+new warning warns.
+
+```
+Totals (base → head)
+  errors logged in passing tests (signatures)         1 → 2  (+1)
+  failures swallowed in passing tests (signatures)    1 → 1
+  warnings logged in passing tests (signatures)       1 → 2  (+1)
+
+New: fails the ratchet (1)
+ID        Where  Finding                                      Before  After  Note
+8d8ddc9c         logged-error:.#backorder <n> queued for <n>       -      -
+
+New, of a kind that warns: reported, passes (gates.findings.logged-warning=warn) (1)
+ID        Where  Finding                              Before  After  Note
+e9851939         logged-warning:.#rounding total <n>       -      -
+```
+
+- A signature the base already logged never fails, whatever its count or
+  tests; one the head no longer logs is fixed. The key is the project and the
+  signature (`logged-error:apps/web#cannot reserve <n> items`), so a renamed
+  test or another number keeps it.
+- Do: fix the code that logs it; or, when the test provokes it on purpose,
+  assert on the log and silence it in the test; or, with the user's say-so,
+  `decide accept <id> --why "<reason>"`.
+- A baseline measured before log capture judges no logs: the head's
+  signatures are first-judged (new only on a line the change wrote, newly
+  judged elsewhere), and the section never blocks. Measure main again.
+- Why warnings warn: a dependency upgrade brings deprecations a change does
+  not control. `gates.findings.logged-warning: "fail"` makes them fail;
+  `gates.findings.logged-error` and `.swallowed` take `"warn"`.
+
 ## Config: `gates.*`
 
 One `gates` section of `.coderefinery/config.json` holds every gate. Metric
 gates are off until set; the finding ratchet's defaults are `new: fail`,
-`worsened: warn`, `newly-judged: warn`, `coverage-ignore: warn`.
+`worsened: warn`, `newly-judged: warn`, `coverage-ignore: warn`,
+`logged-error: fail`, `swallowed: fail`, `logged-warning: warn`.
 
 ```json
 {
@@ -180,6 +219,7 @@ gates are off until set; the finding ratchet's defaults are `new: fail`,
 | `crap.no-drop` / `.tolerance` / `.max` | the count of functions at or over `thresholds.crap` |
 | `duplication.no-drop` / `.tolerance` / `.max` | the count of duplicate pairs at or over `thresholds.dry` |
 | `findings.new` / `.worsened` / `.newly-judged` / `.coverage-ignore` | `"fail"` or `"warn"` |
+| `findings.logged-error` / `.swallowed` / `.logged-warning` | `"fail"` or `"warn"`: a new signature passing tests logged gates when `new` and its kind's rule both fail |
 | `require` | layers that must be judged: `results`, `coverage`, `footprints`, `mutants`, `renders`; a missing one is exit 4 |
 | `projects.<dir>`, `projects.<dir>.suites.<name>` | overrides of any key above for one project or one suite |
 
