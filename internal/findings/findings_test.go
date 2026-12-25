@@ -20,6 +20,8 @@ func TestKeysFollowTheDesignTable(t *testing.T) {
 		{MutantKey(Survivor, "src/calc.py", "calc", "add", "arith", "+", "-", 0), "survivor:src/calc.py#calc/add#arith:+→-#0"},
 		{TestKey(ZeroKill, "tests/test_x.py::test_rate[gold]"), "zero-kill:tests/test_x.py::test_rate[gold]"},
 		{AdviceKey(Arm, "src/calc.py#calc/add#if:false"), "arm:src/calc.py#calc/add#if:false"},
+		{LoggedKey(LoggedError, "apps/web", "cannot reserve <n> items"), "logged-error:apps/web#cannot reserve <n> items"},
+		{LoggedKey(Swallowed, ".", "panic: boom"), "swallowed:.#panic: boom"},
 	}
 	for _, c := range cases {
 		if string(c.got) != c.want {
@@ -58,7 +60,8 @@ func TestKindTableMatchesDesignGates(t *testing.T) {
 			gates[k] = true
 		}
 	}
-	want := map[Kind]bool{Crap: true, Dup: true, JSX: true, React: true, DupTest: true, Survivor: true, LostGuard: true, ZeroKill: true, Shadowed: true}
+	want := map[Kind]bool{Crap: true, Dup: true, JSX: true, React: true, DupTest: true, Survivor: true, LostGuard: true, ZeroKill: true, Shadowed: true,
+		LoggedError: true, LoggedWarning: true, Swallowed: true}
 	if !reflect.DeepEqual(gates, want) {
 		t.Fatalf("gate kinds = %v, want %v", gates, want)
 	}

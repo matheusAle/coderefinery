@@ -119,7 +119,11 @@ func seed(t *testing.T, w *world, suites ...suiteRun) {
 				return err
 			}
 			key := func(l store.Layer) store.RunKey {
-				return store.RunKey{Module: mod.ID, Suite: u.ID, Layer: l, InputHash: "h", Producer: 1, Options: `{"suite":"` + su.name + `"}`}
+				producer := 1
+				if l == store.Results {
+					producer = store.LogsProducer
+				}
+				return store.RunKey{Module: mod.ID, Suite: u.ID, Layer: l, InputHash: "h", Producer: producer, Options: `{"suite":"` + su.name + `"}`}
 			}
 			rw, err := tx.NewRun(snap.ID, key(store.Results))
 			if err != nil {

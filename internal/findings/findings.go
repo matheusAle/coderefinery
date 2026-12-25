@@ -49,6 +49,13 @@ const (
 	// The kinds of design-monorepo §8.4, §12.4 and §13.4.
 	E2EOnly        Kind = "e2e-only"        // advice: a function only an e2e suite runs
 	DependentsOnly Kind = "dependents-only" // advice: a function only other projects' suites run
+	// The kinds of refine's logs section (design-cli §2.4, "Logged
+	// errors"): what passing tests logged, one finding per (project,
+	// signature). Their gate rule is gates.findings.<kind> beside new.
+	LoggedError   Kind = "logged-error"   // an error a passing test logged
+	LoggedWarning Kind = "logged-warning" // a warning a passing test logged
+	Swallowed     Kind = "swallowed"      // a failure a passing test swallowed (unhandled rejection, caught panic, logged exception, leak)
+
 	// CoverageIgnore is a coverage-ignore pragma ("coverage-ignore:<file>:<line>").
 	// Advice until the gates (P5) judge it: gates.findings.coverage-ignore
 	// (warn by default, or fail) applies to a new one on a changed line.
@@ -96,6 +103,10 @@ var kinds = map[Kind]kindInfo{
 	SameAssertion: {Refine, Advice, false},
 	Arm:           {Refine, Advice, false},
 	Level:         {Refine, Advice, false},
+
+	LoggedError:   {Refine, Gate, false},
+	LoggedWarning: {Refine, Gate, false},
+	Swallowed:     {Refine, Gate, false},
 
 	E2EOnly:        {Refine, Advice, false},
 	DependentsOnly: {Refine, Advice, false},
@@ -246,6 +257,14 @@ func TestKey(kind Kind, testID string) Key { return Key(string(kind) + ":" + tes
 // AdviceKey is "<kind>:<subject>" for the advice kinds, whose subject the
 // refine sections define (Phase 2).
 func AdviceKey(kind Kind, subject string) Key { return Key(string(kind) + ":" + subject) }
+
+// LoggedKey is "<kind>:<project>#<signature>" (kind LoggedError,
+// LoggedWarning or Swallowed): what a project's passing tests logged,
+// whichever tests and suites logged it, the project being its dir ("."
+// the root).
+func LoggedKey(kind Kind, project, signature string) Key {
+	return Key(string(kind) + ":" + project + "#" + signature)
+}
 
 // CoverageIgnoreKey is "coverage-ignore:<file>:<line>" (design-monorepo
 // §13.4): the pragma's line, since the gate judges it on changed lines.

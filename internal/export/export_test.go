@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,10 @@ func fixtureStore(t *testing.T) (root string, s *store.Store, snap store.Snapsho
 		}
 		rw, err := tx.NewRun(snap.ID, key(store.Results))
 		if err != nil {
+			return err
+		}
+		if err := rw.Logs([]store.Log{{Test: "tests/test_calc.py::test_add", Kind: "error", Signature: "rate <n> missing",
+			Sample: "rate 7 missing", File: "src/calc.py", Line: 2, Count: 2}}); err != nil {
 			return err
 		}
 		if err := finish(rw, rw.Tests([]store.Test{test})); err != nil {
@@ -232,6 +237,10 @@ func TestDocumentValues(t *testing.T) {
 		l.Methods[0].File != "src/calc.py" || l.Targets[0].File != "src/calc.py" || !l.Targets[0].Resolved ||
 		l.Footprints[0].Test != "tests/test_calc.py::test_add" || l.Results[0].Status != store.TestPass || l.Renders[0].Renders != 4 {
 		t.Fatalf("layers: %+v", l)
+	}
+	if want := []Log{{Run: doc.Sections.Runs[4].ID, Test: "tests/test_calc.py::test_add", Kind: "error", Signature: "rate <n> missing",
+		Sample: "rate 7 missing", File: "src/calc.py", Line: 2, Count: 2}}; !reflect.DeepEqual(l.Logs, want) {
+		t.Fatalf("logs of the results run:\n got %+v\nwant %+v", l.Logs, want)
 	}
 	if len(doc.Findings) != 3 || doc.Findings[0].Kind != findings.Crap || doc.Findings[1].Kind != findings.Dup ||
 		doc.Findings[2].Kind != findings.Survivor {

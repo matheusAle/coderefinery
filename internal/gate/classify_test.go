@@ -393,3 +393,81 @@ func TestClassifyLostGuards(t *testing.T) {
 	o = Classify(Input{Base: head, Head: head})
 	want(t, o, report.ExitOK, "unchanged "+string(key))
 }
+
+// What passing tests logged ratchets by signature (design-cli §2.4): a
+// signature new against the base gates when new and its kind's rule both
+// fail (errors and swallowed failures by default; warnings warn), one the
+// base logged never does, whatever its count, and a decision accepts one.
+func TestClassifyLoggedSignaturesByKind(t *testing.T) {
+	logged := func(kind findings.Kind, sig string) findings.Finding {
+		return finding(t, findings.LoggedKey(kind, ".", sig), 0, "", 0, `{"count": 1}`)
+	}
+	base := Side{Findings: []findings.Finding{logged(findings.LoggedError, "db down"), logged(findings.LoggedWarning, "old api")}}
+	head := Side{Findings: []findings.Finding{logged(findings.LoggedError, "db down"), logged(findings.LoggedError, "cannot reserve <n>"),
+		logged(findings.Swallowed, "panic: boom"), logged(findings.LoggedWarning, "slow <n>")}}
+	o := Classify(Input{Base: base, Head: head})
+	want(t, o, report.ExitGate,
+		"unchanged logged-error:.#db down", "new logged-error:.#cannot reserve <n> gates", "new swallowed:.#panic: boom gates",
+		"new logged-warning:.#slow <n>", "fixed logged-warning:.#old api")
+	var totals []string
+	for _, tl := range o.Totals {
+		if tl.Name == "logged-error" || tl.Name == "logged-warning" || tl.Name == "swallowed" {
+			totals = append(totals, tl.Name+" "+tl.Label)
+		}
+	}
+	if !slices.Equal(totals, []string{"logged-error errors logged in passing tests (signatures)",
+		"swallowed failures swallowed in passing tests (signatures)", "logged-warning warnings logged in passing tests (signatures)"}) {
+		t.Errorf("totals: %q", totals)
+	}
+
+	warnAll := Classify(Input{Base: base, Head: head, Rules: config.FindingsGate{LoggedError: config.Warn, Swallowed: config.Warn}})
+	want(t, warnAll, report.ExitOK,
+		"unchanged logged-error:.#db down", "new logged-error:.#cannot reserve <n>", "new swallowed:.#panic: boom",
+		"new logged-warning:.#slow <n>", "fixed logged-warning:.#old api")
+	failWarnings := Classify(Input{Base: base, Head: head, Rules: config.FindingsGate{LoggedError: config.Warn, Swallowed: config.Warn,
+		LoggedWarning: config.Fail}})
+	if failWarnings.Exit != report.ExitGate || failWarnings.Regressions != 1 {
+		t.Errorf("logged-warning: fail gates the new warning alone: exit %d, %d regressions", failWarnings.Exit, failWarnings.Regressions)
+	}
+	newWarns := Classify(Input{Base: base, Head: head, Rules: config.FindingsGate{New: config.Warn}})
+	if newWarns.Exit != report.ExitOK {
+		t.Errorf("findings.new: warn lets every new signature pass: exit %d", newWarns.Exit)
+	}
+
+	set := decisions.New([]store.Decision{
+		{Key: findings.LoggedKey(findings.LoggedError, ".", "cannot reserve <n>"), Verdict: store.Accept, Who: "ann", Why: "logged on purpose"},
+		{Key: findings.LoggedKey(findings.Swallowed, ".", "panic: boom"), Verdict: store.Accept, Who: "ann", Why: "the test checks the recovery"},
+	}, time.Now())
+	accepted := Classify(Input{Base: base, Head: head, Decisions: set})
+	want(t, accepted, report.ExitOK,
+		"unchanged logged-error:.#db down", "new logged-error:.#cannot reserve <n> accepted", "new swallowed:.#panic: boom accepted",
+		"new logged-warning:.#slow <n>", "fixed logged-warning:.#old api")
+}
+
+// A baseline whose results captured no logs (measured before log capture)
+// judges no logs: its stored findings of the section are dropped, and the
+// head's signatures are first-judged (Lenient): new only where the change
+// wrote the line they name, newly judged elsewhere; the section never
+// blocks.
+func TestClassifyLoggedAgainstABaselineThatCapturedNone(t *testing.T) {
+	runs := []store.Run{{Key: store.RunKey{Layer: store.Results, Producer: 1}, Module: store.Module{Dir: "."}, Suite: store.Suite{Name: "unit"},
+		Status: store.RunOK}}
+	base := Side{Findings: []findings.Finding{finding(t, findings.LoggedKey(findings.LoggedError, ".", "stale"), 0, "", 0, "")}}
+	logsJudged(&base, runs)
+	if len(base.Findings) != 0 || base.judged("logs") || !strings.Contains(base.reason("logs"), "measured before log capture: . unit") {
+		t.Fatalf("base: findings %v, not judged %+v", base.Findings, base.NotJudged)
+	}
+	head := Side{Findings: []findings.Finding{
+		finding(t, findings.LoggedKey(findings.LoggedError, ".", "on a changed line"), 0, "svc/a.go", 3, ""),
+		finding(t, findings.LoggedKey(findings.LoggedError, ".", "elsewhere"), 0, "svc/b.go", 9, ""),
+	}}
+	changes := &change.Changes{Files: map[string]*change.File{"svc/a.go": {Path: "svc/a.go", Hunks: []change.Hunk{{NewStart: 1, NewLines: 5}}}},
+		Deleted: map[string]bool{}, Renames: map[string]string{}}
+	o := Classify(Input{Base: base, Head: head, Changes: changes, Lenient: true})
+	want(t, o, report.ExitGate, "new logged-error:.#on a changed line gates", "newly-judged logged-error:.#elsewhere")
+	for _, s := range o.NotJudged {
+		if s.Section == "logs" && s.Blocks {
+			t.Errorf("the logs section blocks: %+v", s)
+		}
+	}
+}

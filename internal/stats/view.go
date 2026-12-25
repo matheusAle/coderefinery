@@ -435,6 +435,11 @@ func (sn *Snap) reasons(t Tally, numbers map[string]float64, call report.Call, b
 			}
 		case Tests, Failed, Flaky, Seconds:
 			why = "no results layer: run " + call.Measure()
+		case LoggedErrors, LoggedWarnings, Swallowed:
+			why = "no results layer: run " + call.Measure()
+			if t.Ran {
+				why = "results measured before log capture: run " + call.Measure()
+			}
 		case ZeroKill, Shadowed:
 			why = kills
 		case LostGuards:

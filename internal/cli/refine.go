@@ -27,6 +27,10 @@ Judge the tests from what coderefinery measure stored (it runs no test):
               assertion (advice)                                         (measure --per-test)
   dups        duplicated test functions (empty and disabled stubs skipped)
   levels      the same function killed at several test levels (advice)
+  logs        logged errors: the errors, warnings and swallowed failures
+              (unhandled rejections, caught panics, logged exceptions,
+              leaks) passing tests logged, by signature, with their tests
+              and source location                                        (results)
 
 A section whose layer was not measured is "not judged", with the measure command that
 would add it. Go fuzz seeds are one row per fuzz target; worker-unstable and flaky tests (they
@@ -46,8 +50,9 @@ Flags:
   --report-only     exit 0 even with findings
 
 Exit status: 0 no unaccepted gate finding; 3 a survivor, a lost guard, a zero-kill or
-shadowed test, or a duplicated test pair; 4 (when nothing gates) a section named in --only or a
-gates.require layer was not judged.
+shadowed test, a duplicated test pair, or a logged error or swallowed failure (a kind whose
+gates.findings.<kind> is "warn", logged-warning by default, never makes it 3); 4 (when nothing
+gates) a section named in --only or a gates.require layer was not judged.
 `
 
 func runRefine(ctx context.Context, c *Context) int {

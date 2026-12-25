@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/matheusAle/coderefinery/internal/change"
+	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/matheusAle/coderefinery/internal/refine"
 	"github.com/matheusAle/coderefinery/internal/report"
 	"github.com/matheusAle/coderefinery/internal/stats"
 	"github.com/matheusAle/coderefinery/internal/store"
@@ -30,6 +32,7 @@ func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot, ch *chan
 	if err != nil {
 		return side, err
 	}
+	logsJudged(&side, runs)
 	for _, r := range runs {
 		if r.Key.Layer != store.Results {
 			continue
@@ -53,4 +56,25 @@ func ReadSide(ctx context.Context, s *store.Store, snap store.Snapshot, ch *chan
 		side.Scores = scoresOf(sites)
 	}
 	return side, nil
+}
+
+// logsJudged leaves the logs section of a side unjudged when its results
+// runs did not all capture logs (stored before log capture, or none): a
+// baseline measured by an earlier version holds no logs, which is not "no
+// logged errors", so its stored findings of the section are dropped too.
+func logsJudged(side *Side, runs []store.Run) {
+	ok, why := refine.LogsJudged(runs)
+	if ok {
+		return
+	}
+	kept := side.Findings[:0]
+	for _, f := range side.Findings {
+		if sectionOf[f.Kind] != refine.Logs {
+			kept = append(kept, f)
+		}
+	}
+	side.Findings = kept
+	if side.judged(refine.Logs) {
+		side.NotJudged = append(side.NotJudged, report.NotJudged{Layer: findings.Refine, Section: refine.Logs, Reason: why})
+	}
 }

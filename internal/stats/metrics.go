@@ -45,6 +45,12 @@ const (
 	Shadowed      = store.TotalShadowed
 	LostGuards    = "lost_guards" // sites the baseline killed that no test runs now (refine's lost-guard findings)
 	Seconds       = store.TotalSuiteSeconds
+	// What passing tests logged (design-cli §2.4, "Logged errors"): the
+	// signatures of each kind, a signature two tests or suites of a project
+	// logged counted once, as refine's logs section groups them.
+	LoggedErrors   = "logged_errors"
+	LoggedWarnings = "logged_warnings"
+	Swallowed      = "swallowed"
 )
 
 // Def is one metric as stats prints it.
@@ -83,6 +89,9 @@ var Defs = []Def{
 	{Shadowed, "Shadowed", "", "down", "refine"},
 	{LostGuards, "Lost guards", "", "down", "refine"},
 	{Seconds, "Suite s", "s", "down", string(store.Results)},
+	{LoggedErrors, "Logged err", "", "down", string(store.Results)},
+	{LoggedWarnings, "Logged warn", "", "down", string(store.Results)},
+	{Swallowed, "Swallowed", "", "down", string(store.Results)},
 }
 
 // DefOf is the metric named key (ok false: no such metric).
@@ -123,6 +132,12 @@ type Tally struct {
 	ZeroKill, Shadowed                   int
 	LostJudged                           bool // refine judged the lost guards against a baseline
 	LostGuards                           int
+	// LogsJudged: every results run counted captured logs (store.LogsCaptured);
+	// logged holds the signatures, "<project>\x00<kind>\x00<signature>"
+	// → its kind.
+	LogsJudged bool
+	logsOld    bool // a results run counted captured none
+	logged     map[string]string
 }
 
 func round1(v float64) float64 { return math.Round(10*v) / 10 }
@@ -174,7 +189,35 @@ func (t Tally) Numbers() map[string]float64 {
 	if t.LostJudged {
 		out[LostGuards] = float64(t.LostGuards)
 	}
+	if t.LogsJudged && !t.logsOld {
+		out[LoggedErrors], out[LoggedWarnings], out[Swallowed] = 0, 0, 0
+		for _, kind := range t.logged {
+			switch kind {
+			case "error":
+				out[LoggedErrors]++
+			case "warning":
+				out[LoggedWarnings]++
+			case "swallowed":
+				out[Swallowed]++
+			}
+		}
+	}
 	return out
+}
+
+// logs adds a results run's logged signatures (nil when it captured none).
+func (t *Tally) logs(r store.Run, logs []store.Log) {
+	if !store.LogsCaptured(r) {
+		t.logsOld = true
+		return
+	}
+	t.LogsJudged = true
+	if t.logged == nil {
+		t.logged = map[string]string{}
+	}
+	for _, l := range logs {
+		t.logged[r.Module.Dir+"\x00"+l.Kind+"\x00"+l.Signature] = l.Kind
+	}
 }
 
 // mutant counts one site's outcome: killed (by a test, or only by a

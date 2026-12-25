@@ -72,7 +72,8 @@ func TestSuiteOverrideBeatsProjectBeatsTop(t *testing.T) {
 	}
 	// Unset keys keep the defaults: the finding ratchet's rules.
 	r := rulesOf(t, nil, ".", "test")
-	if r.Findings != (config.FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "warn"}) || r.Coverage.NoDrop != nil {
+	if r.Findings != (config.FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "warn", LoggedError: "fail",
+		LoggedWarning: "warn", Swallowed: "fail"}) || r.Coverage.NoDrop != nil {
 		t.Fatalf("defaults: %+v %+v", r.Findings, r.Coverage)
 	}
 	if _, err := Resolve(config.Default().Gates, ".", "test", []string{"coverage.minimum=1"}); err == nil {

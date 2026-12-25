@@ -23,7 +23,10 @@ func bp(v bool) *bool       { return &v }
 // gate is on (design-cli §2.8).
 func TestGatesDefaultsAreTheDesignTable(t *testing.T) {
 	g := Default().Gates
-	eq(t, "findings", g.Findings, FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "warn"})
+	eq(t, "findings", g.Findings, FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "warn",
+		LoggedError: "fail", LoggedWarning: "warn", Swallowed: "fail"})
+	eq(t, "the logged kinds' own rules", []string{g.Findings.Kind("logged-error"), g.Findings.Kind("logged-warning"),
+		g.Findings.Kind("swallowed"), g.Findings.Kind("survivor")}, []string{"fail", "warn", "fail", ""})
 	eq(t, "require", g.Require, []string{})
 	eq(t, "metric gates off", []any{g.Coverage, g.Mutation, g.Crap, g.Duplication}, []any{MetricGate{}, MetricGate{}, CountGate{}, CountGate{}})
 	eq(t, "no overrides", g.Projects, map[string]ProjectGates(nil))
@@ -39,7 +42,8 @@ func TestGatesReadTheDesignExample(t *testing.T) {
 	    "mutation":    { "no-drop": true, "tolerance": 1.0, "changed-lines": 70 },
 	    "crap":        { "no-drop": true, "max": 300 },
 	    "duplication": { "no-drop": true },
-	    "findings":    { "new": "fail", "worsened": "warn", "newly-judged": "warn", "coverage-ignore": "fail" },
+	    "findings":    { "new": "fail", "worsened": "warn", "newly-judged": "warn", "coverage-ignore": "fail",
+	                     "logged-warning": "fail", "swallowed": "warn" },
 	    "require":     ["coverage"],
 	    "projects": {
 	      "packages/core": { "mutation": { "min": 80 },
@@ -59,7 +63,8 @@ func TestGatesReadTheDesignExample(t *testing.T) {
 	max := 300
 	eq(t, "crap", g.Crap, CountGate{NoDrop: bp(true), Max: &max})
 	eq(t, "duplication", g.Duplication, CountGate{NoDrop: bp(true)})
-	eq(t, "findings", g.Findings, FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "fail"})
+	eq(t, "findings", g.Findings, FindingsGate{New: "fail", Worsened: "warn", NewlyJudged: "warn", CoverageIgnore: "fail",
+		LoggedError: "fail", LoggedWarning: "fail", Swallowed: "warn"})
 	eq(t, "require", g.Require, []string{"coverage"})
 	core := g.Projects["packages/core"]
 	eq(t, "project override: only what it sets", core.GateRules, GateRules{Mutation: MetricGate{Min: fp(80)}})
@@ -108,6 +113,7 @@ func TestGatesValidationNamesTheKey(t *testing.T) {
 		{`{"gates": {"duplication": {"tolerance": -2}}}`, nil, "config: gates.duplication.tolerance must be ≥ 0, got -2"},
 		{`{"gates": {"findings": {"new": "maybe"}}}`, nil, `config: gates.findings.new must be "fail" or "warn", got "maybe"`},
 		{`{"gates": {"findings": {"coverage-ignore": ""}}}`, nil, `config: gates.findings.coverage-ignore must be "fail" or "warn", got ""`},
+		{`{"gates": {"findings": {"logged-warning": "block"}}}`, nil, `config: gates.findings.logged-warning must be "fail" or "warn", got "block"`},
 		{`{"gates": {"require": ["vibes"]}}`, nil, `config: gates.require: unknown layer "vibes"`},
 		{`{"gates": {"coverage": {"min": "high"}}}`, nil, "config.json: gates.coverage.min: want a number, got string"}, {`{"gates": {"coverage": {"minimum": 60}}}`, nil, `config.json: unknown key "minimum"`},
 		{`{"gates": {"projects": {"../x": {}}}}`, nil, `config: gates.projects: "../x" must be a clean dir relative to the root`},

@@ -69,6 +69,10 @@ var totalKeys = map[findings.Kind]string{
 	findings.E2EOnly:        TotalE2EOnly,
 	findings.DependentsOnly: TotalDependentsOnly,
 	findings.CoverageIgnore: TotalCoverageIgnore,
+
+	findings.LoggedError:   stats.LoggedErrors,
+	findings.LoggedWarning: stats.LoggedWarnings,
+	findings.Swallowed:     stats.Swallowed,
 }
 
 // TotalKey is the totals key a finding kind is counted under.
