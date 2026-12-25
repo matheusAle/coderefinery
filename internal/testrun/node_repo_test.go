@@ -74,7 +74,7 @@ func TestJestWrapperConfigCollectsTheRepoFromEveryProject(t *testing.T) {
 	repo := discover.Resolve(t.TempDir())
 	dir := filepath.Join(repo, "apps", "web")
 	user := testutil.WriteFile(t, filepath.Join(dir, "jest.config.js"), `module.exports = { projects: [{ displayName: "unit" }] };`)
-	cfg := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "w.cjs"), JestWrapperConfig(user, dir, "", repo)))
+	cfg := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "w.cjs"), JestWrapperConfig(user, dir, "", "", repo)))
 	from, _ := cfg["collectCoverageFrom"].([]any)
 	var got []string
 	for _, p := range from {
@@ -83,7 +83,7 @@ func TestJestWrapperConfigCollectsTheRepoFromEveryProject(t *testing.T) {
 	if !reflect.DeepEqual(got, jestCoverFrom(repo, []string{dir})) {
 		t.Errorf("collectCoverageFrom\n got %v\nwant %v", got, jestCoverFrom(repo, []string{dir}))
 	}
-	bare := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "bare.cjs"), JestWrapperConfig(user, dir, "", "")))
+	bare := evalJestConfig(t, testutil.WriteFile(t, filepath.Join(dir, "out", "bare.cjs"), JestWrapperConfig(user, dir, "", "", "")))
 	if _, ok := bare["collectCoverageFrom"]; ok {
 		t.Error("without a repo the user's config keeps its own")
 	}

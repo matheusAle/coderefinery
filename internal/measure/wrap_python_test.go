@@ -52,7 +52,7 @@ func fakePythons(t *testing.T, versions string) {
 }
 
 // fullPython is a probe of a modern toolchain.
-const fullPython = `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.17.1", "pytest_cov": "7.0.0"}`
+const fullPython = `{"python": "3.12.3", "pytest": "9.2.0", "coverage": "7.17.1", "pytest_cov": "7.0.0", "pythonpath": "ok"}`
 
 // pytest-cov writes a JSON report from 4.1 and takes --cov-context from
 // 2.8: before, no report is asked of it and `coverage json` writes the

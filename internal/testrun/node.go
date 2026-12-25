@@ -164,14 +164,15 @@ type JestRun struct {
 // JestRunIn is the JestRun of a Jest run in dir whose config is userConfig
 // ("" = none; JestUserConfig without the user's --config). A JavaScript or
 // JSON config, or none, is wrapped by a generated config (JestWrapperConfig)
-// that keeps every project's own ignore patterns (C1) and puts setup
-// (when not "") in every project's setupFilesAfterEnv. A TypeScript config
+// that keeps every project's own ignore patterns (C1) and puts setup (the
+// per-test footprint hook) and logs (the console log hook), each when not
+// "", in every project's setupFilesAfterEnv. A TypeScript config
 // cannot be loaded by the generated one: the flags then come from `jest
 // --showConfig` (showArgs: the user's --config), the CLI ignore list from
 // the first project, and the hook needs a single project. Either way the
 // run's collectCoverageFrom is the repo's source files (§5.3). The
 // generated files go to out.
-func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (JestRun, error) {
+func JestRunIn(dir, root, userConfig, out, setup, logs string, showArgs []string) (JestRun, error) {
 	switch filepath.Ext(userConfig) {
 	case "", ".js", ".cjs", ".mjs", ".json":
 		rootDir := dir
@@ -179,7 +180,7 @@ func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (Jes
 			rootDir = filepath.Dir(userConfig)
 		}
 		config := filepath.Join(out, "jest.config.cjs")
-		return JestRun{Config: config, Files: map[string]string{config: JestWrapperConfig(userConfig, rootDir, setup, root)}}, nil
+		return JestRun{Config: config, Files: map[string]string{config: JestWrapperConfig(userConfig, rootDir, setup, logs, root)}}, nil
 	}
 	show, err := react.JestShowConfig(dir, root, showArgs...)
 	if err != nil {
@@ -196,16 +197,25 @@ func JestRunIn(dir, root, userConfig, out, setup string, showArgs []string) (Jes
 	if dirs := jestRootDirs(show); len(dirs) > 0 {
 		run.Args = append(run.Args, jestCoverFromArg(root, dirs))
 	}
-	if setup == "" {
+	if setup == "" && logs == "" {
 		return run, nil
 	}
 	_, after, err := react.JestSetupLists(show)
-	if err != nil {
+	switch {
+	case err != nil && setup != "":
 		return JestRun{}, fmt.Errorf("cannot set up per-test footprints: %v", err)
+	case err != nil:
+		return run, nil // no log hook: the run's own report is what is read
 	}
 	// Jest's CLI list replaces setupFilesAfterEnv: the user's entries go back first
-	run.Args = append(run.Args, "--coverageProvider=babel")
-	for _, f := range append(after, setup) {
+	if setup != "" {
+		run.Args = append(run.Args, "--coverageProvider=babel")
+		after = append(after, setup)
+	}
+	if logs != "" {
+		after = append(after, logs)
+	}
+	for _, f := range after {
 		run.Args = append(run.Args, "--setupFilesAfterEnv", f)
 	}
 	return run, nil

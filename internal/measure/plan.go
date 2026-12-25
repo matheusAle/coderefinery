@@ -46,6 +46,7 @@ import (
 	"strings"
 
 	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/matheusAle/coderefinery/internal/logged"
 	"github.com/matheusAle/coderefinery/internal/runner"
 	"github.com/matheusAle/coderefinery/internal/store"
 	"github.com/matheusAle/coderefinery/internal/testplan"
@@ -126,6 +127,12 @@ type Plan struct {
 	// Mutate is the mutant test command; nil when the language cannot run
 	// attributed mutant tests.
 	Mutate *MutateCommand
+	// LogRecords reads what the family's own log collector wrote (pytest's
+	// recorded warnings, the Jest console hook), each record naming its
+	// test by canonical id (logs.go); nil when the reporters' captured
+	// output is all there is. Called after the last repetition, with its
+	// results. Optional.
+	LogRecords func(results *testresult.Run) []logged.Record
 	// Select narrows the steps to some tests (impact mode, measure --base):
 	// the canonical ids keys and every test of the head test files files
 	// (repo-relative). A superset is fine (the run's tests are not carried).

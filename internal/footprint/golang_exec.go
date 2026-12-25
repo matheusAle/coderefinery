@@ -254,7 +254,10 @@ func (r *goRunner) run(name string, stdout io.Writer) (int, []coverage.GoBlock, 
 	cmd.Env = append(os.Environ(), "GOCOVERDIR="+covdir) // the child processes' pods
 	cmd.Stdout = stdout
 	if stdout != io.Discard {
-		cmd.Stderr = r.stderr
+		// one stream, as go test gives a test binary: the test's stderr
+		// (the log package's lines) stays between its === RUN and --- PASS,
+		// so go test -json credits it to the test (logged errors)
+		cmd.Stderr = stdout
 	}
 	code := exitCode(cmd.Run())
 	peak := peakOf(cmd.ProcessState)

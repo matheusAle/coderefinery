@@ -245,6 +245,10 @@ func Contract(results, coverageDir string, tests []string) []string {
 type Level struct {
 	Coverage bool // line and branch coverage (false with --no-coverage)
 	PerTest  bool // level 1: per-test footprints (--per-test)
+	// Logs: capture what each test logs (docs/design-cli.md §2.4, "Logged
+	// errors"): the reporters keep passing tests' output. A measure call
+	// sets it; the mutants engine's runs never do, so they record no logs.
+	Logs bool
 }
 
 // Selection narrows a run to some tests (design-monorepo §10, §9.1).

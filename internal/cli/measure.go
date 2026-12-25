@@ -40,7 +40,9 @@ per-test hook), and stores the results, coverage and footprints as runs of
 (project, suite) in the store (.coderefinery/coderefinery.db unless --store says
 otherwise). One call per suite; the head snapshot carries the project's and the
 repo's other suites, so assay and refine see the whole repo
-(docs/design-monorepo.md §4).
+(docs/design-monorepo.md §4). Every call also keeps what its passing tests
+logged (errors, warnings, swallowed failures) and prints one count line;
+refine --only logs lists them.
 
   --project DIR          the project dir, relative to the root (default .): the
                          command's working directory

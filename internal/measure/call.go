@@ -113,7 +113,7 @@ func (j *job) suiteID() int64 {
 func callPlan(opts Options) (*job, error) {
 	c := opts.Call
 	inv := callInvocation(opts.Root, c)
-	level := Level{Coverage: !opts.NoCoverage, PerTest: opts.PerTest}
+	level := Level{Coverage: !opts.NoCoverage, PerTest: opts.PerTest, Logs: true}
 	files, err := callFiles(opts, inv)
 	if err != nil {
 		return nil, err

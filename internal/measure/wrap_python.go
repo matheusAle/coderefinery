@@ -68,7 +68,7 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 			if level.PerTest {
 				p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
 			}
-			pytestCoverageRun(p, inv, py, covVersion, sel)
+			pytestCoverageRun(p, inv, py, covVersion, versions, level, sel)
 			return p
 		case perTest && !versionAtLeast(pluginVersion, 2, 8):
 			p.missing(store.Footprints, "no footprints: "+footprint.PythonNoContexts(interpreter).Error())
@@ -98,6 +98,16 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 			}
 			p.Footprints = func() (*footprint.Doc, error) {
 				return footprint.BuildPython(inv.Root, inv.Dir, report, interpreter, files)
+			}
+		}
+	}
+	if level.Logs {
+		args, logEnv, write, read, note := pytestLogs(inv, files.Dir, versions)
+		ours, env, p.LogRecords, p.Note = append(ours, args...), append(env, logEnv...), read, joinNotes(p.Note, note)
+		if write != nil {
+			writes = append(writes, write)
+			if !onPath {
+				env, onPath = append(env, footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner))), true
 			}
 		}
 	}
@@ -146,7 +156,7 @@ func pytestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan 
 // one --source per source root, the user's pytest arguments and the
 // reporter after `-m pytest`, then `coverage json` read back. No per-test
 // contexts.
-func pytestCoverageRun(p *Plan, inv runner.Invocation, py []string, covVersion string, sel runner.Selection) {
+func pytestCoverageRun(p *Plan, inv runner.Invocation, py []string, covVersion string, versions map[string]string, level Level, sel runner.Selection) {
 	data := filepath.Join(inv.CoverageDir, ".coverage")
 	report := filepath.Join(inv.CoverageDir, "coverage.json")
 	run := coverageStep(covVersion, data, append(append([]string(nil), py...), "-m", "coverage", "run", "--branch"))
@@ -155,11 +165,23 @@ func pytestCoverageRun(p *Plan, inv runner.Invocation, py []string, covVersion s
 	}
 	ours := pytestReporter(inv.Results, inv.Root)
 	var writes []func() error
+	files := pytestFiles(inv)
+	onPath := false
+	if level.Logs {
+		args, logEnv, write, read, note := pytestLogs(inv, files.Dir, versions)
+		ours, run.Env, p.LogRecords, p.Note = append(ours, args...), append(run.Env, logEnv...), read, joinNotes(p.Note, note)
+		if write != nil {
+			writes = append(writes, write)
+			run.Env, onPath = append(run.Env, footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner))), true
+		}
+	}
 	if keys, tests := pytestSelection(sel.Tests); len(keys)+len(tests) > 0 {
-		files := pytestFiles(inv)
 		args, selEnv, write := pytestSelect(files.Dir, filepath.Dir(inv.Results), pytestPrefix(inv), keys, tests)
 		ours = append(ours, args...)
-		run.Env = append(append(run.Env, selEnv...), footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner)))
+		run.Env = append(run.Env, selEnv...)
+		if !onPath {
+			run.Env = append(run.Env, footprint.PythonPath(files.Dir, pytestPythonPath(inv.Runner)))
+		}
 		writes = append(writes, write)
 	}
 	run.Argv = append(append(run.Argv, "-m", "pytest"), pytestAppend(pytestArgs(inv.Argv), ours)...)
@@ -211,6 +233,7 @@ func pytestProbe(inv runner.Invocation) (py []string, versions map[string]string
 	}
 	cmd := exec.Command(py[0], append(append([]string(nil), py[1:]...), "-c", pythonProbe)...)
 	cmd.Dir = inv.Dir
+	cmd.Env = append(os.Environ(), footprint.PythonPath(probePath, pytestPythonPath(inv.Runner)))
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	ok := cmd.Run() == nil

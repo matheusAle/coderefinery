@@ -20,8 +20,13 @@ import (
 
 // pythonProbe prints the interpreter's version and the versions of the
 // packages the plan needs; a package that does not import is absent.
+// "pythonpath" is "ok" when the interpreter sees the PYTHONPATH the run
+// gives it (probePath): a launcher or wrapper that sets its own drops
+// measure's plugin dir, and loading a plugin from there would fail the run.
 const pythonProbe = `import json, sys
 out = {"python": "%d.%d.%d" % sys.version_info[:3]}
+if ` + "\"" + probePath + "\"" + ` in sys.path:
+    out["pythonpath"] = "ok"
 try:
     import importlib.metadata as md
 except Exception:
@@ -39,6 +44,10 @@ for mod, dist in (("pytest", "pytest"), ("coverage", "coverage"), ("pytest_cov",
     out[mod] = v
 print(json.dumps(out))
 `
+
+// probePath is the dir the probe puts on PYTHONPATH and looks for in
+// sys.path (it need not exist).
+const probePath = "/coderefinery-probe"
 
 // parseProbe reads pythonProbe's output.
 func parseProbe(raw []byte) (map[string]string, bool) {
