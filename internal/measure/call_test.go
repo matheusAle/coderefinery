@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // runCallIn measures one call on root in process.

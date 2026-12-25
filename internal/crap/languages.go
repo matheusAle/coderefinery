@@ -1,6 +1,6 @@
 package crap
 
-import "github.com/matheusAle/coderefinery/internal/model"
+import "github.com/coderefinery-dev/coderefinery/internal/model"
 
 // Reader extracts scored functions from one file's decoded source.
 // path is relative to the project root (absolute when outside it);

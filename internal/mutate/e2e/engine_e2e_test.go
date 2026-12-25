@@ -20,12 +20,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/mutate"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/measure"
+	"github.com/coderefinery-dev/coderefinery/internal/mutate"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // TestMain lets this test binary stand in for coderefinery when the

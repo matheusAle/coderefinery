@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 // NotJudged is a section a layer could not judge, and why (§2.5).

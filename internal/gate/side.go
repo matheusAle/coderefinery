@@ -3,10 +3,10 @@ package gate
 import (
 	"context"
 
-	"github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/stats"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/stats"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // ReadSide reads what the ratchet compares from one snapshot. Its

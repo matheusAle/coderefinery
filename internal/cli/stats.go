@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/gate"
-	"github.com/matheusAle/coderefinery/internal/impact"
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/stats"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/gate"
+	"github.com/coderefinery-dev/coderefinery/internal/impact"
+	"github.com/coderefinery-dev/coderefinery/internal/measure"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/stats"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func init() {

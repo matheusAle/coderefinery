@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/measure"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // --gate is bare or takes KEY=VALUE (attached or as the next argument),

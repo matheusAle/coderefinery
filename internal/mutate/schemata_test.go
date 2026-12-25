@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
 )
 
 // schemataSource has a site of every Go kind, and sites the switch must

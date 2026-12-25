@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/react"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/react"
 )
 
 // NodeCoverage is the coverage part of a Vitest, Jest or Mocha run in dir

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 // Mutant is one recorded mutant, decoded from its mutation id.

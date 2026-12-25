@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
 )
 
 // RustFootprintTarget is the collector's build dir below the target dir:

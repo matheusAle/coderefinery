@@ -3,7 +3,7 @@ package typescript
 import (
 	"sort"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // attachExtras places comments where tree-sitter's reduce rule puts them: a

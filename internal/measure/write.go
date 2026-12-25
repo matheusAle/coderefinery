@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 // Producer versions per layer (§3.3): bump one when its collector's

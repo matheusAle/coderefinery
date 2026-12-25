@@ -16,7 +16,7 @@ package stats
 import (
 	"math"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // Metric names: the keys of stats' rows, a record line's metrics and

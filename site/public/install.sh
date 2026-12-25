@@ -13,7 +13,7 @@
 #   curl -fsSL https://coderefinery.dev/install.sh | CODEREFINERY_INSTALL_DIR=/usr/local/bin sh
 #
 # Release builds: macOS and Linux, amd64 and arm64. Source:
-# https://github.com/matheusAle/coderefinery (site/public/install.sh).
+# https://github.com/coderefinery-dev/coderefinery (site/public/install.sh).
 set -eu
 
 say() { printf 'coderefinery install: %s\n' "$*"; }
@@ -48,12 +48,12 @@ main() {
 	case $(uname -s) in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
-	*) die "no release build for $(uname -s); build from source: https://github.com/matheusAle/coderefinery#install-coderefinery" ;;
+	*) die "no release build for $(uname -s); build from source: https://github.com/coderefinery-dev/coderefinery#install-coderefinery" ;;
 	esac
 	case $(uname -m) in
 	x86_64 | amd64) arch=amd64 ;;
 	arm64 | aarch64) arch=arm64 ;;
-	*) die "no release build for $(uname -m); build from source: https://github.com/matheusAle/coderefinery#install-coderefinery" ;;
+	*) die "no release build for $(uname -m); build from source: https://github.com/coderefinery-dev/coderefinery#install-coderefinery" ;;
 	esac
 	command -v tar >/dev/null 2>&1 || die "tar is not installed"
 

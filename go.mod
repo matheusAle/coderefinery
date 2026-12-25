@@ -1,4 +1,4 @@
-module github.com/matheusAle/coderefinery
+module github.com/coderefinery-dev/coderefinery
 
 go 1.26.0
 

@@ -3,8 +3,8 @@ package footprint
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/dry"
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/dry"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 func init() {

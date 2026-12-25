@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 const addPlus = "survivor:calc.go#example.com/proj/defn/Add#arithmetic:+→-#0"

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 func parse(t *testing.T, src string) *syntax.Node {

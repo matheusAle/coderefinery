@@ -9,8 +9,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/assay"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // Command is the command name in headers and --json.

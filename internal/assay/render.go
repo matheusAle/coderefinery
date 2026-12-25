@@ -8,9 +8,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/react"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/react"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // WriteJSON prints the --json document.

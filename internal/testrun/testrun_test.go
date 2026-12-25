@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 func write(t *testing.T, path, content string, mode os.FileMode) string {

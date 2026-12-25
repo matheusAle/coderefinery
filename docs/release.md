@@ -239,7 +239,7 @@ A scoped token cannot be created from wrangler's OAuth login. In the dashboard:
 6. **Continue to summary** → **Create Token**, copy the value, then:
 
 ```bash
-gh secret set CLOUDFLARE_API_TOKEN --repo matheusAle/coderefinery   # paste the token at the prompt
+gh secret set CLOUDFLARE_API_TOKEN --repo coderefinery-dev/coderefinery   # paste the token at the prompt
 ```
 
 The R2 permission of a custom token covers every bucket of the account (the

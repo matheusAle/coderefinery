@@ -4,10 +4,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/branch"
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/source"
+	"github.com/coderefinery-dev/coderefinery/internal/branch"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/source"
 )
 
 // Func is a function as crap scores it (and mutate names its forms).

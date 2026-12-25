@@ -1,6 +1,6 @@
 package typescript
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Automatic semicolons. They are hidden zero-width tokens, but their
 // position decides which node keeps a trailing same-line comment:

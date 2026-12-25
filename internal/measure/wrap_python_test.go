@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/testplan"
-	"github.com/matheusAle/coderefinery/internal/testresult"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func wantEq[T any](t *testing.T, what string, got, want T) {

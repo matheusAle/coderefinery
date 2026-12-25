@@ -30,8 +30,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // GoExecCommand is the hidden command the wrapper runs (not in the usage):

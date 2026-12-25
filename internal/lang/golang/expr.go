@@ -3,7 +3,7 @@ package golang
 import (
 	"go/token"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // typeGuard is the transient node for `x.(type)` in a switch header.

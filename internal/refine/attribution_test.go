@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // clampMutant is a clamp mutant of corePath killed by the given tests.

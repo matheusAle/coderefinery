@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 // JSCollector reads the per-test footprints of a Jest or Vitest run: the

@@ -4,8 +4,8 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
 )
 
 // Span is a line range of one file (1-based, inclusive).

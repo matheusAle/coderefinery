@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 const goTestsCmd = `go test -json -count=1 -covermode=count -coverprofile="$CODEREFINERY_COVERAGE_DIR/coverage.out" ./... > "$CODEREFINERY_RESULTS"`

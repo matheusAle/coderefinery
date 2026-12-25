@@ -1,6 +1,6 @@
 package java
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 func (p *parser) block() *syntax.Node {
 	kids := []*syntax.Node{p.expect("{")}

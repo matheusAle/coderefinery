@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // mavenRepo is a reactor at root (aggregator, groupId g, version 1.0)

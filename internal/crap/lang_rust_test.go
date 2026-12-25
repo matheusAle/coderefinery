@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // rustRow is one function as (namespace, name, complexity, start, end).

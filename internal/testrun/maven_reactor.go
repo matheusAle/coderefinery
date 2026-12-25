@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // mavenReactor is the dir of the reactor argv builds from dir: its -f /

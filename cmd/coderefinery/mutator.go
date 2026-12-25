@@ -8,9 +8,9 @@ package main
 import (
 	"context"
 
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/mutate"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/measure"
+	"github.com/coderefinery-dev/coderefinery/internal/mutate"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // mutantsOptions are the options that change a mutants run's values: its

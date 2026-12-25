@@ -14,8 +14,8 @@ set -eu
 
 # The one place the coderefinery version is pinned. A release tag must match it.
 CODEREFINERY_VERSION=v0.2.0
-CODEREFINERY_REPO=matheusAle/coderefinery
-CODEREFINERY_MODULE=github.com/matheusAle/coderefinery/cmd/coderefinery
+CODEREFINERY_REPO=coderefinery-dev/coderefinery
+CODEREFINERY_MODULE=github.com/coderefinery-dev/coderefinery/cmd/coderefinery
 # Release downloads, tried in this order; both hold <version>/<archive> and
 # <version>/SHA256SUMS. Overridable for mirrors (and for testing against a
 # local release dir).

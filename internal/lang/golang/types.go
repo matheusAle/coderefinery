@@ -3,7 +3,7 @@ package golang
 import (
 	"go/token"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // pureTypes are the type nodes that are not also valid expressions.

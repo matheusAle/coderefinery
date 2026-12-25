@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
 )
 
 // ModulePlan is a wrapped JVM command's plan as internal/measure consumes

@@ -49,7 +49,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // The engines (Request.Engine, config mutants.engine) and the switch

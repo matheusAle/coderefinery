@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/syntax"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func parsed(t *testing.T, grammar, src string) *syntax.Tree {

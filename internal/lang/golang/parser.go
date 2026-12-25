@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"go/token"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Parse parses src (already decoded and newline-normalized, see

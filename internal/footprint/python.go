@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 //go:embed python/coderefinery_targets.py python/coderefinery_footprints.py

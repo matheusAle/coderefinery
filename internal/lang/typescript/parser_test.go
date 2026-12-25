@@ -3,7 +3,7 @@ package typescript
 import (
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 func parseFor(t *testing.T, grammar, src string) *syntax.Node {

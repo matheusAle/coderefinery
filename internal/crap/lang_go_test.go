@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // goRows runs the reader from an empty working directory: relative paths

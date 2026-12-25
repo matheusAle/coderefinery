@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
-	"github.com/matheusAle/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
 )
 
 func tsFunctions(t *testing.T, source, path, root string) []model.Function {

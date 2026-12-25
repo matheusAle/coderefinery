@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // resolveJSPackage is a bare specifier's source file, repo-relative, when

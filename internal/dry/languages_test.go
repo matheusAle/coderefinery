@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
 )
 
 // Ports of upstream dryer tests/test_languages.py plus the golden

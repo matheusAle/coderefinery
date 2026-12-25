@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/matheusAle/coderefinery/internal/export"
-	"github.com/matheusAle/coderefinery/internal/merge"
+	"github.com/coderefinery-dev/coderefinery/internal/export"
+	"github.com/coderefinery-dev/coderefinery/internal/merge"
 )
 
 func init() {

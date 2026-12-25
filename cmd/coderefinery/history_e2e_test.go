@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // cr runs the binary at root.

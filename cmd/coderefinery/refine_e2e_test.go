@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
 )
 
 type refineDoc struct {

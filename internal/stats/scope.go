@@ -3,8 +3,8 @@ package stats
 import (
 	"context"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // Span is one scored function: its file, name and lines.

@@ -1,6 +1,6 @@
 package rust
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Expressions: precedence climbing over tree-sitter-rust's PREC table.
 

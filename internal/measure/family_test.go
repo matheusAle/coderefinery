@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // wrapStep is the first step of inv's family plan, built without the

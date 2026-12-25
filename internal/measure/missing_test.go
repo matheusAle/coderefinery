@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // withFamily makes build the family of the runner name for the test.

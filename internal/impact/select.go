@@ -27,11 +27,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/source"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/source"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // Input is one call's suite to select for, in its project's module.

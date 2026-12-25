@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func TestATerminatedMeasureLeavesNoTestRunsBehind(t *testing.T) {

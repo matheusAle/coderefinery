@@ -10,12 +10,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/measure"
-	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/stats"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/measure"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/stats"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // covState is what assay can say about one file's coverage.

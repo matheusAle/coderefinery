@@ -43,7 +43,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
 )
 
 // The rustc wrapper's inputs, and the marker of the copy's real dirs.

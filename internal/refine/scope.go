@@ -21,8 +21,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/testreport"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/testreport"
 )
 
 // scopeWhy is the left-out reason of the tests of a project-scoped suite

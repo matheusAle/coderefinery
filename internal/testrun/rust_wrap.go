@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
 )
 
 // DoctestNote is said when `cargo test` is run as nextest.

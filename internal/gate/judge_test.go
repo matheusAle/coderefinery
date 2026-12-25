@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // design-cli §2.7: 2 (cannot measure) wins over 3 (a gate failed), 3 over

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // cover replaces the demo's coverage run: only lines are hit.

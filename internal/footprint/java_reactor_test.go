@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 const (

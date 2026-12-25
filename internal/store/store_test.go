@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 var t0 = time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)

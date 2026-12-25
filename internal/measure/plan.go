@@ -45,11 +45,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testplan"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 // Env is what a plan is built for.

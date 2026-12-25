@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testrun"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // jsProject is a temp repo with a JS project at rel whose node_modules (at

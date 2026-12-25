@@ -3,9 +3,9 @@ package crap
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Python entries (upstream crapper/languages/python.py).

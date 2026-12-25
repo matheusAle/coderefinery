@@ -3,7 +3,7 @@ package mutate
 import (
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 func cljTypes(n *syntax.Node) []string {

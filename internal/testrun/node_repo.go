@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // jsRepoGlobs are the repo's JS/TS source files as globs relative to the

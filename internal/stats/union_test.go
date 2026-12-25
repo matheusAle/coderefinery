@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // execWorld is pdfxray's report in miniature: crates/raw/src/parser.rs is

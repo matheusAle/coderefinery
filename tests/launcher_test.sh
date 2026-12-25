@@ -158,8 +158,8 @@ expect "after R2 was tried first" 0 "download failed: file://$T/nowhere/$VERSION
 
 # 7. go install fallback, from a file:// module proxy holding the root module
 # (its Go sources) at the plain vX.Y.Z tag, as the real proxy serves it.
-modpath=github.com/matheusAle/coderefinery
-proxy=$T/proxy/github.com/matheus!ale/coderefinery/@v
+modpath=github.com/coderefinery-dev/coderefinery
+proxy=$T/proxy/github.com/coderefinery-dev/coderefinery/@v
 mkdir -p "$proxy" "$T/modsrc/$modpath@$VERSION"
 # Like a real module zip, leave out nested modules (dirs with their own go.mod,
 # e.g. Go testdata projects).

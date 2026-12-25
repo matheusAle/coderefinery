@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func eq[T any](t testing.TB, what string, got, want T) {

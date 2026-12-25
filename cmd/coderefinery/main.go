@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/cli"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/selfupdate"
+	"github.com/coderefinery-dev/coderefinery/internal/cli"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/selfupdate"
 )
 
 const usage = `Usage: coderefinery [global flags] <command> [flags] [path|filter ...]

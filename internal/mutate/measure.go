@@ -24,12 +24,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testplan"
-	"github.com/matheusAle/coderefinery/internal/testresult"
-	"github.com/matheusAle/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
 )
 
 // Mode is which sites run (§2.2 --mutants[=changed|all]).

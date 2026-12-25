@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/source"
-	"github.com/matheusAle/coderefinery/internal/treediff"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/source"
+	"github.com/coderefinery-dev/coderefinery/internal/treediff"
 )
 
 func javaRows(t *testing.T, source, path string) []fnRow {

@@ -3,7 +3,7 @@ package java
 import (
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // The escape arms crap --branches reported untested. Expected strings are

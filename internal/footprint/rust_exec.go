@@ -34,7 +34,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/matheusAle/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
 )
 
 // RustFiles are the Rust collector's files under a module's output dir.

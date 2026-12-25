@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/cli"
+	"github.com/coderefinery-dev/coderefinery/internal/cli"
 )
 
 const monoMathX = "core/src/main/java/mono/core/MathX.java"

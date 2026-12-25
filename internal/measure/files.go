@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // rel is p relative to root ("." for the root itself), POSIX.

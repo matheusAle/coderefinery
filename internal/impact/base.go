@@ -13,8 +13,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // FromStore is a base found in the project's store (Locate).

@@ -3,8 +3,8 @@ package dry
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Candidate extraction: upstream extract.py (spec-dryer §3).

@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func TestPythonImportRootsAreTheDirsAboveTheTopLevelPackages(t *testing.T) {

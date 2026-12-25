@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func eq(t *testing.T, what string, got, want any) {

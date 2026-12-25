@@ -1,6 +1,6 @@
 package java
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Binary operator precedences (tree-sitter-java PREC).
 var binaryPrec = map[string]int{

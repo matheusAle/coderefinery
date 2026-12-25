@@ -1,6 +1,6 @@
 package python
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // match/case patterns (tree-sitter-python case_pattern and friends).
 

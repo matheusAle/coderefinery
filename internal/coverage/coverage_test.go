@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
 )
 
 func fn(lang, path string, start, end int) model.Function {

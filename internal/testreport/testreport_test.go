@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 func TestLevelOfPathsAndNames(t *testing.T) {

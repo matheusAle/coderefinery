@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/assay"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 const standInKaocha = `#!/bin/sh

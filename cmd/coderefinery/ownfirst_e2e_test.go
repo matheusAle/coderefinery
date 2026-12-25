@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // §9.2 own-project-first: main's lib unit kills Round2's mutants; svc's

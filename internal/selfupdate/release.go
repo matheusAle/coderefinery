@@ -28,7 +28,7 @@ const (
 	DefaultBaseURL = "https://coderefinery.dev/dl"
 	BaseURLEnv     = "CODEREFINERY_DOWNLOAD_URL"
 	InstallCommand = "curl -fsSL https://coderefinery.dev/install.sh | sh"
-	GoInstallPath  = "github.com/matheusAle/coderefinery/cmd/coderefinery"
+	GoInstallPath  = "github.com/coderefinery-dev/coderefinery/cmd/coderefinery"
 	ManifestName   = "latest.json"
 	SumsName       = "SHA256SUMS"
 	SigName        = "SHA256SUMS.sig"

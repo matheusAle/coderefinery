@@ -63,9 +63,9 @@ This repo uses `skills/coderefinery/SKILL.md` (no manifest needed).
 ## Commands used for this repo
 
 ```bash
-npx skills add matheusAle/coderefinery                    # interactive: pick agents
-npx skills add matheusAle/coderefinery -a claude-code -y  # project, Claude Code only
-npx skills add matheusAle/coderefinery -g -a claude-code  # all projects
+npx skills add coderefinery-dev/coderefinery                    # interactive: pick agents
+npx skills add coderefinery-dev/coderefinery -a claude-code -y  # project, Claude Code only
+npx skills add coderefinery-dev/coderefinery -g -a claude-code  # all projects
 npx skills add ./path/to/coderefinery --list              # local checkout: list skills
 npx skills add ./path/to/coderefinery -a claude-code -y   # local checkout: install
 ```

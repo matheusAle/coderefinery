@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
 )
 
 // goWorkInputs is the go.work (and its sum) between the module and the

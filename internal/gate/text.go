@@ -7,12 +7,12 @@ package gate
 
 import (
 	"fmt"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 	"io"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // WriteTables prints o's totals, entries and sections not judged on w.

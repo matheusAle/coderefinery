@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
+	"github.com/coderefinery-dev/coderefinery/internal/assay"
 )
 
 func init() {

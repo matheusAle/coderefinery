@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 // outcome is what running a module's plan produced, parsed in memory.

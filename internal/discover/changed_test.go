@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func TestChangedFilesListsAddedAndModifiedFilesBelowTheRoot(t *testing.T) {

@@ -1,6 +1,6 @@
 package rust
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Items: the _declaration_statement choice of tree-sitter-rust.
 

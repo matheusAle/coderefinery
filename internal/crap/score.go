@@ -1,8 +1,8 @@
 package crap
 
 import (
-	"github.com/matheusAle/coderefinery/internal/model"
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/pyfmt"
 )
 
 // Score is crap.crap_score: CC² × (1 − cov)³ + CC, evaluated left to right.

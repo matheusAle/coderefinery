@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/testresult"
-	"github.com/matheusAle/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
 )
 
 // invocation is the call of argv at dir under a scratch raw dir.

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // allocEnv makes this test binary a test that allocates: allocEnv MB in 8

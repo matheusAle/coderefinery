@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // affectedCall is one (project, suite) call of a fixture.

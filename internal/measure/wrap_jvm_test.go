@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/runner"
-	"github.com/matheusAle/coderefinery/internal/testresult"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/runner"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 const jacoco = "org.jacoco:jacoco-maven-plugin:0.8.12:"

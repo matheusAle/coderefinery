@@ -18,10 +18,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/branch"
-	"github.com/matheusAle/coderefinery/internal/coverage"
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/branch"
+	"github.com/coderefinery-dev/coderefinery/internal/coverage"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // Unit kinds of the Go collector.

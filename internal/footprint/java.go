@@ -29,9 +29,9 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/matheusAle/coderefinery/internal/branch"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/branch"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 //go:embed java/coderefinery/footprints/PerTestListener.java java/coderefinery/footprints/ProbeMap.java java/stubs

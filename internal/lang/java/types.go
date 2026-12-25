@@ -1,6 +1,6 @@
 package java
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 var integralTypes = map[string]bool{"byte": true, "short": true, "int": true, "long": true, "char": true}
 

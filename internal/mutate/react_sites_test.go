@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
 )
 
 // reactSite is the part of a RawSite each operator decides.

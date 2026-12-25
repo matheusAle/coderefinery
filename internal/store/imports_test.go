@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/matheusAle/coderefinery"
+const modulePath = "github.com/coderefinery-dev/coderefinery"
 
 // The one third-party dependency (docs/design-cli.md §3.1) and what it
 // pulls in. Changing either list is a design decision, not a refactor.

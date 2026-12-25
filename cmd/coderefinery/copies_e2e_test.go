@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	gatepkg "github.com/matheusAle/coderefinery/internal/gate"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	gatepkg "github.com/coderefinery-dev/coderefinery/internal/gate"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // refinedStore is refine's judgement of a store (--report-only: exit 0).

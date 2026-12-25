@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/pyfmt"
+	"github.com/coderefinery-dev/coderefinery/internal/pyfmt"
 )
 
 // GoBlock is one line of a Go coverprofile: a block of File (an import-path

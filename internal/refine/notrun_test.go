@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/assay"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // design-monorepo §13.3 G1: refine lists the test files no stored suite's

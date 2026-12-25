@@ -3,7 +3,7 @@ package footprint
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 func init() { assertionFinders["java"] = javaAssertions }

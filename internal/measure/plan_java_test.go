@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testrun"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func TestLoadJacocoXMLKeepsLinesBranchCountsAndMethodCounters(t *testing.T) {

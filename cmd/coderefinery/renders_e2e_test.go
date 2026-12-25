@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/assay"
+	"github.com/coderefinery-dev/coderefinery/internal/assay"
 )
 
 // reactRenderRows are the exact runtime counts of the fixture's Vitest run:

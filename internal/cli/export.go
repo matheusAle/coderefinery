@@ -8,9 +8,9 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/matheusAle/coderefinery/internal/export"
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/export"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func init() {

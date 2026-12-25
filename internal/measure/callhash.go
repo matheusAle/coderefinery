@@ -22,8 +22,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/impact"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/impact"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // hashHalf is the length of each half of a call's input hash.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func TestRunDirsAreRemovedAtCloseAndReapedWhenTheirOwnerDied(t *testing.T) {

@@ -5,8 +5,8 @@ package impact
 // syntax tree; every other line is source.
 
 import (
-	"github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/testcode"
+	"github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/testcode"
 )
 
 // RustTestChange reports whether a change to the Rust source file p (head

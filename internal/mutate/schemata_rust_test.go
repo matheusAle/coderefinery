@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
 )
 
 // rustSchemataSource has a site of every Rust kind, and sites the switch

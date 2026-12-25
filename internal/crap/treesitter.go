@@ -1,6 +1,6 @@
 package crap
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Complexity is upstream treesitter.complexity: 1 plus each branch point node
 // in node's subtree, preorder, dropping skipped nodes with their subtrees

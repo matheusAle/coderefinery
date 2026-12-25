@@ -6,10 +6,10 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // writeFile and readFile keep their local names: many tests here call them.

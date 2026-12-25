@@ -1,6 +1,6 @@
 package python
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // tree-sitter-python precedences (grammar.js PREC). Note xor (16) binds
 // tighter than bitwise and (15): `a & b ^ c` is `a & (b ^ c)` in the tree.

@@ -22,7 +22,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/selfupdate"
+	"github.com/coderefinery-dev/coderefinery/internal/selfupdate"
 )
 
 // KeyEnv holds the private signing key (base64 of the 32-byte ed25519 seed).

@@ -11,7 +11,7 @@ package typescript
 import (
 	"errors"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 type parser struct {

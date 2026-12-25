@@ -1,6 +1,6 @@
 package java
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 var modifierWords = map[string]bool{
 	"public": true, "protected": true, "private": true, "abstract": true, "static": true, "final": true,

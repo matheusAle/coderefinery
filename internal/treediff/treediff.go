@@ -16,9 +16,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/lang"
-	"github.com/matheusAle/coderefinery/internal/source"
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/lang"
+	"github.com/coderefinery-dev/coderefinery/internal/source"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Config locates the oracle.

@@ -3,7 +3,7 @@ package typescript_test
 import (
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/treediff"
+	"github.com/coderefinery-dev/coderefinery/internal/treediff"
 )
 
 // TestParityWithTreeSitter diffs our trees against upstream tree-sitter for

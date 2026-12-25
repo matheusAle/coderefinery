@@ -7,7 +7,7 @@ package gate
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
 )
 
 // Resolve is the gate rules of (project, suite) under g and the --gate

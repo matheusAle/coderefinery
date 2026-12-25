@@ -19,7 +19,7 @@ argument unchanged:
    GitHub release, checked against that release's `SHA256SUMS`, unpacked into
    the cache. Needs `curl` or `wget`, `sha256sum` or `shasum`, and `tar`.
    Release builds: macOS and Linux, amd64 and arm64. There is no Windows build.
-5. `go install github.com/matheusAle/coderefinery/cmd/coderefinery@<version>`
+5. `go install github.com/coderefinery-dev/coderefinery/cmd/coderefinery@<version>`
    into the cache directory (Go 1.26+).
 
 Otherwise it exits 127 with a message.
@@ -31,7 +31,7 @@ Otherwise it exits 127 with a message.
 | `CODEREFINERY_BIN` | Path of the binary to run. The way to use a local build (`make build` writes `bin/coderefinery`) or another version. |
 | `CODEREFINERY_VERSION` | Not an environment override. It is pinned once, at the top of the launcher; a release tag must match it. |
 | `CODEREFINERY_DOWNLOAD_URL` | First release source (a mirror). Default `https://coderefinery.dev/dl`. Also used by `install.sh` and `coderefinery update`. |
-| `CODEREFINERY_RELEASE_URL` | Fallback release source. Default `https://github.com/matheusAle/coderefinery/releases/download`. |
+| `CODEREFINERY_RELEASE_URL` | Fallback release source. Default `https://github.com/coderefinery-dev/coderefinery/releases/download`. |
 | `CODEREFINERY_NO_UPDATE_CHECK` | Set to `1` to silence the "newer version available" line coderefinery prints on an interactive terminal (never under `CI`, never on stdout). |
 | `XDG_CACHE_HOME`, `HOME` | Cache location. One of them must be set. |
 | `CODEREFINERY_LAUNCHER` | Set by the launcher (step 2). Do not set it yourself. |
@@ -76,9 +76,9 @@ the launcher; do not run `update` on it, a new skill version bumps it.
 
 Install by hand: download `coderefinery_<version>_<os>_<arch>.tar.gz` from
 `https://coderefinery.dev/dl/<version>/` or
-https://github.com/matheusAle/coderefinery/releases, check it against
+https://github.com/coderefinery-dev/coderefinery/releases, check it against
 `SHA256SUMS`, put `coderefinery` on `PATH`. Or
-`go install github.com/matheusAle/coderefinery/cmd/coderefinery@latest`.
+`go install github.com/coderefinery-dev/coderefinery/cmd/coderefinery@latest`.
 Check with `coderefinery --version`.
 
 A stale or broken cached binary: delete the cache directory of that version

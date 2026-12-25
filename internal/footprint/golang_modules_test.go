@@ -6,8 +6,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // goWork is a go.work repo of two modules and a nested one under testdata

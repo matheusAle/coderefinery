@@ -1,6 +1,6 @@
 package typescript
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Expressions. Precedence follows tree-sitter-javascript's grammar.js
 // (`??` sits at the ternary level, below `||`), plus tree-sitter-typescript's

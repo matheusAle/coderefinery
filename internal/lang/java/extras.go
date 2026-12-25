@@ -1,6 +1,6 @@
 package java
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Comments are extras. tree-sitter keeps an extra inside the deepest node
 // that has (non-extra) children on both sides of it; leading and trailing

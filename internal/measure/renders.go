@@ -17,9 +17,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/react"
-	"github.com/matheusAle/coderefinery/internal/store"
-	"github.com/matheusAle/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/react"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
 )
 
 // ProducerRenders is the renders layer's producer version (§3.3).

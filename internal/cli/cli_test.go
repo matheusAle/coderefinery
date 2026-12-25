@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 func TestHandlesOnlyNewCommandsAfterGlobalFlags(t *testing.T) {

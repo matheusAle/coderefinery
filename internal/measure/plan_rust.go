@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // rustToolchain is rustc's and cargo-nextest's versions.

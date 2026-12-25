@@ -3,7 +3,7 @@ package rust
 import (
 	"sort"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Macros: invocations carry opaque token trees; macro_rules! bodies use the

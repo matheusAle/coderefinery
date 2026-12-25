@@ -7,8 +7,8 @@ import (
 	"os"
 	"sort"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/testrun"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/testrun"
 )
 
 // fromTestrun is the Plan of testrun's module plan for env: steps, results,

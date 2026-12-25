@@ -13,7 +13,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 // History and decisions are text first (§3.6): each event is one JSON line

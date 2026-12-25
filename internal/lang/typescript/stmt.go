@@ -1,6 +1,6 @@
 package typescript
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Statements and declarations (grammar.js `statement`, `declaration`).
 

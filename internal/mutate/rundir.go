@@ -40,7 +40,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // mutantsHome is <root>/.coderefinery/work/mutants.

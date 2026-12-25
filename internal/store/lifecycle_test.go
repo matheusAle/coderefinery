@@ -12,7 +12,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 // withExtra is the embedded migrations plus test-only ones after them.

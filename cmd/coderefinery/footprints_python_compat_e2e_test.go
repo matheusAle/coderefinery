@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/footprint"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // pythonGolden is fixtures/python-footprints' footprints.json under the

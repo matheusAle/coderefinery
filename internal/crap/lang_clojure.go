@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/matheusAle/coderefinery/internal/model"
+	"github.com/coderefinery-dev/coderefinery/internal/model"
 )
 
 // pyWS is Python's Unicode \s, for the regexes below.

@@ -3,7 +3,7 @@ package react
 import (
 	"sort"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 type prop struct {

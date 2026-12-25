@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/config"
+	"github.com/coderefinery-dev/coderefinery/internal/config"
 )
 
 // rulesOf loads a config from --set keys and resolves (project, suite).

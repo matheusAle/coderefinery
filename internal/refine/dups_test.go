@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 // commons-cli's parser tests (docs/benchmarks.md 2026-11-07): the

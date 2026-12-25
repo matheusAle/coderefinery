@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // pomModel is what a POM says of its artifact and its direct dependencies

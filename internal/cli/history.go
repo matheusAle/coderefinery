@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/history"
-	"github.com/matheusAle/coderefinery/internal/report"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/history"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func init() {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
 )
 
 // TestSmokeMeasureAssayReopen walks the life of a store the way the CLI

@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/crap"
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/crap"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // GoModule is a go.mod below the root: its module path and its dir relative

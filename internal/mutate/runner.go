@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/source"
-	"github.com/matheusAle/coderefinery/internal/testplan"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/source"
+	"github.com/coderefinery-dev/coderefinery/internal/testplan"
 )
 
 // Command is a test command: a shell string or an argument vector

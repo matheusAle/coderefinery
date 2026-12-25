@@ -1,6 +1,6 @@
 package dry
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Normalization of tree-sitter trees: upstream astnorm.py (spec-dryer §4).
 // Upstream walks an explicit post-order stack keyed by (node, mode, head);

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // calcSource is the package the flaky suite tests: TestAdd checks Add,

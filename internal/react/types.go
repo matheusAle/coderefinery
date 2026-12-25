@@ -3,7 +3,7 @@ package react
 import (
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // member is what a props type says about one prop.

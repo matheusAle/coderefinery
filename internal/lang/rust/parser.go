@@ -3,7 +3,7 @@
 // same node types, fields, spans and extras placement. See docs/PARSERS.md.
 package rust
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Parse parses decoded Rust source and returns the source_file root.
 func Parse(src []byte) (root *syntax.Node, err error) {

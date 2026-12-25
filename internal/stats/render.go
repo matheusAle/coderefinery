@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 // Report is one `coderefinery stats` answer: sections.stats of its --json

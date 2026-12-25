@@ -15,7 +15,7 @@ package java
 import (
 	"fmt"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // Parse parses src (decoded and newline-normalized, see internal/source)

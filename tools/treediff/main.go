@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/matheusAle/coderefinery/internal/treediff"
+	"github.com/coderefinery-dev/coderefinery/internal/treediff"
 )
 
 func main() {

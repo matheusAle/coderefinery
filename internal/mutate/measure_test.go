@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // demoTests stand in for pytest on addSource: test_pos is add(1, 2) == 3

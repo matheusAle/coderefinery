@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // refine's gaps read one set of executable lines per file version: a

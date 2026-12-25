@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // svcCrossModule is svc's unit suite as an opaque command: go test -json

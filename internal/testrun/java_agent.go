@@ -19,7 +19,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
 )
 
 // jacocoAgent is the project's own prepare-agent binding.

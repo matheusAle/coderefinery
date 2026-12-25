@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 const jsExts = "**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}"

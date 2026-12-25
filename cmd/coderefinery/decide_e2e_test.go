@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/testutil"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/testutil"
 )
 
 // The dryer pair of fixtures/python (summarize_orders / summarize_refunds).

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/store"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 func TestPerTestLimitsAreSizedFromTheTestsAndCappedByTheSuites(t *testing.T) {

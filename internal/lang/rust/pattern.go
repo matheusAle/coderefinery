@@ -1,6 +1,6 @@
 package rust
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // pattern parses a _pattern including or_pattern (left-associative; a
 // leading `|` wraps the first alternative).

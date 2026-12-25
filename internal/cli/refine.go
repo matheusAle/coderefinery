@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/refine"
-	"github.com/matheusAle/coderefinery/internal/report"
+	"github.com/coderefinery-dev/coderefinery/internal/refine"
+	"github.com/coderefinery-dev/coderefinery/internal/report"
 )
 
 func init() {

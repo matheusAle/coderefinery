@@ -1,6 +1,6 @@
 package typescript
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // JSX (javascript and tsx grammars). JSX is scanned from byte offsets:
 // element names may contain `-`, and text between tags is the scanner's

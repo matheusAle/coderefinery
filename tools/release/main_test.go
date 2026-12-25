@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matheusAle/coderefinery/internal/selfupdate"
+	"github.com/coderefinery-dev/coderefinery/internal/selfupdate"
 )
 
 var published = time.Date(2026, 11, 5, 12, 30, 0, 0, time.FixedZone("x", 3600))

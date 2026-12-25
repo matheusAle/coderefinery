@@ -1,6 +1,6 @@
 package python
 
-import "github.com/matheusAle/coderefinery/internal/syntax"
+import "github.com/coderefinery-dev/coderefinery/internal/syntax"
 
 // Extras (comments, line continuations) follow tree-sitter's reduce rule: a
 // node keeps the extras that sit strictly between two of its (non-extra)

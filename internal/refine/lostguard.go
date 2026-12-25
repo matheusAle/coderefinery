@@ -16,11 +16,11 @@ import (
 	"fmt"
 	"strings"
 
-	gitchange "github.com/matheusAle/coderefinery/internal/change"
-	"github.com/matheusAle/coderefinery/internal/findings"
-	"github.com/matheusAle/coderefinery/internal/impact"
-	"github.com/matheusAle/coderefinery/internal/stats"
-	"github.com/matheusAle/coderefinery/internal/store"
+	gitchange "github.com/coderefinery-dev/coderefinery/internal/change"
+	"github.com/coderefinery-dev/coderefinery/internal/findings"
+	"github.com/coderefinery-dev/coderefinery/internal/impact"
+	"github.com/coderefinery-dev/coderefinery/internal/stats"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 )
 
 // noBaseline is the stored reason of a refine that judged no lost guard.

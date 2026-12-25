@@ -11,12 +11,12 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/matheusAle/coderefinery/internal/lang/golang"
-	"github.com/matheusAle/coderefinery/internal/lang/java"
-	"github.com/matheusAle/coderefinery/internal/lang/python"
-	"github.com/matheusAle/coderefinery/internal/lang/rust"
-	"github.com/matheusAle/coderefinery/internal/lang/typescript"
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/lang/golang"
+	"github.com/coderefinery-dev/coderefinery/internal/lang/java"
+	"github.com/coderefinery-dev/coderefinery/internal/lang/python"
+	"github.com/coderefinery-dev/coderefinery/internal/lang/rust"
+	"github.com/coderefinery-dev/coderefinery/internal/lang/typescript"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 // ParseFunc parses decoded, newline-normalized source (internal/source) and

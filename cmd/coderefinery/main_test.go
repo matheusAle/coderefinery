@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/matheusAle/coderefinery/internal/selfupdate"
+	"github.com/coderefinery-dev/coderefinery/internal/selfupdate"
 )
 
 func runCapture(args []string, version string) (code int, stdout, stderr string) {

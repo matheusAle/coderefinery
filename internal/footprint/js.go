@@ -18,8 +18,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/matheusAle/coderefinery/internal/discover"
-	"github.com/matheusAle/coderefinery/internal/testresult"
+	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
 //go:embed js/istanbul.js js/v8.js js/jest.js js/jest_hooks.js js/vitest.js js/vitest_hooks.js js/v8_convert.mjs

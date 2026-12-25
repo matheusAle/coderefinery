@@ -199,7 +199,7 @@ func TestUpdateRefusesGoInstallAndDevBuildsWithoutTouchingTheNetwork(t *testing.
 		build Build
 		want  string
 	}{
-		{GoInstall, "this coderefinery (v0.1.0) was built by go install; update it with: go install github.com/matheusAle/coderefinery/cmd/coderefinery@latest"},
+		{GoInstall, "this coderefinery (v0.1.0) was built by go install; update it with: go install github.com/coderefinery-dev/coderefinery/cmd/coderefinery@latest"},
 		{Dev, "this is a development build (v0.1.0); rebuild it from your checkout, or install a release: " + InstallCommand},
 	}
 	for _, c := range cases {
@@ -224,7 +224,7 @@ func TestCheckReportsWithoutChangingAnything(t *testing.T) {
 		wantOut string
 	}{
 		{"newer release", "v0.2.0", Release, "coderefinery v0.2.0 is available (you have v0.1.0). Run: coderefinery update\n"},
-		{"newer, go install build", "v0.2.0", GoInstall, "coderefinery v0.2.0 is available (you have v0.1.0). Run: go install github.com/matheusAle/coderefinery/cmd/coderefinery@latest\n"},
+		{"newer, go install build", "v0.2.0", GoInstall, "coderefinery v0.2.0 is available (you have v0.1.0). Run: go install github.com/coderefinery-dev/coderefinery/cmd/coderefinery@latest\n"},
 		{"same version", "v0.1.0", Release, "coderefinery v0.1.0 is up to date\n"},
 		{"older release", "v0.0.9", Release, "coderefinery v0.1.0 is up to date\n"},
 		{"development build", "v0.2.0", Dev, "the latest release is v0.2.0; this is a development build (v0.1.0). Install a release: " + InstallCommand + "\n"},

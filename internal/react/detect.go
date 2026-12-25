@@ -8,7 +8,7 @@ package react
 import (
 	"regexp"
 
-	"github.com/matheusAle/coderefinery/internal/syntax"
+	"github.com/coderefinery-dev/coderefinery/internal/syntax"
 )
 
 var (
