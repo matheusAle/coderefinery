@@ -16,6 +16,7 @@ refine output, and before you delete or merge a test.
 - Footprints
 - Duplicated tests
 - Same function, different levels
+- Logged errors
 - Left out of the math, stderr notes
 - Proving a deletion
 - Exit codes
@@ -264,8 +265,9 @@ reads them as one repository:
 ## refine: sections and not judged
 
 `coderefinery refine` prints, in order: `Gaps`, `Kills`, `Footprints`,
-`Duplicated tests`, `Same function, different levels`, and `Left out of the
-math` when some tests are. `--only gaps,kills,footprints,dups,levels` picks
+`Duplicated tests`, `Same function, different levels`, `Logged errors`, and
+`Left out of the math` when some tests are. `--only
+gaps,kills,footprints,dups,levels,logs` picks
 sections; a named section whose layers are missing exits 4. Unique kills, the
 covering set and shadowing are always computed over every test, whatever
 `--changed`, `--only` or the path filters list.
@@ -394,6 +396,46 @@ ID        Function                                   Levels                     
 - `keep both; <higher> kills N here that <lower> tests miss: push a <lower> test down`:
   write that lower-level test, then apply the rule above again.
 
+## Logged errors
+
+What passing tests logged, kept by every measure call (never by a mutants run)
+and grouped by refine per project, kind and signature:
+
+```
+Logged errors: 3 signatures in passing tests: 1 error, 1 swallowed, 1 warning (3 messages)
+ID        Kind       Count  Message                                    Where                      Tests
+5cf160b9  error      1      ERROR ledger:accounts.py:11 withdrawal …   src/ledger/accounts.py:11  tests/test_accounts.py::test_withdraw_past_balance_keeps_it
+e3a62806  swallowed  1      ERROR ledger:accounts.py:25 bad amount …   src/ledger/accounts.py:25  tests/test_accounts.py::TestParse::test_bad_amount_is_zero
+0af6cdfb  warning    1      DeprecationWarning: legacy_rate() is …     tests/test_accounts.py:13  tests/test_accounts.py::test_legacy_rate
+```
+
+- Kinds: `error` (stderr, ERROR/FATAL/SEVERE lines), `warning` (console.warn,
+  Python warnings, deprecations, WARN lines), `swallowed` (an unhandled
+  rejection, a caught panic, an exception logged with its stack trace, a leak
+  the runner reports). INFO and DEBUG lines, and plain stdout, are left out.
+- The signature strips numbers, paths, temp dirs, hex, UUIDs and timestamps:
+  `cannot reserve 7 items` and `cannot reserve 9 items` are one row, Count 2.
+  `Where` is the first project frame the output names (`-`: none); the
+  Tests column the first two tests (`+N more`), `(suite)` for output no single
+  test owns (suite setup, a module's top level, the runner's own report).
+- Do, per row: fix the code that logs it; or, when the test provokes it on
+  purpose, assert on the log and silence it in the test; or, with the user's
+  say-so, `decide accept <id> --why "<reason>"`.
+- What each runner captures, and what it cannot:
+
+| runner | per test | limits |
+|---|---|---|
+| pytest | captured log records, stdout and stderr (`-o junit_logging=all`), recorded warnings with file and line (a plugin) | pytest 6.0+ |
+| go test | the test's `go test -json` output | stdout and stderr interleave: only `log` lines (timestamped), level-tagged and warning-like lines count; `log` lines name no file unless `Lshortfile` |
+| Jest | each `console.error`/`console.warn` with the running test and its stack (a setup hook) | an unhandled rejection crashes the worker: the run fails |
+| Vitest | each test's console output (its JUnit reporter); unhandled errors from the run's output, on the test it names, else `(suite)` | warn and error both reach stderr: the text decides; console calls carry no location; an unhandled error fails the run (exit 2) |
+| nextest, cargo test | each test's stdout and stderr (`store-success-output`) | – |
+| Maven Surefire | each test's `<system-out>`/`<system-err>` | JUL lines carry no file; a stack trace does |
+| node --test | – (Node's process warnings only) | no per-test output |
+
+- Not judged (`stale results (measured before log capture)`): the suite was
+  measured by an earlier version; run its call again.
+
 ## Left out of the math, stderr notes
 
 - `Left out of the math: N tests; fix them, do not delete them`: worker-unstable
@@ -418,7 +460,8 @@ deleting: re-run each affected suite's call with `--per-test --mutants=all`
 ## Exit codes
 
 refine: 0 no unaccepted gate finding; 3 a survivor, a zero-kill or shadowed
-test, or a duplicated test pair; 4 a section named with `--only`, or a layer in
+test, a duplicated test pair, or a logged error or swallowed failure (a logged
+warning only with `gates.findings.logged-warning: fail`); 4 a section named with `--only`, or a layer in
 config `gates.require`, was not judged; 1 usage or store error. measure: 0 ok,
 2 a test, build or tool failed (the call's data is still stored), 1 usage;
 with `--gate`, 3 and 4 as in `gates.md`.

@@ -198,7 +198,7 @@ func (u *union) ratchet(ctx context.Context) (*Outcome, error) {
 			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never assayed", "crap", "dry", "jsx", "react")...)
 		}
 		if !j.refined {
-			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never refined", "gaps", "kills", "dups")...)
+			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never refined", "gaps", "kills", "dups", "logs")...)
 		}
 	}
 	set, err := decisions.Load(ctx, j.s, j.o.Now())

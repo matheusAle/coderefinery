@@ -1,4 +1,4 @@
-# internal/store — schema v5 (v1 frozen on Day 0)
+# internal/store — schema v11 (v1 frozen on Day 0)
 
 The store of `docs/design-cli.md` §3: `<root>/.coderefinery/coderefinery.db` by default, or the file
 `Options.Path` names (the CLI resolves `--store` > `$CODEREFINERY_STORE` > `store.path`; history,
@@ -19,8 +19,9 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
     fv, _   := tx.FileVersion("svc/calc.go", blobSHA, lines) // functions, units, coverage hang off it
     _ = tx.Funcs([]store.Func{...})                          // sets Func.ID; func_span R*Tree via trigger
     ords, _ := tx.Units(fv, []store.Unit{...})               // uid -> bit ordinal, append-only per fv
-    rw, _ := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: store.Results, InputHash: h, Producer: 1})
+    rw, _ := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: store.Results, InputHash: h, Producer: 2})
     _ = rw.Tests(cases)                                      // then Footprints/Targets by test key
+    _ = rw.Logs(logs)                                        // a results run: what its passing tests logged (schema 11)
     return rw.Finish(store.RunOK, note, seconds)             // last: complete = 1
 })
 ```
@@ -78,7 +79,12 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
   store is refused (`ErrNewerSchema`); a corrupt file or a script failing on old data moves the DB
   to `coderefinery.db.broken-<ts>` and rebuilds (`Store.Rebuilt()`); busy or I/O errors never do.
 
-## Tables (`migrations/001_schema.sql` to `005_suites.sql`; all STRICT, times RFC 3339 UTC)
+- **Logs** (schema 11). `rw.Logs` stores what a results run's passing tests logged, one row per
+  (test, kind, signature) with a sample, a location and a count (internal/logged); `s.Logs(run)` reads
+  them back. `LogsCaptured(run)` says whether a results run captured any (`LogsProducer`, 2, and
+  later): a run of producer 1 holds none, which is not "nothing logged". `CopyRun` copies them.
+
+## Tables (`migrations/001_schema.sql` to `011_logs.sql`; all STRICT, times RFC 3339 UTC)
 
 | table | one row per | key columns |
 |---|---|---|
@@ -99,6 +105,7 @@ err = s.Update(ctx, func(tx *store.Tx) error {              // one BEGIN IMMEDIA
 | `mutant` | (run, func, site) | span, `op`, `original`, `replacement`, `label`, `outcome` ∈ killed, survived, uncovered; `sentinel` ∈ '', `<timeout>`, `<build>`; `narrowed`, `carried_from`; `nth` (schema 4) the site's place among its form's equal mutations, every site counted (0 before schema 4) |
 | `kill` | (mutant, test_key) | joined on the canonical test id, not a test row |
 | `render` | (run, path, component) | renders, mounts, updates, ms |
+| `log` (schema 11) | (run, test, kind, signature) | what a results run's passing tests logged: `kind` ∈ error, warning, swallowed; `sample`, `file`, `line`, `count`; `test` `(suite)` for output no test owns |
 | `finding` | (snapshot, key) | `layer`, `kind`, `short`, `severity`, `file`, `line`, `value`, `threshold`, `over`, `detail` (JSON) |
 | `not_judged` | (snapshot, section) | `layer`, `reason` |
 | `decision`, `history` | (src, line) of the JSONL files | event fields; `history.totals` JSON with expression indexes; `history.tool` (schema 3) the version that wrote the line |

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/logged"
 	"github.com/coderefinery-dev/coderefinery/internal/measure"
 	"github.com/coderefinery-dev/coderefinery/internal/report"
 	"github.com/coderefinery-dev/coderefinery/internal/store"
@@ -89,7 +90,13 @@ type data struct {
 	runsOfMod map[string]map[store.Layer]store.Run
 	tool      store.ToolExec // the tools' executable lines of the coverage runs: a parser row takes them (store.ToolExec.Exec)
 	ids       store.TestIDs  // how test keys read: " @<suite>" on a key two suites of a project share
-	call      report.Call    // the snapshot's one (project, suite), for the measure hints; zero when several
+	logs      []logRow       // what the passing tests of the results runs that captured logs logged
+	// uncaptured are the modules whose results run captured no logs
+	// (measured before log capture, producer 1); logSuites the suites,
+	// per project, whose results run did
+	uncaptured []string
+	logSuites  map[string][]string
+	call       report.Call // the snapshot's one (project, suite), for the measure hints; zero when several
 }
 
 // why is, per layer, why measure could not store it, from the error
@@ -183,6 +190,9 @@ func load(ctx context.Context, s *store.Store, snap store.Snapshot, blobs map[st
 	for _, mod := range d.modules {
 		have := d.runsOfMod[mod]
 		if r, ok := have[store.Results]; ok {
+			if err := d.loadLogs(ctx, s, mod, r); err != nil {
+				return nil, err
+			}
 			tests, err := s.Tests(ctx, r.ID)
 			if err != nil {
 				return nil, err
@@ -352,6 +362,31 @@ func (d *data) loadMutants(ctx context.Context, s *store.Store, r store.Run, cur
 				break
 			}
 		}
+	}
+	return nil
+}
+
+// loadLogs reads what a results run's passing tests logged, their test ids
+// as the snapshot reads them; a run measured before log capture is noted.
+func (d *data) loadLogs(ctx context.Context, s *store.Store, mod string, r store.Run) error {
+	if !store.LogsCaptured(r) {
+		d.uncaptured = append(d.uncaptured, mod)
+		return nil
+	}
+	if d.logSuites == nil {
+		d.logSuites = map[string][]string{}
+	}
+	d.logSuites[r.Module.Dir] = append(d.logSuites[r.Module.Dir], r.Suite.Name)
+	logs, err := s.Logs(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	for _, l := range logs {
+		test := l.Test
+		if test != logged.SuiteTest {
+			test = d.ids.ID(r, test)
+		}
+		d.logs = append(d.logs, logRow{Log: l, project: r.Module.Dir, suite: r.Suite.Name, test: test})
 	}
 	return nil
 }

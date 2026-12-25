@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/coderefinery-dev/coderefinery/internal/store"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/coderefinery-dev/coderefinery/internal/findings"
@@ -55,16 +56,24 @@ func (o *Outcome) WriteTables(w io.Writer, verbose bool) {
 			}
 			rows = append(rows, e)
 		}
-		if len(rows) == 0 {
-			continue
+		var warned []Entry // new, of a kind whose own rule warns (a logged warning)
+		if c.class == findings.New && o.Rules.New == "fail" {
+			rows, warned = splitGating(rows)
 		}
-		fmt.Fprintln(w)
-		fmt.Fprintf(w, "%s (%d)\n", c.title, len(rows))
-		if c.class == findings.Unchanged && !verbose {
-			fmt.Fprintln(w, "  --verbose lists them")
-			continue
+		if len(rows) > 0 {
+			fmt.Fprintln(w)
+			fmt.Fprintf(w, "%s (%d)\n", c.title, len(rows))
+			if c.class == findings.Unchanged && !verbose {
+				fmt.Fprintln(w, "  --verbose lists them")
+				continue
+			}
+			writeEntries(w, rows)
 		}
-		writeEntries(w, rows)
+		if len(warned) > 0 {
+			fmt.Fprintln(w)
+			fmt.Fprintf(w, "New, of a kind that warns: reported, passes (%s) (%d)\n", warnedRules(warned), len(warned))
+			writeEntries(w, warned)
+		}
 	}
 	if len(accepted) > 0 {
 		fmt.Fprintln(w)
@@ -84,6 +93,31 @@ func (o *Outcome) WriteTables(w io.Writer, verbose bool) {
 			fmt.Fprintf(w, "  %s (%s): %s\n", s.Section, s.Side, s.Reason)
 		}
 	}
+}
+
+// splitGating splits new entries into those that gate and those whose
+// kind's own rule warns (gates.findings.logged-warning by default).
+func splitGating(es []Entry) (gating, warned []Entry) {
+	for _, e := range es {
+		if e.Gates {
+			gating = append(gating, e)
+		} else {
+			warned = append(warned, e)
+		}
+	}
+	return gating, warned
+}
+
+// warnedRules names the kind rules that let warned entries pass:
+// "gates.findings.logged-warning=warn".
+func warnedRules(es []Entry) string {
+	var keys []string
+	for _, e := range es {
+		if k := "gates.findings." + string(e.Kind) + "=warn"; !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return strings.Join(keys, ", ")
 }
 
 // ruled says what a class's rule does: "reported, passes

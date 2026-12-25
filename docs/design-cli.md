@@ -111,6 +111,9 @@ picks no command (design-monorepo §4–§6, §10, §11).
 | `--keep-raw` | off | keep raw tool reports under `.coderefinery/work/raw/` |
 | `--test-command`, `--changed`, `--base-bundle` | – | **removed** (unknown flags, exit 1): `-- <command>` replaces `--test-command`, `--base HEAD --affected` replaces `--changed`, `--store` replaces the bundle |
 
+Every call, at any level, also keeps what its passing tests logged on its results run (the reporters keep passing
+tests' output; §2.4, "Logged errors") and prints one count line per call; a mutants run never records any.
+
 Levels are cumulative data, not modes: a snapshot holds whatever layers were measured; `--per-test`
 and `--mutants` may be combined (mutants then run only the tests whose footprint covers the site,
 survivors are confirmed with the whole suite, so killed/survived equals a full-suite run).
@@ -200,8 +203,8 @@ collection differs by design"); the formula is proven on crapper's own report (�
 `--only` sections, default all: `gaps` (survivors, lost guards, uncovered mutants, untested branch arms
 with the arm text of design-tests §6), `kills` (zero-kill, shadowed, unique, covering set), `footprints`
 (re-tested dependency, only guard, same path, same assertion), `dups` (dryer pairs where both sides
-are test files), `levels` (same function at several levels, keep-lower). `--group` = one row per
-parametrized test. Covering set, unique and shadowing are always computed over the whole matrix.
+are test files), `levels` (same function at several levels, keep-lower), `logs` (logged errors, below). `--group`
+= one row per parametrized test. Covering set, unique and shadowing are always computed over the whole matrix.
 
 A survivor row hands over the next action with no model. Under it, `covered by:` names the tests
 whose per-test footprint runs the site's line: they ran the change and missed it. Up to 3 are
@@ -230,6 +233,63 @@ kills it, or `decide accept ID --why "<reason>"`. A lost guard is listed whateve
 `--changed` keep (the tests it lost are elsewhere). Without a baseline refine judges none and stores a
 `not_judged` row `lost-guards` (never printed) instead, so `decide prune` keeps lost-guard decisions and
 `stats` has no `lost_guards` number.
+
+**Logged errors** (section `logs`, "Logged errors"; owner decision 2026-12-25) are the problems green tests hide:
+what a test logged while it **passed**. measure captures it on every call (never in a mutants run: mutated code logs
+nonsense; only the call's own results run holds it) and stores it on the results run (`log`, schema 11), so a carried
+run carries it and `--affected` carries the logs of the tests it carries. Three kinds:
+
+- **error**: anything a test wrote to stderr, and log lines at ERROR, FATAL, CRITICAL or SEVERE (`console.error`,
+  Python `logging.error`, Go's `log` package (timestamped lines, which go to stderr), Rust `eprintln!` or
+  `tracing`/`log` `error!`, Java `SEVERE`/`ERROR`); a line on stdout counts only when it says what it is (a level, an
+  `error:` prefix, an `XError:`);
+- **warning**: `console.warn`, Python warnings (`DeprecationWarning`, `ResourceWarning`, ...), React `act()`/key/prop
+  warnings, a Go `t.Log` line that reads as a warning, any line at WARN/WARNING, any message that reads as a warning
+  (`warning`, `deprecated`, `XWarning`); INFO, DEBUG and TRACE are left out;
+- **swallowed**: a failure that did not fail its test: an unhandled promise rejection or error (Vitest's "Unhandled
+  Errors"), a caught panic (Rust `panicked at`, a Go `panic:`/`recovered`), an error logged with its stack trace (an
+  exception caught, logged and ignored: Python `logging.exception`, a JS `console.error(err)`, a Java stack trace),
+  pytest's `PytestUnraisableExceptionWarning` and `PytestUnhandledThreadExceptionWarning`, leaks the runner reports
+  (Jest's open handles, `Cannot log after tests are done`, a worker that failed to exit, nextest's `LEAK`), Node's
+  `UnhandledPromiseRejectionWarning`.
+
+Capture, one implementation per family (`internal/logged` reads the text; the family plans feed it):
+
+| runner | per test | the suite's | limits |
+|---|---|---|---|
+| pytest | JUnit `<system-out>`/`<system-err>` with `-o junit_logging=all -o junit_log_passing_tests=true` (captured log records, stdout, stderr); a plugin (`coderefinery_logs`, `pytest_warning_recorded`) writes each recorded warning with its node id, file and line | warnings raised while collecting | pytest 6.0+ (older: a note, nothing captured) |
+| go test | `go test -json` output events of the test (the per-test `-exec` wrapper keeps the test's stderr on its stdout so they stay ordered) | package output (`TestMain`, `init`) | stdout and stderr arrive interleaved: only the log package's timestamped lines, level-tagged lines and warning-like lines count; `log` lines name no file unless `Lshortfile` |
+| Jest | a `setupFilesAfterEnv` hook (generated, under a `node_modules` dir so Jest's code frames skip it) records each `console.error`/`console.warn` with `expect.getState()`'s test and the call's stack | a call outside a test; open handles, logs after the tests, workers that did not exit (the run's output) | an unhandled rejection crashes Jest's worker on Node 15+: the run fails, nothing is swallowed |
+| Vitest | its JUnit reporter's `<system-out>`/`<system-err>` per test (`includeConsoleOutput`, on by default) | "Unhandled Errors" sections of the run's output, on the test the section names ("latest test"), else the suite | `console.warn` and `console.error` both reach stderr: the text decides (a warning reads as one); console calls carry no location; an unhandled error fails the run (exit 2) |
+| Mocha | mocha-junit-reporter `outputs=true` | – | not run end to end here (no mocha fixture) |
+| node --test | – | Node's process warnings | the junit reporter keeps no output per test |
+| nextest (and `cargo test`, run as nextest) | JUnit with `store-success-output` and `store-failure-output` in the generated profile | `LEAK` lines of the run | – |
+| Maven Surefire | the report's per-test `<system-out>`/`<system-err>` (3.x writes them for passing tests) | a class's `<system-out>`/`<system-err>` | JUL lines name no file; a stack trace does |
+| Gradle, Kaocha, test2junit, an opaque command | whatever `<system-out>`/`<system-err>` the JUnit holds | the `<testsuite>`'s | – |
+
+Output no single test owns (suite setup, a module's top level, the runner's own report) is the test `(suite)`
+(` @<suite>` when the project has several suites). Each message is folded per (test, kind, **signature**): the
+message with timestamps, the level and logger prefix, absolute and relative paths, temp dirs, UUIDs, hex and every
+number stripped (`cannot reserve <n> items: only <n> left`), at most 200 characters; a Rust panic's signature is its
+message. Each entry keeps a sample as logged (240 bytes; 8 KiB of samples per test, past it entries keep their
+counts with no sample; 100 entries per test, the rest counted in the run's note; 64 KiB of each stream scanned per
+test) and the source location the output names in the project: a stack frame (innermost first; Python tracebacks
+innermost last), a Python warning's `filename:lineno` or a log record's `file.py:12`, a Rust `panicked at file:line`,
+a Go `file.go:12:` prefix, a JVM frame (its package and file). Dependencies, the runtime and files outside the tree
+are never a location.
+
+`measure` prints one line per call, `<project> <suite>: logged in passing tests: 2 errors, 1 warning, 1 swallowed
+(5 messages)` (signatures per kind, every message), and `--json` puts `{"errors", "warnings", "swallowed",
+"messages"}` in the call's `logged` (null when the results run captured none). refine's section groups the
+entries by project, kind and signature, errors first, then swallowed, then warnings, each by count: `ID  Kind  Count
+Message  Where  Tests` (the first two tests, `+N more`), and ends with what to do: fix the code that logs, or assert
+on the log in the test and silence it there, or `decide accept ID --why "<reason>"`. `--json`: `sections.logs` =
+`{"signatures", "errors", "warnings", "swallowed", "messages", "entries": [{"key", "id", "kind", "project",
+"signature", "sample", "count", "location": {"file", "line"} | null, "tests", "suites"}]}`. Each entry is a gate
+finding of kind `logged-error`, `logged-warning` or `swallowed` (§4.3; detail = the entry), so `decide` and the gates
+see it; refine alone exits 3 on one whose kind's `gates.findings.<kind>` is `fail` (errors and swallowed failures by
+default, warnings warn). A snapshot whose results runs captured nothing (measured before log capture: results
+producer 1) is not judged: `stale results (measured before log capture): run coderefinery measure …`.
 
 ### 2.5 Degradation: what cannot be judged without a layer
 
@@ -291,6 +351,7 @@ also list the test files no stored suite ran (`Not run by any suite`, advice; de
   | `zero_kill`, `shadowed` | Zero-kill, Shadowed | refine's test findings | refine |
   | `lost_guards` | Lost guards | refine's lost guards (§2.4): sites the baseline killed that no test runs now, in the scope's files; only once refine judged them against a baseline (printed when some row has one) | refine |
   | `suite_s` | Suite s | the suites' results seconds | results |
+  | `logged_errors`, `logged_warnings`, `swallowed` | Logged err, Logged warn, Swallowed | the signatures of each kind passing tests logged (§2.4, "Logged errors"), a signature two tests or suites of a project logged counted once; absent when a results run in scope captured none | results |
 
   Rows (`--by`, default `project`, or `repo` for a single-project repository, `suite` with `--suite`):
   `repo`, `project`, `file` and `function` rows count the **union over suites** (a line covered, an arm taken or a
@@ -395,6 +456,7 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 | `gates.duplication.no-drop` / `.tolerance` / `.max` | off / `0` / off | count of duplicate pairs at or over `thresholds.dry` |
 | `gates.findings.new` / `.worsened` / `.newly-judged` | `"fail"` / `"warn"` / `"warn"` | the finding ratchet (§4.4 step 5); a first-judged finding fails only on a changed line |
 | `gates.findings.coverage-ignore` | `"warn"` | an ignore pragma added on a changed line (design-monorepo §13.4) |
+| `gates.findings.logged-error` / `.swallowed` / `.logged-warning` | `"fail"` / `"fail"` / `"warn"` | what passing tests logged (§2.4): a new signature of a kind gates only when `new` and its kind's rule both fail; `warn` lists it (refine alone does not exit 3 on it either) |
 | `gates.require` | `[]` | layers that must be judged (exit 4): `results`, `coverage`, `footprints`, `mutants`, `renders` |
 | `gates.projects.<dir>` / `gates.projects.<dir>.suites.<name>` | – | overrides of any key above; suite beats project beats top level; `--gate KEY=VALUE` beats all |
 
@@ -402,7 +464,8 @@ rationale instead. `--set` addresses the same dotted keys. Keys and defaults:
 behaviour: only new findings fail, and no metric gate is on until the config (or `--gate KEY=VALUE`) sets one.
 
 Gates per kind: CRAP ≥ threshold; dup/jsx score ≥ threshold; react metric > limit; every survivor;
-every zero-kill or shadowed test; every dup-test pair ≥ `thresholds.dry`. Footprint findings, levels and
+every zero-kill or shadowed test; every dup-test pair ≥ `thresholds.dry`; every signature passing tests logged
+(error and swallowed; warning when `gates.findings.logged-warning` is `fail`). Footprint findings, levels and
 untested arms are advice (reported, never gated), as today.
 
 ## 3. The store
@@ -476,7 +539,7 @@ everything coderefinery owns; the only cost, a root file being easier to spot, d
   repo file the stored run's results or coverage name (coverage is repo-wide), `measure.inputs` and the
   runner's toolchain line; the manifest-named local path dependencies above are no longer needed.
 
-### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version, 10 since per-test limits)
+### 3.4 Schema (STRICT tables; `PRAGMA user_version` = schema version, 11 since logged errors)
 
 Frozen on Day 0 in `internal/store/migrations/001_schema.sql` (summary and Go API: `internal/store/README.md`).
 Columns as built; `NOT NULL` defaults and CHECKs omitted here:
@@ -507,6 +570,8 @@ mutant(id INTEGER PRIMARY KEY, run_id INT, func_id INT, site TEXT, line INT, sta
        sentinel TEXT, narrowed INT, carried_from INT, nth INT /*schema 4*/, UNIQUE(run_id, func_id, site))   -- sentinel ''|'<timeout>'|'<memory>' /*schema 7*/|'<build>'
 kill(mutant_id INT, test_key TEXT, PRIMARY KEY(mutant_id, test_key)) WITHOUT ROWID
 render(run_id INT, path TEXT, ns TEXT, component TEXT, renders INT, mounts INT, updates INT, total_ms REAL, max_ms REAL, PRIMARY KEY(run_id, path, component))
+log(run_id INT, test TEXT /*testresult id, '(suite)'*/, kind TEXT CHECK(kind IN ('error','warning','swallowed')), signature TEXT, sample TEXT,
+    file TEXT, line INT, count INT, PRIMARY KEY(run_id, test, kind, signature))   -- schema 11: what a results run's passing tests logged
 finding(id INTEGER PRIMARY KEY, snapshot_id INT, layer TEXT, kind TEXT, key TEXT, short TEXT, severity TEXT, file TEXT, line INT,
         value REAL, threshold REAL, over INT, detail TEXT /*json*/, UNIQUE(snapshot_id, key))
 not_judged(snapshot_id INT, layer TEXT, section TEXT, reason TEXT, PRIMARY KEY(snapshot_id, section))
@@ -647,6 +712,7 @@ Events: `{"schema":1,"key":"crap:src/shop/cart.py#shop.cart.Cart/total","verdict
 | `react` | `react:<file>#<unit>#<metric>` |
 | `survivor`, `uncovered`, `lost-guard` | `<kind>:<file>#<ns>/<form>#<op>:<original>→<replacement>#<n>` (n = ordinal among identical sites in the form, every site of the file counted: `mutant.nth` - 1, schema 4; rows before it are numbered from the stored ones) |
 | `zero-kill`, `shadowed` | `<kind>:<test key>` |
+| `logged-error`, `logged-warning`, `swallowed` | `<kind>:<project>#<signature>` (§2.4, "Logged errors": the project's dir, `.` the root; one key whichever tests and suites logged it) |
 | advice kinds | `retested:…`, `only-guard:…`, `same-path:…`, `same-assertion:…`, `arm:…`, `level:…` |
 
 Renames: `git diff -M` maps base paths to head paths before keys are compared.
@@ -759,6 +825,21 @@ design-monorepo §11.3.
   `store merge --gate` judges it on the union: a lost guard there is one no suite of the union runs, and it
   fails. The key is stable (line-free), so `decide accept` accepts it; restoring a test that runs the line
   ends it.
+- **Logged errors** (§2.4): a signature a project's passing tests logged that the baseline's did not is a
+  **new** gate finding of its kind (`logged-error`, `logged-warning`, `swallowed`); it gates when
+  `gates.findings.new` and its kind's rule (`gates.findings.logged-error`, `.logged-warning`, `.swallowed`) both
+  fail: by default a new error or swallowed failure fails the call and `store merge --gate` like a new survivor,
+  a new warning is listed and warns. A signature the baseline logged never gates, whatever its count or tests
+  (there is no "worsened"); one the head no longer logs is `fixed`. Per call the ratchet compares the project's
+  signatures, whichever suite logged them (the other suites are carried from the baseline). Totals lines:
+  `errors logged in passing tests (signatures)`, `failures swallowed …`, `warnings logged …`. A baseline whose
+  results runs captured no logs (measured before log capture) judges none: its logs section is not judged, the
+  head's signatures are first-judged (new on a line the change wrote when they name one, newly judged
+  elsewhere) and the section never blocks. Defaults, and why: an error or a swallowed failure behind a green
+  test is a defect the test exercised and did not assert (a refused withdrawal, a rejection nobody awaits, an
+  exception logged and dropped); a warning is often a dependency's deprecation the team does not control, and
+  dependency upgrades bring new ones, so failing on them would block unrelated changes: they warn until a team
+  sets `logged-warning: fail`. `decide accept ID --why` accepts a signature (its key is line-free).
 - **Merged**: `store merge … --into head.db --base REF --gate` judges repo-wide totals, per-project union
   metrics, cross-suite kills and the deferred items (each with its verdict: covered or killed by which
   suite, or by none); the finding ratchet over the union defers nothing.

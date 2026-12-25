@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="4" failures="0" errors="0" time="0.001327">
+    <testsuite name="test/inventory.test.js" timestamp="2026-12-25T12:19:22.615Z" hostname="matheuss-Mac-mini.local" tests="4" failures="0" errors="0" skipped="0" time="0.001327">
+        <testcase classname="test/inventory.test.js" name="reserve &gt; gives what is in stock" time="0.000430375">
+        </testcase>
+        <testcase classname="test/inventory.test.js" name="reserve &gt; gives nothing past the stock" time="0.000329208">
+            <system-err>
+cannot reserve 7 items: only 3 left
+
+            </system-err>
+        </testcase>
+        <testcase classname="test/inventory.test.js" name="legacy total sums" time="0.000097583">
+            <system-err>
+legacyTotal is deprecated: use total()
+
+            </system-err>
+        </testcase>
+        <testcase classname="test/inventory.test.js" name="refresh keeps the items" time="0.000065583">
+        </testcase>
+    </testsuite>
+</testsuites>

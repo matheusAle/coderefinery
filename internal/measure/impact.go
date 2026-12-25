@@ -20,6 +20,7 @@ import (
 	"github.com/coderefinery-dev/coderefinery/internal/discover"
 	"github.com/coderefinery-dev/coderefinery/internal/footprint"
 	"github.com/coderefinery-dev/coderefinery/internal/impact"
+	"github.com/coderefinery-dev/coderefinery/internal/logged"
 	"github.com/coderefinery-dev/coderefinery/internal/runner"
 	"github.com/coderefinery-dev/coderefinery/internal/store"
 	"github.com/coderefinery-dev/coderefinery/internal/testresult"
@@ -147,6 +148,11 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 		return whole(ctx, s, tree, opts, j, mr, stderr, why)
 	}
 	mr.Impact.Ran, mr.Impact.Carried = impactCounts(o.results, fresh.Tests, merged.Tests)
+	if j.env.Level.Logs {
+		if o.carriedLogs, err = carriedLogs(ctx, in, merged.Tests, sel.Runs()); err != nil {
+			return err
+		}
+	}
 	merge(&o, doc, merged)
 	j.plan.Footprints = func() (*footprint.Doc, error) { return doc, nil }
 	mr.Note = joinNotes(mr.Note, fmt.Sprintf("affected: ran %d of %d %s (%d carried from the baseline %s)", mr.Impact.Ran,
@@ -154,6 +160,38 @@ func runImpact(ctx context.Context, s *store.Store, tree *Tree, opts Options, j 
 		impact.Short(mr.Impact.Base)))
 	callOutcome(tree, opts, j, mr, o)
 	return store1(ctx, s, tree, j, layerWrites(j.env, j.plan, o, newFiles(tree), j.opts), o.seconds)
+}
+
+// carriedLogs are the baseline's log rows of the carried tests, their
+// locations moved through the change's renames (a deleted file's dropped),
+// and, when nothing ran, the baseline suite's own rows.
+func carriedLogs(ctx context.Context, in impact.Input, carried []store.Test, ran bool) ([]store.Log, error) {
+	if !in.Runs.Has(store.Results) || !store.LogsCaptured(in.Runs.Results) {
+		return nil, nil
+	}
+	logs, err := in.Base.Store.Logs(ctx, in.Runs.Results.ID)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{logged.SuiteTest: !ran}
+	for _, t := range carried {
+		keep[t.Key] = true
+	}
+	var out []store.Log
+	for _, l := range logs {
+		if !keep[l.Test] {
+			continue
+		}
+		if in.Changes != nil && l.File != "" {
+			if to, ok := in.Changes.Renames[l.File]; ok {
+				l.File = to
+			} else if in.Changes.Deleted[l.File] {
+				l.File, l.Line = "", 0
+			}
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 // impactCounts is the tests the selected run reported and those carried

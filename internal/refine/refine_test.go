@@ -60,6 +60,8 @@ func write(t *testing.T, root, rel, text string) {
 
 type measured struct {
 	tests    []store.Test
+	logs     []store.Log // what the results run's tests logged
+	producer int         // the results run's producer (0: one that captures logs)
 	mutants  []store.Mutant
 	unstable []store.Test
 	failed   map[store.Layer]string // layers stored as error runs with this note (measure's Missing)
@@ -87,11 +89,18 @@ func (w *world) store(t *testing.T, m measured) {
 		if err != nil {
 			return err
 		}
-		rw, err := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: store.Results, InputHash: "h", Producer: 1, Options: "{}"})
+		producer := m.producer
+		if producer == 0 {
+			producer = store.LogsProducer
+		}
+		rw, err := tx.NewRun(snap.ID, store.RunKey{Module: mod.ID, Layer: store.Results, InputHash: "h", Producer: producer, Options: "{}"})
 		if err != nil {
 			return err
 		}
 		if err := rw.Tests(m.tests); err != nil {
+			return err
+		}
+		if err := rw.Logs(m.logs); err != nil {
 			return err
 		}
 		if err := rw.Finish(store.RunOK, "", 1); err != nil {
@@ -382,7 +391,7 @@ func TestWithoutAStoreOnlyDupsIsJudged(t *testing.T) {
 		sections = append(sections, nj.Section)
 	}
 	sort.Strings(sections)
-	if !reflect.DeepEqual(sections, []string{Footprints, Gaps, Kills, Levels}) || res.Snapshot != nil {
+	if !reflect.DeepEqual(sections, []string{Footprints, Gaps, Kills, Levels, Logs}) || res.Snapshot != nil {
 		t.Fatalf("not judged %v, snapshot %v", sections, res.Snapshot)
 	}
 	if _, err := os.Stat(store.DBPath(w.root)); !os.IsNotExist(err) {

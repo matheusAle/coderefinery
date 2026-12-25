@@ -333,7 +333,7 @@ func (j *judgement) ratchet(ctx context.Context) (*Outcome, error) {
 			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never assayed", "crap", "dry", "jsx", "react")...)
 		}
 		if !j.refined {
-			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never refined", "gaps", "kills", "dups")...)
+			base.NotJudged = append(base.NotJudged, notJudged("the baseline snapshot was never refined", "gaps", "kills", "dups", "logs")...)
 		}
 	}
 	if err := j.readSpans(ctx); err != nil {
@@ -411,6 +411,11 @@ func (j *judgement) inScope(f findings.Finding, tests map[string]bool) bool {
 	switch f.Kind {
 	case findings.ZeroKill, findings.Shadowed:
 		return tests[store.BareTestID(f.Key.Subject(), j.o.Suite)]
+	case findings.LoggedError, findings.LoggedWarning, findings.Swallowed:
+		// what the project's tests logged, whichever suite logged it: a
+		// signature another suite of the project logs on the base is not new
+		project, _, _ := strings.Cut(f.Key.Subject(), "#")
+		return project == j.o.Project
 	}
 	for _, sp := range spans(f) {
 		if j.inProject(sp.file) {

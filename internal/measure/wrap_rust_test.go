@@ -109,7 +109,7 @@ func TestWrapRustAppendsWhatTheLevelNeedsAfterTheUsersArguments(t *testing.T) {
 			if strings.Contains(c.name, "profile") {
 				profile = "ci"
 			}
-			if want := testrun.NextestJUnitConfig(profile, inv.Results); err != nil || string(cfg) != want {
+			if want := testrun.NextestJUnitConfig(profile, inv.Results, c.level.Logs); err != nil || string(cfg) != want {
 				t.Errorf("tool config %q (%v), want %q", cfg, err, want)
 			}
 		})

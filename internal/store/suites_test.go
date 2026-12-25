@@ -366,6 +366,69 @@ func TestFlakyTestsIsTheSuitesFlakyHistory(t *testing.T) {
 	eq(t, "smoke: no suite 0 runs, none", len(got), 0)
 }
 
+// Schema 10 -> 11 (011_logs.sql): a results run stored before holds no
+// log rows (its producer says it captured none) and keeps its tests; a run
+// stored after holds its logs, and deleting the run deletes them.
+func TestMigrationElevenAddsLogsToResultsRuns(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	old, err := openWith(t, root, atSchema(10))
+	must(t, err)
+	var snap, mod int64
+	must(t, old.Update(ctx, func(tx *Tx) error {
+		sn, err := tx.Snapshot("c0ffee", "tree1", false)
+		if err != nil {
+			return err
+		}
+		m, err := tx.Module(".", "python", "pytest")
+		snap, mod = sn.ID, m.ID
+		return err
+	}))
+	before := storeSuiteRun(t, old, snap, mod, "unit", "h1", Results, "tests/test_a.py::test_x")
+	must(t, old.Close())
+
+	s, err := openWith(t, root, embedded)
+	must(t, err)
+	eq(t, "migrated in place", s.Rebuilt(), "")
+	logs, err := s.Logs(ctx, before.ID)
+	must(t, err)
+	eq(t, "a run stored before schema 11 has no logs", logs, []Log(nil))
+	tests, err := s.Tests(ctx, before.ID)
+	must(t, err)
+	eq(t, "and keeps its tests", len(tests), 1)
+	var after int64
+	must(t, s.Update(ctx, func(tx *Tx) error {
+		rw, err := tx.NewRun(snap, RunKey{Module: mod, Layer: Results, InputHash: "h2", Producer: 2})
+		if err != nil {
+			return err
+		}
+		if err := rw.Logs([]Log{{Test: "(suite)", Kind: "error", Signature: "db down", Sample: "db down", Count: 2}}); err != nil {
+			return err
+		}
+		after = rw.ID()
+		return rw.Finish(RunOK, "", 1)
+	}))
+	logs, err = s.Logs(ctx, after)
+	must(t, err)
+	eq(t, "a run stored after holds its logs", logs, []Log{{Test: "(suite)", Kind: "error", Signature: "db down", Sample: "db down", Count: 2}})
+	err = s.Update(ctx, func(tx *Tx) error {
+		rw, err := tx.NewRun(snap, RunKey{Module: mod, Layer: Results, InputHash: "h3", Producer: 2})
+		if err != nil {
+			return err
+		}
+		if err := rw.Logs([]Log{{Test: "a", Kind: "info", Signature: "x", Count: 1}}); err != nil {
+			return err
+		}
+		return rw.Finish(RunOK, "", 1)
+	})
+	if err == nil {
+		t.Error("smoke: a kind other than error, warning or swallowed is refused")
+	}
+	_, err = s.w.Exec(`DELETE FROM run WHERE id = ?`, after)
+	must(t, err)
+	eq(t, "the logs go with their run", strs(t, s, "SELECT signature FROM log"), []string(nil))
+}
+
 // Schema 6 -> 7 (007_memory_sentinel.sql): mutant, rebuilt to take
 // <memory> kills, keeps every row and killer, and kill still references it
 // and cascades from it.
@@ -377,10 +440,13 @@ func TestMigrationSevenTakesMemoryKills(t *testing.T) {
 	// the fixture's writers are today's: cov's parsed column (schema 9) and
 	// test's peak (schema 10) are there while they write, then gone, as a
 	// schema-6 store had them
-	_, err = old.w.Exec(`ALTER TABLE cov ADD COLUMN parsed INTEGER NOT NULL DEFAULT 0; ALTER TABLE test ADD COLUMN peak INTEGER NOT NULL DEFAULT 0`)
+	logTable, err := os.ReadFile("migrations/011_logs.sql") // and the log table (schema 11)
+	must(t, err)
+	_, err = old.w.Exec(`ALTER TABLE cov ADD COLUMN parsed INTEGER NOT NULL DEFAULT 0; ALTER TABLE test ADD COLUMN peak INTEGER NOT NULL DEFAULT 0;` +
+		string(logTable))
 	must(t, err)
 	fx := writeFixture(t, old)
-	_, err = old.w.Exec(`ALTER TABLE cov DROP COLUMN parsed; ALTER TABLE test DROP COLUMN peak`)
+	_, err = old.w.Exec(`ALTER TABLE cov DROP COLUMN parsed; ALTER TABLE test DROP COLUMN peak; DROP TABLE log`)
 	must(t, err)
 	before, err := old.Mutants(ctx, fx.mu)
 	must(t, err)

@@ -103,7 +103,8 @@ func rules(r config.FindingsGate) config.FindingsGate {
 	for _, f := range []struct {
 		v   *string
 		def string
-	}{{&r.New, config.Fail}, {&r.Worsened, config.Warn}, {&r.NewlyJudged, config.Warn}, {&r.CoverageIgnore, config.Warn}} {
+	}{{&r.New, config.Fail}, {&r.Worsened, config.Warn}, {&r.NewlyJudged, config.Warn}, {&r.CoverageIgnore, config.Warn},
+		{&r.LoggedError, config.Fail}, {&r.LoggedWarning, config.Warn}, {&r.Swallowed, config.Fail}} {
 		if *f.v == "" {
 			*f.v = f.def
 		}
@@ -191,27 +192,32 @@ func (o *Outcome) Count(c findings.Status) int {
 var sectionOf = map[findings.Kind]string{
 	findings.Crap: "crap", findings.Dup: "dry", findings.JSX: "jsx", findings.React: "react",
 	findings.Survivor: "gaps", findings.LostGuard: "gaps", findings.ZeroKill: "kills", findings.Shadowed: "kills", findings.DupTest: "dups",
+	findings.LoggedError: "logs", findings.LoggedWarning: "logs", findings.Swallowed: "logs",
 }
 
 // GateSections are the sections that hold gate kinds, in report order.
-var GateSections = []string{"crap", "dry", "jsx", "react", "gaps", "kills", "dups"}
+var GateSections = []string{"crap", "dry", "jsx", "react", "gaps", "kills", "dups", "logs"}
 
 // gateKinds are the ratcheted kinds, in report order.
 var gateKinds = []findings.Kind{findings.Crap, findings.Dup, findings.JSX, findings.React, findings.Survivor,
-	findings.LostGuard, findings.ZeroKill, findings.Shadowed, findings.DupTest}
+	findings.LostGuard, findings.ZeroKill, findings.Shadowed, findings.DupTest, findings.LoggedError, findings.Swallowed,
+	findings.LoggedWarning}
 
 // DefaultLabels are the totals labels at the default thresholds.
 func DefaultLabels(crap, dry, jsx float64) map[findings.Kind]string {
 	return map[findings.Kind]string{
-		findings.Crap:      fmt.Sprintf("CRAP ≥ %g functions", crap),
-		findings.Dup:       fmt.Sprintf("duplicate pairs ≥ %.2f", dry),
-		findings.JSX:       fmt.Sprintf("JSX duplicate pairs ≥ %.2f", jsx),
-		findings.React:     "React metrics over their limit",
-		findings.Survivor:  "surviving mutants",
-		findings.LostGuard: "lost guards (killed on the base, no test runs them now)",
-		findings.ZeroKill:  "zero-kill tests",
-		findings.Shadowed:  "shadowed tests",
-		findings.DupTest:   fmt.Sprintf("duplicated test pairs ≥ %.2f", dry),
+		findings.Crap:          fmt.Sprintf("CRAP ≥ %g functions", crap),
+		findings.Dup:           fmt.Sprintf("duplicate pairs ≥ %.2f", dry),
+		findings.JSX:           fmt.Sprintf("JSX duplicate pairs ≥ %.2f", jsx),
+		findings.React:         "React metrics over their limit",
+		findings.Survivor:      "surviving mutants",
+		findings.LostGuard:     "lost guards (killed on the base, no test runs them now)",
+		findings.ZeroKill:      "zero-kill tests",
+		findings.Shadowed:      "shadowed tests",
+		findings.DupTest:       fmt.Sprintf("duplicated test pairs ≥ %.2f", dry),
+		findings.LoggedError:   "errors logged in passing tests (signatures)",
+		findings.Swallowed:     "failures swallowed in passing tests (signatures)",
+		findings.LoggedWarning: "warnings logged in passing tests (signatures)",
 	}
 }
 
@@ -593,7 +599,7 @@ func finish(e *Entry, set *decisions.Set, r config.FindingsGate) {
 		return
 	}
 	rule := map[findings.Status]string{findings.New: r.New, findings.Worsened: r.Worsened, findings.NewlyJudged: r.NewlyJudged}[e.Class]
-	e.Gates = rule == config.Fail
+	e.Gates = rule == config.Fail && r.Kind(string(e.Kind)) != config.Warn
 }
 
 // classOrder is the report order of the classes.

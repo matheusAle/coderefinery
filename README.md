@@ -15,7 +15,7 @@ This repo has two parts:
   ```
   coderefinery measure --suite NAME -- <command>  # run one suite once: results, coverage, per-test footprints, mutants
   coderefinery assay                              # judge the code: CRAP, duplicates, duplicate JSX, React metrics
-  coderefinery refine                             # judge the tests: gaps, kills, footprints, duplicated tests, levels
+  coderefinery refine                             # judge the tests: gaps, kills, footprints, duplicated tests, levels, logged errors
   ```
 
   CRAP, duplicate scores and mutant outcomes are the values of Uncle Bob's
@@ -110,7 +110,7 @@ takes `--help`.
 ```bash
 coderefinery measure --suite unit --per-test --mutants -- npx vitest run   # one call per suite: results, coverage, footprints, kill matrix
 coderefinery assay                          # code quality; exit 3 when a finding is over its threshold
-coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test
+coderefinery refine                         # test relevance; exit 3 on a survivor, a useless or shadowed test, an error a passing test logged
 coderefinery measure --suite unit --base origin/main --affected --gate -- npx vitest run   # the gates: fail only on what this change made worse
 coderefinery stats --base origin/main --changed   # what this change moved: coverage, CRAP, mutants, tests (read-only)
 coderefinery history                        # how the totals evolved, one row per snapshot
@@ -127,9 +127,9 @@ measure --mutants`) instead of guessing.
 |---|---|---|
 | `measure` | runs one suite of one project once (`[--project DIR] --suite NAME [--kind unit\|integration\|e2e] -- <command>`), plus per-test footprints, mutants and React renders on request; with `--base REF --gate`, judges the suite against its baseline | the store's layers; a history line with `--record` |
 | `assay` | CRAP per function, duplicate functions, duplicate JSX, React component and hook metrics | findings |
-| `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels | findings |
+| `refine` | survivors and untested arms, tests that kill nothing or are shadowed, footprint advice, duplicated tests, test levels, what passing tests logged | findings |
 | `store merge` | unions the stores of parallel jobs that measured one commit (`STORE... --into STORE`); `--base REF --gate` judges the union | the merged store |
-| `stats` | the latest snapshot's numbers by repo, project, suite, file or function (coverage, arms, CRAP, duplicates, mutants, tests, suite seconds); `--base REF` adds the baseline's and Δ, `--changed` keeps what the change touched; never gates | – |
+| `stats` | the latest snapshot's numbers by repo, project, suite, file or function (coverage, arms, CRAP, duplicates, mutants, tests, suite seconds, logged errors, warnings and swallowed failures per suite); `--base REF` adds the baseline's and Δ, `--changed` keeps what the change touched; never gates | – |
 | `history` | one row per snapshot, newest first, and the trend of the totals (`--metric`, `--since`, `--limit`, `--suite PROJECT/SUITE`) | – |
 | `decide` | `accept` / `revoke` a finding with who and why (and `--expires`), `list [--stale]`, `prune` | `.coderefinery/decisions/decisions.jsonl` |
 | `export` | the snapshot as JSON (`--json [FILE\|-]`), a SQLite copy (`--sqlite FILE`), a single-snapshot bundle (`--bundle FILE\|URL`) | the export |
@@ -191,6 +191,7 @@ react.props=null`). Defaults: `thresholds.crap` 10 (a function offends at ≥),
 (or `"covered"`), `mutants.confirm-kills` true,
 `mutants.canary-repeats` 1,
 `gates.findings.new`/`worsened`/`newly-judged` `"fail"`/`"warn"`/`"warn"`,
+`gates.findings.logged-error`/`swallowed`/`logged-warning` `"fail"`/`"fail"`/`"warn"`,
 `gates.require` `[]` (e.g. `["coverage","mutants"]` turns "not judged" into
 exit 4), metric gates off ([Gates](#gates)). Every key:
 `docs/design-cli.md` §2.8.
@@ -441,6 +442,7 @@ coderefinery refine --changed               # list findings in changed files onl
 | `footprints` | re-tested dependency, only guard, same path, same assertion (`docs/design-footprints.md`) | footprints (+ mutants) | advice |
 | `dups` | test functions with the same structure (empty and `@Disabled`/`#[ignore]`/skipped stubs left out) | none | pairs at `thresholds.dry` |
 | `levels` | the same function killed at several test levels: keep the lower one, or push a test down | results, mutants | advice |
+| `logs` | logged errors: what passing tests logged, by signature, with the tests and the source location | results | errors, swallowed failures (warnings warn) |
 
 Go fuzz seeds fold onto their fuzz target (one row per target); tests the
 mutation canary found worker-unstable, tests that failed at random while
@@ -458,6 +460,46 @@ ID        Test                                                           Kills  
 ...
 31aeafc6  tests/unit/test_pricing.py::test_negative_totals_are_rejected      0       0    0  unit          (no kills; runs 2 fns)
 ```
+
+### Logged errors
+
+A green test can still hide a problem: the code under test logged an error,
+a warning, or swallowed a failure, and the test never asserted on it. Every
+`measure` call keeps what each passing test logged (a mutants run never does)
+and prints one line per call:
+
+```
+. unit: logged in passing tests: 1 error, 1 warning, 1 swallowed (3 messages)
+```
+
+- **error**: anything a test wrote to stderr, and log lines at ERROR or
+  FATAL (`console.error`, `logging.error`, Go's `log`, Rust's `eprintln!`
+  or `error!`, Java's `SEVERE`);
+- **warning**: `console.warn`, Python warnings (`DeprecationWarning`,
+  `ResourceWarning`, ...), React `act()` and key warnings, WARN lines;
+- **swallowed**: a failure that did not fail the test: an unhandled
+  rejection, a caught panic, an exception logged with its stack trace and
+  ignored, a leaked handle or worker the runner reports.
+
+`refine` groups them by signature (the message with numbers, paths, hex and
+timestamps stripped), with the tests that logged each and the source
+location the output names. On `fixtures/logged-jest` after
+`measure --suite unit -- npx jest`:
+
+```
+Logged errors: 3 signatures in passing tests: 1 error, 1 swallowed, 1 warning (3 messages)
+ID        Kind       Count  Message                                                                             Where                Tests
+217d14fa  error      1      cannot reserve 7 items: only 3 left                                                 lib/inventory.js:5   __tests__/inventory.test.js::reserve::gives nothing past the stock
+eb13e62e  swallowed  1      SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)  lib/inventory.js:18  __tests__/inventory.test.js::restore falls back to an empty cart
+dda34ab7  warning    1      legacyTotal is deprecated: use total()                                              lib/inventory.js:12  __tests__/inventory.test.js::legacy total sums
+```
+
+Fix the code that logs; or, when the test means it, assert on the log and
+silence it in the test; or accept it on the record (`decide accept <id>
+--why ...`). Capture per runner: pytest (JUnit `junit_logging=all` and its
+recorded warnings), `go test -json`, Jest (a console hook), Vitest (its JUnit
+console output and unhandled errors), nextest (`store-success-output`),
+Maven Surefire; what each cannot see: `docs/design-cli.md` §2.4.
 
 Design and contract of the test sections: [docs/design-tests.md](docs/design-tests.md),
 [docs/design-footprints.md](docs/design-footprints.md).
@@ -602,6 +644,14 @@ coderefinery measure --project packages/core --suite unit --base origin/main --a
   file keeps its guards, a deleted file has none. Restore a test that runs the
   line, or accept it on the record (`decide accept <id> --why ...`; the id
   resolves after a gate run or `refine --base REF`).
+- **Logged errors**: a signature the project's passing tests log that the
+  base's did not is a new `logged-error`, `logged-warning` or `swallowed`
+  finding. A new error or swallowed failure fails like a new survivor (the
+  call and `store merge --gate`); a new warning warns, since dependency
+  upgrades bring deprecations a change does not control
+  (`gates.findings.logged-warning: "fail"` makes them fail;
+  `gates.findings.logged-error` and `.swallowed` take `"warn"`). A signature
+  the base already logged never blocks, whatever its count.
 - **Deferred**: a survivor, or an uncovered changed line, in a function the
   baseline shows another suite covering is listed and never fails the call;
   so is a lost guard another suite kills or covers in the baseline.

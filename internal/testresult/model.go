@@ -45,6 +45,11 @@ type Case struct {
 	Status   Status
 	Duration float64 // seconds
 	Failure  string  // failure message + text, trimmed, at most 4 KiB
+	// Stdout and Stderr are what the runner captured of the test's output
+	// (JUnit <system-out> and <system-err>, go test -json output events:
+	// Stdout, stdout and stderr interleaved), at most MaxOutput bytes each,
+	// read for what the test logged (internal/logged).
+	Stdout, Stderr string
 }
 
 // Run is one test run.
@@ -52,10 +57,36 @@ type Run struct {
 	Tool        string // pytest|vitest|jest|mocha|surefire|gradle|nextest|kaocha|test2junit|go|junit
 	Cases       []Case // sorted by ID, IDs unique
 	BuildFailed bool   // a collection / compile / package failure not tied to a case
+	// Stdout and Stderr are the output no case owns (a <testsuite>'s
+	// <system-out> and <system-err>, go test's package output), at most
+	// MaxOutput bytes each.
+	Stdout, Stderr string
 }
 
 const maxFailure = 4096
 
+// MaxOutput is how much of a test's (or a suite's) captured output a Run
+// keeps per stream: what internal/logged scans of it.
+const MaxOutput = 64 << 10
+
+// joinOutput appends more to s, both capped at MaxOutput bytes.
+func joinOutput(s, more string) string {
+	switch {
+	case more == "":
+	case s == "":
+		s = more
+	default:
+		s += "\n" + more
+	}
+	if len(s) <= MaxOutput {
+		return s
+	}
+	cut := MaxOutput
+	for cut > 0 && s[cut]&0xC0 == 0x80 { // keep UTF-8 whole
+		cut--
+	}
+	return s[:cut]
+}
 func capFailure(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxFailure {
@@ -111,6 +142,7 @@ func (r *Run) normalize() {
 			prev.Failure = capFailure(strings.TrimSpace(prev.Failure + "\n" + c.Failure))
 		}
 		prev.Parent = prev.Parent || c.Parent
+		prev.Stdout, prev.Stderr = joinOutput(prev.Stdout, c.Stdout), joinOutput(prev.Stderr, c.Stderr)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	r.Cases = out
@@ -132,6 +164,7 @@ func Merge(runs ...*Run) *Run {
 		}
 		out.Cases = append(out.Cases, r.Cases...)
 		out.BuildFailed = out.BuildFailed || r.BuildFailed
+		out.Stdout, out.Stderr = joinOutput(out.Stdout, r.Stdout), joinOutput(out.Stderr, r.Stderr)
 	}
 	out.normalize()
 	return out

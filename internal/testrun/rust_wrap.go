@@ -97,7 +97,7 @@ func WrapRust(inv runner.Invocation, level runner.Level, sel runner.Selection) (
 		if err := os.MkdirAll(inv.CoverageDir, 0o777); err != nil {
 			return err
 		}
-		return os.WriteFile(config, []byte(NextestJUnitConfig(profile, inv.Results)), 0o666)
+		return os.WriteFile(config, []byte(NextestJUnitConfig(profile, inv.Results, level.Logs)), 0o666)
 	}
 	args := append([]string(nil), head...)
 	if !hasFlag(head, "--no-tests") {
@@ -192,10 +192,16 @@ func reportArgv(prog string, head []string, path string) []string {
 
 // NextestJUnitConfig is a nextest tool config that runs profile without
 // fail-fast (the repo's own config wins) and writes its JUnit file to path.
-// The profile inherits the repo's default one.
-func NextestJUnitConfig(profile, path string) string {
+// The profile inherits the repo's default one. With output, the JUnit file
+// keeps every test's stdout and stderr, passing tests' too (what they
+// logged).
+func NextestJUnitConfig(profile, path string, output bool) string {
 	key := "[profile." + strconv.Quote(profile)
-	return key + "]\nfail-fast = false\n\n" + key + ".junit]\npath = " + strconv.Quote(path) + "\n"
+	junit := key + ".junit]\npath = " + strconv.Quote(path) + "\n"
+	if output {
+		junit += "store-success-output = true\nstore-failure-output = true\n"
+	}
+	return key + "]\nfail-fast = false\n\n" + junit
 }
 
 // hasFlag reports whether args hold one of the flags ("--name", "--name=v",

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/coderefinery-dev/coderefinery/internal/footprint"
+	"github.com/coderefinery-dev/coderefinery/internal/logged"
 	"github.com/coderefinery-dev/coderefinery/internal/store"
 	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
@@ -18,7 +19,9 @@ import (
 // Producer versions per layer (§3.3): bump one when its collector's
 // semantics change, so stored runs are not reused.
 const (
-	ProducerResults = 1
+	// ProducerResults 2: the run holds what its passing tests logged (schema 11, store.LogsProducer); a run of producer 1
+	// captured nothing.
+	ProducerResults = store.LogsProducer
 	// ProducerCoverage 2: LCOV readers keep BRDA branch counts; 3: a file-scoped measure covers the whole module (Java,
 	// Python); 4: Go -coverpkg at every level; 5: one set of executable lines per file version: Rust lines are
 	// llvm-cov's own (LCOV DA, not every line of a region) with no stale binary's regions, Go lines the lines its
@@ -295,7 +298,21 @@ func layerWrites(env Env, p *Plan, o outcome, fs *files, opts runOptions) []laye
 			res.note = joinNotes(fmt.Sprintf("the runner exited %d with no failing test: %s", o.exit, o.tail), p.Note)
 		}
 	}
-	res.write = func(_ *store.Tx, rw *store.RunWriter) (string, error) { return "", rw.Tests(tests) }
+	var logs []store.Log
+	if env.Level.Logs {
+		entries, dropped := callLogs(env, p, o, fs.tree)
+		logs = append(storeLogs(entries), o.carriedLogs...)
+		if dropped > 0 {
+			res.note = joinNotes(res.note, fmt.Sprintf("logs: %d %s past %d entries per test not stored", dropped,
+				plural(dropped, "message", "messages"), logged.MaxEntries))
+		}
+	}
+	res.write = func(_ *store.Tx, rw *store.RunWriter) (string, error) {
+		if err := rw.Tests(tests); err != nil {
+			return "", err
+		}
+		return "", rw.Logs(logs)
+	}
 	out = append(out, res)
 	if p.Coverage != nil {
 		cov := layerWrite{layer: store.Coverage, status: store.RunOK, options: opts.coverage}

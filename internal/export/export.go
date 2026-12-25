@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/coderefinery-dev/coderefinery/internal/logged"
 	"github.com/coderefinery-dev/coderefinery/internal/measure"
 	"github.com/coderefinery-dev/coderefinery/internal/report"
 	"github.com/coderefinery-dev/coderefinery/internal/store"
@@ -54,6 +55,19 @@ type Layers struct {
 	Targets    []Target    `json:"targets"`
 	Mutants    []Mutant    `json:"mutants"`
 	Renders    []Render    `json:"renders"`
+	Logs       []Log       `json:"logs"` // what the passing tests of the results runs logged (schema 11)
+}
+
+// Log is one signature a test logged (results layer, store.Log).
+type Log struct {
+	Run       int64  `json:"run"`
+	Test      string `json:"test"` // canonical test id; "(suite)" for output no test owns
+	Kind      string `json:"kind"` // error, warning or swallowed
+	Signature string `json:"signature"`
+	Sample    string `json:"sample"`
+	File      string `json:"file,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Count     int    `json:"count"`
 }
 
 // Result is one test case (results layer).
@@ -188,7 +202,7 @@ func Document(ctx context.Context, s *store.Store, snap store.Snapshot) (*report
 	doc := report.NewDoc("export", report.SnapshotOf(snap))
 	outRuns := make([]Run, 0, len(runs))
 	layers := Layers{Results: []Result{}, Coverage: []Coverage{}, Methods: []Method{}, Footprints: []Footprint{},
-		Targets: []Target{}, Mutants: []Mutant{}, Renders: []Render{}}
+		Targets: []Target{}, Mutants: []Mutant{}, Renders: []Render{}, Logs: []Log{}}
 	ids, err := s.SnapshotTestIDs(ctx, snap.ID)
 	if err != nil {
 		return nil, err
@@ -230,10 +244,10 @@ func runOf(r store.Run) Run {
 }
 
 // rowCounts are the lengths of the layers that name tests.
-type rowCounts struct{ results, footprints, targets, mutants int }
+type rowCounts struct{ results, footprints, targets, mutants, logs int }
 
 func counts(l Layers) rowCounts {
-	return rowCounts{len(l.Results), len(l.Footprints), len(l.Targets), len(l.Mutants)}
+	return rowCounts{len(l.Results), len(l.Footprints), len(l.Targets), len(l.Mutants), len(l.Logs)}
 }
 
 // readIDs gives the rows a run added (after from) their test ids as the
@@ -248,6 +262,11 @@ func readIDs(l *Layers, from rowCounts, id func(string) string) {
 	}
 	for i := from.targets; i < len(l.Targets); i++ {
 		l.Targets[i].Test = id(l.Targets[i].Test)
+	}
+	for i := from.logs; i < len(l.Logs); i++ {
+		if l.Logs[i].Test != logged.SuiteTest {
+			l.Logs[i].Test = id(l.Logs[i].Test)
+		}
 	}
 	for i := from.mutants; i < len(l.Mutants); i++ {
 		for k, t := range l.Mutants[i].KilledBy {
@@ -275,9 +294,17 @@ func addLayer(ctx context.Context, s *store.Store, r store.Run, l *Layers) error
 
 func addResults(ctx context.Context, s *store.Store, run int64, l *Layers) error {
 	tests, err := s.Tests(ctx, run)
+	if err != nil {
+		return err
+	}
 	for _, t := range tests {
 		l.Results = append(l.Results, Result{Run: run, Key: t.Key, Locator: t.Locator, File: t.File, Suite: list(t.Suite),
 			Name: t.Name, Base: t.Base, Parent: t.Parent, Status: t.Status, Duration: t.Duration, Flaky: t.Flaky, Failure: t.Failure})
+	}
+	logs, err := s.Logs(ctx, run)
+	for _, g := range logs {
+		l.Logs = append(l.Logs, Log{Run: run, Test: g.Test, Kind: g.Kind, Signature: g.Signature, Sample: g.Sample, File: g.File,
+			Line: g.Line, Count: g.Count})
 	}
 	return err
 }

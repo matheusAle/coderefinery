@@ -13,7 +13,7 @@ coderefinery measure --suite NAME [--project DIR] [flags] -- <test command>
                                        # --base/--affected/--gate judge it against a baseline,
                                        # --record appends the history line
 coderefinery assay   [flags] [paths]   # code quality: CRAP, duplicates, duplicate JSX, React metrics
-coderefinery refine  [flags] [paths]   # test relevance: gaps, kills, footprints, duplicated tests, levels
+coderefinery refine  [flags] [paths]   # test relevance: gaps, kills, footprints, duplicated tests, levels, logged errors
 coderefinery store merge [STORE ...] --into STORE [--base REF --gate]
                                        # union parallel jobs' stores of one commit; judge the union
 coderefinery history | decide          # totals per snapshot; accept / revoke findings
@@ -51,7 +51,7 @@ GOMODCACHE under `.local/`.
                  measure (one call per suite)          assay / refine / export / store merge
 source + tests ──────────► .coderefinery/coderefinery.db ─────────────────────► findings, text, --json
                  per (project, suite), per layer:       read one snapshot; never run a test
-                 results     JUnit / go test -json
+                 results     JUnit / go test -json; what passing tests logged
                  coverage    lines, branch arms / blocks / regions / probes
                  footprints  per test: lines, units, direct targets (--per-test)
                  mutants     per site: outcome, killers (--mutants)
@@ -95,8 +95,11 @@ source + tests ──────────► .coderefinery/coderefinery.db �
    joined with the renders layer.
 3. **refine** (`internal/refine`) reads results, coverage, footprints and
    mutants: survivors, uncovered mutants and untested arms (`branch`), the kill
-   matrix (`testreport`), the footprint findings (`footprint.Analyze`) and
-   duplicated tests (the dry engine over test files). Test ids carry their
+   matrix (`testreport`), the footprint findings (`footprint.Analyze`),
+   duplicated tests (the dry engine over test files) and logged errors (what
+   passing tests logged, which measure read with `internal/logged` from the
+   reports' captured output, the family collectors and the runner's output,
+   and stored on the results run; never in a mutants run). Test ids carry their
    suite (` @<suite>`) when one test file runs in several suites. assay,
    refine and `store merge` also list the test files no stored suite ran
    ("Not run by any suite": advice, never gating).
@@ -194,7 +197,8 @@ proven differentially (`tools/treediff`, see `PARSERS.md`).
 | `internal/measure` | `coderefinery measure` (§2.2): one `Call` (project, suite, command; `call.go`, `callhash.go`), the family plans (`family.go`: runner name to plan, the opaque plan) and the plan contract (`Plan`, package comment in `plan.go`), one `plan_<lang>.go` / `wrap_<lang>.go` per runner family (Python, Go, JS/TS, Java, Rust, Clojure), running steps (`exec.go`), the snapshot key and input hashes, writing results / coverage / footprints per suite (`write.go`), reuse, `--fresh`, `--plan`, `--repeat`, `--renders` (`renders.go`), `--affected` (`affected.go`, `impact.go`: selection applied through `Plan.Select`, per language in `select.go`; carried rows merged before the store write), `--gate` and `--record` wiring, the `Mutator` seam, the text and JSON reports |
 | `internal/testrun` | the runner plans `measure` adapts for Go, JS/TS, Java and Rust: the wrapped command with its JUnit reporter, repo-wide coverage report and footprint collector, removal of stale reports (`ModulePlan`), Rust workspace roots |
 | `internal/testplan` | how a source file's tests run (upstream mutator's `runner.py` test plan): command and working directory; the mutants engine uses it, measure reuses its markers and cwd rules. `selectors.go`: the runner arguments that narrow a run to some test ids (`go -run`, Jest/Vitest files, Surefire `-Dtest`, nextest `-E`), shared by mutant narrowing and `--affected` |
-| `internal/testresult` | JUnit XML (pytest, Vitest, jest-junit, Mocha, Surefire, Gradle, nextest, Kaocha, test2junit) and `go test -json` parsed into one `Run` of `Case`s with canonical, tool-stable test ids (`docs/design-tests.md` §1) |
+| `internal/testresult` | JUnit XML (pytest, Vitest, jest-junit, Mocha, Surefire, Gradle, nextest, Kaocha, test2junit) and `go test -json` parsed into one `Run` of `Case`s with canonical, tool-stable test ids (`docs/design-tests.md` §1), each case's captured stdout and stderr and the output no case owns |
+| `internal/logged` | logged errors (design-cli §2.4): captured output split into messages, classified (error, warning, swallowed), signed (numbers, paths, hex, timestamps stripped), located (the first project frame or file:line the output names) and folded per (test, kind, signature) with caps; the runners' own reports (Vitest's unhandled errors, Jest's open handles, Node warnings, nextest leaks). Stdlib only, imports nothing internal |
 | `internal/coverage` | upstream crapper's `coverage.py`: LCOV, Go profile, JaCoCo, Cloverage, Istanbul and llvm-cov readers, report-key matching (`SelectKey`, `NormalizePath`), per-function percent (`Bundle`); measure parses reports once and assay rebuilds a bundle from the union of the stored layers |
 | `internal/footprint` | per-test footprints (`docs/design-footprints.md`): the `Doc` every collector builds (Python plugin + helper, Go `-exec` wrapper and `GoExec`, Jest/Vitest hooks, the Java listener, the Rust runner), the arm index (`Arms`), and the analysis refine runs (re-tested dependency, only guard, same path, same assertion) |
 | `internal/branch` | maps tool branch data (arcs, Istanbul arms, Go blocks, llvm regions and branches, JaCoCo probes) onto the branch-point arms crap counts (`crap.BranchPoints`), and the arm texts refine prints |
@@ -241,7 +245,7 @@ gate    -> assay, refine, history, change, decisions, crap, findings, config, re
 assay   -> measure, crap, dry, react, coverage, footprint, findings, report, store, ...
 refine  -> assay, measure, footprint, testreport, branch, dry, findings, report, store, ...
 export  -> measure, report, store
-measure -> runner, impact, change, history, testrun, testplan, testresult, footprint, coverage, crap, react, config, report, store
+measure -> runner, impact, change, history, testrun, testplan, testresult, logged, footprint, coverage, crap, react, config, report, store
 impact  -> change, crap, footprint, store
 mutate  -> testrun, testplan, testresult, coverage, crap, lang, store
 testrun -> runner, footprint, react, testplan, testresult
@@ -253,7 +257,7 @@ report -> findings, store;  store -> findings;  testreport -> testresult
 
 `measure` runs the mutation engine only through the seam `cmd` fills in
 `measure.Options.Mutator` (it imports `mutate` just for the Python worker
-environment helpers of `family.go`). `findings`, `testresult`, `branch`, `discover`,
+environment helpers of `family.go`). `findings`, `testresult`, `logged`, `branch`, `discover`,
 `config` and `model` import nothing internal; `coverage` never imports `crap`.
 
 ## The Node contract

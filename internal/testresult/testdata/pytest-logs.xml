@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="4" time="0.015" timestamp="2026-12-25T12:20:45.879256+00:00" hostname="matheuss-Mac-mini.local"><testcase classname="tests.test_accounts" name="test_withdraw_within_balance" file="tests/test_accounts.py" line="3" time="0.000"><system-out>--------------------------------- Captured Log ---------------------------------
+
+--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-err>--------------------------------- Captured Err ---------------------------------
+
+</system-err></testcase><testcase classname="tests.test_accounts" name="test_withdraw_past_balance_keeps_it" file="tests/test_accounts.py" line="7" time="0.000"><system-out>--------------------------------- Captured Log ---------------------------------
+ERROR    ledger:accounts.py:11 withdrawal of 30 refused: balance is 10
+--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-err>--------------------------------- Captured Err ---------------------------------
+
+</system-err></testcase><testcase classname="tests.test_accounts" name="test_legacy_rate" file="tests/test_accounts.py" line="11" time="0.000"><system-out>--------------------------------- Captured Log ---------------------------------
+
+--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-err>--------------------------------- Captured Err ---------------------------------
+
+</system-err></testcase><testcase classname="tests.test_accounts.TestParse" name="test_bad_amount_is_zero" file="tests/test_accounts.py" line="16" time="0.001"><system-out>--------------------------------- Captured Log ---------------------------------
+ERROR    ledger:accounts.py:25 bad amount '12x'
+Traceback (most recent call last):
+  File "/repo/src/ledger/accounts.py", line 23, in parse_amount
+    return int(text)
+           ^^^^^^^^^
+ValueError: invalid literal for int() with base 10: '12x'
+--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-err>--------------------------------- Captured Err ---------------------------------
+
+</system-err></testcase></testsuite></testsuites>

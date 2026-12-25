@@ -252,6 +252,9 @@ type ModuleReport struct {
 	// Lost are the layers the base snapshot held for the module that the
 	// impact-mode head lacks (guardLayers): exit 2.
 	Lost []store.Layer `json:"lost,omitempty"`
+	// Logged is what the passing tests logged, from the results run (nil:
+	// the run captured no logs, stored before log capture or errored).
+	Logged *LoggedCounts `json:"logged"`
 	// Ignored is the lines the suite's coverage tool dropped because of
 	// coverage-ignore pragmas, in total and per file (design-monorepo
 	// §13.4); nil when none.
@@ -716,6 +719,14 @@ func describe(ctx context.Context, s *store.Store, tree *Tree, j *job, mr *Modul
 			Seconds: r.Seconds, Note: r.Note, Missing: j.plan.Missing[r.Key.Layer] != ""})
 		if r.Key.Layer != store.Results {
 			continue
+		}
+		if store.LogsCaptured(r) && r.Status != store.RunError {
+			logs, err := s.Logs(ctx, r.ID)
+			if err != nil {
+				return err
+			}
+			c := countLogs(logs)
+			mr.Logged = &c
 		}
 		tests, err := s.Tests(ctx, r.ID)
 		if err != nil {

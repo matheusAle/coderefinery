@@ -150,6 +150,18 @@
           "total_ms": 2.5,
           "max_ms": 1.25
         }
+      ],
+      "logs": [
+        {
+          "run": 1,
+          "test": "tests/test_calc.py::test_add",
+          "kind": "error",
+          "signature": "rate \u003cn\u003e missing",
+          "sample": "rate 7 missing",
+          "file": "src/calc.py",
+          "line": 2,
+          "count": 2
+        }
       ]
     },
     "runs": [

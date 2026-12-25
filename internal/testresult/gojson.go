@@ -31,6 +31,7 @@ func ParseGoJSON(r io.Reader, root string) (*Run, error) {
 	run := &Run{Tool: "go"}
 	final := map[goKey]goEvent{}
 	output := map[goKey]*strings.Builder{}
+	var pkgOut strings.Builder
 	var order []goKey
 	pkgFailed := map[string]bool{}
 	sc := bufio.NewScanner(r)
@@ -57,11 +58,13 @@ func ParseGoJSON(r io.Reader, root string) (*Run, error) {
 				if output[k] == nil {
 					output[k] = &strings.Builder{}
 				}
-				if output[k].Len() < 2*maxFailure {
+				if output[k].Len() < MaxOutput {
 					output[k].WriteString(ev.Output)
 				}
 			} else if strings.Contains(ev.Output, "[build failed]") || strings.Contains(ev.Output, "[setup failed]") {
 				run.BuildFailed = true
+			} else if pkgOut.Len() < MaxOutput && !goFraming(ev.Output) {
+				pkgOut.WriteString(ev.Output)
 			}
 			continue
 		case "pass", "fail", "skip":
@@ -103,6 +106,9 @@ func ParseGoJSON(r io.Reader, root string) (*Run, error) {
 		default:
 			c.Status = Skip
 		}
+		if out := output[k]; out != nil {
+			c.Stdout = joinOutput("", strings.Trim(goOutput(out.String()), "\n"))
+		}
 		for _, other := range order {
 			if other.pkg == k.pkg && strings.HasPrefix(other.test, k.test+"/") {
 				c.Parent = true
@@ -121,8 +127,35 @@ func ParseGoJSON(r io.Reader, root string) (*Run, error) {
 			run.BuildFailed = true
 		}
 	}
+	run.Stdout = joinOutput("", strings.Trim(pkgOut.String(), "\n"))
 	run.normalize()
 	return run, nil
+}
+
+// goFraming is go test's own package output line: the verdict, the
+// coverage line, the "no tests to run" notice.
+func goFraming(line string) bool {
+	t := strings.TrimSpace(line)
+	for _, p := range []string{"PASS", "FAIL", "ok  ", "?   ", "coverage:", "testing: warning: no tests to run", "=== ", "--- "} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return t == ""
+}
+
+// goOutput is a test's output without the runner's framing lines (=== RUN,
+// --- PASS and the like).
+func goOutput(out string) string {
+	var kept []string
+	for _, line := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "=== ") || strings.HasPrefix(t, "--- ") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }
 
 // goFinder resolves (import path, TestX) to the _test.go file declaring it.

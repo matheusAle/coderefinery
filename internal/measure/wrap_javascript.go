@@ -171,7 +171,12 @@ func jestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 	} else {
 		user = testrun.JestUserConfig(inv.Dir)
 	}
-	jr, err := testrun.JestRunIn(inv.Dir, inv.Root, user, work, setup, show)
+	logs, logsHook := jestLogsOf(inv), ""
+	if level.Logs {
+		logsHook = logs.hook
+		p.LogRecords = logs.records(inv)
+	}
+	jr, err := testrun.JestRunIn(inv.Dir, inv.Root, user, work, setup, logsHook, show)
 	if err != nil {
 		p.Hint = oneLine(err.Error())
 		return p
@@ -197,6 +202,11 @@ func jestPlan(inv runner.Invocation, level Level, sel runner.Selection) *Plan {
 		}
 		if err := writeJestWrapper(wrapper, junit); err != nil {
 			return err
+		}
+		if level.Logs {
+			if err := logs.install(); err != nil {
+				return err
+			}
 		}
 		if setup != "" {
 			if err := files.Install(map[string]string{setup: files.JestSetup()}); err != nil {
@@ -248,7 +258,7 @@ func mochaPlan(inv runner.Invocation, level Level, _ runner.Selection) *Plan {
 	if p.Hint = testrun.NodePluginHint("mocha", inv.Dir, inv.Root); p.Hint != "" {
 		return p
 	}
-	argv := append(append(append([]string(nil), inv.Argv...), testrun.MochaReporter(inv.Results)...), "--ignore="+jsIgnore)
+	argv := append(append(append([]string(nil), inv.Argv...), testrun.MochaReporter(inv.Results, level.Logs)...), "--ignore="+jsIgnore)
 	if level.Coverage {
 		before, _, hint := testrun.NodeCoverage("mocha", inv.Dir, inv.Root, inv.CoverageDir)
 		if hint != "" {

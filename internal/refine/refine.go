@@ -10,7 +10,9 @@
 //   - footprints: re-tested dependency, only guard, same path, same
 //     assertion (internal/footprint; advice);
 //   - dups: duplicated test functions (the dry engine over test files);
-//   - levels: the same function killed at several test levels (advice).
+//   - levels: the same function killed at several test levels (advice);
+//   - logs: what passing tests logged (logged errors, warnings and
+//     swallowed failures; logs.go).
 //
 // Findings get stable keys (internal/findings), are written to the
 // working tree's snapshot in one transaction, and render through
@@ -48,10 +50,11 @@ const (
 	Footprints = "footprints"
 	Dups       = "dups"
 	Levels     = "levels"
+	Logs       = "logs"
 )
 
 // SectionNames is every section in print order.
-var SectionNames = []string{Gaps, Kills, Footprints, Dups, Levels}
+var SectionNames = []string{Gaps, Kills, Footprints, Dups, Levels, Logs}
 
 // needs is the store layers each section reads (dups reads none).
 var needs = map[string][]store.Layer{
@@ -59,6 +62,7 @@ var needs = map[string][]store.Layer{
 	Kills:      {store.Results, store.Mutants},
 	Footprints: {store.Footprints, store.Mutants},
 	Levels:     {store.Results, store.Mutants},
+	Logs:       {store.Results},
 }
 
 // Options is a parsed `coderefinery refine`.
@@ -172,8 +176,21 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			require = append(require, string(l))
 		}
 	}
-	res.Exit = report.Exit(res.Findings, res.NotJudged, require, opts.ReportOnly)
+	res.Exit = report.Exit(exitFindings(res.Findings, opts.Config.Gates.Findings), res.NotJudged, require, opts.ReportOnly)
 	return res, nil
+}
+
+// exitFindings is the findings refine's exit judges: a kind whose own rule
+// is "warn" (gates.findings.logged-warning by default) is listed, never
+// exit 3.
+func exitFindings(fs []findings.Finding, rules config.FindingsGate) []findings.Finding {
+	var out []findings.Finding
+	for _, f := range fs {
+		if rules.Kind(string(f.Kind)) != config.Warn {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // readSnapshot is the working tree's snapshot, else the newest complete one
@@ -337,6 +354,8 @@ func (j *judge) all() error {
 			err = j.dups()
 		case Levels:
 			err = j.levels()
+		case Logs:
+			err = j.logs()
 		}
 		if err != nil {
 			return err
@@ -593,6 +612,7 @@ var sectionKinds = map[string][]findings.Kind{
 	Footprints:              {findings.Retested, findings.OnlyGuard, findings.SamePath, findings.SameAssertion},
 	Dups:                    {findings.DupTest},
 	Levels:                  {findings.Level},
+	Logs:                    {findings.LoggedError, findings.LoggedWarning, findings.Swallowed},
 	stats.LostGuardsSection: {findings.LostGuard}, // no section: its not-judged row says refine computed no baseline
 }
 

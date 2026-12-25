@@ -1,0 +1,25 @@
+{"Time":"2026-12-25T12:28:00.802303Z","Action":"start","Package":"example.com/loggedgo/orders"}
+{"Time":"2026-12-25T12:28:00.802399Z","Action":"run","Package":"example.com/loggedgo/orders","Test":"TestShipInStock"}
+{"Time":"2026-12-25T12:28:00.802405Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestShipInStock","Output":"=== RUN   TestShipInStock\n"}
+{"Time":"2026-12-25T12:28:00.802418Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestShipInStock","Output":"--- PASS: TestShipInStock (0.00s)\n"}
+{"Time":"2026-12-25T12:28:00.802422Z","Action":"pass","Package":"example.com/loggedgo/orders","Test":"TestShipInStock","Elapsed":0}
+{"Time":"2026-12-25T12:28:00.802427Z","Action":"run","Package":"example.com/loggedgo/orders","Test":"TestShipPastStock"}
+{"Time":"2026-12-25T12:28:00.80243Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestShipPastStock","Output":"=== RUN   TestShipPastStock\n"}
+{"Time":"2026-12-25T12:28:00.802433Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestShipPastStock","Output":"2026/12/25 12:20:58 cannot ship 4: only 1 in stock\n"}
+{"Time":"2026-12-25T12:28:00.802439Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestShipPastStock","Output":"--- PASS: TestShipPastStock (0.00s)\n"}
+{"Time":"2026-12-25T12:28:00.802442Z","Action":"pass","Package":"example.com/loggedgo/orders","Test":"TestShipPastStock","Elapsed":0}
+{"Time":"2026-12-25T12:28:00.802444Z","Action":"run","Package":"example.com/loggedgo/orders","Test":"TestDiscount"}
+{"Time":"2026-12-25T12:28:00.802446Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestDiscount","Output":"=== RUN   TestDiscount\n"}
+{"Time":"2026-12-25T12:28:00.802449Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestDiscount","Output":"    orders_test.go:18: note: rounding down\n"}
+{"Time":"2026-12-25T12:28:00.802451Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestDiscount","Output":"warning: Discount is deprecated, use Promo\n"}
+{"Time":"2026-12-25T12:28:00.802454Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestDiscount","Output":"--- PASS: TestDiscount (0.00s)\n"}
+{"Time":"2026-12-25T12:28:00.802456Z","Action":"pass","Package":"example.com/loggedgo/orders","Test":"TestDiscount","Elapsed":0}
+{"Time":"2026-12-25T12:28:00.802458Z","Action":"run","Package":"example.com/loggedgo/orders","Test":"TestSafe"}
+{"Time":"2026-12-25T12:28:00.802462Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestSafe","Output":"=== RUN   TestSafe\n"}
+{"Time":"2026-12-25T12:28:00.802465Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestSafe","Output":"2026/12/25 12:20:58 recovered: index 3 out of range\n"}
+{"Time":"2026-12-25T12:28:00.802467Z","Action":"output","Package":"example.com/loggedgo/orders","Test":"TestSafe","Output":"--- PASS: TestSafe (0.00s)\n"}
+{"Time":"2026-12-25T12:28:00.802469Z","Action":"pass","Package":"example.com/loggedgo/orders","Test":"TestSafe","Elapsed":0}
+{"Time":"2026-12-25T12:28:00.803Z","Action":"output","Package":"example.com/loggedgo/orders","Output":"2026/12/25 12:28:00 init: config missing, using defaults\n"}
+{"Time":"2026-12-25T12:28:00.802472Z","Action":"output","Package":"example.com/loggedgo/orders","Output":"PASS\n"}
+{"Time":"2026-12-25T12:28:00.802474Z","Action":"output","Package":"example.com/loggedgo/orders","Output":"ok  \texample.com/loggedgo/orders\t(cached)\n"}
+{"Time":"2026-12-25T12:28:00.802477Z","Action":"pass","Package":"example.com/loggedgo/orders","Elapsed":0}

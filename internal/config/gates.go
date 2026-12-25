@@ -53,12 +53,33 @@ type CountGate struct {
 	Max       *int     `json:"max"`       // at most
 }
 
-// FindingsGate is the finding ratchet: "fail" or "warn" per class.
+// FindingsGate is the finding ratchet: "fail" or "warn" per class, and per
+// kind of what passing tests logged (design-cli §2.4, "Logged errors"): a
+// new signature of a kind gates only when both new and its kind's rule
+// fail; "warn" lists it, and refine alone does not exit 3 on it either.
 type FindingsGate struct {
 	New            string `json:"new"`
 	Worsened       string `json:"worsened"`
 	NewlyJudged    string `json:"newly-judged"`
 	CoverageIgnore string `json:"coverage-ignore"` // an ignore pragma added on a changed line (§13.4)
+	LoggedError    string `json:"logged-error"`    // an error a passing test logged: fail by default
+	LoggedWarning  string `json:"logged-warning"`  // a warning a passing test logged: warn by default
+	Swallowed      string `json:"swallowed"`       // a failure a passing test swallowed: fail by default
+}
+
+// Kind is the rule of a finding kind of its own (the logged kinds:
+// "logged-error", "logged-warning", "swallowed"); "" for every other kind,
+// which only its class's rule judges.
+func (f FindingsGate) Kind(kind string) string {
+	switch kind {
+	case "logged-error":
+		return f.LoggedError
+	case "logged-warning":
+		return f.LoggedWarning
+	case "swallowed":
+		return f.Swallowed
+	}
+	return ""
 }
 
 // Finding rule values.
@@ -68,8 +89,8 @@ const (
 )
 
 func defaultGates() Gates {
-	return Gates{GateRules: GateRules{Findings: FindingsGate{New: Fail, Worsened: Warn, NewlyJudged: Warn, CoverageIgnore: Warn},
-		Require: []string{}}}
+	return Gates{GateRules: GateRules{Findings: FindingsGate{New: Fail, Worsened: Warn, NewlyJudged: Warn, CoverageIgnore: Warn,
+		LoggedError: Fail, LoggedWarning: Warn, Swallowed: Fail}, Require: []string{}}}
 }
 
 var suiteName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
@@ -118,7 +139,8 @@ func (r GateRules) validate(key string, top bool, bad func(string, ...any)) {
 		}
 	}
 	for field, v := range map[string]string{"new": r.Findings.New, "worsened": r.Findings.Worsened,
-		"newly-judged": r.Findings.NewlyJudged, "coverage-ignore": r.Findings.CoverageIgnore} {
+		"newly-judged": r.Findings.NewlyJudged, "coverage-ignore": r.Findings.CoverageIgnore, "logged-error": r.Findings.LoggedError,
+		"logged-warning": r.Findings.LoggedWarning, "swallowed": r.Findings.Swallowed} {
 		if v != Fail && v != Warn && (top || v != "") {
 			bad(`%s.findings.%s must be "fail" or "warn", got %q`, key, field, v)
 		}

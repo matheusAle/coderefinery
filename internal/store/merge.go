@@ -31,8 +31,8 @@ func (tx *Tx) UnlinkSnapshot(snapshotID int64) error {
 // snapshot, with r.Carried as its carried flag, and returns its id in this
 // store. A complete run of the same key and suite already stored here is
 // linked as it is; otherwise the run and every row it holds are copied
-// (tests, coverage, method counters, footprints, targets, mutants and
-// kills, renders), keeping its status, note, seconds, tool and creation
+// (tests and their logs, coverage, method counters, footprints, targets,
+// mutants and kills, renders), keeping its status, note, seconds, tool and creation
 // time.
 func (tx *Tx) CopyRun(src *Store, r Run, snapshotID int64) (int64, error) {
 	if src == tx.s {
@@ -103,6 +103,13 @@ func (c *copier) rows(rw *RunWriter, run int64) error {
 		return err
 	}
 	if err := rw.Tests(tests); err != nil {
+		return err
+	}
+	logs, err := c.src.Logs(ctx, run)
+	if err != nil {
+		return err
+	}
+	if err := rw.Logs(logs); err != nil {
 		return err
 	}
 	cov, err := c.src.Coverage(ctx, run)

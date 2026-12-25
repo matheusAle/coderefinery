@@ -74,6 +74,9 @@ func TestCopyRunCopiesEveryLayerAndRemapsUnits(t *testing.T) {
 	want, err := src.Tests(ctx, fx.results)
 	must(t, err)
 	eq(t, "tests", tests, want)
+	logs, err := dst.Logs(ctx, copied[Results])
+	must(t, err)
+	eq(t, "the results run's logs, by test, kind and signature", logs, fixtureLogs)
 
 	cov, err := dst.Coverage(ctx, copied[Coverage])
 	must(t, err)

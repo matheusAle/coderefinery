@@ -184,3 +184,33 @@ func mustDef(key string) Def {
 	}
 	return d
 }
+
+// What passing tests logged counts signatures per kind, a signature two
+// suites of a project logged once (refine's grouping), and is absent when
+// a results run counted captured none (measured before log capture).
+func TestLoggedSignaturesPerKind(t *testing.T) {
+	run := func(project, suite string, producer int) store.Run {
+		return store.Run{Key: store.RunKey{Layer: store.Results, Producer: producer}, Module: store.Module{Dir: project},
+			Suite: store.Suite{Name: suite}}
+	}
+	var tl Tally
+	tl.logs(run("web", "unit", store.LogsProducer), []store.Log{
+		{Test: "a", Kind: "error", Signature: "db down", Count: 3}, {Test: "b", Kind: "error", Signature: "db down", Count: 1},
+		{Test: "a", Kind: "warning", Signature: "old api", Count: 1}, {Test: "(suite)", Kind: "swallowed", Signature: "open handle: Timeout", Count: 1},
+	})
+	tl.logs(run("web", "dom", store.LogsProducer), []store.Log{{Test: "c", Kind: "error", Signature: "db down", Count: 2}})
+	tl.logs(run("api", "unit", store.LogsProducer), []store.Log{{Test: "d", Kind: "error", Signature: "db down", Count: 1}})
+	eq(t, "signatures per kind (per project)", tl.Numbers(), map[string]float64{LoggedErrors: 2, LoggedWarnings: 1, Swallowed: 1})
+
+	var clean Tally
+	clean.logs(run("web", "unit", store.LogsProducer), nil)
+	eq(t, "captured, nothing logged: zeros", clean.Numbers(), map[string]float64{LoggedErrors: 0, LoggedWarnings: 0, Swallowed: 0})
+
+	var old Tally
+	old.logs(run("web", "unit", store.LogsProducer), []store.Log{{Test: "a", Kind: "error", Signature: "x", Count: 1}})
+	old.logs(run("web", "e2e", 1), nil)
+	eq(t, "a run that captured none: absent", old.Numbers(), map[string]float64{})
+	d, ok := DefOf(Swallowed)
+	eq(t, "the metric's definition", []any{d.Title, d.Layer, d.Better, ok}, []any{"Swallowed", "results", "down", true})
+	eq(t, "a suite number, not a file's", []bool{applies(LoggedErrors, BySuite), applies(LoggedErrors, ByFile)}, []bool{true, false})
+}

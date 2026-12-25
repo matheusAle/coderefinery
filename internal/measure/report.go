@@ -115,6 +115,11 @@ func (r *Report) WriteText(w io.Writer) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Dir, m.Suite, m.Runner, m.Action, tests, dash(strings.Join(layers, " ")))
 	}
 	tw.Flush()
+	for _, m := range r.Modules {
+		if m.Logged != nil {
+			fmt.Fprintf(w, "%s: %s\n", m.label(), m.Logged)
+		}
+	}
 	if len(r.Carried) > 0 {
 		fmt.Fprintf(w, "\nCarried into the snapshot: %s\n", strings.Join(r.Carried, ", "))
 	}

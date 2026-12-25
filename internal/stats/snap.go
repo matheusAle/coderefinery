@@ -250,6 +250,13 @@ func (sn *Snap) results(ctx context.Context, s *store.Store, r store.Run, t *Tal
 		}
 	}
 	t.Seconds += r.Seconds
+	var logs []store.Log
+	if store.LogsCaptured(r) {
+		if logs, err = s.Logs(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	t.logs(r, logs)
 	return nil
 }
 

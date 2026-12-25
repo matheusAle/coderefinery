@@ -54,7 +54,9 @@ func merge(r, over config.GateRules) config.GateRules {
 	r.Crap = mergeCount(r.Crap, over.Crap)
 	r.Duplication = mergeCount(r.Duplication, over.Duplication)
 	for _, f := range []struct{ to, from *string }{{&r.Findings.New, &over.Findings.New}, {&r.Findings.Worsened, &over.Findings.Worsened},
-		{&r.Findings.NewlyJudged, &over.Findings.NewlyJudged}, {&r.Findings.CoverageIgnore, &over.Findings.CoverageIgnore}} {
+		{&r.Findings.NewlyJudged, &over.Findings.NewlyJudged}, {&r.Findings.CoverageIgnore, &over.Findings.CoverageIgnore},
+		{&r.Findings.LoggedError, &over.Findings.LoggedError}, {&r.Findings.LoggedWarning, &over.Findings.LoggedWarning},
+		{&r.Findings.Swallowed, &over.Findings.Swallowed}} {
 		if *f.from != "" {
 			*f.to = *f.from
 		}

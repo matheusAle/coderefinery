@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coderefinery-dev/coderefinery/internal/discover"
+	"github.com/coderefinery-dev/coderefinery/internal/store"
 	"github.com/coderefinery-dev/coderefinery/internal/testresult"
 )
 
@@ -27,7 +28,14 @@ type outcome struct {
 	covErr    string
 	exit      int    // the last repetition's first failing non-optional step exit code
 	tail      string // the last lines the steps wrote, for a non-zero exit with no failing case
-	seconds   float64
+	// output is the last maxProcessOutput bytes the first step (the test
+	// run) printed in the last repetition: what the runner reported about
+	// the whole run (logs.go)
+	output  string
+	seconds float64
+	// carriedLogs are the log rows of the tests --affected carried from
+	// the baseline (impact.go)
+	carriedLogs []store.Log
 }
 
 // execute runs p Repeat times and reads what it wrote.
@@ -37,15 +45,21 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 	var runs []*testresult.Run
 	last := &tailWriter{}
 	out = io.MultiWriter(out, last)
+	first := &tailWriter{max: maxProcessOutput}
 	for i := 0; i < repeat; i++ {
 		last.reset()
+		first.reset()
 		clearReports(p)
 		o.exit = 0
-		for _, s := range p.Steps {
+		for k, s := range p.Steps {
 			if verbose {
 				fmt.Fprintf(progress, "+ (%s) %s\n", env.Module.Dir, s.Display())
 			}
-			if c := runStep(s, env.Module.Dir, out); c != 0 && !s.Optional && o.exit == 0 {
+			w := out
+			if k == 0 && env.Level.Logs {
+				w = io.MultiWriter(out, first)
+			}
+			if c := runStep(s, env.Module.Dir, w); c != 0 && !s.Optional && o.exit == 0 {
 				o.exit = c
 			}
 		}
@@ -62,6 +76,7 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 	}
 	o.seconds = time.Since(start).Seconds()
 	o.tail = last.lines(tailLines)
+	o.output = first.text()
 	o.results = runs[len(runs)-1]
 	if o.results != nil {
 		o.resultErr = ""
@@ -88,23 +103,42 @@ func execute(env Env, p *Plan, repeat int, out, progress io.Writer, verbose bool
 // tailLines is how many of the runner's last output lines a failed run notes.
 const tailLines = 5
 
-// tailWriter keeps the last 4 KiB written to it.
-type tailWriter struct{ buf []byte }
+// tailWriter keeps the last max bytes written to it (0: 4 KiB).
+type tailWriter struct {
+	buf []byte
+	max int
+}
 
 func (w *tailWriter) Write(p []byte) (int, error) {
+	limit := w.max
+	if limit == 0 {
+		limit = 4096
+	}
 	w.buf = append(w.buf, p...)
-	if len(w.buf) > 4096 {
-		w.buf = append([]byte(nil), w.buf[len(w.buf)-4096:]...)
+	if len(w.buf) > 2*limit {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-limit:]...)
 	}
 	return len(p), nil
 }
 
 func (w *tailWriter) reset() { w.buf = nil }
 
+// text is the last max bytes written (0: 4 KiB).
+func (w *tailWriter) text() string {
+	limit := w.max
+	if limit == 0 {
+		limit = 4096
+	}
+	if len(w.buf) > limit {
+		return string(w.buf[len(w.buf)-limit:])
+	}
+	return string(w.buf)
+}
+
 // lines is the last n non-empty lines, joined by " | ".
 func (w *tailWriter) lines(n int) string {
 	var kept []string
-	for _, l := range strings.Split(string(w.buf), "\n") {
+	for _, l := range strings.Split(w.text(), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			kept = append(kept, l)
 		}
